@@ -27,6 +27,10 @@ release section when tagging a release.
 
 ### Fixed
 
+- Serialize the shared Cargo registry and git caches in the multi-arch release
+  Docker build. Parallel platform builds no longer collide while unpacking
+  crates (`File exists`), which blocked the v1.4.0 image publication.
+
 - Retain alternate audio tracks when native MPEG-TS HLS automatically selects
   audio from a local programme. On native Hybrid channels with no explicit
   source-caption delivery setting, carry selected embedded DVB teletext in
