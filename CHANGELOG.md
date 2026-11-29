@@ -25,6 +25,12 @@ release section when tagging a release.
   `ERSATZRS_DISABLE_HDHR_DISCOVERY=1` to leave the
   LAN discovery port available to the regular server.
 
+### Changed
+
+- Let the release Docker recovery workflow rebuild the image for the current
+  latest stable release after its archives were already published, through an
+  explicit `published_release` input. Draft recovery is unchanged.
+
 ### Fixed
 
 - Serialize the shared Cargo registry and git caches in the multi-arch release

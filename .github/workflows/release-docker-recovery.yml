@@ -15,6 +15,11 @@ on:
         description: Release run containing the matching successful web-assets job
         required: true
         type: string
+      published_release:
+        description: Recover the image of the already published latest stable release instead of a draft
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   # GitHub only exposes draft releases to callers with repository push access.
@@ -48,6 +53,7 @@ jobs:
           TAG: ${{ inputs.tag }}
           SOURCE_SHA: ${{ inputs.source_sha }}
           ASSETS_RUN: ${{ inputs.assets_run }}
+          PUBLISHED_RELEASE: ${{ inputs.published_release }}
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
@@ -63,7 +69,15 @@ jobs:
           def gh(*args):
               return json.loads(subprocess.check_output(['gh', *args], text=True))
           release = gh('release', 'view', os.environ['TAG'], '--json', 'isDraft,isPrerelease')
-          if not release['isDraft'] or release['isPrerelease']:
+          if os.environ.get('PUBLISHED_RELEASE') == 'true':
+              # The maintainer may publish the verified archives first. The
+              # image may then only follow the current latest stable release,
+              # because recovery also moves the `latest` channel manifest.
+              latest = gh('release', 'view', '--json', 'tagName,isDraft,isPrerelease')
+              if (release['isDraft'] or release['isPrerelease'] or latest['isDraft']
+                      or latest['isPrerelease'] or latest['tagName'] != os.environ['TAG']):
+                  raise SystemExit('Published recovery requires the latest stable release')
+          elif not release['isDraft'] or release['isPrerelease']:
               raise SystemExit('Recovery requires an unpublished stable draft')
           endpoint = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['ASSETS_RUN']}"
           asset_run = gh('api', endpoint)

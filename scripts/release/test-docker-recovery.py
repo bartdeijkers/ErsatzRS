@@ -229,6 +229,18 @@ class ReleaseRecoveryGuard(unittest.TestCase):
                     self.run_guard()
                 self.release = original
 
+    def test_published_recovery_requires_the_latest_stable_release(self):
+        self.release = {"isDraft": False, "isPrerelease": False, "tagName": TAG}
+        with patch.dict(os.environ, {"PUBLISHED_RELEASE": "true"}):
+            self.assertIn("Accepted source CI: 456", self.run_guard())
+            for change in ({"isDraft": True}, {"isPrerelease": True}, {"tagName": "v1.3.0"}):
+                with self.subTest(change=change):
+                    original = self.release.copy()
+                    self.release.update(change)
+                    with self.assertRaisesRegex(SystemExit, "latest stable release"):
+                        self.run_guard()
+                    self.release = original
+
     def test_matching_web_producer_must_have_completed_successfully(self):
         for change in ({"status": "in_progress"}, {"conclusion": "failure"},
                        {"name": "Unrelated producer"}):

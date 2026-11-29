@@ -1176,7 +1176,8 @@ distribution, and records both the application and recipe revisions in image
 labels. Require the tagged source's complete applicable CI contract; optional
 experimental Level 2.5 jobs do not become recovery prerequisites. Verify the
 actual three-platform output and startup before publishing the application
-draft. Do not copy ordinary archive binaries into Bookworm without qualifying
+draft. If the maintainer already published the archives, the explicit
+`published_release` input accepts only the current latest stable release. Do not copy ordinary archive binaries into Bookworm without qualifying
 their strong GLIBC imports: a newer build host can produce incompatible ELFs.
 
 For application release 1.2.0 only, the maintainer deferred Docker image

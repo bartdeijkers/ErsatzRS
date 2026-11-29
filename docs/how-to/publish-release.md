@@ -207,6 +207,12 @@ verifies the three-platform image and matching `latest` manifest. Include the
 recovery run and recipe revision in release acceptance evidence; the failed
 original Docker job is not a successful build.
 
+When the maintainer has already published the verified archives without the
+image, dispatch the same workflow with `published_release` enabled. It then
+requires that the tag is the current latest stable release, because recovery
+also moves the `latest` image manifest. All other source, CI and web-asset
+checks stay unchanged.
+
 ### Recover a Windows Python setup failure
 
 If the original Windows job passed its native build and startup tests but failed
