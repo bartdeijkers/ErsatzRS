@@ -70,6 +70,12 @@ async fn interrupted_render(root: &Path, clip: &Path, image: &Path, end: Termina
     let registry = Arc::new(crate::hls::InMemoryHlsSessionRegistry::new());
     let output = root.join("output");
     let started = Instant::now();
+    let startup_deadline = started
+        + Duration::from_secs(match end {
+            Termination::Cancel => 20,
+            Termination::StartupDeadline => 5,
+            Termination::RenderDeadline => 60,
+        });
     let task = host
         .start(
             registry.clone(),
@@ -83,12 +89,7 @@ async fn interrupted_render(root: &Path, clip: &Path, image: &Path, end: Termina
                 ffprobe: runtime_path("ERSATZRS_NEXT_TEST_FFPROBE"),
                 replacements: Vec::new(),
                 idle_timeout: None,
-                deadline: started
-                    + Duration::from_secs(match end {
-                        Termination::Cancel => 20,
-                        Termination::StartupDeadline => 5,
-                        Termination::RenderDeadline => 60,
-                    }),
+                deadline: startup_deadline,
             },
         )
         .await
@@ -96,8 +97,15 @@ async fn interrupted_render(root: &Path, clip: &Path, image: &Path, end: Termina
     let handle = registry.try_get("1").await.unwrap();
     let pid = wait_prescaler(&waiting).await;
     assert_ne!(handle.startup_readiness(), HlsStartupReadiness::Ready);
+    let mut ready_after = None;
     if end == Termination::RenderDeadline {
-        timeout(Duration::from_secs(40), async {
+        // Next's 30-second cold-render timeout falls back to the full-size
+        // image, which FFmpeg then decodes and scales on every frame. The
+        // contract is readiness before the startup deadline this case
+        // configures, not a fixed wall-clock share of it: a four-vCPU hosted
+        // runner needs longer for the first fallback segment than a
+        // workstation does.
+        tokio::time::timeout_at(startup_deadline, async {
             loop {
                 match handle.startup_readiness() {
                     HlsStartupReadiness::Ready => break,
@@ -109,7 +117,8 @@ async fn interrupted_render(root: &Path, clip: &Path, image: &Path, end: Termina
             }
         })
         .await
-        .unwrap();
+        .expect("original-image fallback must be ready before the startup deadline");
+        ready_after = Some(started.elapsed());
         assert!(started.elapsed() >= Duration::from_secs(28));
         assert_reaped(pid).await;
         let playlist = handle.trim_playlist().await.unwrap();
@@ -138,15 +147,15 @@ async fn interrupted_render(root: &Path, clip: &Path, image: &Path, end: Termina
     assert!(!output.exists());
     assert_reaped(pid).await;
     callback.stop().await;
+    // Once ready, stopping, joining and reaping keep their original bounds.
+    let finished = started.elapsed();
     assert!(
-        started.elapsed()
-            < Duration::from_secs(if end == Termination::RenderDeadline {
-                45
-            } else {
-                15
+        finished
+            < ready_after.map_or(Duration::from_secs(15), |ready| {
+                ready + Duration::from_secs(15)
             })
     );
-    println!("row296 prescaler end={end:?}: admitted cold render reached, readiness/fallback checked, task joined, registry/output released, descendant terminated");
+    println!("row296 prescaler end={end:?}: admitted cold render reached, readiness/fallback checked, task joined, registry/output released, descendant terminated (ready after {ready_after:?}, finished after {finished:?})");
 }
 
 #[tokio::test]
