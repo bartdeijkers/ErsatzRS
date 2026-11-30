@@ -275,13 +275,6 @@ type ObservedItems =
     std::sync::Arc<tokio::sync::Mutex<Vec<crate::next_engine::protocol::PlayoutItem>>>;
 type ObservedStatuses = std::sync::Arc<tokio::sync::Mutex<Vec<u16>>>;
 
-pub(super) async fn observed_callback_listener(
-    host: std::sync::Arc<host::NextHost>,
-    items: ObservedItems,
-) -> CallbackListener {
-    callback_listener_inner(host, Some(items), None).await
-}
-
 // The deterministic decoder gate is intentionally a Unix-only native fixture.
 #[cfg(unix)]
 pub(super) async fn observed_callback_status_listener(
