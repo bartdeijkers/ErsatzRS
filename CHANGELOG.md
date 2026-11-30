@@ -54,6 +54,12 @@ release section when tagging a release.
   restarting the encoder within a programme. Rating icons reappear at the
   interval set by the script.
 
+### Security
+
+- Update `curve25519-dalek` to 5.1.0 (via `ed25519-dalek`) to resolve
+  RUSTSEC-2026-0620, where the AVX-512 IFMA backend could return invalid
+  points for some valid inputs.
+
 ## [1.4.0] - 2026-11-26
 
 ### Security
