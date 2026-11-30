@@ -233,6 +233,21 @@ async fn run_selected_page(
     );
 }
 
+/// Real-time trials whose Next session joined too late to observe every
+/// selected caption, discarded without accepting their output.
+const MAX_JOIN_ATTEMPTS: u32 = 3;
+
+enum Attempt {
+    Delivered(PathBuf),
+    LateJoin,
+}
+
+/// Start each item 100 ms in the past, so the actual Next callback seek depends
+/// on how quickly the host publishes and Next starts on this machine. A stall
+/// there (a shared self-hosted runner, a durable publication write, a process
+/// launch) moves the join past the early cue, or past the whole item. Such a
+/// trial proves nothing about conversion, so it is recorded and repeated with a
+/// fresh host. An accepted trial still passes every assertion unchanged.
 async fn run_case(
     host: std::sync::Arc<host::NextHost>,
     pool: &crate::db::DbPool,
@@ -241,7 +256,44 @@ async fn run_case(
     clip: &Path,
     case: Case,
 ) -> PathBuf {
-    let proof = root.join(case.name);
+    let locker = host.locker.clone();
+    let mut host = host;
+    for attempt in 1..=MAX_JOIN_ATTEMPTS {
+        let name = if attempt == 1 {
+            case.name.to_owned()
+        } else {
+            format!("{}-attempt{attempt}", case.name)
+        };
+        match run_attempt(host, pool, tools, root, clip, &case, &name).await {
+            Attempt::Delivered(path) => return path,
+            Attempt::LateJoin => assert_eq!(locker.active_teletext_work(), 0),
+        }
+        host = std::sync::Arc::new(host::NextHost::new(
+            pool.clone(),
+            locker.clone(),
+            root.join("playout"),
+        ));
+    }
+    panic!(
+        "{}: Next joined too late in all {MAX_JOIN_ATTEMPTS} real-time trials; see late-join.json",
+        case.name
+    );
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "One actual Next trial keeps its startup, capture, cleanup and join evidence together"
+)]
+async fn run_attempt(
+    host: std::sync::Arc<host::NextHost>,
+    pool: &crate::db::DbPool,
+    tools: (&Path, &Path),
+    root: &Path,
+    clip: &Path,
+    case: &Case,
+    name: &str,
+) -> Attempt {
+    let proof = root.join(name);
     tokio::fs::create_dir(&proof).await.unwrap();
     let mut item = selection::tests::item();
     item.id = 1;
@@ -256,7 +308,13 @@ async fn run_case(
         .await
         .unwrap();
     let callbacks = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::new()));
-    let mut callback = observed_callback_listener(host.clone(), callbacks.clone()).await;
+    let statuses = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::new()));
+    let mut callback = callback_listener_inner(
+        host.clone(),
+        Some(callbacks.clone()),
+        Some(statuses.clone()),
+    )
+    .await;
     let registry = std::sync::Arc::new(crate::hls::InMemoryHlsSessionRegistry::new());
     let output = proof.join("output");
     let task = host
@@ -325,6 +383,19 @@ async fn run_case(
     )
     .await
     .unwrap();
+    // Next requests a published item only while it covers the session clock.
+    // No request at all means the item ended before Next joined.
+    if case.callback_required && statuses.lock().await.is_empty() && callbacks.is_empty() {
+        record_late_join(
+            &proof,
+            &item,
+            case,
+            None,
+            "item ended before Next requested it",
+        )
+        .await;
+        return Attempt::LateJoin;
+    }
     let cues = observed.expect("bounded finite Next conversion must complete");
     let first = if case.callback_required {
         callbacks
@@ -339,7 +410,46 @@ async fn run_case(
         );
         static_published_item(root).await
     };
-    check_programme_output(tools, clip, &proof, &case, &first, &cues).await
+    if case.captions && case.caption_track_required {
+        let video = first.tracks.as_ref().unwrap().video.as_ref().unwrap();
+        let (seek, end) = clock::timing(video);
+        let independent =
+            tokio::fs::read_to_string(clip.parent().unwrap().join("independent-889.srt"))
+                .await
+                .unwrap();
+        if !clock::join_observes_every_caption(&independent, seek.unwrap(), end.unwrap()) {
+            record_late_join(
+                &proof,
+                &item,
+                case,
+                seek,
+                "joined after a selected caption ended",
+            )
+            .await;
+            return Attempt::LateJoin;
+        }
+    }
+    Attempt::Delivered(check_programme_output(tools, clip, &proof, case, &first, &cues).await)
+}
+
+async fn record_late_join(
+    proof: &Path,
+    item: &ersatzrs_domain::PlayoutItem,
+    case: &Case,
+    joined_seek_ms: Option<u64>,
+    reason: &str,
+) {
+    tokio::fs::write(
+        proof.join("late-join.json"),
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "reason":reason,"item_start":item.start,"item_finish":item.finish,
+            "requested_seek_ms":case.start_ms,"joined_seek_ms":joined_seek_ms,
+            "scope":"Discarded real-time trial; no conversion assertion was accepted from it.",
+        }))
+        .unwrap(),
+    )
+    .await
+    .unwrap();
 }
 
 async fn check_programme_output(

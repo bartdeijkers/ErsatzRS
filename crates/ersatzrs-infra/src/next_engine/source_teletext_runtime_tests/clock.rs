@@ -251,6 +251,22 @@ fn pinned_decimal_writer_identifies_exact_source_ticks_without_cue_tolerance() {
     assert!(std::panic::catch_unwind(|| format_ticks("0.86")).is_err());
 }
 
+/// Every selected-page caption a captioned real-time trial must deliver.
+const CAPTION_LABELS: [&str; 3] = ["889 EARLY", "889 LATE", "889 FINAL"];
+
+/// Whether a join at the actual callback seek can observe every selected
+/// caption before the outpoint. This is the same interval `check` derives its
+/// expected cues from, evaluated before any delivered output is inspected.
+pub(super) fn join_observes_every_caption(independent: &str, seek: u64, end: u64) -> bool {
+    let join = i64::try_from(seek).unwrap();
+    let finish = i64::try_from(end).unwrap();
+    let cues = cue_blocks(independent);
+    CAPTION_LABELS.iter().all(|label| {
+        cues.iter()
+            .any(|(start, end, text)| text.contains(label) && end.min(&finish) > start.max(&join))
+    })
+}
+
 pub(super) async fn check(
     tools: (&Path, &Path),
     source: &Path,
@@ -309,7 +325,7 @@ pub(super) async fn check(
         "coded_video_pts_dts_association":true,"alternate_aac_payload_identity":true,
     })).unwrap()).await.unwrap();
     if captioned {
-        for text in ["889 EARLY", "889 LATE", "889 FINAL"] {
+        for text in CAPTION_LABELS {
             assert!(
                 actual_cues.iter().any(|(_, _, body)| body.contains(text)),
                 "missing actual {text}"
