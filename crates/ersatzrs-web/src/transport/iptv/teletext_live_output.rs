@@ -9,7 +9,7 @@ use std::sync::Arc;
 use ersatzrs_app::{teletext_design_documents::TeletextDesignDocumentBudget, ApplicationServices};
 use ersatzrs_ffmpeg::FfmpegCommand;
 use tokio::{
-    io::{AsyncRead, AsyncWrite},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     time::Instant,
 };
 
@@ -22,12 +22,14 @@ use super::{
     teletext_accepted_output::source_error,
     teletext_binding::TeletextOutputBinding,
     teletext_optional_output::{
-        forward_optional_seeded_teletext_output, replay_direct_prefix, OptionalTeletextOutput,
+        forward_live_seeded_attempt, replay_direct_prefix, LiveAttempt, OptionalTeletextOutput,
     },
     teletext_output::TeletextPumpError,
     teletext_selected_output::SelectedTeletextOutputCandidate,
-    teletext_source_policy::TeletextSourcePolicy,
-    teletext_source_probe::{probe_teletext_source_optional, TeletextSourceProbePolicy},
+    teletext_source_policy::{TeletextQualifiedSourcePolicy, TeletextSourcePolicy},
+    teletext_source_probe::{
+        probe_teletext_source_optional, TeletextSourceProbeError, TeletextSourceProbePolicy,
+    },
 };
 
 #[path = "teletext_accepted_updates.rs"]
@@ -202,7 +204,7 @@ fn log_live_rejected(
 /// without restarting `FFmpeg` or rebasing source PCR. Dropping this future aborts
 /// its monitor; real blocking workers retain their existing admission ownership.
 /// # Errors
-/// Source/sink failures and faults after the first write are terminal.
+/// Source and sink errors propagate. Only bounded, recoverable transport shortages retry.
 pub async fn forward_live_teletext_output(
     source: &mut (impl AsyncRead + Unpin),
     sink: &mut (impl AsyncWrite + Unpin),
@@ -220,6 +222,122 @@ pub async fn forward_live_teletext_output(
             rejection: Some(TeletextPumpError::Configuration),
         });
     };
+    let mut deadline = deadline;
+    let mut forwarded = 0_u64;
+    let mut last_rejection = None;
+    loop {
+        let attempt = Box::pin(forward_live_attempt(
+            source, sink, qualified, intent, deadline,
+        ))
+        .await;
+        let attempt = match attempt {
+            Err(TeletextPumpError::EmptyOutput) if forwarded > 0 => {
+                return Ok(OptionalTeletextOutput {
+                    bytes: forwarded,
+                    rejection: last_rejection,
+                });
+            }
+            result => result?,
+        };
+        match attempt {
+            LiveAttempt::Finished(mut result) => {
+                result.bytes = result
+                    .bytes
+                    .checked_add(forwarded)
+                    .ok_or(TeletextPumpError::Configuration)?;
+                return Ok(result);
+            }
+            LiveAttempt::Retry { raw, error } => {
+                log_live_rejected(intent, "retry", &error);
+                let (written, eof) = pass_until_retry(
+                    source,
+                    sink,
+                    &raw,
+                    intent.context.timing.poll_interval(),
+                    qualified.limits().first_byte_timeout,
+                )
+                .await?;
+                forwarded = forwarded
+                    .checked_add(written)
+                    .ok_or(TeletextPumpError::Configuration)?;
+                if eof {
+                    return Ok(OptionalTeletextOutput {
+                        bytes: forwarded,
+                        rejection: Some(error),
+                    });
+                }
+                last_rejection = Some(error);
+                deadline = Instant::now()
+                    .checked_add(qualified.limits().probe_maximum_time)
+                    .ok_or(TeletextPumpError::Configuration)?;
+            }
+        }
+    }
+}
+
+// Forward the uncommitted journal exactly once. Keep serving the same source
+// during backoff, including any fragment up to the next TS packet boundary.
+async fn pass_until_retry(
+    source: &mut (impl AsyncRead + Unpin),
+    sink: &mut (impl AsyncWrite + Unpin),
+    prefix: &[u8],
+    backoff: std::time::Duration,
+    read_timeout: std::time::Duration,
+) -> Result<(u64, bool), TeletextPumpError> {
+    let retry_at = Instant::now()
+        .checked_add(backoff)
+        .ok_or(TeletextPumpError::Configuration)?;
+    let mut written = prefix.len() as u64;
+    sink.write_all(prefix)
+        .await
+        .map_err(|e| TeletextPumpError::Write(e.kind()))?;
+    sink.flush()
+        .await
+        .map_err(|e| TeletextPumpError::Write(e.kind()))?;
+    let mut buffer = vec![0_u8; 188 * 32];
+    loop {
+        let aligning = Instant::now() >= retry_at;
+        let (limit, deadline) = if aligning {
+            let partial = (written % 188) as usize;
+            if partial == 0 {
+                return Ok((written, false));
+            }
+            (
+                188 - partial,
+                retry_at
+                    .checked_add(read_timeout)
+                    .ok_or(TeletextPumpError::Configuration)?,
+            )
+        } else {
+            (buffer.len(), retry_at)
+        };
+        let n = match tokio::time::timeout_at(deadline, source.read(&mut buffer[..limit])).await {
+            Ok(read) => read.map_err(|error| TeletextPumpError::Read(error.kind()))?,
+            Err(_) if !aligning => continue,
+            Err(_) => return Err(TeletextPumpError::Read(std::io::ErrorKind::TimedOut)),
+        };
+        if n == 0 {
+            return Ok((written, true));
+        }
+        sink.write_all(&buffer[..n])
+            .await
+            .map_err(|e| TeletextPumpError::Write(e.kind()))?;
+        sink.flush()
+            .await
+            .map_err(|e| TeletextPumpError::Write(e.kind()))?;
+        written = written
+            .checked_add(n as u64)
+            .ok_or(TeletextPumpError::Configuration)?;
+    }
+}
+
+async fn forward_live_attempt(
+    source: &mut (impl AsyncRead + Unpin),
+    sink: &mut (impl AsyncWrite + Unpin),
+    qualified: TeletextQualifiedSourcePolicy,
+    intent: &TeletextLiveOutputIntent,
+    deadline: Instant,
+) -> Result<LiveAttempt, TeletextPumpError> {
     let limits = qualified.limits();
     let probe_deadline = Instant::now()
         .checked_add(limits.probe_maximum_time)
@@ -241,15 +359,25 @@ pub async fn forward_live_teletext_output(
     {
         Ok(admitted) => admitted,
         Err(failure) => {
+            let retry = matches!(
+                failure.reason,
+                TeletextSourceProbeError::Capacity | TeletextSourceProbeError::Deadline
+            );
             let (error, terminal) = source_error(failure.reason);
+            if retry {
+                return Ok(LiveAttempt::Retry {
+                    raw: failure.raw_prefix,
+                    error,
+                });
+            }
             if terminal {
                 return Err(error);
             }
             log_live_rejected(intent, "probe", &error);
-            return Ok(OptionalTeletextOutput {
+            return Ok(LiveAttempt::Finished(OptionalTeletextOutput {
                 bytes: replay_direct_prefix(source, sink, failure.raw_prefix).await?,
                 rejection: Some(error),
-            });
+            }));
         }
     };
     // Source discovery awaited bytes. Fence the initial authority afterwards.
@@ -271,10 +399,10 @@ pub async fn forward_live_teletext_output(
         Ok(binding) => binding,
         Err(error) => {
             log_live_rejected(intent, "binding", &error);
-            return Ok(OptionalTeletextOutput {
+            return Ok(LiveAttempt::Finished(OptionalTeletextOutput {
                 bytes: replay_direct_prefix(source, sink, admitted.prefix.into_bytes()).await?,
                 rejection: Some(error),
-            });
+            }));
         }
     };
     let (control, _owner) = start_accepted_updates(intent.context.clone(), initial)
@@ -288,7 +416,7 @@ pub async fn forward_live_teletext_output(
         "teletext monitor belongs to this live output intent"
     );
     let binding = binding.with_control(control);
-    forward_optional_seeded_teletext_output(
+    forward_live_seeded_attempt(
         source,
         sink,
         &binding,
@@ -297,3 +425,7 @@ pub async fn forward_live_teletext_output(
     )
     .await
 }
+
+#[cfg(test)]
+#[path = "teletext_live_recovery_tests.rs"]
+mod recovery_tests;

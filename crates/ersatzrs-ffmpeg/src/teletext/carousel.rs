@@ -93,6 +93,8 @@ impl TeletextCarouselBatch {
 #[derive(Debug)]
 pub struct TeletextCarousel {
     content: CarouselContent,
+    // The closing FF belongs to the last page whose header reached the output.
+    closing_magazine: Option<u8>,
     page: usize,
     unit: usize,
     ticks: u64,
@@ -266,6 +268,29 @@ impl CarouselContent {
             }
         }
     }
+    fn page_magazine(&self, logical: usize) -> u8 {
+        match self {
+            Self::Legacy(set) => set.pages()[logical].address().page.wire_magazine(),
+            Self::Authored {
+                service,
+                resource_order,
+                ..
+            } => {
+                let physical = resource_order
+                    .get(logical)
+                    .copied()
+                    .unwrap_or_else(|| logical - resource_order.len());
+                match service.pages()[physical].inventory_record() {
+                    super::TeletextPhysicalPageInventoryRecord::Display(address) => {
+                        address.page.wire_magazine()
+                    }
+                    super::TeletextPhysicalPageInventoryRecord::Resource(header) => {
+                        header.identity().page().wire_magazine()
+                    }
+                }
+            }
+        }
+    }
     fn selected_header(&self, logical: usize, repeat: bool) -> Option<[u8; 46]> {
         let Self::Authored {
             resource_order,
@@ -320,6 +345,7 @@ impl TeletextCarousel {
     pub fn new(set: EncodedTeletextPageSet) -> Self {
         Self {
             content: CarouselContent::Legacy(set),
+            closing_magazine: None,
             page: 0,
             unit: 0,
             ticks: 0,
@@ -360,6 +386,7 @@ impl TeletextCarousel {
         let magazine_pending = !content.magazines().is_empty();
         Ok(Self {
             content,
+            closing_magazine: None,
             page: 0,
             unit: 0,
             ticks: 0,
@@ -611,6 +638,7 @@ impl TeletextCarousel {
 
     fn replace_content(&mut self, content: CarouselContent, rotation: SubpageRotation) {
         self.rotation = rotation;
+        self.closing_magazine = None;
         self.repeat_display_headers.clear();
         self.magazine_pending = !content.magazines().is_empty();
         let previous = std::mem::replace(&mut self.content, content);
@@ -727,6 +755,25 @@ impl TeletextCarousel {
         Ok(())
     }
 
+    /// Close an interrupted display-only cycle with its normal FF before another
+    /// header. Enhanced acquisition and warm resource retirement keep their
+    /// stricter repetition and acknowledgement rules.
+    pub(super) fn interrupt_display_cycle(&mut self) -> bool {
+        if self.content.resource_count() != 0 {
+            return false;
+        }
+        self.page = self.content.page_count();
+        self.unit = 0;
+        self.magazine_pending = false;
+        self.rotation_resume = None;
+        self.boundary = false;
+        true
+    }
+
+    pub(super) fn reacquire_displays(&mut self) {
+        self.first_cycle = true;
+    }
+
     /// Transport packet counts of the batches that follow a page header that
     /// was just planned, in transmission order. Empty when the most recently
     /// planned batch was not a header or the page has no further packets.
@@ -800,7 +847,10 @@ impl TeletextCarousel {
                 }
                 (
                     TeletextCarouselBatchKind::Terminator,
-                    vec![packets::terminator(self.content.initial_magazine())],
+                    vec![packets::terminator(
+                        self.closing_magazine
+                            .unwrap_or_else(|| self.content.initial_magazine()),
+                    )],
                 )
             }
             BatchPlan::Header { page, repeat } => {
@@ -824,10 +874,14 @@ impl TeletextCarousel {
                 }
                 (TeletextCarouselBatchKind::Header, vec![header])
             }
-            BatchPlan::Page { page, start, end } => (
-                TeletextCarouselBatchKind::Page,
-                self.content.page(page).0[start..end].to_vec(),
-            ),
+            BatchPlan::Page { page, start, end } => {
+                // A body is planned only after its header cleared any deferred slot.
+                self.closing_magazine = Some(self.content.page_magazine(page));
+                (
+                    TeletextCarouselBatchKind::Page,
+                    self.content.page(page).0[start..end].to_vec(),
+                )
+            }
         }
     }
 }
