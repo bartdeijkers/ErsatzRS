@@ -32,6 +32,7 @@ impl HealthCheck for JukeboxHealthCheck {
                 .await
                 .is_err();
         let issues = metrics.invalid_grants
+            + metrics.unavailable_viewer_channels
             + metrics.unavailable_media
             + metrics.stalled_claims
             + metrics.failed_handoffs_last_day
@@ -44,8 +45,8 @@ impl HealthCheck for JukeboxHealthCheck {
             HealthCheckStatus::Pass
         };
         let mut message = format!(
-            "{} configured channels, {} waiting requests. Invalid channel grants: {}. Unavailable requested videos: {}. Stalled claims: {}. Failed handoffs in the last 24 hours: {}.",
-            metrics.configured_channels, metrics.queue_depth, metrics.invalid_grants,
+            "{} configured channels, {} waiting requests. Invalid channel grants: {}. Unavailable viewer channels: {}. Unavailable requested videos: {}. Stalled claims: {}. Failed handoffs in the last 24 hours: {}.",
+            metrics.configured_channels, metrics.queue_depth, metrics.invalid_grants, metrics.unavailable_viewer_channels,
             metrics.unavailable_media, metrics.stalled_claims, metrics.failed_handoffs_last_day
         );
         if missing_worker {

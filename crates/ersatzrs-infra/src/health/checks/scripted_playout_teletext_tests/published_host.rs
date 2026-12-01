@@ -100,6 +100,7 @@ async fn qualification(pool: &Pool<Db>, at: DateTime<Utc>) -> TeletextGuideGener
         .unwrap();
     let source = TeletextGuideSourceFence {
         version: 1,
+        jukebox: None,
         context_digest_version: 2,
         context_digest: snapshot
             .context_digest(GuideSnapshotDigestLimits {

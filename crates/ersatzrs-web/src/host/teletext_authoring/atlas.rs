@@ -124,6 +124,9 @@ pub(crate) async fn picture(
     let operation = Operation::begin(app, deadline).await?;
     let input = parse_native_teletext_authoring_input(&request.input_json, &operation.policy)
         .map_err(|_| failure(TeletextAuthoringStatus::InvalidInput))?;
+    if input.channel_id() != request.channel_id {
+        return Err(failure(TeletextAuthoringStatus::WrongChannel));
+    }
     let selected = observed_selection(app, request.channel_id, operation.deadline).await?;
     // An unbound channel has an explicit Off observation and no selection digest.
     // Accept that observation only here, for a read-only picture of the same empty set.
@@ -132,7 +135,7 @@ pub(crate) async fn picture(
     } else {
         checked_selection(selected, &request.selection_digest, &operation).await?
     };
-    if input.guide_channel_ids().is_some()
+    if input.guide_channel_ids().is_some_and(|ids| !ids.is_empty())
         && !selected
             .bindings
             .iter()
@@ -140,11 +143,14 @@ pub(crate) async fn picture(
     {
         return unbound_picture(state, &input, &operation, elements, owner, reveal).await;
     }
-    let candidate = if input.guide_channel_ids().is_some() {
-        guide::preview_base(app, &state.pool, &input, &selected, &operation, elements).await?
-    } else {
-        prepare_static_candidate(app, &input, &selected, &operation).await?
-    };
+    let candidate =
+        if super::requires_source_capture(Some(&state.pool), Some(&input), operation.deadline)
+            .await?
+        {
+            guide::preview_base(app, &state.pool, &input, &selected, &operation, elements).await?
+        } else {
+            prepare_static_candidate(app, &input, &selected, &operation).await?
+        };
     let budget = operation.policy.preview;
     teletext_work::spawn_blocking(operation.guard.hold_work(), move || {
         let service = candidate

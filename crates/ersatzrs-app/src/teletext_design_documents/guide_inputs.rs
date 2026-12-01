@@ -139,6 +139,7 @@ impl StoredGuideInputs {
     ) -> Result<TeletextSavedGuideInputs, TeletextDesignDocumentError> {
         self.restore_for_contracts(
             contract_presence(selection.bindings.iter().map(|binding| binding.contract)),
+            selection.channel_id,
             generation,
             budget,
             source,
@@ -148,6 +149,7 @@ impl StoredGuideInputs {
     pub(super) fn restore_for_contracts(
         self,
         contracts: [bool; 3],
+        output_channel: i64,
         generation: &str,
         budget: TeletextDesignDocumentBudget,
         source: Option<&TeletextGuideSourceFence>,
@@ -169,7 +171,7 @@ impl StoredGuideInputs {
             budget,
         )?;
         if let Some(source) = source {
-            super::source_fence::associate(source, request.as_ref())?;
+            super::source_fence::associate(source, request.as_ref(), output_channel)?;
         }
         Ok(TeletextSavedGuideInputs {
             v1: self.v1.0.map(String::into_bytes),
@@ -200,6 +202,7 @@ pub(super) fn borrow<'a>(
     borrow_for_contracts(
         requests,
         contract_presence(selection.bindings.iter().map(|binding| binding.contract)),
+        selection.channel_id,
         generation,
         context_bytes,
         budget,
@@ -225,6 +228,7 @@ pub(super) fn contract_presence(
 pub(super) fn borrow_for_contracts<'a>(
     requests: &'a TeletextChannelRequestTemplates,
     contracts: [bool; 3],
+    output_channel: i64,
     generation: &str,
     context_bytes: usize,
     budget: TeletextDesignDocumentBudget,
@@ -242,7 +246,7 @@ pub(super) fn borrow_for_contracts<'a>(
     let v3 = text(TeletextPageContract::V3)?;
     let request = validate(contracts, generation, [v1, v2, v3], context_bytes, budget)?;
     if let Some(source) = source {
-        super::source_fence::associate(source, request.as_ref())?;
+        super::source_fence::associate(source, request.as_ref(), output_channel)?;
     }
     Ok(BorrowedGuideInputs {
         input_version: INPUT_VERSION,
@@ -283,7 +287,9 @@ fn validate(
         let mut parsed =
             TeletextPagesRequest::from_json_for_schema(input.as_bytes(), contract.schema_version())
                 .map_err(|_| failure(TeletextDesignDocumentFailure::GuideInputs))?;
-        if parsed.generation != generation {
+        // The native invoker supplies this catalogue only to a qualified producer.
+        // Historical shared request templates must never provide it.
+        if parsed.generation != generation || parsed.jukebox_catalog.is_some() {
             return Err(failure(TeletextDesignDocumentFailure::GuideInputs));
         }
         if let Some(previous) = &canonical {

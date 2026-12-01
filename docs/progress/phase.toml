@@ -1,11 +1,11 @@
 # Current program-level state. Feature/debt details live in parity/*.toml and
 # fine-grained execution state lives in milestones.toml.
 
-current_phase = 'Phase 10 — Video jukebox complete'
-current_focus = 'Phase 10 complete; official add-on distribution is the next programme in the existing queue'
+current_phase = 'Phase 10 — Operator-authored jukebox collections'
+current_focus = 'Verify the installed viewer, scheduled repertoires and optional teletext under p10b-03.'
 
 summary = '''
-All five Phase 10 milestones are Complete under ADR 0141. The native and Next
+The five original Phase 10 milestones are Complete under ADR 0141. The native and Next
 public playback trials verified one reservation and one completed request after
 restart. Milestone p10b-02 owns phase closeout and p10a-03 owns qualification
 of the selectable Next worker.

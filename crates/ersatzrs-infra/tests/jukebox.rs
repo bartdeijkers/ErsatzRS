@@ -638,6 +638,91 @@ async fn jukebox_block_build_materializes_approved_video_at_first_fitting_bounda
 }
 
 #[tokio::test]
+async fn block_requests_stay_with_their_edition_even_when_collections_share_a_video() {
+    use ersatzrs_core::{
+        locking::EntityLocker,
+        repositories::PlayoutRepository,
+        scheduling::{PlayoutBuildMode, PlayoutBuildRequest},
+    };
+    use ersatzrs_infra::maintenance::run_requested_playout_build;
+    use sqlx::Executor;
+
+    let (pool, now, evening) = approved_block_request().await;
+    pool.execute(
+        r#"INSERT INTO "Collection" ("Id","Name","UseCustomPlaybackOrder") VALUES(2,'evening',0);
+        INSERT INTO "CollectionItem" ("CollectionId","MediaItemId") VALUES(2,11);
+        UPDATE "Block" SET "Minutes"=4 WHERE "Id"=1;
+        UPDATE "BlockItem" SET "CollectionId"=2 WHERE "BlockId"=2;"#,
+    )
+    .await
+    .unwrap();
+    common::seed_media_item(&pool, 101, 1).await;
+    pool.execute(
+        r#"INSERT INTO "Artist" ("Id") VALUES(101);
+        UPDATE "MusicVideo" SET "ArtistId"=101 WHERE "Id"=1;"#,
+    )
+    .await
+    .unwrap();
+    let repo = make_repositories(pool.clone()).jukebox;
+    let morning = recorded(
+        repo.submit(&submission("morning", 1), Admission::AutoApprove, now)
+            .await
+            .unwrap(),
+    );
+    for (request, collection) in [(evening.id, 2), (morning.id, 1)] {
+        sqlx::query(r#"UPDATE "JukeboxRequest" SET "JukeboxCollectionId"=? WHERE "Id"=?"#)
+            .bind(collection)
+            .bind(request)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    // Even stale materialization with the correct shared video cannot claim B's request in block A.
+    let wrong_block = ersatzrs_core::scheduling::SchedulingResult {
+        added_items: vec![ersatzrs_domain::PlayoutItem {
+            playout_id: 1,
+            media_item_id: 11,
+            start: now + Duration::minutes(5),
+            finish: now + Duration::minutes(8),
+            collection_key: Some(r#"{"CollectionType":0,"CollectionId":1}"#.into()),
+            jukebox_request_id: Some(evening.id),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let playout = ersatzrs_domain::Playout {
+        id: 1,
+        channel_id: 1,
+        ..Default::default()
+    };
+    let rejected = make_repositories(pool.clone())
+        .playout
+        .apply_build_result(&wrong_block, &playout, Duration::zero())
+        .await
+        .unwrap_err();
+    assert!(rejected
+        .to_string()
+        .contains("jukebox_boundary_or_media_changed"));
+    run_requested_playout_build(
+        &pool,
+        &EntityLocker::new(),
+        PlayoutBuildRequest::new(1, PlayoutBuildMode::Reset),
+        now,
+        None,
+    )
+    .await
+    .unwrap();
+    let claims: Vec<(i64, i64, i64)> = sqlx::query_as(
+        r#"SELECT "JukeboxRequestId", json_extract("CollectionKey",'$.CollectionId'), "MediaItemId"
+           FROM "PlayoutItem" WHERE "JukeboxRequestId" IS NOT NULL ORDER BY "Start""#,
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(claims, [(morning.id, 1, 1), (evening.id, 2, 11)]);
+}
+
+#[tokio::test]
 async fn jukebox_publication_failure_retries_only_the_attempted_request() {
     use ersatzrs_core::{
         locking::EntityLocker,

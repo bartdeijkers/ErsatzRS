@@ -380,6 +380,30 @@ struct SourceProof {
     >,
 }
 
+async fn check_jukebox_source(
+    tx: &mut Transaction<'_, Db>,
+    fence: &TeletextGuideSourceFence,
+    current_role: bool,
+    now: Option<ersatzrs_time::DateTime<ersatzrs_time::Utc>>,
+) -> std::result::Result<(), R> {
+    if let Some(expected) = &fence.jukebox {
+        let captured =
+            crate::jukebox_viewer::teletext_source(tx, expected.channel_id, fence.captured_at)
+                .await
+                .map_err(|_| R::GuideUnavailable)?;
+        if captured.as_ref() != Some(expected) {
+            return Err(R::GuideChanged);
+        }
+        if current_role {
+            let at = now.unwrap_or_else(ersatzrs_time::Utc::now);
+            if expected.next_boundary.is_some_and(|end| at >= end) {
+                return Err(R::GuideChanged);
+            }
+        }
+    }
+    Ok(())
+}
+
 async fn check_source_inner(
     tx: &mut Transaction<'_, Db>,
     check: SourceCheck<'_>,
@@ -433,6 +457,7 @@ async fn check_source_inner(
     };
     let deadline = check.deadline;
     let digest_version = check.fence.context_digest_version;
+    check_jukebox_source(tx, check.fence, current_role, now).await?;
     let current_source = current_role.then(|| check.fence.clone());
     let hold = check.hold.clone();
     // Move the exact transaction-owned capture into a joined bounded CPU worker.

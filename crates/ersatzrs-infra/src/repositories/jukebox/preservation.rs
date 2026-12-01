@@ -44,6 +44,34 @@ pub(crate) async fn reserved_count(
         .bind(playout).bind(now).fetch_one(db).await.repository()
 }
 
+/// Check the request's original collection under the playout writer lock.
+pub(crate) async fn eligible_claim(
+    db: &mut SqliteConnection,
+    channel: i64,
+    request: i64,
+    item: &ersatzrs_domain::PlayoutItem,
+) -> Result<bool> {
+    let duration: Option<String> = sqlx::query_scalar(
+        r#"SELECT c."Duration" FROM "JukeboxRequestCatalog" c
+        JOIN "JukeboxRequest" r ON r."Id"=c."RequestId"
+        WHERE r."ChannelId"=?1 AND r."Id"=?2 AND c."MediaItemId"=?3 AND
+          CASE WHEN ?4 IS NULL THEN r."JukeboxCollectionId" IS NULL
+               WHEN json_valid(?4) THEN json_extract(?4,'$.CollectionType')=0
+                  AND json_extract(?4,'$.CollectionId')=c."CollectionId"
+               ELSE 0 END"#,
+    )
+    .bind(channel)
+    .bind(request)
+    .bind(item.media_item_id)
+    .bind(&item.collection_key)
+    .fetch_optional(db)
+    .await
+    .repository()?;
+    Ok(duration.is_some_and(|text| {
+        crate::repositories::common::decode_duration_text(&text).num_milliseconds() > 0
+    }))
+}
+
 /// Re-evaluate the proposed start after all rows including decorations have
 /// been written. The reservation and event roll back with an invalid timeline.
 pub(crate) async fn validate_cooldown(

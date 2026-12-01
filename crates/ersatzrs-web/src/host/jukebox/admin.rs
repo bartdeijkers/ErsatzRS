@@ -1,0 +1,341 @@
+//! Same-origin browser forms on the management listener.
+use super::AppState;
+use axum::{
+    extract::{Path, Query, State},
+    http::{header, HeaderMap, StatusCode},
+    middleware::{from_fn, Next},
+    response::{IntoResponse, Redirect, Response},
+    routing::{get, post},
+    Form, Router,
+};
+use ersatzrs_core::repositories::jukebox::SystemJukeboxClock;
+use ersatzrs_domain::jukebox::Review;
+use ersatzrs_infra::jukebox_viewer::{self as viewer, ViewerError};
+use serde::Deserialize;
+
+const BULK_FORM_BYTES: usize = 32 * 1024;
+
+pub(super) fn routes() -> Router<AppState> {
+    Router::new()
+        .route(
+            "/admin-api/collections/jukebox/channel",
+            get(select_channel),
+        )
+        .route(
+            "/admin-api/collections/jukebox/renumber",
+            post(renumber).layer(axum::extract::DefaultBodyLimit::max(BULK_FORM_BYTES)),
+        )
+        .route(
+            "/admin-api/collections/jukebox/island/save",
+            post(save_island),
+        )
+        .route(
+            "/admin-api/collections/jukebox/island/delete",
+            post(delete_island),
+        )
+        .route("/admin-api/collections/jukebox/publish", post(publish))
+        .route("/admin-api/channels/{id}/jukebox/save", post(save))
+        .route("/admin-api/channels/{id}/jukebox/disable", post(disable))
+        .route("/admin-api/channels/{id}/jukebox/moderate", post(moderate))
+        .route_layer(from_fn(same_origin))
+}
+
+async fn same_origin(request: axum::extract::Request, next: Next) -> Response {
+    if !origin_matches(request.headers()) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    next.run(request).await
+}
+
+fn origin_matches(headers: &HeaderMap) -> bool {
+    if headers
+        .get("sec-fetch-site")
+        .is_some_and(|v| v != "same-origin" && v != "none")
+    {
+        return false;
+    }
+    let Some(origin) = headers.get(header::ORIGIN) else {
+        return true;
+    };
+    let Some(origin) = origin
+        .to_str()
+        .ok()
+        .and_then(|v| v.parse::<axum::http::Uri>().ok())
+    else {
+        return false;
+    };
+    matches!(origin.scheme_str(), Some("https" | "http"))
+        && origin.authority().is_some_and(|a| {
+            headers
+                .get(header::HOST)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|h| a.as_str().eq_ignore_ascii_case(h))
+        })
+}
+
+#[derive(Deserialize)]
+struct Publication {
+    collection_id: i64,
+    addon_id: String,
+}
+#[derive(Deserialize)]
+struct Configuration {
+    collection_id: i64,
+    #[serde(default)]
+    automatic_approval: bool,
+}
+#[derive(Deserialize)]
+struct Moderation {
+    request_id: i64,
+    decision: String,
+    #[serde(default)]
+    after: i64,
+}
+
+fn outcome(result: Result<(), ViewerError>) -> &'static str {
+    match result {
+        Ok(()) => "saved",
+        Err(ViewerError::Invalid(reason)) if reason.contains("999") => "full",
+        Err(ViewerError::Invalid(reason)) if reason.contains("encoding profile") => "encoding",
+        Err(ViewerError::Invalid(reason)) if reason.contains("Next worker") => "worker",
+        Err(ViewerError::Invalid(reason)) if reason.starts_with("Publish the collection") => {
+            "unavailable"
+        }
+        Err(ViewerError::Occupied) => "occupied",
+        Err(ViewerError::Range) => "range",
+        Err(ViewerError::Changed) => "changed",
+        Err(ViewerError::Invalid(_)) => "invalid",
+        Err(error) => {
+            tracing::warn!(%error, "jukebox configuration failed");
+            "unavailable"
+        }
+    }
+}
+
+async fn publish(State(state): State<AppState>, Form(input): Form<Publication>) -> Redirect {
+    let code = outcome(
+        viewer::publish_collection(&state.pool, input.collection_id, &input.addon_id).await,
+    );
+    Redirect::to(&format!(
+        "/collections/jukebox?collection_id={}&result={code}",
+        input.collection_id
+    ))
+}
+
+async fn save(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Form(input): Form<Configuration>,
+) -> Redirect {
+    let result = async {
+        let collection = viewer::list_collections(&state.pool)
+            .await?
+            .into_iter()
+            .find(|c| c.collection_id == input.collection_id)
+            .ok_or(ViewerError::Unavailable)?;
+        viewer::bind(
+            &state.pool,
+            id,
+            input.collection_id,
+            &collection.addon_id,
+            input.automatic_approval,
+        )
+        .await
+    }
+    .await;
+    Redirect::to(&format!(
+        "/channels/{id}/jukebox?collection_id={}&result={}",
+        input.collection_id,
+        outcome(result)
+    ))
+}
+
+async fn disable(State(state): State<AppState>, Path(id): Path<i64>) -> Redirect {
+    Redirect::to(&format!(
+        "/channels/{id}/jukebox?result={}",
+        outcome(viewer::unbind(&state.pool, id).await)
+    ))
+}
+
+async fn moderate(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Form(input): Form<Moderation>,
+) -> Response {
+    let review = match input.decision.as_str() {
+        "approve" => Review::Approve,
+        "reject" => Review::Reject,
+        "cancel" => Review::Cancel,
+        _ => return StatusCode::BAD_REQUEST.into_response(),
+    };
+    let code = match ersatzrs_app::jukebox::moderate(
+        &state.repositories.jukebox,
+        &SystemJukeboxClock,
+        id,
+        input.request_id,
+        review,
+    )
+    .await
+    {
+        Ok(_) => "saved",
+        Err(ersatzrs_core::repositories::RepositoryError::Conflict(_)) => "stale",
+        Err(_) => "unavailable",
+    };
+    Redirect::to(&format!(
+        "/channels/{id}/jukebox?after={}&result={code}",
+        input.after.max(0)
+    ))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+struct Destination {
+    channel_id: i64,
+    collection_id: i64,
+}
+
+async fn select_channel(Query(target): Query<Destination>) -> Redirect {
+    Redirect::to(&format!(
+        "/channels/{}/jukebox?collection_id={}",
+        target.channel_id, target.collection_id
+    ))
+}
+
+fn return_to_codes(id: i64, result: Result<(), ViewerError>) -> Redirect {
+    Redirect::to(&format!(
+        "/collections/jukebox?collection_id={id}&result={}#clip-codes",
+        outcome(result)
+    ))
+}
+
+#[derive(Deserialize)]
+struct Reservation {
+    collection_id: i64,
+    generation: String,
+    name: String,
+    first: u16,
+    last: u16,
+}
+async fn save_island(State(state): State<AppState>, Form(input): Form<Reservation>) -> Redirect {
+    let range = viewer::CodeIsland {
+        name: input.name,
+        first: input.first,
+        last: input.last,
+    };
+    return_to_codes(
+        input.collection_id,
+        viewer::save_island(&state.pool, input.collection_id, &input.generation, range).await,
+    )
+}
+#[derive(Deserialize)]
+struct Release {
+    collection_id: i64,
+    generation: String,
+    first: u16,
+}
+async fn delete_island(State(state): State<AppState>, Form(input): Form<Release>) -> Redirect {
+    return_to_codes(
+        input.collection_id,
+        viewer::delete_island(
+            &state.pool,
+            input.collection_id,
+            &input.generation,
+            input.first,
+        )
+        .await,
+    )
+}
+
+async fn renumber(
+    State(state): State<AppState>,
+    Form(fields): Form<Vec<(String, String)>>,
+) -> Response {
+    // Successful controls appear in document order, independent of click order.
+    let get = |key: &str| {
+        fields
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
+    };
+    let Some(id) = get("collection_id").and_then(|s| s.parse::<i64>().ok()) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let ids = selected_media_ids(&fields);
+    let (Some(generation), Some(start), Some(ids)) = (
+        get("generation"),
+        get("start").and_then(|s| s.parse().ok()),
+        ids,
+    ) else {
+        return return_to_codes(id, Err(ViewerError::Invalid("Invalid selection"))).into_response();
+    };
+    let result = match (get("swap"), ids.as_slice()) {
+        (None, _) => viewer::renumber(&state.pool, id, generation, &ids, start).await,
+        (Some("true"), [media_id]) => {
+            viewer::swap_codes(&state.pool, id, generation, *media_id, start).await
+        }
+        _ => Err(ViewerError::Invalid("Swapping requires one selected clip")),
+    };
+    return_to_codes(id, result).into_response()
+}
+
+fn selected_media_ids(fields: &[(String, String)]) -> Option<Vec<i64>> {
+    let ids = fields
+        .iter()
+        .filter(|(key, _)| key == "media_id")
+        .take(1000)
+        .map(|(_, value)| value.parse::<i64>().ok().filter(|id| *id > 0))
+        .collect::<Option<Vec<_>>>()?;
+    (1..=999).contains(&ids.len()).then_some(ids)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{body::Body, extract::DefaultBodyLimit, http::Request};
+    use tower::ServiceExt as _;
+
+    #[tokio::test]
+    async fn jukebox_numbering_forms_accept_all_999_full_width_ids_in_browser_order() {
+        let ids = (0..999).map(|offset| i64::MAX - offset).collect::<Vec<_>>();
+        let mut body =
+            "collection_id=12&generation=01234567-89ab-cdef-0123-456789abcdef&start=1".to_owned();
+        for id in &ids {
+            use std::fmt::Write as _;
+            write!(&mut body, "&media_id={id}").unwrap();
+        }
+        assert!(body.len() > 16 * 1024 && body.len() <= BULK_FORM_BYTES);
+        let app = Router::new()
+            .route(
+                "/",
+                post(
+                    move |Form(fields): Form<Vec<(String, String)>>| async move {
+                        assert_eq!(selected_media_ids(&fields), Some(ids));
+                    },
+                )
+                .layer(DefaultBodyLimit::max(BULK_FORM_BYTES)),
+            )
+            .layer(DefaultBodyLimit::max(16 * 1024));
+        let response = app
+            .oneshot(
+                Request::post("/")
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[test]
+    fn jukebox_numbering_forms_reject_partial_or_oversized_selections() {
+        let mut fields = vec![("media_id".to_owned(), "42".to_owned()); 999];
+        fields.push(("media_id".into(), "9".into()));
+        assert!(selected_media_ids(&fields).is_none());
+        fields.truncate(2);
+        fields[1].1 = "invalid".to_owned();
+        assert!(selected_media_ids(&fields).is_none());
+        fields[1].1 = "-1".to_owned();
+        assert!(selected_media_ids(&fields).is_none());
+    }
+}

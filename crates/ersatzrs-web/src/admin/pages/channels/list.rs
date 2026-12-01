@@ -259,6 +259,11 @@ fn ChannelsListIsland(initial_rows: Vec<ChannelListRow>, initial_count: u64) -> 
                     label=tr(TextKey::EditChannel)
                 />
                 <RowActionLink
+                    icon=RowIcon::Jukebox
+                    href=format!("/channels/{id}/jukebox")
+                    label=tr(TextKey::JukeboxChannel)
+                />
+                <RowActionLink
                     icon=RowIcon::Teletext
                     href=format!("/channels/{id}/teletext")
                     label=tr(TextKey::TeletextChannelTitle)

@@ -778,6 +778,7 @@ pub fn build_app(app_state: AppState) -> Router {
                 get(api::artwork::serve_thumbnail),
             )
             .merge(super::jukebox::routes())
+            .merge(super::jukebox::viewer::routes())
             .merge(build_iptv_router(&app_state))
             .merge(build_hdhr_router(&app_state))
             .with_state(app_state);
@@ -850,6 +851,7 @@ fn web_routes(development_routes_enabled: bool) -> Vec<leptos_axum::AxumRouteLis
 /// Public transport routes only; management and private callbacks are absent.
 pub(crate) fn build_streaming_app(app_state: AppState) -> Router {
     build_iptv_router(&app_state)
+        .merge(super::jukebox::viewer::routes())
         .merge(build_hdhr_router(&app_state))
         .with_state(app_state)
         .layer(TraceLayer::new_for_http())

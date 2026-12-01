@@ -43,13 +43,27 @@ pub(super) fn admit(
         MAX_TELETEXT_GUIDE_SOURCE_CHANNELS,
         "guide channels",
     )?;
+    let jukebox = source.jukebox.as_ref();
+    let generation_bytes = jukebox
+        .and_then(|stamp| stamp.generation)
+        .map(|_| uuid::fmt::Hyphenated::LENGTH);
+    let boundary_bytes = jukebox
+        .and_then(|stamp| stamp.next_boundary)
+        .as_ref()
+        .map(date_bytes)
+        .transpose()?;
     for bytes in [
-        source.locale.len(),
-        source.timezone.len(),
-        date_bytes(&source.captured_at)?,
-        date_bytes(&source.start)?,
-        date_bytes(&source.finish)?,
-    ] {
+        Some(source.locale.len()),
+        Some(source.timezone.len()),
+        Some(date_bytes(&source.captured_at)?),
+        Some(date_bytes(&source.start)?),
+        Some(date_bytes(&source.finish)?),
+        generation_bytes,
+        boundary_bytes,
+    ]
+    .into_iter()
+    .flatten()
+    {
         limit(bytes, budget.max_context_field_bytes, "context field")?;
         context_bytes = context_bytes
             .checked_add(bytes)
@@ -65,9 +79,14 @@ pub(super) fn admit(
 pub(super) fn associate(
     source: &TeletextGuideSourceFence,
     request: Option<&TeletextPagesRequest>,
+    output_channel: i64,
 ) -> Result<(), TeletextDesignDocumentError> {
     let request = request.ok_or_else(|| failure(TeletextDesignDocumentFailure::GuideSource))?;
-    if source.locale != request.locale
+    if source
+        .jukebox
+        .as_ref()
+        .is_some_and(|stamp| stamp.channel_id != output_channel)
+        || source.locale != request.locale
         || source.timezone != request.timezone
         || source.captured_at != request.captured_at
         || source.start != request.window.start

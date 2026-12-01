@@ -14,7 +14,7 @@ use ersatzrs_web::host::{
         request_source_bound_original_teletext_design_publication,
         RequestedOriginalTeletextPublication, SavedOriginalTeletextDesign,
     },
-    teletext_guide::capture_source_bound_teletext_guide,
+    teletext_guide::capture_source_bound_teletext_guide_for_channel,
     teletext_preview::{project_teletext_preview, TeletextPreviewBudget},
 };
 
@@ -35,9 +35,10 @@ async fn capture_and_save(
     existing: Option<(i64, i64)>,
 ) -> SavedOriginalTeletextDesign {
     let mut read = guide_capture::read_budget();
-    let captured = capture_source_bound_teletext_guide(
+    let captured = capture_source_bound_teletext_guide_for_channel(
         &fixture.state.application,
         &fixture.state.pool,
+        channel,
         &[2],
         guide(&[]).captured_at,
         &mut read,
@@ -273,3 +274,6 @@ async fn production_guide_sql_refresh_reopens_and_fences_explicit_publication_in
     assert_reopened_original(&fixture, &other).await;
     assert!(fixture.playout.try_recv().is_err());
 }
+
+#[path = "jukebox.rs"]
+mod jukebox;

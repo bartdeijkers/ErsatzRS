@@ -1,5 +1,10 @@
 # Video-jukebox implementation plan
 
+The subsequent collection editor, daypart scheduling and optional teletext
+producer are tracked by milestone `p10b-03`. Their ownership and publication
+contract are in [ADR 0142](../docs/adr/0142-jukebox-collection-editions.md).
+
+
 Phase 10 follows completed teletext milestone `p9b-02`. Milestones `p10a-01`
 through `p10b-02` in [the tracker](../docs/progress/milestones.toml) own
 acceptance and evidence. Phase 7 application-boundary history remains in its

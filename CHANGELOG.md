@@ -17,7 +17,11 @@ release section when tagging a release.
 
 - Add an opt-in video jukebox for Block channels. Adapters can search a music-video
   collection, submit requests and follow their status. Operators can moderate requests
-  and inspect the queue. Approved videos take a fitting rotation slot and retain their
+  and inspect the queue. With the Video Jukebox add-on, publish a collection of
+  up to 999 coded videos, link it to several channels and share each channel’s
+  viewer page. Edit individual codes or renumber a selection into a reserved
+  range. Scheduled blocks can switch repertoires during the day. The on-air
+  ticker and optional Jukebox teletext add-on use the active codes. Approved videos take a fitting rotation slot and retain their
   reservation across refreshes. [Jukebox API](docs/reference/video-jukebox-api.md)
 
 - Add a repeatable channel 1 playback test with a fresh SQLite database, two

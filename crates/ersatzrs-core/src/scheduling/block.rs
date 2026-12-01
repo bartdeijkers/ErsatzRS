@@ -602,12 +602,10 @@ fn select_rotation_item(
     window: std::ops::Range<DateTime<Utc>>,
     result: &SchedulingResult,
 ) -> Option<(Option<EntityId>, SchedulingMediaItem)> {
-    if let Some(rotation) = request
-        .reference_data
-        .jukebox
-        .as_ref()
-        .filter(|_| item.include_in_program_guide)
-    {
+    if let Some(rotation) = request.reference_data.jukebox.as_ref().filter(|_| {
+        item.include_in_program_guide
+            && item.collection_key.collection_type == CollectionType::Collection
+    }) {
         if let Some((id, video)) = rotation.select(
             item.collection_key.collection_id,
             window.start,

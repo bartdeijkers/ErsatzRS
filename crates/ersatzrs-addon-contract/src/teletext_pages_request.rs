@@ -48,6 +48,22 @@ pub enum TeletextPagesRequestError {
     OccurrenceCount,
 }
 
+/// Public selection list supplied to an enabled jukebox page producer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TeletextJukeboxCatalog {
+    pub title: String,
+    pub entries: Vec<TeletextJukeboxEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TeletextJukeboxEntry {
+    pub code: String,
+    pub title: String,
+    pub artist: String,
+}
+
 /// Supplied guide context, without semantic validation or invocation authority.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -64,6 +80,9 @@ pub struct TeletextPagesRequest {
     /// Optional producer-owned page assignments on v3 requests; absent for existing profiles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_layout: Option<String>,
+    /// Read-only public selections for an opted-in channel producer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jukebox_catalog: Option<TeletextJukeboxCatalog>,
 }
 
 impl TeletextPagesRequest {
@@ -149,6 +168,20 @@ impl TeletextPagesRequest {
 
     fn validate_wire_bounds(&self, expected_schema: u32) -> Result<(), TeletextPagesRequestError> {
         validate_expected_schema(expected_schema)?;
+        if let Some(catalog) = &self.jukebox_catalog {
+            let mut used = std::collections::BTreeSet::new();
+            if expected_schema != 3
+                || catalog.entries.len() > 999
+                || catalog.entries.iter().any(|e| {
+                    e.code.len() != 3
+                        || !e.code.bytes().all(|c| c.is_ascii_digit())
+                        || e.code == "000"
+                        || !used.insert(&e.code)
+                })
+            {
+                return Err(TeletextPagesRequestError::InvalidJson);
+            }
+        }
         if self.page_layout.as_ref().is_some_and(|layout| {
             expected_schema != 3 || layout.is_empty() || layout.len() > 16 * 1024
         }) {

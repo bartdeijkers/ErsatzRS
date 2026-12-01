@@ -72,6 +72,10 @@ pub const CAPABILITY_MEDIA_LIST_IMPORT_V2: &str = "media-list.import.v2";
 pub const CAPABILITY_MEDIA_LIST_OPTIONS_V1: &str = "media-list.options.v1";
 /// Probe one media-list source for changes without enumerating its contents.
 pub const CAPABILITY_MEDIA_LIST_SOURCE_CHECK_V1: &str = "media-list.source-check.v1";
+/// Assign stable three-digit codes to an editor-published collection.
+pub const CAPABILITY_JUKEBOX_VIEWER_V1: &str = "jukebox.viewer.v1";
+/// Supply the current channel's public jukebox catalogue to its v3 page producer.
+pub const CAPABILITY_JUKEBOX_TELETEXT_CATALOG_V1: &str = "jukebox.teletext-catalog.v1";
 /// Host-rendered declarative add-on panel schema.
 pub const CAPABILITY_DECLARATIVE_PANEL_V1: &str = "declarative-panel.v1";
 /// Maximum UTF-8 bytes for provider/list/item identities stored and indexed by the host.
@@ -1729,6 +1733,14 @@ impl AddonManifest {
                 return invalid("capabilities", "duplicate capability id");
             }
             capability.validate_options(self.manifest_version)?;
+        }
+        if capability_ids.contains(CAPABILITY_JUKEBOX_TELETEXT_CATALOG_V1)
+            && !capability_ids.contains("teletext.pages.v3")
+        {
+            return invalid(
+                "capabilities",
+                "jukebox.teletext-catalog.v1 requires teletext.pages.v3",
+            );
         }
         self.validate_media_list_import_capability()?;
         self.validate_media_list_options_capability()?;

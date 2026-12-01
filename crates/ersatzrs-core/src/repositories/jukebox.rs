@@ -200,6 +200,8 @@ pub struct JukeboxMetrics {
     pub transitions: std::collections::BTreeMap<String, i64>,
     /// Grants on channels with no configured catalogue.
     pub invalid_grants: i64,
+    /// Channels whose saved viewer binding needs a compatible enabled producer or video profile.
+    pub unavailable_viewer_channels: i64,
     /// Distinct waiting or reserved videos unavailable in their channel catalogue.
     pub unavailable_media: i64,
     /// Outstanding reservations past their finish or missing their playout item.

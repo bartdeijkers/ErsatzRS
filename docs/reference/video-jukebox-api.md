@@ -6,6 +6,74 @@ Use a protected connection. Operator requests carry the machine API key in
 header as `Bearer <token>`. Requests and responses use JSON except for the
 event stream. Keep each credential in the process that owns it.
 
+## Jukebox collections
+
+Install and enable the Video Jukebox package in Add-ons. Its executable uses
+Node.js. Under **Collections → Jukebox collections**, choose a music-video
+collection, select the add-on and publish. Review the codes before linking a
+channel. Each retained clip keeps its code from `001` to `999` across
+publications. All channels using the edition show the same codes. A collection
+may contain up to 999 eligible videos. Edit its ordinary collection membership
+and publish again to update the repertoire.
+
+Attach the published edition to a channel and choose manual or automatic
+approval. Share the viewer link using the reachable streaming listener address
+and `/jukebox/watch/{channel}`. Viewers enter an on-air code and can refresh
+their receipt in the same browser. Each channel has its own moderation queue.
+An open form from an earlier edition must be refreshed before submission.
+
+### Edit codes and reserve number ranges
+
+Select one video to change its code, or select several videos in display order
+and give them a starting number. Starting three clips at `200` assigns `200`,
+`201` and `202`. A named island such as *Soul 200–249* reserves its empty
+positions for the editor. To exchange two occupied positions, select a single
+video and explicitly choose to swap codes. Automatic numbering uses free positions outside
+islands. Moving a selection updates the whole batch together. An occupied
+destination, an outdated edition, or a batch crossing a reserved boundary
+keeps the existing assignments. Removing a reservation preserves the videos'
+current codes.
+
+### Program different collections throughout the day
+
+Publish each repertoire, then open the Block editor and choose an entry under
+**Jukebox collections** as its collection source. Schedule those blocks for
+the desired times. The editor stores the ordinary collection identity. Existing
+blocks that reference the same collection can therefore use its edition as
+soon as the channel is linked. Use a guide-visible music-video block item and a video
+profile that encodes the ticker. The channel's public URL stays the same.
+During Block playout it resolves the collection of the current materialized
+item. Accepted viewer requests retain the collection selected at submission
+and can take a fitting slot in that repertoire. The configured channel
+collection remains the default before the first block is materialized and
+for external adapters using the v1 catalogue endpoint.
+
+### Include selection codes on teletext
+
+Install and enable **Jukebox teletext** from ErsatzRS-addons. Open the channel’s
+**Teletext → Sources** tab, enable **Jukebox teletext** and select its profile.
+On **Pages**, select the jukebox entry to preview it, save the edition and
+enable teletext output for the channel. The jukebox can be the only source.
+To include the TV guide, enable its source on the same channel.
+
+The jukebox pages show the output channel’s current collection, even when its
+guide lists other channels. Each page lists up to 20 codes with artists and
+titles. The default range starts at 300 and a full collection ends at 349.
+Choose a free range in the profile and keep the guide-refresh service active
+to update the pages when the schedule changes. Channels with teletext turned
+off can still accept requests through the viewer.
+
+### Producer contract
+
+At publication the host invokes `jukebox.viewer.v1`, operation `viewer`, with one
+JSON document on stdin. It contains `collection_id`, `catalog` (the catalogue
+record format below) and `previous` (the previous code and media item ID pairs), plus `islands` containing each reserved name and inclusive numeric first and last codes.
+The package returns `title` (1–80 characters), `prompt` (1–160 characters)
+and `entries`, each an object with a three-digit `code` string and integer
+`media_item_id`. Each eligible video must occur exactly once. Titles and artists
+come from the library. Input is bounded to 4 MiB, output to 128 KiB and
+execution to ten seconds.
+
 ## Channel setup
 
 Use a Block playout with the same regular music-video collection bound to its
@@ -68,6 +136,5 @@ the same idempotency key when retrying a submission. A conflicting reuse
 returns HTTP 409. HTTP 429 includes `Retry-After`. A missing credential or
 channel grant returns 401. Calls outside a grant's actions return 403.
 
-The [three-digit request adapter](../../examples/jukebox/request.py) accepts
-codes from an adapter-owned JSON mapping of displayed codes to catalogue IDs.
-A ticker can use the same mapping. Show the returned outcome to the viewer.
+The [ErsatzRS-addons repository](https://github.com/bartdeijkers/ErsatzRS-addons)
+contains both installable packages and the external API client example.

@@ -25,6 +25,7 @@ fn fence() -> TeletextGuideSourceFence {
     let captured_at = Utc.with_ymd_and_hms(2026, 3, 28, 12, 0, 0).unwrap();
     TeletextGuideSourceFence {
         version: TELETEXT_GUIDE_SOURCE_FENCE_VERSION,
+        jukebox: None,
         context_digest_version: TELETEXT_GUIDE_CONTEXT_DIGEST_VERSION,
         context_digest: [7; 32],
         channel_ids: vec![2, 1],

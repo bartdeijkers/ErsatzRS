@@ -25,6 +25,15 @@ pub const MAX_TELETEXT_GUIDE_SOURCE_CHANNELS: usize = 256;
 /// No individual text field can exceed the existing complete request byte cap.
 pub const MAX_TELETEXT_GUIDE_SOURCE_TEXT_BYTES: usize = 4 * 1024 * 1024;
 
+/// Independent source for a channel's optional jukebox text pages.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JukeboxTeletextSource {
+    pub channel_id: EntityId,
+    pub generation: Option<uuid::Uuid>,
+    pub next_boundary: Option<DateTime<Utc>>,
+}
+
 /// Versioned preparatory data tied to a saved guide input by native validation.
 ///
 /// Field validation does not establish catalog membership, generation ownership,
@@ -33,6 +42,8 @@ pub const MAX_TELETEXT_GUIDE_SOURCE_TEXT_BYTES: usize = 4 * 1024 * 1024;
 #[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct TeletextGuideSourceFence {
     pub version: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jukebox: Option<JukeboxTeletextSource>,
     pub context_digest_version: u16,
     pub context_digest: [u8; 32],
     pub channel_ids: Vec<EntityId>,
@@ -83,6 +94,11 @@ impl TeletextGuideSourceFence {
         {
             return Err(TeletextGuideSourceFenceError::Version);
         }
+        if self.jukebox.as_ref().is_some_and(|s| {
+            s.channel_id <= 0 || s.next_boundary.is_some_and(|at| at <= self.captured_at)
+        }) {
+            return Err(TeletextGuideSourceFenceError::Channels);
+        }
         if self.channel_ids.len() > MAX_TELETEXT_GUIDE_SOURCE_CHANNELS
             || self
                 .channel_ids
@@ -124,6 +140,8 @@ impl TeletextGuideSourceFence {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Fields {
+    #[serde(default)]
+    jukebox: Option<JukeboxTeletextSource>,
     version: u16,
     context_digest_version: u16,
     context_digest: [u8; 32],
@@ -149,6 +167,7 @@ impl<'de> Deserialize<'de> for TeletextGuideSourceFence {
             fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
                 let Fields {
                     version,
+                    jukebox,
                     context_digest_version,
                     context_digest,
                     channel_ids,
@@ -161,6 +180,7 @@ impl<'de> Deserialize<'de> for TeletextGuideSourceFence {
                     .map_err(|_| serde::de::Error::custom("invalid guide-source receipt"))?;
                 let value = TeletextGuideSourceFence {
                     version,
+                    jukebox,
                     context_digest_version,
                     context_digest,
                     channel_ids,

@@ -4,7 +4,6 @@ mod monitoring;
 pub(crate) mod preservation;
 pub(crate) mod retry;
 pub(crate) mod rotation;
-pub(super) use catalog::eligible;
 
 use super::common::{decode_datetime, encode_datetime};
 use super::SqlxResultExt;
@@ -96,7 +95,7 @@ async fn read_request(db: &mut SqliteConnection, id: i64) -> Result<VideoRequest
     decode(&row)
 }
 
-async fn request_refresh(
+pub(crate) async fn request_refresh(
     tx: &mut sqlx::Transaction<'_, crate::db::Db>,
     channel: i64,
 ) -> Result<()> {
@@ -116,6 +115,100 @@ async fn request_refresh(
     .repository()
 }
 
+pub(crate) async fn submit_in_transaction(
+    tx: &mut sqlx::Transaction<'_, crate::db::Db>,
+    s: &Submission,
+    admission: Admission,
+    now: DateTime<Utc>,
+    collection: Option<i64>,
+) -> Result<SubmitOutcome> {
+    for (field, value) in [
+        ("source", &s.source_id),
+        ("requester", &s.requester_id),
+        ("idempotency key", &s.idempotency_key),
+    ] {
+        if value.trim().is_empty() || value.len() > 256 {
+            return Err(RepositoryError::Validation {
+                field,
+                message: "expected 1 to 256 bytes".into(),
+            });
+        }
+    }
+    let time = encode_datetime(now);
+    expire(tx, s.channel_id, &time).await?;
+    let existing = sqlx::query(
+        r#"SELECT * FROM "JukeboxRequest"
+            WHERE "ChannelId"=? AND "SourceId"=? AND "IdempotencyKey"=?"#,
+    )
+    .bind(s.channel_id)
+    .bind(&s.source_id)
+    .bind(&s.idempotency_key)
+    .fetch_optional(&mut **tx)
+    .await
+    .repository()?;
+    if let Some(row) = existing {
+        let request = decode(&row)?;
+        let requester: &str = row.try_get("RequesterId").repository()?;
+        if requester != s.requester_id || request.media_item_id != s.media_item_id {
+            return Err(RepositoryError::Conflict("idempotency_key_reused".into()));
+        }
+        return Ok(SubmitOutcome::Recorded(request));
+    }
+    let count: i64 = sqlx::query_scalar(
+        r#"SELECT COUNT(*) FROM "JukeboxRequest" WHERE
+            "ChannelId"=? AND "SourceId"=? AND "CreatedAt">?"#,
+    )
+    .bind(s.channel_id)
+    .bind(&s.source_id)
+    .bind(encode_datetime(now - Duration::minutes(1)))
+    .fetch_one(&mut **tx)
+    .await
+    .repository()?;
+    if count >= DefaultJukeboxPolicy.submissions_per_minute() {
+        return Ok(SubmitOutcome::RateLimited);
+    }
+
+    let duplicate: bool = sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "JukeboxRequest"
+            WHERE "ChannelId"=? AND "MediaItemId"=? AND "State" IN ('Pending','Accepted','Queued','Playing'))"#)
+            .bind(s.channel_id).bind(s.media_item_id).fetch_one(&mut **tx).await.repository()?;
+    let eligible = if let Some(id) = collection {
+        let duration: Option<String> = sqlx::query_scalar(
+            "SELECT Duration FROM JukeboxCollectionCatalog WHERE CollectionId=? AND MediaItemId=?",
+        )
+        .bind(id)
+        .bind(s.media_item_id)
+        .fetch_optional(&mut **tx)
+        .await
+        .repository()?;
+        duration.is_some_and(|s| super::common::decode_duration_text(&s).num_milliseconds() > 0)
+    } else {
+        catalog::eligible(tx, s.channel_id, s.media_item_id).await?
+    };
+    let (initial, reason) = if !eligible {
+        ("Rejected", Some("ineligible_media"))
+    } else if duplicate {
+        ("Rejected", Some("duplicate_video"))
+    } else {
+        ("Pending", None)
+    };
+    let id = sqlx::query(r#"INSERT INTO "JukeboxRequest"
+            ("ChannelId","SourceId","RequesterId","IdempotencyKey","MediaItemId","CreatedAt","UpdatedAt","ExpiresAt","State","Reason","JukeboxCollectionId")
+            VALUES (?,?,?,?,?,?,?,?,?,?,?)"#)
+            .bind(s.channel_id).bind(&s.source_id).bind(&s.requester_id).bind(&s.idempotency_key)
+            .bind(s.media_item_id).bind(&time).bind(&time).bind(encode_datetime(now + DefaultJukeboxPolicy.request_lifetime()))
+            .bind(initial).bind(reason).bind(collection).execute(&mut **tx).await.repository()?.last_insert_rowid();
+    if admission == Admission::AutoApprove && reason.is_none() {
+        sqlx::query(r#"UPDATE "JukeboxRequest" SET "State"='Accepted' WHERE "Id"=?"#)
+            .bind(id)
+            .execute(&mut **tx)
+            .await
+            .repository()?;
+        request_refresh(tx, s.channel_id).await?;
+    }
+    let req = read_request(tx, id).await?;
+    Ok(SubmitOutcome::Recorded(req))
+}
+
 #[async_trait]
 impl JukeboxRepository for SqliteJukeboxRepository {
     async fn submit(
@@ -124,83 +217,10 @@ impl JukeboxRepository for SqliteJukeboxRepository {
         admission: Admission,
         now: DateTime<Utc>,
     ) -> Result<SubmitOutcome> {
-        for (field, value) in [
-            ("source", &s.source_id),
-            ("requester", &s.requester_id),
-            ("idempotency key", &s.idempotency_key),
-        ] {
-            if value.trim().is_empty() || value.len() > 256 {
-                return Err(RepositoryError::Validation {
-                    field,
-                    message: "expected 1 to 256 bytes".into(),
-                });
-            }
-        }
-        let time = encode_datetime(now);
         let mut tx = begin_write(&self.0).await.repository()?;
-        expire(&mut tx, s.channel_id, &time).await?;
-        let existing = sqlx::query(
-            r#"SELECT * FROM "JukeboxRequest"
-            WHERE "ChannelId"=? AND "SourceId"=? AND "IdempotencyKey"=?"#,
-        )
-        .bind(s.channel_id)
-        .bind(&s.source_id)
-        .bind(&s.idempotency_key)
-        .fetch_optional(&mut *tx)
-        .await
-        .repository()?;
-        if let Some(row) = existing {
-            let request = decode(&row)?;
-            let requester: &str = row.try_get("RequesterId").repository()?;
-            if requester != s.requester_id || request.media_item_id != s.media_item_id {
-                return Err(RepositoryError::Conflict("idempotency_key_reused".into()));
-            }
-            tx.commit().await.repository()?;
-            return Ok(SubmitOutcome::Recorded(request));
-        }
-        let count: i64 = sqlx::query_scalar(
-            r#"SELECT COUNT(*) FROM "JukeboxRequest" WHERE
-            "ChannelId"=? AND "SourceId"=? AND "CreatedAt">?"#,
-        )
-        .bind(s.channel_id)
-        .bind(&s.source_id)
-        .bind(encode_datetime(now - Duration::minutes(1)))
-        .fetch_one(&mut *tx)
-        .await
-        .repository()?;
-        if count >= DefaultJukeboxPolicy.submissions_per_minute() {
-            tx.commit().await.repository()?;
-            return Ok(SubmitOutcome::RateLimited);
-        }
-
-        let duplicate: bool = sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "JukeboxRequest"
-            WHERE "ChannelId"=? AND "MediaItemId"=? AND "State" IN ('Pending','Accepted','Queued','Playing'))"#)
-            .bind(s.channel_id).bind(s.media_item_id).fetch_one(&mut *tx).await.repository()?;
-        let (initial, reason) =
-            if !catalog::eligible(&mut tx, s.channel_id, s.media_item_id).await? {
-                ("Rejected", Some("ineligible_media"))
-            } else if duplicate {
-                ("Rejected", Some("duplicate_video"))
-            } else {
-                ("Pending", None)
-            };
-        let id = sqlx::query(r#"INSERT INTO "JukeboxRequest"
-            ("ChannelId","SourceId","RequesterId","IdempotencyKey","MediaItemId","CreatedAt","UpdatedAt","ExpiresAt","State","Reason")
-            VALUES (?,?,?,?,?,?,?,?,?,?)"#)
-            .bind(s.channel_id).bind(&s.source_id).bind(&s.requester_id).bind(&s.idempotency_key)
-            .bind(s.media_item_id).bind(&time).bind(&time).bind(encode_datetime(now + DefaultJukeboxPolicy.request_lifetime()))
-            .bind(initial).bind(reason).execute(&mut *tx).await.repository()?.last_insert_rowid();
-        if admission == Admission::AutoApprove && reason.is_none() {
-            sqlx::query(r#"UPDATE "JukeboxRequest" SET "State"='Accepted' WHERE "Id"=?"#)
-                .bind(id)
-                .execute(&mut *tx)
-                .await
-                .repository()?;
-            request_refresh(&mut tx, s.channel_id).await?;
-        }
-        let req = read_request(&mut tx, id).await?;
+        let result = submit_in_transaction(&mut tx, s, admission, now, None).await?;
         tx.commit().await.repository()?;
-        Ok(SubmitOutcome::Recorded(req))
+        Ok(result)
     }
 
     async fn review(

@@ -13,18 +13,9 @@ pub(crate) async fn load(
 ) -> Result<Option<JukeboxRotation>> {
     // Read-only transaction: Queue order and cooldowns must come from the same scheduling snapshot.
     let mut tx = pool.begin().await.repository()?;
-    let collection_id: Option<i64> =
-        sqlx::query_scalar(r#"SELECT "CollectionId" FROM "JukeboxChannel" WHERE "ChannelId"=?"#)
-            .bind(channel)
-            .fetch_optional(&mut *tx)
-            .await
-            .repository()?;
-    let Some(collection_id) = collection_id else {
-        return Ok(None);
-    };
     let rows = sqlx::query(
-        r#"SELECT r."Id",r."MediaItemId",r."ExpiresAt" FROM "JukeboxRequest" r
-        JOIN "JukeboxCatalog" c ON c."ChannelId"=r."ChannelId" AND c."MediaItemId"=r."MediaItemId"
+        r#"SELECT r."Id",r."MediaItemId",r."ExpiresAt",c."CollectionId" FROM "JukeboxRequest" r
+        JOIN "JukeboxRequestCatalog" c ON c."RequestId"=r."Id"
         WHERE r."State"='Accepted' AND r."ChannelId"=? AND r."ExpiresAt">?2
             AND (r."RetryAfter" IS NULL OR r."RetryAfter"<=?2) ORDER BY r."QueuePosition""#,
     )
@@ -41,6 +32,7 @@ pub(crate) async fn load(
         .map(|row| {
             Ok(RotationRequest {
                 id: row.try_get("Id").repository()?,
+                collection_id: row.try_get("CollectionId").repository()?,
                 media_id: row.try_get("MediaItemId").repository()?,
                 expires_at: decode_datetime(
                     "jukebox expiry",
@@ -72,20 +64,35 @@ pub(crate) async fn load(
             ))
         })
         .collect::<Result<BTreeMap<_, _>>>()?;
-    let credits:Vec<(i64,String)> = sqlx::query_as(r#"WITH relevant(id) AS (
-        SELECT "MediaItemId" FROM "CollectionItem" WHERE "CollectionId"=?
-        UNION SELECT pi."MediaItemId" FROM "PlayoutItem" pi JOIN "Playout" p ON p."Id"=pi."PlayoutId"
-              WHERE p."ChannelId"=? AND pi."Finish">?)
+    let credits: Vec<(i64, String)> = sqlx::query_as(
+        r#"WITH relevant(id) AS (
+            SELECT ci."MediaItemId" FROM "CollectionItem" ci
+            WHERE ci."CollectionId" IN (
+                SELECT c."CollectionId" FROM "JukeboxRequest" r
+                JOIN "JukeboxRequestCatalog" c ON c."RequestId"=r."Id"
+                WHERE r."State"='Accepted' AND r."ChannelId"=?1 AND r."ExpiresAt">?2
+                UNION SELECT bi."CollectionId" FROM "BlockItem" bi
+                JOIN "TemplateItem" ti ON ti."BlockId"=bi."BlockId"
+                JOIN "PlayoutTemplate" pt ON pt."TemplateId"=ti."TemplateId"
+                JOIN "Playout" p ON p."Id"=pt."PlayoutId"
+                WHERE p."ChannelId"=?1 AND bi."CollectionId" IS NOT NULL)
+            UNION SELECT pi."MediaItemId" FROM "PlayoutItem" pi
+                JOIN "Playout" p ON p."Id"=pi."PlayoutId" WHERE p."ChannelId"=?1 AND pi."Finish">?3)
         SELECT c."MediaItemId", c."ArtistKey" FROM relevant t
-        JOIN "JukeboxArtistCredit" c ON c."MediaItemId"=t.id"#)
-        .bind(collection_id).bind(channel).bind(encode_datetime(now-Duration::hours(1))).fetch_all(&mut *tx).await.repository()?;
+        JOIN "JukeboxArtistCredit" c ON c."MediaItemId"=t.id"#,
+    )
+    .bind(channel)
+    .bind(encode_datetime(now))
+    .bind(encode_datetime(now - Duration::hours(1)))
+    .fetch_all(&mut *tx)
+    .await
+    .repository()?;
     let mut artist_keys = BTreeMap::<i64, BTreeSet<String>>::new();
     for (id, key) in credits {
         artist_keys.entry(id).or_default().insert(key);
     }
     tx.commit().await.repository()?;
     Ok(Some(JukeboxRotation {
-        collection_id,
         not_before: now,
         requests,
         prior_starts,

@@ -31,7 +31,7 @@ mod configuration;
 #[path = "admin_preparation/live_publication.rs"]
 mod live_publication;
 
-fn policy() -> Value {
+pub(super) fn policy() -> Value {
     let mut value = authoring::policy();
     value["version"] = json!(2);
     value["guide_limits"] = json!({

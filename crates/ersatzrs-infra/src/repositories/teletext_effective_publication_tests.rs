@@ -885,6 +885,7 @@ async fn guide_fence(
     tx.rollback().await.unwrap();
     let fence = TeletextGuideSourceFence {
         version: 1,
+        jukebox: None,
         context_digest_version: 2,
         context_digest,
         channel_ids: vec![1],

@@ -60,6 +60,7 @@
         ...new Set([
           ...pages.map((p) => p.page),
           ...inventory.map((p) => p.page),
+          ...(cfg.jukeboxPage ? [cfg.jukeboxPage] : []),
         ]),
       ].sort((a, b) => a - b);
     function sheets(page) {
@@ -263,7 +264,8 @@
         } else row.append(node("b", n));
         const name = p
           ? title(p)
-          : cfg.custom?.links.find((l) => Number(l.page) === n)?.name ||
+          : (cfg.jukeboxPage === n ? cfg.jukeboxName : null) ||
+            cfg.custom?.links.find((l) => Number(l.page) === n)?.name ||
             String(n);
         const open = button("open", name, name, row);
         open.dataset.open = "";
@@ -379,7 +381,8 @@
         empty.textContent = label.blank;
         return;
       }
-      if (!guide()?.element && !cfg.capable && !form.elements.guide_on.checked) {
+      const producerPage = cfg.jukeboxPage && (!guide() || active === cfg.jukeboxPage);
+      if (!guide()?.element && !cfg.capable && !form.elements.guide_on.checked && !producerPage) {
         image.hidden = true;
         empty.hidden = false;
         empty.textContent = label.off;

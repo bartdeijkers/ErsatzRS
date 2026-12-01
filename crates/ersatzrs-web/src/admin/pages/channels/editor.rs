@@ -10,7 +10,7 @@ use crate::admin::ui::primitives::resource_state::{
     admin_loading_resource_view, admin_result_view,
 };
 
-stylance::import_crate_style!(style, "src/admin/pages/channels/editor.module.css");
+stylance::import_crate_style!(pub(super) style, "src/admin/pages/channels/editor.module.css");
 
 // Render this editor as an SSR form. Other admin islands still have an app-wide
 // Leptos marker mismatch; keeping this route server-rendered gives the channel

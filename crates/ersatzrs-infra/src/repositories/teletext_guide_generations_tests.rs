@@ -69,6 +69,7 @@ async fn qualification_at(
         .unwrap();
     let source = TeletextGuideSourceFence {
         version: 1,
+        jukebox: None,
         context_digest_version: 2,
         context_digest: snapshot
             .context_digest(GuideSnapshotDigestLimits {

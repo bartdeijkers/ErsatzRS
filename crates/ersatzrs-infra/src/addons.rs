@@ -3414,6 +3414,13 @@ async fn complete_addon_command(
         runtime,
     )?;
     check_resolution_fence(fence)?;
+    if operation == "pages"
+        && installation
+            .manifest
+            .has_capability(ersatzrs_addon_contract::CAPABILITY_JUKEBOX_TELETEXT_CATALOG_V1)
+    {
+        environment.insert("ERSATZRS_ADDON_JUKEBOX_CATALOG".into(), "1".into());
+    }
     let (program, mut args) = platform_command(kind, &executable)?;
     args.push(operation.to_owned());
     let tool_paths = if fence.is_some() {
@@ -3489,7 +3496,10 @@ async fn resolve_verified_entrypoint(
 fn validate_supported_operation(capability: &str, operation: &str) -> Result<(), AddonError> {
     let supported = matches!(
         (capability, operation),
-        (CAPABILITY_TOOL_UPDATE_V1, "update")
+        (
+            ersatzrs_addon_contract::CAPABILITY_JUKEBOX_VIEWER_V1,
+            "viewer"
+        ) | (CAPABILITY_TOOL_UPDATE_V1, "update")
             | (
                 CAPABILITY_ADDON_CHECK_V1 | CAPABILITY_MEDIA_LIST_SOURCE_CHECK_V1,
                 "check",

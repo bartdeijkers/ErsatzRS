@@ -21,9 +21,18 @@ impl PendingPlayoutBuild {
         &mut self,
         item_id: EntityId,
         source_time: DateTime<Utc>,
+        channel: EntityId,
+        target_time: DateTime<Utc>,
     ) -> Result<crate::playback::CandidateOverlayContext> {
         validate_deadline(self.deadline)?;
-        crate::playback::CandidateOverlayContext::read(&mut self.tx, item_id, source_time).await
+        crate::playback::CandidateOverlayContext::read(
+            &mut self.tx,
+            item_id,
+            source_time,
+            channel,
+            target_time,
+        )
+        .await
     }
 
     pub(crate) const fn playout_id(&self) -> EntityId {
@@ -203,20 +212,22 @@ impl SqlitePlayoutRepository {
         }
         for item in &result.added_items {
             let claim = item.jukebox_request_id;
-            if claim.is_some()
-                && (item.filler_kind != ersatzrs_domain::FillerKind::None
+            if let Some(request) = claim {
+                if item.filler_kind != ersatzrs_domain::FillerKind::None
                     || item.playout_id != playout.id
                     || item.start <= Utc::now()
-                    || !super::super::jukebox::eligible(
+                    || !super::super::jukebox::preservation::eligible_claim(
                         &mut tx,
                         playout.channel_id,
-                        item.media_item_id,
+                        request,
+                        item,
                     )
-                    .await?)
-            {
-                return Err(RepositoryError::Conflict(
-                    "jukebox_boundary_or_media_changed".into(),
-                ));
+                    .await?
+                {
+                    return Err(RepositoryError::Conflict(
+                        "jukebox_boundary_or_media_changed".into(),
+                    ));
+                }
             }
             // Insert without an explicit Id so SQLite auto-assigns one.
             let inserted = sqlx::query(

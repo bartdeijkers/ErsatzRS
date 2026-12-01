@@ -209,7 +209,7 @@ pub use teletext_guide_refresh::{
     MAX_TELETEXT_GUIDE_REFRESH_BATCH, TELETEXT_GUIDE_RUNTIME_SNAPSHOT_VERSION,
 };
 pub use teletext_guide_source::{
-    TeletextGuideGenerationQualification, TeletextGuideQualificationError,
+    JukeboxTeletextSource, TeletextGuideGenerationQualification, TeletextGuideQualificationError,
     TeletextGuideSourceCheckLimits, TeletextGuideSourceFence, TeletextGuideSourceFenceError,
     MAX_TELETEXT_GUIDE_SOURCE_CHANNELS, MAX_TELETEXT_GUIDE_SOURCE_TEXT_BYTES,
     TELETEXT_GUIDE_CONTEXT_DIGEST_VERSION, TELETEXT_GUIDE_SOURCE_FENCE_VERSION,

@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Debug, PartialEq)]
 pub struct RotationRequest {
     pub id: EntityId,
+    pub collection_id: EntityId,
     pub media_id: EntityId,
     pub expires_at: DateTime<Utc>,
 }
@@ -18,7 +19,6 @@ pub struct RotationRequest {
 /// eligibility, expiry, cancellation and ownership before committing each item.
 #[derive(Clone, Debug, PartialEq)]
 pub struct JukeboxRotation {
-    pub collection_id: EntityId,
     pub not_before: DateTime<Utc>,
     pub requests: Vec<RotationRequest>,
     pub artist_keys: BTreeMap<EntityId, BTreeSet<String>>,
@@ -38,11 +38,13 @@ impl JukeboxRotation {
         existing: &[PlayoutItem],
         result: &SchedulingResult,
     ) -> Option<(EntityId, &'a SchedulingMediaItem)> {
-        if collection != Some(self.collection_id) || start < self.not_before {
+        let collection = collection?;
+        if start < self.not_before {
             return None;
         }
         for request in &self.requests {
-            if start >= request.expires_at
+            if collection != request.collection_id
+                || start >= request.expires_at
                 || result
                     .added_items
                     .iter()

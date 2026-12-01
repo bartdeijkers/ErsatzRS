@@ -384,6 +384,7 @@ fn encode_documents(
     let guide_inputs = guide_inputs::borrow_for_contracts(
         requests,
         guide_inputs::contract_presence(contracts.into_iter().map(|producer| producer.contract)),
+        input.selection.channel_id,
         input.generation,
         context_bytes,
         budget,
@@ -478,6 +479,7 @@ pub fn decode_teletext_effective_design_documents(
     let guide_source = envelope.guide_source.0;
     let guide_inputs = envelope.guide_inputs.restore_for_contracts(
         guide_inputs::contract_presence(contracts.iter().map(|producer| producer.contract)),
+        selection.channel_id,
         &envelope.generation,
         budget,
         guide_source.as_ref(),

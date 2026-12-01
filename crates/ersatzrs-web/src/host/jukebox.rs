@@ -1,5 +1,8 @@
 //! Management-listener HTTP adapter for ADR 0141.
+mod admin;
+pub(crate) mod admin_data;
 mod operator;
+pub(super) mod viewer;
 pub(super) use operator::describe_operator_api;
 
 use super::state::AppState;
@@ -45,6 +48,7 @@ pub(super) fn routes() -> Router<AppState> {
         )
         .route("/jukebox/v1/channels/{channel}/events", get(events))
         .merge(operator::routes())
+        .merge(admin::routes())
         .layer(DefaultBodyLimit::max(16 * 1024))
 }
 
@@ -55,6 +59,12 @@ pub(super) async fn authenticate(
 ) -> Response {
     let path = request.uri().path();
     if path != "/jukebox" && !path.starts_with("/jukebox/") {
+        return next.run(request).await;
+    }
+    if path
+        .strip_prefix("/jukebox/watch/")
+        .is_some_and(|id| id.parse::<i64>().is_ok())
+    {
         return next.run(request).await;
     }
     let Some((channel, route)) = path

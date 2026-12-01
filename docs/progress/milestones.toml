@@ -20204,6 +20204,46 @@ playback modes. Worker package provenance and platform boundaries are in p10a-03
 '''
 
 [[milestone]]
+id         = 'p10b-03'
+phase      = 'Phase 10B — Operator-authored jukebox collections'
+title      = 'Program numbered repertoires and optional teletext from installed add-ons'
+status     = 'In progress'
+feature    = 'video-jukebox-addon-api'
+plan       = 'plans/application-layer-and-video-jukebox.md'
+depends_on = ['p10b-02']
+acceptance = '''
+An operator can publish one collection for several channels, edit codes 001–999
+and place selections in numbered ranges. Scheduled blocks on a single channel
+can offer different repertoires. The request, viewer and on-air ticker use the
+same edition at each occurrence. A separately enabled add-on can display those
+codes on teletext. Both installable producers belong to ErsatzRS-addons.
+'''
+evidence = '''
+Local browser verification installed the repository ZIP, published two
+collections, shared one edition between channels and switched repertoires on
+the same viewer URL. It exercised admin code ranges, single and bulk moves,
+hydrated and no-JavaScript Block editing, private receipts and moderation.
+The scheduler and writer regressions passed with overlapping collections.
+A full 999-code SQLite edition exchanged 001 and 999 and retained every
+assignment. Native MPEG-TS and Next FFV1 frame checks passed for the on-air
+ticker. Playback smoke and the four-mode TSDuck gate (93 checks) passed.
+The two add-on packages passed nine tests. The teletext producer encoded
+999 entries as 50 pages. The local bundle SHA-256 is
+a97c891d44cb44d8f1e1a502780e31bb2dbd49d12c90bf9fb83ea82869189c0a.
+Remaining local checks start with the channel editor's standalone teletext
+preview and save, guide composition, and stale codes. Run the ignored
+`jukebox_teletext_managed_producers_encode_the_edited_code_and_fence_old_guide`
+test in `ersatzrs-web::teletext_profile_preparation` with the repository ZIP
+in `ERSATZRS_TVGUIDE_CANDIDATE_ZIP`, the selected FFmpeg 9 and ffprobe,
+and freshly created isolated state and data directories. The test stopped
+during compilation at pause, after correcting the initial test runtime.
+Finish strict Clippy and the paired Leptos build, then repeat
+`scripts/e2e/jukebox_viewer.py` against that build and ZIP to verify the final
+swap control. The local verification logs are in `dist/phase-10-verification/`
+of the primary checkout. The package ZIP is in the add-on worktree's `dist/`.
+'''
+
+[[milestone]]
 id         = 'oad-01'
 phase      = 'Post-Phase 10 — Official add-on distribution and Sources UX'
 title      = 'Start new profiles with a bundled official add-on repository'

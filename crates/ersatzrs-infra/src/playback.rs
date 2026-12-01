@@ -3,6 +3,8 @@
 
 #[path = "playback_candidate.rs"]
 mod candidate;
+#[path = "playback_jukebox_ticker.rs"]
+pub(crate) mod jukebox_ticker;
 #[path = "playback_stream_indexes.rs"]
 pub(crate) mod source_indexes;
 pub use source_indexes::NativeStreamIndexMap;
@@ -2768,6 +2770,12 @@ async fn render_playback_graphics_overlays_inner(
         if let Some(startup) = startup.as_deref_mut() {
             startup.check()?;
         }
+        let ticker = jukebox_ticker::render(pool, context, &output_dir);
+        let ticker = match startup.as_deref_mut() {
+            Some(startup) => startup.child_free(ticker).await??,
+            None => ticker.await?,
+        };
+        artifacts.overlays.extend(ticker);
         for resolved in graphics {
             let variable_context = GraphicsTemplateContext {
                 channel_id: context.channel_id,

@@ -1584,7 +1584,7 @@ fn localized(values: &BTreeMap<String, String>) -> String {
     localized_for_code(values, use_i18n().code())
 }
 
-fn localized_for_code(values: &BTreeMap<String, String>, locale: &str) -> String {
+pub(crate) fn localized_for_code(values: &BTreeMap<String, String>, locale: &str) -> String {
     values
         .iter()
         .find(|(code, _)| code.eq_ignore_ascii_case(locale))

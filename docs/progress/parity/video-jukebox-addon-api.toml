@@ -2,13 +2,15 @@ feature    = 'The Box video-jukebox request queue and add-on API'
 etv_source = 'ErsatzRS product extension inspired by interactive music-video request channels; no pinned ErsatzTV equivalent'
 rs_target  = '`crates/ersatzrs-domain`, `crates/ersatzrs-core`, `crates/ersatzrs-app`, `crates/ersatzrs-infra`, `crates/ersatzrs-scheduler`, `crates/ersatzrs-web`'
 status     = 'Ported'
-adr        = ['0141']
+adr        = ['0141', '0142']
 summary    = '''
 ADR 0141 defines this ErsatzRS extension. Block channels accept moderated,
 idempotent requests from independent adapters, reserve a fitting rotation
 slot and report actual playback. Native direct MPEG-TS, native HLS and Next
 HLS passed the two-source host restart trial. The qualified Next candidate is
-selected explicitly. Milestones p10a-01 through p10b-02 own the full evidence.
+selected explicitly. Milestones p10a-01 through p10b-02 own the original phase evidence.
+ADR 0142 extends this with operator-authored collection codes, Block dayparts
+and two optional installed packages in ErsatzRS-addons.
 '''
 
 [[debt]]

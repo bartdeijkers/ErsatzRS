@@ -20,6 +20,9 @@ impl JukeboxMonitoring for SqliteJukeboxRepository {
                 WHERE "State" IN ('Pending','Accepted') AND "ExpiresAt">?1),0) AS age,
             (SELECT COUNT(*) FROM "JukeboxSourceChannel" g WHERE NOT EXISTS (
                 SELECT 1 FROM "JukeboxChannel" c WHERE c."ChannelId"=g."ChannelId")) AS invalid,
+            (SELECT COUNT(*) FROM "JukeboxViewerBinding" b WHERE NOT EXISTS (
+                SELECT 1 FROM "PublishedJukeboxViewer" v WHERE v."ChannelId"=b."ChannelId"
+                  AND v."CollectionId"=b."CollectionId")) AS unavailable_viewers,
             (SELECT COUNT(*) FROM "JukeboxRequest" r WHERE r."State" IN ('Queued','Playing') AND
                 (julianday(r."ScheduledFinish")<julianday(?1) OR NOT EXISTS
                 (SELECT 1 FROM "PlayoutItem" p WHERE p."JukeboxRequestId"=r."Id"))) AS stalled,
@@ -32,12 +35,10 @@ impl JukeboxMonitoring for SqliteJukeboxRepository {
         .await
         .repository()?;
         let durations: Vec<Option<String>> = sqlx::query_scalar(
-            r#"WITH active AS (
-                SELECT DISTINCT "ChannelId", "MediaItemId" FROM "JukeboxRequest"
-                WHERE ("State" IN ('Pending','Accepted') AND "ExpiresAt">?) OR "State"='Queued'
-            )
-            SELECT c."Duration" FROM active a LEFT JOIN "JukeboxCatalog" c
-              ON c."ChannelId"=a."ChannelId" AND c."MediaItemId"=a."MediaItemId""#,
+            r#"SELECT MIN(c."Duration") FROM "JukeboxRequest" r
+            LEFT JOIN "JukeboxRequestCatalog" c ON c."RequestId"=r."Id"
+            WHERE (r."State" IN ('Pending','Accepted') AND r."ExpiresAt">?) OR r."State"='Queued'
+            GROUP BY r."ChannelId",r."JukeboxCollectionId",r."MediaItemId""#,
         )
         .bind(timestamp)
         .fetch_all(&mut *tx)
@@ -63,6 +64,7 @@ impl JukeboxMonitoring for SqliteJukeboxRepository {
             oldest_wait_seconds: counts.try_get("age").repository()?,
             transitions: transitions.into_iter().collect(),
             invalid_grants: counts.try_get("invalid").repository()?,
+            unavailable_viewer_channels: counts.try_get("unavailable_viewers").repository()?,
             unavailable_media: i64::try_from(unavailable_media).unwrap_or(i64::MAX),
             stalled_claims: counts.try_get("stalled").repository()?,
             failed_handoffs_last_day: counts.try_get("failed").repository()?,
