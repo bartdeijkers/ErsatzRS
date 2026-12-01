@@ -33,6 +33,14 @@ release section when tagging a release.
 
 ### Fixed
 
+- Live MPEG-TS teletext retries temporary discovery failures on the same
+  connection. Display pages can resume after a video burst or a delayed source
+  read while retaining the programme clock and audiovisual packets. The closing
+  header uses the final page's magazine so receivers can decode guides in
+  another magazine than the home page. On tune-in, custom pages prepare while
+  the server waits for the source stream, reducing first-packet deadline
+  failures after a host restart.
+
 - Serialize the shared Cargo registry and git caches in the multi-arch release
   Docker build. Parallel platform builds no longer collide while unpacking
   crates (`File exists`), which blocked the v1.4.0 image publication.

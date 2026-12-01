@@ -118,8 +118,15 @@ pub(in crate::transport::iptv) fn authored_service_with_counter(
             "panels":{"left":false,"right":false,"status":"level25_and35","width":0}}}],
         "objects":[],"drcs":[{"identity":resource("drcs",192),"glyphs":[{"slot":0,"bitmap":[2048,1024,512,256,128,64,32,16,8,4]}]}],
         "mots":[],"mot_selections":[{"display":owner,"mot":null}],"empty_object_pages":[resource("pop",160)]});
+    encode_test_service(&input, counter)
+}
+
+pub(in crate::transport::iptv) fn encode_test_service(
+    input: &serde_json::Value,
+    counter: u8,
+) -> EncodedTeletextAuthoredService {
     let declared = parse_declared_service(
-        &serde_json::to_vec(&input).unwrap(),
+        &serde_json::to_vec(input).unwrap(),
         "synthetic-authored-output",
         TeletextServiceBudget {
             max_records: 8,
@@ -132,7 +139,7 @@ pub(in crate::transport::iptv) fn authored_service_with_counter(
         },
         TeletextDeclaredServiceBudget {
             max_mots: 0,
-            max_displays: 1,
+            max_displays: 2,
             max_resources: 2,
             max_defaults: 0,
             max_objects: 0,

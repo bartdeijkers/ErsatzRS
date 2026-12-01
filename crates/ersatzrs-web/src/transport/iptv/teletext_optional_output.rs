@@ -546,32 +546,97 @@ pub(super) async fn forward_optional_seeded_teletext_output<
     prefix: TeletextStartupPrefix,
     maximum_bytes: usize,
 ) -> Result<OptionalTeletextOutput, TeletextPumpError> {
+    match forward_live_seeded_attempt(source, sink, binding, prefix, maximum_bytes).await? {
+        LiveAttempt::Finished(result) => Ok(result),
+        LiveAttempt::Retry { raw, error } => {
+            log_raw_fallback("seeded-startup", &error);
+            Ok(OptionalTeletextOutput {
+                bytes: replay_direct_prefix(source, sink, raw).await?,
+                rejection: Some(error),
+            })
+        }
+    }
+}
+
+pub(super) enum LiveAttempt {
+    Finished(OptionalTeletextOutput),
+    Retry {
+        raw: Vec<u8>,
+        error: TeletextPumpError,
+    },
+}
+
+pub(super) async fn forward_live_seeded_attempt(
+    source: &mut (impl AsyncRead + Unpin),
+    sink: &mut (impl AsyncWrite + Unpin),
+    binding: &TeletextOutputBinding,
+    prefix: TeletextStartupPrefix,
+    maximum_bytes: usize,
+) -> Result<LiveAttempt, TeletextPumpError> {
+    use ersatzrs_ffmpeg::teletext::{
+        TeletextBufferError, TeletextMultiplexError, TeletextOutputError,
+    };
+
     let state = match Startup::seeded(maximum_bytes, binding, &prefix) {
         Ok(state) => state,
         Err(error) => {
-            log_raw_fallback("seeded-startup", &error);
-            return Ok(OptionalTeletextOutput {
+            return Ok(LiveAttempt::Finished(OptionalTeletextOutput {
                 bytes: replay_direct_prefix(source, sink, prefix.into_bytes()).await?,
                 rejection: Some(error),
+            }))
+        }
+    };
+    let result = match TeeReader::new(source, &state) {
+        Ok(mut reader) => {
+            let mut writer = CommitWriter {
+                sink,
+                state: Arc::clone(&state),
+            };
+            forward_teletext_output_seeded(&mut reader, &mut writer, binding, prefix).await
+        }
+        Err(error) => Err(error),
+    };
+    let error = match result {
+        Ok(bytes) => {
+            return Ok(LiveAttempt::Finished(OptionalTeletextOutput {
+                bytes,
+                rejection: None,
+            }))
+        }
+        Err(error) => error,
+    };
+    let prefix = {
+        let mut journal = state.lock().unwrap();
+        if !can_fallback(&journal, &error) {
+            return Err(error);
+        }
+        if journal.capacity_reached
+            || matches!(
+                error,
+                TeletextPumpError::Gate(
+                    TeletextOutputError::Deadline
+                        | TeletextOutputError::Buffer(
+                            TeletextBufferError::Deadline | TeletextBufferError::Capacity
+                        )
+                        | TeletextOutputError::Multiplex(
+                            TeletextMultiplexError::Capacity { .. }
+                                | TeletextMultiplexError::SustainedCapacity { .. }
+                        )
+                )
+            )
+        {
+            return Ok(LiveAttempt::Retry {
+                raw: journal.take(),
+                error,
             });
         }
+        journal.take()
     };
-    let mut reader = match TeeReader::new(source, &state) {
-        Ok(reader) => reader,
-        Err(error) => {
-            drop(prefix);
-            return finish_direct(source, sink, &state, Err(error)).await;
-        }
-    };
-    let result = {
-        let mut writer = CommitWriter {
-            sink,
-            state: Arc::clone(&state),
-        };
-        forward_teletext_output_seeded(&mut reader, &mut writer, binding, prefix).await
-    };
-    drop(reader);
-    finish_direct(source, sink, &state, result).await
+    log_raw_fallback("seeded-startup", &error);
+    Ok(LiveAttempt::Finished(OptionalTeletextOutput {
+        bytes: replay_direct_prefix(source, sink, prefix).await?,
+        rejection: Some(error),
+    }))
 }
 
 pub(super) struct SeededOptionalTeletextStartup<'a> {

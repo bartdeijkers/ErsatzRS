@@ -88,6 +88,8 @@ fn carousel_preserves_subpages_order_erasure_interval_and_ff_termination() {
         assert!(!batch.data_units().is_empty() && batch.data_units().len() <= 31);
         if batch.kind() == TeletextCarouselBatchKind::Terminator {
             let unit = &batch.data_units()[0];
+            // Page 888 is in wire magazine zero, even though the service opens in two.
+            assert_eq!(unit, &super::packets::terminator(0));
             assert_eq!(packet_number(unit), 0);
             assert_eq!(unit[6].reverse_bits(), super::packets::hamming_8_4(15));
             assert_eq!(unit[7].reverse_bits(), super::packets::hamming_8_4(15));
