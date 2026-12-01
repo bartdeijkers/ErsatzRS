@@ -211,9 +211,43 @@ async fn run_provider(
     logical: Option<[i32; 4]>,
 ) {
     let suffix = logical.map_or_else(String::new, |indexes| format!("-{indexes:?}"));
-    let proof = root.join(format!("{}-{}{suffix}", kind.provider_name(), mode.name()));
-    tokio::fs::create_dir(&proof).await.unwrap();
-    let (pool, locker) = prepare_provider(clip, tools.1, &proof, kind, mode).await;
+    let name = format!("{}-{}{suffix}", kind.provider_name(), mode.name());
+    for attempt in 1..=MAX_JOIN_ATTEMPTS {
+        let proof = if attempt == 1 {
+            root.join(&name)
+        } else {
+            root.join(format!("{name}-attempt{attempt}"))
+        };
+        tokio::fs::create_dir(&proof).await.unwrap();
+        let Some(seek) = provider_trial(&proof, clip, bytes, tools, kind, mode, logical).await
+        else {
+            return;
+        };
+        tokio::fs::write(
+            proof.join("late-join.json"),
+            serde_json::json!({
+                "source_seek_ms": seek,
+                "reason": "joined after a selected caption ended",
+            })
+            .to_string(),
+        )
+        .await
+        .unwrap();
+    }
+    panic!("{name}: Next joined too late in all {MAX_JOIN_ATTEMPTS} provider trials");
+}
+
+/// Returns the actual seek only when the independent cue timeline rules out a full trial.
+async fn provider_trial(
+    proof: &Path,
+    clip: &Path,
+    bytes: &Arc<Vec<u8>>,
+    tools: (&Path, &Path),
+    kind: RemoteMediaSourceKind,
+    mode: Mode,
+    logical: Option<[i32; 4]>,
+) -> Option<u64> {
+    let (pool, locker) = prepare_provider(clip, tools.1, proof, kind, mode).await;
     if let Some(logical) = logical {
         map_provider_layout(&pool, logical).await;
     }
@@ -248,7 +282,7 @@ async fn run_provider(
         )
         .await
         .unwrap();
-    let captured = capture(&registry, &output, &proof, mode == Mode::Convert).await;
+    let captured = capture(&registry, &output, proof, mode == Mode::Convert).await;
     assert!(registry.stop_channel("1").await);
     timeout(Duration::from_secs(15), task)
         .await
@@ -267,7 +301,7 @@ async fn run_provider(
     let events = events.lock().await;
     assert_counts(
         &pool,
-        &proof,
+        proof,
         &events,
         (media.calls_async().await, full_reads.load(Ordering::SeqCst)),
         mode,
@@ -277,10 +311,10 @@ async fn run_provider(
     let cues = captured.expect("bounded remote provider playback must deliver programme");
     let item = match events.items.iter().find(|item| item.id == "1") {
         Some(item) => item.clone(),
-        None if mode != Mode::Convert => static_published_item(&proof).await,
+        None if mode != Mode::Convert => static_published_item(proof).await,
         None => panic!("actual authenticated provider item callback required"),
     };
-    assert_output(tools, clip, &proof, mode, &item, &cues).await;
+    assert_output(tools, clip, proof, mode, &item, &cues).await
 }
 
 async fn mock_media<'a>(
@@ -367,7 +401,7 @@ async fn assert_output(
     mode: Mode,
     item: &crate::next_engine::protocol::PlayoutItem,
     cues: &[String],
-) {
+) -> Option<u64> {
     use crate::next_engine::protocol::Source;
     let tracks = item.tracks.as_ref().unwrap();
     let video = tracks.video.as_ref().unwrap();
@@ -402,7 +436,7 @@ async fn assert_output(
             .any(|body| body.contains("889") || body.contains("ENGLISH PAGE 888")));
         clock::copied_video(tools.0, clip, &captured).await;
         clock::copied_audio(tools.1, clip, &captured).await;
-        return;
+        return None;
     }
     assert!(uri.contains("/ffmpeg/next-source/"));
     let caption = tracks.subtitle.as_ref().unwrap();
@@ -415,16 +449,25 @@ async fn assert_output(
     };
     let text = tokio::fs::read_to_string(path).await.unwrap();
     assert!(!text.contains("ENGLISH PAGE 888"));
+    let seek = in_point_ms.unwrap();
+    let end = out_point_ms.unwrap();
+    let independent = tokio::fs::read_to_string(clip.with_file_name("independent-889.srt"))
+        .await
+        .unwrap();
+    if !clock::join_observes_every_caption(&independent, seek, end) {
+        return Some(seek);
+    }
     clock::check(
         tools,
         clip,
         &captured,
         cues,
         &text,
-        (in_point_ms.unwrap(), out_point_ms.unwrap(), true),
+        (seek, end, true),
         proof,
     )
     .await;
+    None
 }
 
 async fn assert_counts(
