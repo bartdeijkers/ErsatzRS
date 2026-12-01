@@ -26,6 +26,7 @@ use leptos_axum::{generate_route_list, LeptosRoutes};
 #[allow(clippy::too_many_lines)]
 pub fn build_app(app_state: AppState) -> Router {
     let api_key = app_state.api_key.clone();
+    let jukebox = app_state.repositories.jukebox.clone();
     let conf = super::config::leptos_configuration();
     let leptos_options = conf.leptos_options;
     let routes = web_routes(super::config::development_routes_enabled());
@@ -776,6 +777,7 @@ pub fn build_app(app_state: AppState) -> Router {
                 "/artwork/thumbnails/{*path}",
                 get(api::artwork::serve_thumbnail),
             )
+            .merge(super::jukebox::routes())
             .merge(build_iptv_router(&app_state))
             .merge(build_hdhr_router(&app_state))
             .with_state(app_state);
@@ -802,6 +804,10 @@ pub fn build_app(app_state: AppState) -> Router {
 
     // Run before tracing and routing, including unknown API paths and methods.
     root.layer(middleware::from_fn(reject_private_callback_namespace))
+        .layer(middleware::from_fn_with_state(
+            jukebox,
+            super::jukebox::authenticate,
+        ))
         .layer(middleware::from_fn_with_state(
             api_key,
             super::api_security::authenticate,

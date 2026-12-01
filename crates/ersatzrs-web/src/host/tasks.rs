@@ -499,7 +499,7 @@ async fn run_maintenance_scheduler(
     shutdown: CancellationToken,
 ) {
     let operations = application.operations();
-    if let Err(error) = run_scheduler(SchedulerOptions {
+    if let Err(error) = Box::pin(run_scheduler(SchedulerOptions {
         tick: std::time::Duration::from_mins(1),
         build_requests: Some(playout_build_rx),
         application: Some(application.clone()),
@@ -511,7 +511,7 @@ async fn run_maintenance_scheduler(
         locker: Some(operations.entity_locker()),
         shutdown: Some(shutdown),
         ..SchedulerOptions::default()
-    })
+    }))
     .await
     {
         tracing::error!(%error, "maintenance scheduler exited");

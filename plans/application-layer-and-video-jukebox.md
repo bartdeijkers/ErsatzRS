@@ -1,6 +1,6 @@
 # Video-jukebox implementation plan
 
-Queued for Phase 10, after teletext milestone `p9b-02`. Milestones `p10a-01`
+Phase 10 follows completed teletext milestone `p9b-02`. Milestones `p10a-01`
 through `p10b-02` in [the tracker](../docs/progress/milestones.toml) own
 acceptance and evidence. Phase 7 application-boundary history remains in its
 completed milestone records and ADR 0051.
@@ -12,6 +12,19 @@ Do not use an in-memory queue as the source of truth or introduce a native
 plugin ABI. Keep SQL in infrastructure. The
 [web/WASM split](web-server-wasm-crate-split.md) must keep application services
 native-only; shared hydration DTOs must not depend on concrete services.
+
+## Viewer experience in the prototype
+
+The maintainer's `video-jukebox` prototype at revision `0360dbb` provides
+a reference for a Box-style adapter. Its `PlaylistService` assigns codes
+001–999 to catalogue videos and keeps existing assignments on catalogue
+refresh. The on-screen ticker pairs each code with a title,
+the request form submits three digits, and a request event briefly shows the
+received code on screen. An already queued clip triggers viewer feedback
+without a second playlist entry. These are presentation and interaction
+references. [ADR 0141](../docs/adr/0141-video-jukebox-request-contract.md)
+owns moderation, durable media identity, duplicate handling, approval order and
+safe insertion for the host.
 
 ## Phase 10A — Durable video-jukebox domain
 

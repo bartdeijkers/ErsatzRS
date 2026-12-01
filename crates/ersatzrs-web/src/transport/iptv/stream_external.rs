@@ -77,6 +77,7 @@ pub(super) async fn load(
     };
     Ok(Some(ActivePlayoutItem {
         playout_item_id: 0,
+        jukebox_request_id: None,
         media_item_id: 0,
         media_version_id: 0,
         media_file_id: None,

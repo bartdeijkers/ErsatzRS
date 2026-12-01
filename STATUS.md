@@ -3,7 +3,8 @@
 **Phase 9 — Teletext support: Complete** (Phases 0–9 complete; recorded
 Phase 9 deferrals stay Deferred).
 
-The "The Box" video-jukebox extension is Phase 10.
+**Phase 10 — Video jukebox: Complete.** The five milestone records cover the
+request API, Block scheduling, restart proof and Next worker qualification.
 
 > **Progress tracking moved.** The detailed phase narrative, per-feature parity
 > matrix, route/hydration coverage, roadmap milestones, and the session log

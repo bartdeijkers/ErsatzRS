@@ -4309,6 +4309,7 @@ fn map_scheduling_media_item(row: &DbRow) -> Result<SchedulingMediaItem> {
 
 fn map_playout_item(row: &DbRow) -> Result<PlayoutItem> {
     Ok(PlayoutItem {
+        jukebox_request_id: row.try_get("JukeboxRequestId").repository()?,
         id: row.try_get("Id").repository()?,
         media_item_id: row.try_get("MediaItemId").repository()?,
         start: decode_datetime(

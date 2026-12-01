@@ -17,6 +17,7 @@ mod ffmpeg_profile;
 mod filler;
 mod graphics;
 mod jellyfin;
+pub mod jukebox;
 mod library;
 mod managed_library_operation;
 mod media_item;

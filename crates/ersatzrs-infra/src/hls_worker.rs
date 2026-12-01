@@ -1,3 +1,4 @@
+mod jukebox;
 mod output_status;
 mod producer_playlist;
 
@@ -331,6 +332,7 @@ impl HlsDeliveryTracker {
 }
 
 struct HlsProcessCapacity<'a> {
+    jukebox: Option<jukebox::Claim<'a>>,
     completed_media_duration: Option<&'a std::sync::Mutex<Option<Duration>>>,
     producer_playlist: Option<&'a producer_playlist::MpegTsProducerPlaylist>,
     song: Option<&'a crate::song_background::NativeSongBackground>,
@@ -482,6 +484,7 @@ pub struct HlsSessionWorker {
     media_relay: std::sync::OnceLock<Arc<crate::next_engine::media::MediaRelay>>,
     source_teletext_locker: std::sync::OnceLock<ersatzrs_core::locking::EntityLocker>,
     output_status: std::sync::Mutex<output_status::SegmentOutputs>,
+    jukebox: std::sync::Mutex<jukebox::SegmentClaims>,
     output_error: std::sync::Mutex<Option<String>>,
     startup: std::sync::Mutex<HlsStartupReadiness>,
     startup_minimum_segments: std::sync::atomic::AtomicUsize,
@@ -545,6 +548,7 @@ impl HlsSessionWorker {
             media_relay: std::sync::OnceLock::new(),
             source_teletext_locker: std::sync::OnceLock::new(),
             output_status: std::sync::Mutex::default(),
+            jukebox: std::sync::Mutex::default(),
             output_error: std::sync::Mutex::default(),
             startup: std::sync::Mutex::new(HlsStartupReadiness::Legacy),
             startup_minimum_segments: std::sync::atomic::AtomicUsize::new(3),
@@ -2700,6 +2704,19 @@ impl HlsSessionWorker {
                                 ),
                             }),
                             HlsProcessCapacity {
+                                jukebox: duration.and_then(|duration| {
+                                    self.tracks_jukebox_item(&active).then(|| jukebox::Claim {
+                                        pool: &pool,
+                                        output_rate,
+                                        item: active.playout_item_id,
+                                        duration,
+                                        terminal: remaining_item_duration(
+                                            &active,
+                                            decision.request_time,
+                                            decision.start_at_zero,
+                                        ) == Some(duration),
+                                    })
+                                }),
                                 completed_media_duration: is_live_remote
                                     .then_some(&live_completed_media_duration),
                                 producer_playlist: producer_playlist.as_ref(),
@@ -2926,6 +2943,9 @@ impl HlsSessionWorker {
                     let Some(duration) = duration else {
                         break;
                     };
+                    if self.tracks_jukebox_item(&active) {
+                        jukebox::record_terminal_failure(&pool, active.playout_item_id).await;
+                    }
                     let fallback_runtime_capabilities = self.runtime_capabilities().await;
                     let Some(error_command) = build_hls_error_command(HlsErrorProcessRequest {
                         working_dir: &self.working_dir,
@@ -3158,6 +3178,12 @@ impl HlsSessionWorker {
         .await
     }
 
+    fn tracks_jukebox_item(&self, active: &ActiveHlsItem) -> bool {
+        active.jukebox_request_id.is_some()
+            && self.playback_profile_override.is_none()
+            && self.registry_key == self.channel_number
+    }
+
     async fn run_hls_process(
         &self,
         command: FfmpegCommand,
@@ -3174,6 +3200,7 @@ impl HlsSessionWorker {
             None,
             None,
             HlsProcessCapacity {
+                jukebox: None,
                 completed_media_duration: None,
                 producer_playlist: None,
                 song: None,
@@ -3294,6 +3321,13 @@ impl HlsSessionWorker {
             .lock()
             .ok()
             .and_then(|mut error| error.take());
+        let attempt = self.jukebox.lock().ok().and_then(|mut claims| {
+            claims.begin(
+                &self.working_dir,
+                baseline.as_ref(),
+                capacity.jukebox.filter(|_| error.is_none()),
+            )
+        });
         if let Ok(mut outputs) = self.output_status.lock() {
             outputs.begin(baseline.clone(), error);
         }
@@ -3311,6 +3345,15 @@ impl HlsSessionWorker {
         let segments = playlist_segment_uris(&self.working_dir).await.ok();
         if let Ok(mut outputs) = self.output_status.lock() {
             outputs.finish(segments.as_ref());
+        }
+        if let (Some(attempt), Some(baseline)) = (attempt, baseline.as_ref()) {
+            attempt
+                .finish(
+                    &self.jukebox,
+                    baseline,
+                    outcome == HlsProcessOutcome::Success,
+                )
+                .await;
         }
         if outcome == HlsProcessOutcome::Success {
             if let Some(completed) = completed_media_duration {
@@ -4130,8 +4173,13 @@ impl HlsSessionWorker {
 
         if self.output_format == OutputFormat::Hls {
             let mut continuity = self.ts_continuity.lock().await;
-            if let Err(error) =
-                normalize_hls_ts_continuity(&self.working_dir, &trimmed, &mut continuity).await
+            if let Err(error) = normalize_hls_ts_continuity(
+                &self.working_dir,
+                &trimmed,
+                &mut continuity,
+                Some(&self.jukebox),
+            )
+            .await
             {
                 tracing::warn!(
                     %error,
@@ -4337,6 +4385,13 @@ fn apply_hls_software_video_fallback(playback_profile: &mut PlaybackProfile) {
 
 #[async_trait]
 impl HlsSessionHandle for HlsSessionWorker {
+    async fn jukebox_receipt(
+        &self,
+        name: &str,
+    ) -> Option<Arc<dyn ersatzrs_core::hls::HlsJukeboxReceipt>> {
+        self.jukebox.lock().ok()?.receipt(name)
+    }
+
     async fn segment_output(
         &self,
         segment: &str,
@@ -6609,6 +6664,7 @@ async fn load_active_hls_item_with_artifact_root(
         r#"SELECT mf."Path" AS "MediaPath",
                   mf."Id" AS "MediaFileId",
                   pi."Id" AS "PlayoutItemId",
+                  pi."JukeboxRequestId",
                   pi."MediaItemId" AS "MediaItemId",
                   mv."Id" AS "MediaVersionId",
                   mv."Duration" AS "ContentDuration",
@@ -6813,6 +6869,11 @@ async fn load_active_hls_item_with_artifact_root(
         original_media_path: media_path,
         media_path: resolved,
         playout_item_id: decode_hls_column(&row, "PlayoutItemId")?,
+        jukebox_request_id: if channel_id == playout_context.source_channel_id {
+            decode_hls_column(&row, "JukeboxRequestId")?
+        } else {
+            None
+        },
         media_item_id: decode_hls_column(&row, "MediaItemId")?,
         media_version_id: decode_hls_column(&row, "MediaVersionId")?,
         media_file_id: Some(decode_hls_column(&row, "MediaFileId")?),
@@ -6918,6 +6979,7 @@ struct ActiveHlsItem {
     original_media_path: String,
     media_path: String,
     playout_item_id: i64,
+    jukebox_request_id: Option<i64>,
     media_item_id: i64,
     media_version_id: i64,
     media_file_id: Option<i64>,
@@ -7434,6 +7496,7 @@ async fn normalize_hls_ts_continuity(
     working_dir: &Path,
     trim_result: &TrimmedPlaylist,
     state: &mut TsContinuityState,
+    claims: Option<&std::sync::Mutex<jukebox::SegmentClaims>>,
 ) -> io::Result<()> {
     let mut segments: Vec<(u64, String)> = trim_result
         .referenced_files
@@ -7459,7 +7522,12 @@ async fn normalize_hls_ts_continuity(
             Ok(false) => continue,
             Err(error) => return Err(error),
         }
-        normalize_ts_file_continuity(&path, state).await?;
+        let attempt = claims.and_then(|claims| claims.lock().ok()?.attempt(&file_name));
+        if let Some(attempt) = attempt {
+            attempt.normalize(&path, &file_name, state).await?;
+        } else {
+            normalize_ts_file_continuity(&path, state, false).await?;
+        }
         state.normalized_sequences.insert(sequence);
     }
 
@@ -7469,16 +7537,18 @@ async fn normalize_hls_ts_continuity(
 async fn normalize_ts_file_continuity(
     path: &Path,
     state: &mut TsContinuityState,
-) -> io::Result<()> {
+    track_digest: bool,
+) -> io::Result<Option<([u8; 32], [u8; 32])>> {
     let mut body = tokio::fs::read(path).await?;
     if body.len() % TS_PACKET_SIZE != 0 {
-        return Ok(());
+        return Ok(None);
     }
 
+    let before = track_digest.then(|| Sha256::digest(&body).into());
     let mut changed = false;
     for packet in body.chunks_exact_mut(TS_PACKET_SIZE) {
         if packet[0] != TS_SYNC_BYTE {
-            return Ok(());
+            return Ok(None);
         }
 
         let pid = (u16::from(packet[1] & 0x1f) << 8) | u16::from(packet[2]);
@@ -7512,10 +7582,11 @@ async fn normalize_ts_file_continuity(
     }
 
     if changed {
-        tokio::fs::write(path, body).await?;
+        tokio::fs::write(path, &body).await?;
+        return Ok(before.map(|original| (original, Sha256::digest(&body).into())));
     }
 
-    Ok(())
+    Ok(None)
 }
 
 fn packet_pcr(packet: &[u8], has_adaptation: bool) -> Option<u64> {
@@ -10158,6 +10229,7 @@ mod tests {
             )"#,
             r#"CREATE TABLE "PlayoutItem" (
                 "Id" INTEGER PRIMARY KEY,
+                "JukeboxRequestId" INTEGER,
                 "MediaItemId" INTEGER NOT NULL,
                 "PlayoutId" INTEGER NOT NULL,
                 "InPoint" TEXT NOT NULL,
@@ -12073,7 +12145,7 @@ mod tests {
 
         let trim_result = test_trim_result(10, None, ["live000010.ts", "live000011.ts"]);
         let mut state = TsContinuityState::default();
-        normalize_hls_ts_continuity(&working_dir, &trim_result, &mut state)
+        normalize_hls_ts_continuity(&working_dir, &trim_result, &mut state, None)
             .await
             .expect("normalize continuity");
 
@@ -12114,7 +12186,7 @@ mod tests {
 
         let trim_result = test_trim_result(10, None, ["live000010.ts", "live000011.ts"]);
         let mut state = TsContinuityState::default();
-        normalize_hls_ts_continuity(&working_dir, &trim_result, &mut state)
+        normalize_hls_ts_continuity(&working_dir, &trim_result, &mut state, None)
             .await
             .expect("normalize continuity");
 
@@ -12161,7 +12233,7 @@ mod tests {
 
         let trim_result = test_trim_result(10, None, ["live000010.ts", "live000011.ts"]);
         let mut state = TsContinuityState::default();
-        normalize_hls_ts_continuity(&working_dir, &trim_result, &mut state)
+        normalize_hls_ts_continuity(&working_dir, &trim_result, &mut state, None)
             .await
             .expect("normalize continuity");
 
@@ -12194,7 +12266,7 @@ mod tests {
 
         let trim_result = test_trim_result(12, None, ["live000012.ts"]);
         let mut state = TsContinuityState::default();
-        normalize_hls_ts_continuity(&working_dir, &trim_result, &mut state)
+        normalize_hls_ts_continuity(&working_dir, &trim_result, &mut state, None)
             .await
             .expect("missing segment is a normal playlist race");
 
@@ -12848,6 +12920,7 @@ mod tests {
             original_media_path: "/media/test.mkv".to_owned(),
             media_path: "/media/test.mkv".to_owned(),
             playout_item_id: 1,
+            jukebox_request_id: None,
             media_item_id: 1,
             media_version_id: 1,
             media_file_id: None,

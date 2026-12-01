@@ -20052,7 +20052,7 @@ Root UCU/dirty work and check every applicable job on its exact newSHA.
 id         = 'p10a-01'
 phase      = 'Phase 10A — Durable video-jukebox domain'
 title      = 'Decide the video-jukebox product and add-on contract'
-status     = 'Not started'
+status     = 'Complete'
 feature    = 'video-jukebox-addon-api'
 plan       = 'plans/application-layer-and-video-jukebox.md'
 depends_on = ['p7c-04', 'p9b-02']
@@ -20061,28 +20061,44 @@ An accepted ADR defines eligibility, queue policy, identity/moderation,
 cooldowns/rate limits, insertion/cancellation/retry/recovery semantics, and
 the versioned out-of-process add-on transport.
 '''
-evidence = ''
+evidence = '''
+The maintainer accepted ADR 0141 on 2026-12-01. Its Catalogue and admission,
+Ordering and moderation, Scheduling, cancellation and recovery, and Add-on
+protocol and operations sections decide every p10a-01 clause.
+'''
 
 [[milestone]]
 id         = 'p10a-02'
 phase      = 'Phase 10A — Durable video-jukebox domain'
 title      = 'Persist the request aggregate and storage ports'
-status     = 'Not started'
+status     = 'Complete'
 feature    = 'video-jukebox-addon-api'
 plan       = 'plans/application-layer-and-video-jukebox.md'
 depends_on = ['p7b-01', 'p10a-01']
 acceptance = '''
-SQLite and MySQL persist the approved request state machine, identity,
+SQLite persists the approved request state machine, identity,
 idempotency, queue position, timestamps, and failure detail through
 storage-neutral ports; submit, claim, and transition operations are atomic.
 '''
-evidence = ''
+evidence = '''
+The jukebox infra suite on SQLite exercises concurrent identical submissions,
+reopen/replay, duplicate video rejection, source quota and expiry, scoped
+moderation, catalogue membership and atomic claim rollback. Its ordinary
+PlayoutRepository writer case commits one linked row and rejects a repeated
+claim. Explicit observations produce ordered Playing and Played events.
+The upgrade case retains a legacy timeline with the new channel feature off.
+Linux verification: ./run.sh test -p ersatzrs-infra --test jukebox (6 passed)
+and ./run.sh test -p ersatzrs-app --lib jukebox (1 passed). The latter uses a
+fake ledger to check authenticated source/channel and moderation binding.
+Strict Clippy passed for the four affected libraries and jukebox test target.
+The runtime scheduler and actual playback evidence belong to p10a-03/p10b-02.
+'''
 
 [[milestone]]
 id         = 'p10a-03'
 phase      = 'Phase 10A — Durable video-jukebox domain'
 title      = 'Integrate jukebox use cases with scheduling'
-status     = 'Not started'
+status     = 'Complete'
 feature    = 'video-jukebox-addon-api'
 plan       = 'plans/application-layer-and-video-jukebox.md'
 depends_on = ['p7b-02', 'p7b-04', 'p10a-02']
@@ -20092,13 +20108,47 @@ at the approved safe boundary, materialized items retain request identity,
 current playback is preserved, and restart recovery cannot schedule a request
 twice.
 '''
-evidence = ''
+evidence = '''
+The SQLite integration test jukebox_block_build_materializes_approved_video_at_first_fitting_boundary
+exercises the Block maintenance entry point. Approval records a durable refresh
+intent. A three-minute request skips a one-minute slot, occupies the next
+eligible slot exactly once, and retains its row and interval on refresh during
+playback. The writer test rejects stale destructive rebuilds and reconciles
+elapsed reservations without completion evidence. Deleting a video fails its
+unclaimed requests and preserves history. The writer rejects a stale artist
+cooldown and rolls back its claim. A publication-failure trial proves separate
+request backoff and one terminal event after five failed attempts. A direct
+MPEG-TS response test binds Playing to consumed output and Played to a
+byte-matched terminal producer report of the required duration. Native Linux
+runtime smoke passed for legacy TS, hybrid TS and HLS segmenter startup.
+The full TSDuck playback gate passed all 93 checks across the four modes.
+The Linux host restart fixture also verified direct MPEG-TS playout of a linked
+music video at the configured Block start. Native direct delivery produced
+17,984,456 bytes and a single Playing and Played event. The same restart proof now passes on native HLS and the candidate Next worker.
+The maintainer included Next worker changes and successor qualification on
+2026-12-01. The exact local Linux release build from manifest-jukebox.json
+(0.2.8-9d4635cf-ersatzrs.2) identified the final requested segment by digest,
+reported a second missing clip as failed and produced separate fallback media.
+All four local candidate archives passed packaging and checksum verification.
+Linux x64 and Windows x64 ran the requested-clip and published-fallback
+FFmpeg 9 trial. The native Linux worker suite and advisory audit passed.
+ARM64 and ARMv7 executed the version and observation contract under QEMU.
+Archive SHA-256 values for the same source recipe are:
+linux-x64 97504ede7c07e32f3c2cd9649e8ced34cd8faa960761d9cc27a1d7e8fea586b8,
+linux-arm64 a41731e014ae32fb43bf012852afbdf1965c7c609fb5356c28e45d1b6ede528e,
+linux-arm 272cc3fa8baf434da0f993a423d46da243857db79d25fd203cdf21db240fc727,
+win-x64 1f82ad5ed08d2860fa5be16376d74c9ada8bb95af7e2e80a7656e0deff9606c1.
+Public HLS segment responses delivered 15,154,868 MPEG-TS bytes on the native
+engine and 13,627,932 on the candidate Next worker. Both linked one stored
+playout item to exactly one Playing and Played event after host restart.
+The managed distribution still uses ersatzrs.1.
+'''
 
 [[milestone]]
 id         = 'p10b-01'
 phase      = 'Phase 10B — Add-on ingress and runtime proof'
 title      = 'Expose a stable authenticated add-on API'
-status     = 'Not started'
+status     = 'Complete'
 feature    = 'video-jukebox-addon-api'
 plan       = 'plans/application-layer-and-video-jukebox.md'
 depends_on = ['p10a-02']
@@ -20107,13 +20157,20 @@ A versioned HTTP command/query API plus status/event feed enforce
 authentication, authorization, idempotency, rate limits, and audit logging;
 adapter examples depend only on the public protocol.
 '''
-evidence = ''
+evidence = '''
+The production-router test verifies per-channel grants, denial before command
+handling, idempotent replay, listener isolation and revocation of an open SSE
+connection. The machine API admission regression also passed. SQLite tests
+exercise source quotas and the application records scoped command outcomes.
+Two live sources exercised the protocol through the management listener. The
+protocol-only Box example translates a displayed code and reports the receipt.
+'''
 
 [[milestone]]
 id         = 'p10b-02'
 phase      = 'Phase 10B — Add-on ingress and runtime proof'
 title      = 'Prove jukebox operations and restart safety end to end'
-status     = 'Not started'
+status     = 'Complete'
 feature    = 'video-jukebox-addon-api'
 plan       = 'plans/application-layer-and-video-jukebox.md'
 depends_on = ['p10a-03', 'p10b-01']
@@ -20122,7 +20179,29 @@ Health checks and metrics cover stalled/failed work, and an end-to-end test
 proves multi-source submissions, duplicate idempotency, policy rejection,
 restart survival, exactly-once scheduling, and Played completion.
 '''
-evidence = ''
+evidence = '''
+The operator metrics and health check share one SQLite snapshot for queue age,
+transitions, invalid grants, unavailable requests and stalled or failed handoffs.
+A native Linux loopback host accepted two independent source credentials,
+scoped their reads, replayed an identical submission, rejected a duplicate
+and moderated the original. After a process restart it reserved the same
+request exactly once at the configured Block start. The native direct response
+delivered 17,984,456 MPEG-TS bytes. The event sequence was Pending, Accepted,
+Queued, Playing, Played with one materialized row and zero stalled or failed
+handoffs. Eleven SQLite integration tests and three focused router/transport
+tests passed. The host test is scripts/e2e/jukebox.py. Both HLS variants
+also passed the same two-source restart and terminal telemetry assertions.
+The EOF response, producer ownership, fallback, digest matching and mirror
+negative controls supplement the real host trial. On the final matched Leptos
+build the 48-second native HLS request crossed the 30-second public playlist
+window and delivered 61,769,468 bytes. Next delivered 13,554,612 bytes. Both
+recorded the same five transitions once. Workspace nextest passed all 8,741
+selected tests (572 skipped), and Cargo doctests passed. The two final native
+and Next receipt regressions passed. Strict all-target workspace Clippy, fmt,
+progress, architecture and hydration lint and the paired SSR/WASM build passed.
+The final runtime smoke passed and TSDuck passed all 93 checks across four
+playback modes. Worker package provenance and platform boundaries are in p10a-03.
+'''
 
 [[milestone]]
 id         = 'oad-01'

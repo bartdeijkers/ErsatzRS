@@ -143,8 +143,10 @@ acquisition/default acceptance and platform limitations are tracked in the
 
 The current [System Context and Container views](docs/explanation/runtime-architecture.md)
 model runnable applications and data stores rather than crates. They include
-the implemented add-on child-process boundary and exclude future teletext and
-video-jukebox components.
+the add-on child-process boundary. Video-jukebox adapters use the host's HTTP
+API and event stream. The scheduler and existing playout workers share the
+durable request ledger through the host, as described in
+[ADR 0141](docs/adr/0141-video-jukebox-request-contract.md).
 
 ## Teletext authoring boundary
 

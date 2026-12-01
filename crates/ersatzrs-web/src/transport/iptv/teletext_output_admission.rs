@@ -184,10 +184,12 @@ impl TeletextOutputAdmission {
     /// Opaque retry commands replace earlier hints too; no policy is inferred.
     pub(crate) fn with_command(&self, command: &FfmpegCommand) -> Self {
         let mut next = self.clone();
-        let finite_progress = next.role == TeletextOutputRole::InternalItem
-            && command
-                .mpegts_output_policy()
-                .is_some_and(ersatzrs_ffmpeg::MpegTsOutputPolicy::reports_stderr_progress);
+        let finite_progress = matches!(
+            next.role,
+            TeletextOutputRole::InternalItem | TeletextOutputRole::FinalDirectMpegTs
+        ) && command
+            .mpegts_output_policy()
+            .is_some_and(ersatzrs_ffmpeg::MpegTsOutputPolicy::reports_stderr_progress);
         next.command = (next.accepted.is_some() || next.live.is_some() || finite_progress)
             .then(|| Arc::new(command.clone()));
         next

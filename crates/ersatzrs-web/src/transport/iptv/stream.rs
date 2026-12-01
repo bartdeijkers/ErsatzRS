@@ -4,6 +4,9 @@ mod epoch_output;
 #[path = "stream_completion_progress.rs"]
 mod completion_progress;
 
+#[path = "stream_jukebox.rs"]
+mod jukebox;
+
 use epoch_output::{EpochStreamWriter, StreamEpochWrite};
 
 #[path = "stream_external.rs"]
@@ -2654,6 +2657,21 @@ async fn serve_channel_stream_admitted_inner(
         && active.remote_stream.is_none()
         && active.external.is_none()
         && song.is_none();
+    let jukebox_playback = active.jukebox_request_id.and_then(|_| {
+        let expected = remaining_duration?;
+        (output.role() == TeletextOutputRole::FinalDirectMpegTs
+            && channel.playout_source != ersatzrs_domain::ChannelPlayoutSource::Mirror
+            && cursor.is_none()
+            && !expected.is_zero()
+            && !retained_stream
+            && active.remote_stream.is_none())
+        .then(|| jukebox::Playback {
+            ledger: state.repositories.jukebox.clone(),
+            item_id: active.playout_item_id,
+            expected,
+        })
+    });
+    let report_progress = wrapper_paces_finite_item || jukebox_playback.is_some();
     if wrapper_paces_finite_item {
         if let (Some(item), Some(start), Some(finish), Some(duration)) = (
             legacy_item.as_mut(),
@@ -2718,7 +2736,7 @@ async fn serve_channel_stream_admitted_inner(
             });
         }
         apply_native_indexes(native_indexes.as_ref(), &resolved, &mut request)?;
-        completion_progress::configure(&mut request, wrapper_paces_finite_item);
+        completion_progress::configure(&mut request, report_progress);
         let request = source_teletext::consumer_request(
             acceleration,
             request,
@@ -2981,7 +2999,7 @@ async fn serve_channel_stream_admitted_inner(
                                 );
                             completion_progress::configure(
                                 &mut request,
-                                wrapper_paces_finite_item && !retained_stream,
+                                report_progress && !retained_stream,
                             );
                             apply_native_indexes(native_indexes.as_ref(), &original, &mut request)
                                 .and_then(|()| ersatzrs_ffmpeg::build_pipeline_command_with_source_teletext_plan(acceleration,request))
@@ -3016,7 +3034,7 @@ async fn serve_channel_stream_admitted_inner(
                     );
                     completion_progress::configure(
                         &mut request,
-                        wrapper_paces_finite_item && !retained_stream,
+                        report_progress && !retained_stream,
                     );
                     let native_mapping =
                         apply_native_indexes(native_indexes.as_ref(), &original, &mut request);
@@ -3247,6 +3265,7 @@ async fn serve_channel_stream_admitted_inner(
             .map(|output| (output.terminal.clone(), output.completed.clone())),
         output,
         legacy_item.take().map(LegacyStreamLifetime::Item),
+        jukebox_playback,
     )
     .await
     {
@@ -3905,6 +3924,7 @@ async fn serve_legacy_concat_stream(
         None,
         output,
         Some(LegacyStreamLifetime::Wrapper(owner)),
+        None,
     )
     .await
     {
@@ -4665,6 +4685,7 @@ pub(crate) struct ActivePlayoutItem {
     pub(crate) external:
         Option<Arc<ersatzrs_infra::external_json::playback::ResolvedExternalMedia>>,
     pub(crate) playout_item_id: i64,
+    pub(crate) jukebox_request_id: Option<i64>,
     pub(crate) media_path: String,
     pub(crate) media_item_id: i64,
     pub(crate) media_version_id: i64,
@@ -4766,6 +4787,7 @@ pub(crate) async fn load_active_media_path(
         r#"SELECT mf."Path" AS "MediaPath",
                   mf."Id" AS "MediaFileId",
                   pi."Id" AS "PlayoutItemId",
+                  pi."JukeboxRequestId",
                   pi."MediaItemId" AS "MediaItemId",
                   mv."Id" AS "MediaVersionId",
                   mv."Duration" AS "ContentDuration",
@@ -4913,6 +4935,7 @@ pub(crate) async fn load_active_media_path(
     Ok(Some(ActivePlayoutItem {
         external: None,
         playout_item_id: decode_active_item_column(&row, "PlayoutItemId")?,
+        jukebox_request_id: decode_active_item_column(&row, "JukeboxRequestId")?,
         media_path,
         media_item_id: decode_active_item_column(&row, "MediaItemId")?,
         media_version_id: decode_active_item_column(&row, "MediaVersionId")?,
@@ -6227,6 +6250,7 @@ async fn spawn_stream_body_with_prepared_input(
         terminal,
         output,
         None,
+        None,
     )
     .await
 }
@@ -6253,6 +6277,7 @@ async fn spawn_stream_body_with_lifetime(
     terminal: Option<(Arc<std::sync::atomic::AtomicU8>, Arc<Notify>)>,
     output: TeletextOutputAdmission,
     lifetime: Option<LegacyStreamLifetime>,
+    jukebox_playback: Option<jukebox::Playback>,
 ) -> Result<Body, StreamSpawnError> {
     if lifetime
         .as_ref()
@@ -6473,6 +6498,14 @@ async fn spawn_stream_body_with_lifetime(
         lifetime.as_ref().map(LegacyStreamLifetime::close_handle),
     );
 
+    let (body, jukebox_report) = match jukebox_playback {
+        Some(playback) => {
+            let (send, receive) = tokio::sync::oneshot::channel();
+            (playback.observe_body(body, receive), Some(send))
+        }
+        None => (body, None),
+    };
+
     tokio::spawn(async move {
         let capacity_guard = capacity_reservation;
         session_registry.register_direct(handle.clone()).await;
@@ -6543,6 +6576,9 @@ async fn spawn_stream_body_with_lifetime(
         drop(capacity_guard);
         if let Some(lifetime) = lifetime {
             lifetime.complete(outcome.is_completed(), outcome.completed_duration());
+        }
+        if let Some(report) = jukebox_report {
+            let _ = report.send(outcome.completed_duration());
         }
         let close_output = terminal.is_some() || output_completion.is_some();
         if let Some((terminal, completed)) = terminal {
@@ -6660,7 +6696,7 @@ fn spawn_stream_body_waiting_for_mpegts_capacity(
                 if let Some(deferred) = &deferred_wrapper {
                     let deadline = tokio::time::Instant::now() + deferred.startup_timeout;
                     match supervise_capacity_slates_until_ready(
-                        deferred.wait_until_ready(deadline),
+                        Box::pin(deferred.wait_until_ready(deadline)),
                         &slate_command,
                         &mut writer,
                         &cancel,
@@ -8069,6 +8105,7 @@ mod tests {
             None,
             TeletextOutputAdmission::plain(TeletextOutputRole::InternalItem),
             Some(LegacyStreamLifetime::Item(item)),
+            None,
         )
         .await
         .unwrap();
@@ -8124,6 +8161,7 @@ mod tests {
             None,
             TeletextOutputAdmission::plain(TeletextOutputRole::InternalItem),
             Some(LegacyStreamLifetime::Item(item)),
+            None,
         )
         .await
         .unwrap();
@@ -8715,6 +8753,7 @@ mod tests {
             )"#,
             r#"CREATE TABLE "PlayoutItem" (
                 "Id" INTEGER PRIMARY KEY,
+                "JukeboxRequestId" INTEGER,
                 "MediaItemId" INTEGER NOT NULL,
                 "PlayoutId" INTEGER NOT NULL,
                 "InPoint" TEXT NOT NULL,
@@ -9355,6 +9394,7 @@ mod tests {
         ActivePlayoutItem {
             external: None,
             playout_item_id: 1,
+            jukebox_request_id: None,
             media_path: "/media/calibration-1.mp4".to_owned(),
             media_item_id: 10,
             media_version_id: 20,

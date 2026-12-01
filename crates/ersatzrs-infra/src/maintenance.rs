@@ -591,7 +591,11 @@ pub async fn run_requested_playout_build_with_execution(
         None
     };
 
-    match build_playout(pool, request, now, execution, started, &mut guard).await {
+    match Box::pin(build_playout(
+        pool, request, now, execution, started, &mut guard,
+    ))
+    .await
+    {
         Ok(()) => {
             if let Some(generation) = refresh_generation {
                 crate::scan_refresh::complete_refresh(pool, request.playout_id, generation).await?;
@@ -937,7 +941,7 @@ async fn load_scheduling_reference_data(
     max_playout_offset: Duration,
 ) -> Result<SchedulingReferenceData> {
     let scheduling = SqliteSchedulingContentRepository::new(pool.clone());
-    Ok(match playout.schedule_kind {
+    let mut reference = match playout.schedule_kind {
         PlayoutScheduleKind::Classic => {
             scheduling
                 .classic_reference_data(playout.id, now, max_playout_offset)
@@ -973,7 +977,16 @@ async fn load_scheduling_reference_data(
         }
         PlayoutScheduleKind::ExternalJson => scheduling.configured_playout_options().await?,
         PlayoutScheduleKind::None => SchedulingReferenceData::default(),
-    })
+    };
+    reference.jukebox = Box::pin(crate::repositories::jukebox::rotation::load(
+        pool,
+        playout.channel_id,
+        now,
+    ))
+    .await?
+    .map(std::sync::Arc::new);
+    reference.max_playout_offset = max_playout_offset;
+    Ok(reference)
 }
 
 async fn build_playout(
@@ -995,6 +1008,13 @@ async fn build_playout(
     // The write transaction rejects changes that arrive while Lua/engines run.
     let publication_guard = crate::scan_refresh::publication_guard(pool, playout_id).await?;
     let mut playout = repository.get_with_anchor(playout_id).await?;
+    let jukebox_floor = crate::repositories::jukebox::preservation::prepare_refresh(
+        pool,
+        playout.channel_id,
+        now,
+        &mut build_request,
+    )
+    .await?;
     build_request.validate_preservation(playout.schedule_kind)?;
     if playout.schedule_kind == PlayoutScheduleKind::None {
         return Ok(());
@@ -1028,16 +1048,10 @@ async fn build_playout(
     let max_playout_offset = load_max_mirror_playout_offset(pool, playout.channel_id).await?;
     let mut reference_data =
         load_scheduling_reference_data(pool, &playout, now, max_playout_offset).await?;
-    reference_data.max_playout_offset = max_playout_offset;
     reference_data.preservation = build_request.preservation;
-    let handover = if (hls_sessions.is_some() || execution.next.is_some())
-        && handover::preserves_programmes(build_request, playout.schedule_kind)
-    {
-        Some(handover::Window::load(pool, playout.channel_id, now).await?)
-    } else {
-        None
-    };
-    reference_data.preservation_not_before = handover.map(|window| window.not_before);
+    let handover = handover::for_build(pool, build_request, &playout, execution, now).await?;
+    reference_data.preservation_not_before =
+        handover.map(|window| window.not_before).max(jukebox_floor);
     let channel_info = load_playout_channel_info(pool, playout.channel_id).await?;
     reference_data.channel_playout_mode = channel_info.playout_mode;
 
@@ -1061,11 +1075,7 @@ async fn build_playout(
     let mut result =
         generate_playout(pool, request, cancelled, execution.scripted_teletext).await?;
     result.publication_guard = Some(publication_guard);
-    let publication_clock = match handover {
-        Some(window) => window.publication_clock(&result, now)?,
-        None => result.retain_through,
-    };
-    result.publication_deadline = publication_deadline(publication_clock, now, started)?;
+    result.publication_deadline = handover::build_deadline(handover, &result, now, started)?;
     let published_next = Box::pin(publication::publish_build(
         &repository,
         &result,

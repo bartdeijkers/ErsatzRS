@@ -15,6 +15,11 @@ release section when tagging a release.
 
 ### Added
 
+- Add an opt-in video jukebox for Block channels. Adapters can search a music-video
+  collection, submit requests and follow their status. Operators can moderate requests
+  and inspect the queue. Approved videos take a fitting rotation slot and retain their
+  reservation across refreshes. [Jukebox API](docs/reference/video-jukebox-api.md)
+
 - Add a repeatable channel 1 playback test with a fresh SQLite database, two
   AC-3 tones and timed DVB teletext page 888. It checks both the served
   transport stream and ten minutes of libVLC video and audio output.

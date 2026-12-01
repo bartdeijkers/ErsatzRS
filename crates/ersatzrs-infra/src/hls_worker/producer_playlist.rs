@@ -154,7 +154,13 @@ impl MpegTsProducerPlaylist {
         let trimmed = render_trimmed_playlist(OutputFormat::Hls, &merged, &retained, None)
             .ok_or_else(invalid_list)?;
         let mut continuity = worker.ts_continuity.lock().await;
-        normalize_hls_ts_continuity(&worker.working_dir, &trimmed, &mut continuity).await?;
+        normalize_hls_ts_continuity(
+            &worker.working_dir,
+            &trimmed,
+            &mut continuity,
+            Some(&worker.jukebox),
+        )
+        .await?;
         // This tiny bounded manifest is closed before the cross-platform replace.
         atomic_playlist(
             &self.directory,

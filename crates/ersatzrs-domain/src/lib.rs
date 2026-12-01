@@ -11,6 +11,7 @@ pub mod content_variants;
 pub mod ffmpeg;
 pub mod filler;
 pub mod graphics;
+pub mod jukebox;
 pub mod library;
 pub mod media;
 pub mod media_playback_timeline;

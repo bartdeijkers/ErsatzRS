@@ -26,6 +26,41 @@ pub(super) async fn publish_build(
     now: DateTime<Utc>,
     hold: ersatzrs_core::locking::PlayoutBuildHold,
 ) -> Result<Vec<i64>> {
+    let published = publish_once(
+        repository,
+        result,
+        playout,
+        max_playout_offset,
+        execution,
+        now,
+        hold,
+    )
+    .await;
+    if let Err(error) = &published {
+        if !matches!(
+            error,
+            super::MaintenanceError::Scheduling(SchedulingError::Cancelled)
+        ) {
+            crate::repositories::jukebox::retry::after_publication_failure(
+                &repository.0,
+                result,
+                Utc::now(),
+            )
+            .await?;
+        }
+    }
+    published
+}
+
+async fn publish_once(
+    repository: &SqlitePlayoutRepository,
+    result: &SchedulingResult,
+    playout: &Playout,
+    max_playout_offset: Duration,
+    execution: PlayoutExecution<'_>,
+    now: DateTime<Utc>,
+    hold: ersatzrs_core::locking::PlayoutBuildHold,
+) -> Result<Vec<i64>> {
     super::log_build_warnings(playout.id, result);
     let mut pending = repository
         .prepare_build_result(result, playout, max_playout_offset)

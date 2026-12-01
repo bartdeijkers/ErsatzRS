@@ -1,7 +1,27 @@
 name: Next candidate packages
 on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: Reviewed worker candidate
+        type: choice
+        default: jukebox
+        options:
+          - jukebox
+          - row305
+      pool:
+        description: Runner pool for jukebox worker qualification
+        required: true
+        type: choice
+        default: self-hosted
+        options:
+          - self-hosted
+          - github-hosted
   workflow_call:
     inputs:
+      candidate:
+        type: string
+        default: row305
       pool:
         required: true
         type: string
@@ -27,7 +47,7 @@ jobs:
     env:
       RID: ${{ matrix.rid }}
       WORKER_TARGET: ${{ matrix.target }}
-      REVIEW: scripts/release/next-patches/row305/manifest.json
+      REVIEW: ${{ inputs.candidate == 'jukebox' && 'scripts/release/next-patches/manifest-jukebox.json' || 'scripts/release/next-patches/row305/manifest.json' }}
       CARGO_BUILD_JOBS: "1"
     steps:
       # The packaging steps read only scripts/ and docker/. A full checkout
@@ -96,7 +116,7 @@ jobs:
           compiler=$(python -c 'import json,os; print(json.load(open(os.environ["REVIEW"]))["rust_toolchain"])')
           docker buildx build -f docker/next-source.Dockerfile --target candidate-export \
             --build-arg NEXT_TARGET="$WORKER_TARGET" --build-arg NEXT_TOOLCHAIN="$compiler" \
-            --build-arg NEXT_BUILD_JOBS=1 --build-arg NEXT_REVIEW_MANIFEST=row305/manifest.json \
+            --build-arg NEXT_BUILD_JOBS=1 --build-arg NEXT_REVIEW_MANIFEST="${REVIEW#scripts/release/next-patches/}" \
             --build-context next-source=candidate-source --output type=local,dest=candidate-payload .
       - name: Build and execute the Windows worker
         if: matrix.rid == 'win-x64'
@@ -135,12 +155,15 @@ jobs:
             test "$(candidate-payload/ersatztv-channel.exe --version | tr -d '\r')" = "ersatztv-channel $version"
             candidate-payload/ersatztv-channel.exe describe | python -c 'import sys,json; assert "ersatzrs.playout-index.v1" in json.load(sys.stdin)["contract"]["playout_layouts"]'
           fi
+          if [[ "$RID" == win-x64 && "$REVIEW" == */manifest-jukebox.json ]]; then
+            candidate-payload/ersatztv-channel.exe describe | python -c 'import sys,json; assert json.load(sys.stdin)["contract"]["output_files"]["jukebox_observations_v1"] == "jukebox-v1/observations.json"'
+          fi
           python scripts/release/package-next-source.py --manifest "$REVIEW" --rid "$RID" \
             --payload candidate-payload --source-provenance candidate-payload/ersatzrs-source.json \
             --rustc "$(tr -d '\r' < candidate-payload/rustc-version.txt)" --output candidate-packages
       - uses: actions/upload-artifact@v7
         with:
-          name: next-row305-${{ matrix.rid }}
+          name: ${{ env.REVIEW == 'scripts/release/next-patches/manifest-jukebox.json' && 'next-jukebox' || 'next-row305' }}-${{ matrix.rid }}
           path: candidate-packages/
           if-no-files-found: error
           retention-days: 14

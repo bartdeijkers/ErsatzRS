@@ -22,6 +22,8 @@ mod hardware_acceleration;
 mod hardware_graph;
 mod hls_delivery;
 mod jellyfin_stream_indexes;
+mod jukebox;
+pub(super) use jukebox::JukeboxHealthCheck;
 mod local_television_identity;
 mod migration_checksum;
 mod mirror_channel;

@@ -2,6 +2,7 @@ mod block;
 mod block_sources;
 pub use block_sources::validate_block_history_checkpoint;
 mod classic;
+pub mod jukebox;
 #[cfg(test)]
 mod playlist_tests;
 mod programme;
@@ -391,6 +392,8 @@ pub trait BlockPreviewRepository: Send + Sync {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SchedulingReferenceData {
+    /// Approved music videos and recent starts for an opted-in channel.
+    pub jukebox: Option<std::sync::Arc<jukebox::JukeboxRotation>>,
     /// Explicit rebuild policy supplied by the scheduler owner after admission.
     pub preservation: PlayoutPreservation,
     /// Host-selected earliest handover, accounting for producer work ahead and

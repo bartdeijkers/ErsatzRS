@@ -16,6 +16,7 @@ fn at(minute: i64) -> DateTime<Utc> {
 
 fn item(start: i64, finish: i64) -> PlayoutItem {
     PlayoutItem {
+        jukebox_request_id: None,
         id: 0,
         media_item_id: 1,
         start: at(start),

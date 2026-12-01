@@ -64,6 +64,7 @@ pub(crate) async fn openapi() -> axum::Json<serde_json::Value> {
         }
     });
     describe_machine_mutations(&mut document);
+    super::jukebox::describe_operator_api(&mut document);
     axum::Json(document)
 }
 

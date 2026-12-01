@@ -1,10 +1,15 @@
 # Current program-level state. Feature/debt details live in parity/*.toml and
 # fine-grained execution state lives in milestones.toml.
 
-current_phase = 'Phase 9 — Teletext support (Complete)'
-current_focus = 'Maintain accepted Phase 9 and the fixed upstream baseline'
+current_phase = 'Phase 10 — Video jukebox complete'
+current_focus = 'Phase 10 complete; official add-on distribution is the next programme in the existing queue'
 
 summary = '''
+All five Phase 10 milestones are Complete under ADR 0141. The native and Next
+public playback trials verified one reservation and one completed request after
+restart. Milestone p10b-02 owns phase closeout and p10a-03 owns qualification
+of the selectable Next worker.
+
 UCU-16 continuation rows290–296 are accepted. The ledger contains296
 processed rows and zero pending in the fixed scope. Jiff is on main through
 PR167 and the qualified continuation source reached main through PR165.
@@ -91,6 +96,11 @@ backup, rollback, quarantine and expanded administration, not defers them.
 '''
 
 next_steps = '''
+With p9b-02 and p10b-02 Complete, the existing oad-01 dependency is satisfied.
+Official add-on distribution has its own acceptance and scope. Next jukebox
+channels select the qualified ersatzrs.2 worker explicitly. The managed worker
+remains ersatzrs.1.
+
 Preserve the completed UCU-16, Classic, Phase 9 and custom-page acceptance.
 Use the authoritative Pin table for ordinary gap discovery. Post-pin rows
 require a new maintainer catch-up selection. Retain the existing open and
@@ -4780,4 +4790,4 @@ independent9A acceptance.
 note = 'Phase 9 is Complete: revised 9A and production 9B are accepted and the three stable releases are delivered. Preserve the recorded Deferred scopes (experimental Level2.5, enhanced client/editor, optional QTM upstream wait, native ARM, macOS, current-release Docker image); they do not reopen Phase 9 without a concrete evidenced regression or a new maintainer task.'
 
 [[blocking_decision]]
-note = 'Milestone p10a-01 must accept the video-jukebox product and architecture ADR before Phase 10 schema, public add-on API, or queue implementation starts.'
+note = 'The maintainer accepted ADR 0141 on 2026-12-01, closing the Phase 10 product decision in p10a-01.'
