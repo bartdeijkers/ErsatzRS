@@ -256,7 +256,7 @@ ci-workflow-separation, not by this one.
 id         = 'dci-browser-evidence'
 phase      = 'Engineering — domain-scoped PR CI'
 title      = 'Run only the Playwright specs of the changed admin pages in PR CI'
-status     = 'In progress'
+status     = 'Complete'
 feature    = 'developer-surface-hardening'
 plan       = 'plans/domain-scoped-pr-ci.md'
 depends_on = ['dci']
@@ -321,6 +321,25 @@ would select about 51 instead of 72 Playwright minutes and no Next engine.
 2026-11-11: API rule added after the maintainer decision; selection suite 41
 cases pass. Replay: PR 141 now selects about 52 instead of 72 Playwright
 minutes (60 general, 5 teletext specs), two Rust crates and no Next engine.
+BSE-04 candidate CI substitution (maintainer decision 2026-12-01): the PR runs
+of #139 (merged 2026-11-10, 5a956233) and #143 (merged 2026-11-11, 68161e28)
+were cancelled on the maintainer's word with the ruleset lifted, because a
+CI-scripts-only change selects everything. The maintainer accepts the selector
+regression suites, the replays above and the weekly full run as the candidate
+proof in place of that PR CI. No candidate PR CI result is claimed.
+First real page-scoped PR observation: PR #201 (hydration.js, its spec, docs;
+merged 2026-11-23) ran PR checks 45179021370 on 9c8b3c5b. Preflight selected a
+general Chromium subset through hydration-startup consumers, no teletext
+browser or Teletext 1.5 Rust job and no Next engine; Playwright general took
+11 minutes against about 29 for the full general suite, and the run reached
+CI ok in 73 minutes (build 14 minutes). Later scoped examples: #204 (8
+Playwright minutes) and run 46450077065 (7). This is a scoped observation,
+not a cohort mean; broad PRs still select everything.
+Closure (maintainer decision 2026-12-01): dci-browser-evidence is Complete.
+BSE-01 through BSE-06 are delivered. The weekly full run (Monday 01:00 UTC)
+remains the net for click-only navigation; its 2026-11-23 and 2026-11-30 runs
+failed on hosted-runner teletext flakes tracked elsewhere, which does not
+reopen this milestone. The 15-30 minute goal stays with ci-workflow-separation.
 '''
 
 [[milestone]]
