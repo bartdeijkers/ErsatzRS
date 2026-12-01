@@ -28,7 +28,8 @@ use super::{
     teletext_selected_output::SelectedTeletextOutputCandidate,
     teletext_source_policy::{TeletextQualifiedSourcePolicy, TeletextSourcePolicy},
     teletext_source_probe::{
-        probe_teletext_source_optional, TeletextSourceProbeError, TeletextSourceProbePolicy,
+        probe_teletext_source_optional, TeletextSourceProbeAdmission, TeletextSourceProbeError,
+        TeletextSourceProbeFailure, TeletextSourceProbePolicy,
     },
 };
 
@@ -125,8 +126,23 @@ impl TeletextLiveOutputIntent {
         self.context.channel_id
     }
 
-    async fn current_initial(&self, deadline: Instant) -> Option<Arc<updates::NativeCandidate>> {
-        let candidate = self.initial.as_ref()?;
+    async fn probe_with_initial(
+        &self,
+        source: &mut (impl AsyncRead + Unpin),
+        elementary_pid: u16,
+        policy: TeletextSourceProbePolicy,
+        deadline: Instant,
+    ) -> Result<
+        (
+            TeletextSourceProbeAdmission,
+            Option<Arc<updates::NativeCandidate>>,
+        ),
+        TeletextSourceProbeFailure,
+    > {
+        let probe = probe_teletext_source_optional(source, None, elementary_pid, policy);
+        let Some(candidate) = self.initial.as_ref() else {
+            return Ok((probe.await?, None));
+        };
         // An absent initial authority starts this output without teletext.
         // Record which fence declined it; the events carry no content.
         let started = Instant::now();
@@ -145,24 +161,36 @@ impl TeletextLiveOutputIntent {
                 "teletext output starts without its initial authority"
             );
         };
-        if !candidate
-            .confirm(
-                &self.context.application,
-                self.context.budget.max_serialized_bytes,
-                deadline.into_std(),
+        // Preparing custom fields may take longer than the first packet's delivery
+        // allowance. Start it while waiting for FFmpeg's PSI on the original clock.
+        let prepare = async {
+            if !candidate
+                .confirm(
+                    &self.context.application,
+                    self.context.budget.max_serialized_bytes,
+                    deadline.into_std(),
+                )
+                .await
+            {
+                declined("confirm-before-prepare");
+                return Ok(None);
+            }
+            let prepared = updates::NativeCandidate::prepare(
+                &self.context,
+                Arc::clone(candidate),
+                None,
+                deadline,
             )
             .await
-        {
-            declined("confirm-before-prepare");
-            return None;
-        }
-        let Ok(prepared) =
-            updates::NativeCandidate::prepare(&self.context, Arc::clone(candidate), None, deadline)
-                .await
-        else {
-            declined("prepare");
-            return None;
+            .inspect_err(|_| declined("prepare"))
+            .ok();
+            Ok(prepared)
         };
+        let (admitted, prepared) = tokio::try_join!(biased; probe, prepare)?;
+        let Some(prepared) = prepared else {
+            return Ok((admitted, None));
+        };
+        // Publication or derived fields may have changed while either operation waited.
         let confirmed = candidate
             .confirm(
                 &self.context.application,
@@ -172,13 +200,13 @@ impl TeletextLiveOutputIntent {
             .await;
         if !confirmed {
             declined("confirm-after-prepare");
-            return None;
+            return Ok((admitted, None));
         }
         if !prepared.fields_current_at(ersatzrs_time::Utc::now()) {
             declined("fields-stale");
-            return None;
+            return Ok((admitted, None));
         }
-        Some(prepared)
+        Ok((admitted, Some(prepared)))
     }
 }
 
@@ -345,17 +373,18 @@ async fn forward_live_attempt(
         .min(deadline);
     // Discover the actual unchanged source independently of optional content.
     // The seeded gate checks authored PMT capacity before its first sink write.
-    let admitted = match probe_teletext_source_optional(
-        source,
-        None,
-        limits.elementary_pid,
-        TeletextSourceProbePolicy {
-            maximum_bytes: limits.probe_maximum_bytes,
-            deadline: probe_deadline,
-            first_byte_timeout: limits.first_byte_timeout,
-        },
-    )
-    .await
+    let (admitted, initial) = match intent
+        .probe_with_initial(
+            source,
+            limits.elementary_pid,
+            TeletextSourceProbePolicy {
+                maximum_bytes: limits.probe_maximum_bytes,
+                deadline: probe_deadline,
+                first_byte_timeout: limits.first_byte_timeout,
+            },
+            deadline,
+        )
+        .await
     {
         Ok(admitted) => admitted,
         Err(failure) => {
@@ -380,8 +409,6 @@ async fn forward_live_attempt(
             }));
         }
     };
-    // Source discovery awaited bytes. Fence the initial authority afterwards.
-    let initial = intent.current_initial(deadline).await;
     let binding = qualified
         .output_config(&admitted.plan)
         .map_err(|_| TeletextPumpError::Configuration)
