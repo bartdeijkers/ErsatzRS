@@ -305,6 +305,8 @@ def seed_saved_projection(host, clips):
     # A previous saved list already published as a system playlist, linked to
     # actual playable library media. Revision without SnapshotVersion is the
     # supported legacy publication shape from the revision-storage migration.
+    # Record the last match alongside its generated playlist. A NULL LastMatch
+    # asks the hourly worker to immediately re-match and rebuild that playlist.
     with host.connection() as db:
         db.execute(
             "INSERT INTO AddonSetting(AddonId,Key,Value) VALUES (?, 'MEDIA_STORAGE_PATH', ?)",
@@ -323,8 +325,8 @@ def seed_saved_projection(host, clips):
         )
         saved = db.execute(
             """INSERT INTO AddonMediaList(AddonId,ProviderId,SourceUrl,Name,ItemCount,GeneratePlaylist,
-                    PlaylistId,ReviewState,PublishedRevision,DraftRevision)
-                    VALUES(?,'qualification-list','https://example.test/qualification','Saved calibration',1,1,?,2,1,1)""",
+                    PlaylistId,ReviewState,PublishedRevision,DraftRevision,LastMatch)
+                    VALUES(?,'qualification-list','https://example.test/qualification','Saved calibration',1,1,?,2,1,1,CURRENT_TIMESTAMP)""",
             (ADDON, playlist),
         ).lastrowid
         db.execute(
@@ -342,8 +344,34 @@ def seed_saved_projection(host, clips):
         )
 
 
+def field_hashes(table, rows, identity):
+    # Keep paths, settings and row keys out of logs even when a check fails.
+    return {
+        f"{table}[{json_digest(row[identity])[:12]}]": {
+            column: json_digest(value) for column, value in row.items()
+        }
+        for row in rows
+    }
+
+
+def changed_fields(before, after):
+    changes = []
+    for row in sorted(before.keys() | after.keys()):
+        if row not in before or row not in after:
+            state = "added" if row in after else "removed"
+            values = after[row] if row in after else before[row]
+            changes.append(f"{row} {state} {json_digest(values)[:12]}")
+            continue
+        for field in sorted(before[row]):
+            old, new = before[row][field], after[row][field]
+            if old != new:
+                changes.append(f"{row}.{field} {old[:12]} -> {new[:12]}")
+    return changes
+
+
 def observed_state(host):
     with host.connection() as db:
+        db.execute("BEGIN")  # One consistent SQLite snapshot across all compared tables.
         installed = dict(
             db.execute("SELECT * FROM AddonInstallation WHERE AddonId=?", (ADDON,)).fetchone()
         )
@@ -382,6 +410,10 @@ def observed_state(host):
             == 1,
             "published playlist projection unavailable",
         )
+        details = field_hashes("AddonInstallation", [installed], "AddonId")
+        details.update(field_hashes("AddonSetting", settings, "Key"))
+        for table, rows in contents.items():
+            details.update(field_hashes(table, rows, "Id"))
         return {
             "version": installed["Version"],
             "enabled": bool(installed["Enabled"]),
@@ -392,7 +424,7 @@ def observed_state(host):
             "permissions_sha256": json_digest(json.loads(installed["ManifestJson"])["permissions"]),
             "settings_sha256": json_digest(settings),
             "saved_list_and_publication_sha256": json_digest(contents),
-        }
+        }, details
 
 
 class Capture:
@@ -543,7 +575,7 @@ def qualify(host, args):
         and original["Enabled"],
         "previous catalog failed restart",
     )
-    before = observed_state(host)
+    before, before_fields = observed_state(host)
     capture = Capture(host)
     try:
         start = capture.wait(
@@ -636,8 +668,18 @@ def qualify(host, args):
     require(offer == expected_offer, "available offer differs from the promoted release")
     if state["Version"] == "v0.13.2":
         require(offer == "0.11.16", "expected the pinned release's newer yt-dlp offer")
-    after = observed_state(host)
-    require(before == after, "catalog refresh changed installed bytes or saved publication state")
+    after, after_fields = observed_state(host)
+    if before != after:
+        changes = changed_fields(before_fields, after_fields)
+        changed_checks = [
+            f"{key} {str(before[key])[:12]} -> {str(after[key])[:12]}"
+            for key in before
+            if before[key] != after[key]
+        ]
+        raise RuntimeError(
+            f"catalog refresh changed {', '.join(changed_checks)}; "
+            f"{len(changes)} changed database field hashes: {', '.join(changes[:24])}"
+        )
     gate(
         host,
         'WORKDIR="$1"; validate_ts "$2" official-refresh; checks_summary',
