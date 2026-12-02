@@ -16,6 +16,7 @@ use crate::db::DbPool;
 #[derive(Clone)]
 pub(crate) struct CandidateOverlayContext {
     context: PlaybackWatermarkContext,
+    pub(crate) jukebox_ticker: bool,
     pub(super) template_deco_id: Option<i64>,
     pub(super) watermark_ids: Vec<i64>,
     pub(super) graphics: Vec<(i64, Option<String>)>,
@@ -26,6 +27,8 @@ impl CandidateOverlayContext {
         connection: &mut sqlx::SqliteConnection,
         item_id: i64,
         source_time: DateTime<Utc>,
+        channel: i64,
+        target_time: DateTime<Utc>,
     ) -> Result<Self> {
         let context = load_playback_watermark_context(&mut *connection, item_id).await?;
         let template_deco_id =
@@ -33,6 +36,18 @@ impl CandidateOverlayContext {
                 .await?;
         Ok(Self {
             context,
+            jukebox_ticker: crate::jukebox_viewer::ticker_enabled_at_connection(
+                connection,
+                channel,
+                target_time,
+            )
+            .await
+            .map_err(|_| {
+                ersatzrs_core::repositories::RepositoryError::unavailable(
+                    "Next graphics projection",
+                    "jukebox edition unavailable",
+                )
+            })?,
             template_deco_id,
             watermark_ids: load_playout_item_watermark_ids(&mut *connection, item_id).await?,
             graphics: load_playout_item_graphics(connection, item_id).await?,

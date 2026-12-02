@@ -12,6 +12,7 @@ fn fence(at: DateTime<Utc>) -> TeletextGuideSourceFence {
         .unwrap();
     TeletextGuideSourceFence {
         version: 1,
+        jukebox: None,
         context_digest_version: 2,
         context_digest: [7; 32],
         channel_ids: vec![1],

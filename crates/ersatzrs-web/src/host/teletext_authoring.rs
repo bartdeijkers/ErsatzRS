@@ -935,6 +935,44 @@ pub async fn prepare_teletext_design(
     .await
 }
 
+/// A selected jukebox producer reads the output channel even when the TV guide is off.
+async fn requires_source_capture(
+    pool: Option<&ersatzrs_infra::db::DbPool>,
+    input: Option<&super::teletext_runtime_policy::NativeTeletextAuthoringInput>,
+    deadline: Instant,
+) -> Result<bool, TeletextAuthoringError> {
+    let Some(input) = input else {
+        return Ok(false);
+    };
+    let guide = input.guide_channel_ids();
+    if guide.is_some_and(|ids| !ids.is_empty()) {
+        return Ok(true);
+    }
+    let bound = if let Some(pool) = pool {
+        before(deadline, async {
+            let mut connection = pool
+                .acquire()
+                .await
+                .map_err(|_| failure(TeletextAuthoringStatus::Unavailable))?;
+            ersatzrs_infra::jukebox_viewer::teletext_source(
+                &mut connection,
+                input.channel_id(),
+                Utc::now(),
+            )
+            .await
+            .map(|source| source.is_some())
+            .map_err(|_| failure(TeletextAuthoringStatus::Unavailable))
+        })
+        .await??
+    } else {
+        false
+    };
+    if guide.is_some() && !bound {
+        return Err(failure(TeletextAuthoringStatus::InvalidInput));
+    }
+    Ok(bound)
+}
+
 async fn prepare_design_inner(
     application: &ApplicationServices,
     pool: Option<&ersatzrs_infra::db::DbPool>,
@@ -968,7 +1006,7 @@ async fn prepare_design_inner(
         input.page_layout.as_deref(),
     ))
     .await?;
-    let candidate = if input.guide_channel_ids().is_some() {
+    let candidate = if requires_source_capture(pool, Some(&input), operation.deadline).await? {
         guide::prepare_base(
             application,
             pool.ok_or_else(|| failure(TeletextAuthoringStatus::InvalidInput))?,

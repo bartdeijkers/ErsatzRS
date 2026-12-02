@@ -81,8 +81,12 @@ reference material, and explanations.
 ## Project status
 
 Release 1.2.0 delivers Level 1/1.5 teletext authoring, preview, publication and
-a TV-guide add-on. Level 2.5 remains **experimental**. The planned “The Box”
-video-jukebox extension is not yet available.
+a TV-guide add-on. Level 2.5 remains **experimental**.
+
+The development version adds a video jukebox for Block channels. Adapters can
+submit music-video requests and follow them through playback. See the
+[video-jukebox API](docs/reference/video-jukebox-api.md) for channel setup and
+the worker required for Next HLS.
 
 See [project progress](docs/progress/README.md) for delivered work, remaining
 gaps and deferred features.

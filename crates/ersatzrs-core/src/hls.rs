@@ -83,6 +83,13 @@ impl HlsAdmissionStatus {
     }
 }
 
+/// A delivery receipt belongs to one producer, requested programme and segment.
+#[async_trait]
+pub trait HlsJukeboxReceipt: Send + Sync {
+    /// Confirm the complete HTTP response using the SHA-256 digest of its media bytes.
+    async fn delivered(&self, digest: [u8; 32]);
+}
+
 /// A live handle to a running HLS segmenter worker.
 ///
 /// Ports playlist delivery, cancellation and state reporting from
@@ -108,6 +115,11 @@ pub trait HlsSessionHandle: Send + Sync {
         _segment: &str,
         _started_at_millis: i64,
     ) -> Option<HlsSegmentOutput> {
+        None
+    }
+
+    /// Return a receipt only for a public video-jukebox producer tracking this segment.
+    async fn jukebox_receipt(&self, _name: &str) -> Option<Arc<dyn HlsJukeboxReceipt>> {
         None
     }
 

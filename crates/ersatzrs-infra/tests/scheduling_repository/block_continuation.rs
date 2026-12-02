@@ -494,17 +494,20 @@ async fn row187_rebuild(
     };
     let offset = Duration::hours(2);
     let pool = row187_database(&url, preserving).await;
-    let (playout, initial) = build(
-        &pool,
-        start - Duration::hours(1),
-        start + Duration::hours(4),
-    )
-    .await;
-    make_repositories(pool.clone())
-        .playout
-        .apply_build_result(&initial, &playout, offset)
-        .await
-        .unwrap();
+    let playout = {
+        let (playout, initial) = build(
+            &pool,
+            start - Duration::hours(1),
+            start + Duration::hours(4),
+        )
+        .await;
+        make_repositories(pool.clone())
+            .playout
+            .apply_build_result(&initial, &playout, offset)
+            .await
+            .unwrap();
+        playout
+    };
     let before = row187_reference(&pool, clock).await;
     assert!(before
         .existing_items

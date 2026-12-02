@@ -136,6 +136,8 @@ pub struct BlockEditorOption {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct BlockEditorOptions {
+    #[serde(default)]
+    pub jukebox_collection_ids: std::collections::BTreeSet<i64>,
     pub collections: Vec<BlockEditorOption>,
     pub shows: Vec<BlockEditorOption>,
     pub seasons: Vec<BlockEditorOption>,
@@ -250,6 +252,7 @@ pub(crate) fn block_editor_options_from_admin(
     options: ersatzrs_core::repositories::BlockEditorOptionsAdmin,
 ) -> BlockEditorOptions {
     BlockEditorOptions {
+        jukebox_collection_ids: options.jukebox_collection_ids,
         collections: map_block_editor_options(options.collections),
         shows: map_block_editor_options(options.shows),
         seasons: map_block_editor_options(options.seasons),
@@ -1315,15 +1318,7 @@ pub async fn load_block_editor_options() -> Result<BlockEditorOptions, ServerFnE
         .application
         .load_block_editor_options()
         .await
-        .map(|options| BlockEditorOptions {
-            collections: map_block_editor_options(options.collections),
-            shows: map_block_editor_options(options.shows),
-            seasons: map_block_editor_options(options.seasons),
-            multi_collections: map_block_editor_options(options.multi_collections),
-            smart_collections: map_block_editor_options(options.smart_collections),
-            watermarks: map_block_editor_options(options.watermarks),
-            graphics_elements: map_block_editor_options(options.graphics_elements),
-        })
+        .map(block_editor_options_from_admin)
         .map_err(ServerFnError::new)
 }
 
@@ -1345,6 +1340,8 @@ pub async fn load_block_editor_options_with_pool(
     pool: &DbPool,
 ) -> Result<BlockEditorOptions, ServerFnError> {
     Ok(BlockEditorOptions {
+        jukebox_collection_ids: sqlx::query_scalar::<_, i64>(r#"SELECT "CollectionId" FROM "JukeboxEdition""#)
+            .fetch_all(pool).await?.into_iter().collect(),
         collections: load_block_options(
             pool,
             r#"SELECT "Id", COALESCE("Name", '') AS "Name" FROM "Collection" ORDER BY "Name""#,

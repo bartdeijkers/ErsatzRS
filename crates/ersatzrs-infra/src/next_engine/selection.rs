@@ -484,6 +484,9 @@ fn map_embedded_subtitle(
 // and media identity without rounding distinct persisted 100ns timestamps.
 fn occurrence_id(item: &PlayoutItem) -> String {
     if item.id != 0 {
+        if let Some(request) = item.jukebox_request_id {
+            return format!("jukebox-v1-{request}-{}", item.id);
+        }
         return item.id.to_string();
     }
     format!(

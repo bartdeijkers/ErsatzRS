@@ -46,7 +46,8 @@ test.describe('channel streaming engine', () => {
         const atlas = actions.getByRole('link', { name: 'Channel teletext' });
         await expect(atlas).toBeDisabled();
         await expect(atlas).not.toHaveAttribute('href', /.*/);
-        await expect(actions.locator(`a[href="/channels/${id}"] + a + a`)).toHaveAttribute('aria-label', 'Troubleshoot channel');
+        await expect(actions.getByRole('link', { name: 'Channel jukebox' })).toHaveAttribute('href', `/channels/${id}/jukebox`);
+        await expect(actions.locator('a[aria-label="Channel teletext"] + a')).toHaveAttribute('aria-label', 'Troubleshoot channel');
         await page.goto(`/channels/${id}`);
         await expect(engine).toHaveValue('1');
         await teletext.check();

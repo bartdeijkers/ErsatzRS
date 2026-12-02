@@ -110,6 +110,32 @@ impl PlayoutBuilder {
         validate_populated_classic_sources(&request.reference_data, &populated_classic_sources)?;
         validate_remote_stream_placements(&request)?;
         let options = ConfiguredPlayoutOptions::from_request(&request);
+        let decorated_jukebox = request.playout.schedule_kind == PlayoutScheduleKind::Block
+            && request.reference_data.jukebox.is_some()
+            && (options.global_fallback.is_some()
+                || request
+                    .reference_data
+                    .effective_blocks
+                    .iter()
+                    .any(|b| b.deco.is_some()));
+        let mut result = if decorated_jukebox {
+            self.decorated_jukebox(request, &options, cancelled)?
+        } else {
+            self.schedule_once(request, &options, cancelled)?
+        };
+        result.warnings.extend(dropped);
+        if cancelled() {
+            return Err(SchedulingError::Cancelled);
+        }
+        Ok(result)
+    }
+
+    fn schedule_once(
+        &self,
+        request: SchedulingRequest,
+        options: &ConfiguredPlayoutOptions,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<SchedulingResult, SchedulingError> {
         let mut result = match request.playout.schedule_kind {
             PlayoutScheduleKind::Classic => self.classic.schedule_cancellable(request, cancelled),
             PlayoutScheduleKind::Block => self.block.schedule_cancellable(request, cancelled),
@@ -123,12 +149,49 @@ impl PlayoutBuilder {
             )),
         }?;
 
-        apply_configured_playout_options(&mut result, &options);
-        result.warnings.extend(dropped);
-        if cancelled() {
-            return Err(SchedulingError::Cancelled);
-        }
+        apply_configured_playout_options(&mut result, options);
         Ok(result)
+    }
+
+    fn decorated_jukebox(
+        &self,
+        mut request: SchedulingRequest,
+        options: &ConfiguredPlayoutOptions,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<SchedulingResult, SchedulingError> {
+        // A decoration can move primary starts or insert another credited
+        // artist. Correct through the normal engine so ordinary selection,
+        // filler history, continuation state and retained claims stay together.
+        let mut block_fallback = false;
+        loop {
+            if cancelled() {
+                return Err(SchedulingError::Cancelled);
+            }
+            let result = self.schedule_once(request.clone(), options, cancelled)?;
+            if result.jukebox_boundaries.is_empty() {
+                return Ok(result);
+            }
+            let Some(rotation) = &mut request.reference_data.jukebox else {
+                return Ok(result);
+            };
+            let mut deferrals = rotation.decoration_deferrals(
+                &request.reference_data.existing_items,
+                &result,
+                block_fallback,
+            );
+            if deferrals.is_empty() {
+                return Ok(result);
+            }
+            for candidate in &mut std::sync::Arc::make_mut(rotation).requests {
+                if let Some(windows) = deferrals.remove(&candidate.id) {
+                    candidate.deferred.extend(windows);
+                }
+            }
+            // After one precise boundary correction, each newly discovered
+            // conflict eliminates a request/occurrence pair. The queue and
+            // effective block list are finite; unaffected claims remain eligible.
+            block_fallback = true;
+        }
     }
 }
 

@@ -50,6 +50,7 @@ fn channel() -> TeletextGuideChannelWire {
 
 fn request() -> TeletextPagesRequest {
     TeletextPagesRequest {
+        jukebox_catalog: None,
         page_layout: None,
         schema_version: TELETEXT_PAGES_V1_REQUEST_SCHEMA_VERSION,
         generation: "Opaque generation".to_owned(),

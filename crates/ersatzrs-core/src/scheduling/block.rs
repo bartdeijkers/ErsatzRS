@@ -482,15 +482,12 @@ fn schedule_updated_blocks(
     Ok(())
 }
 
-fn schedule_block_items(
+fn next_block_boundary(
     request: &SchedulingRequest,
     block: &EffectiveBlock,
-    collection_etags: &BTreeMap<String, String>,
-    smart_shuffle_state: &mut super::SchedulingSmartShuffleState,
-    result: &mut SchedulingResult,
-) -> Result<(), SchedulingError> {
-    let block_finish = block.start + block.duration;
-    let mut current_time = request
+    result: &SchedulingResult,
+) -> DateTime<Utc> {
+    request
         .reference_data
         .existing_items
         .iter()
@@ -499,7 +496,18 @@ fn schedule_block_items(
         .map(|item| item.finish)
         .max()
         .unwrap_or(block.start)
-        .max(block.start);
+        .max(block.start)
+}
+
+fn schedule_block_items(
+    request: &SchedulingRequest,
+    block: &EffectiveBlock,
+    collection_etags: &BTreeMap<String, String>,
+    smart_shuffle_state: &mut super::SchedulingSmartShuffleState,
+    result: &mut SchedulingResult,
+) -> Result<(), SchedulingError> {
+    let block_finish = block.start + block.duration;
+    let mut current_time = next_block_boundary(request, block, result);
 
     for block_item in &block.items {
         if current_time >= block_finish {
@@ -535,7 +543,13 @@ fn schedule_block_items(
             current_time,
             tags_by_media_id,
         );
-        let Some(media_item) = source.enumerator.current().cloned() else {
+        let Some((claim, media_item)) = select_rotation_item(
+            request,
+            block_item,
+            &source,
+            current_time..block_finish,
+            result,
+        ) else {
             break;
         };
         let item_finish = current_time + media_item.duration;
@@ -545,7 +559,7 @@ fn schedule_block_items(
             break;
         }
 
-        let item = effective_block_playout_item(
+        let mut item = effective_block_playout_item(
             request,
             block,
             block_item,
@@ -554,6 +568,10 @@ fn schedule_block_items(
             collection_etags,
             &source,
         );
+        item.jukebox_request_id = claim;
+        if let Some(id) = claim {
+            result.jukebox_boundaries.insert(id, current_time);
+        }
         let selected_index = source.enumerator.current_index();
         current_time = item.finish;
         smart_shuffle_state.record_unit(
@@ -586,6 +604,35 @@ fn schedule_block_items(
         result.added_items.push(item);
     }
     Ok(())
+}
+
+fn select_rotation_item(
+    request: &SchedulingRequest,
+    item: &EffectiveBlockItem,
+    source: &super::block_sources::BlockSource,
+    window: std::ops::Range<DateTime<Utc>>,
+    result: &SchedulingResult,
+) -> Option<(Option<EntityId>, SchedulingMediaItem)> {
+    if let Some(rotation) = request.reference_data.jukebox.as_ref().filter(|_| {
+        item.include_in_program_guide
+            && item.collection_key.collection_type == CollectionType::Collection
+    }) {
+        if let Some((id, video)) = rotation.select(
+            item.collection_key.collection_id,
+            window.start,
+            window.end,
+            &source.enumerator.items,
+            &request.reference_data.existing_items,
+            result,
+        ) {
+            return Some((Some(id), video.clone()));
+        }
+    }
+    source
+        .enumerator
+        .current()
+        .cloned()
+        .map(|video| (None, video))
 }
 
 fn effective_block_playout_item(

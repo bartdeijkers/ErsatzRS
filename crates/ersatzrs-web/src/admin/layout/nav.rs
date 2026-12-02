@@ -41,6 +41,7 @@ pub(super) fn NavDrawer() -> impl IntoView {
                 <NavGroup storage_key="lists" label=tr(TextKey::Lists)>
                     <NavLink href="/media/addon-lists" label=tr(TextKey::AddonMediaLists) icon=IconName::Download/>
                     <NavLink href="/media/collections" label=tr(TextKey::Collections) icon=IconName::Copy/>
+                    <NavLink href="/collections/jukebox" label=tr(TextKey::JukeboxCollections) icon=IconName::MusicNote/>
                     <NavLink href="/media/smart-collections" label=tr(TextKey::SmartCollections) icon=IconName::Search/>
                     <NavLink href="/media/multi-collections" label=tr(TextKey::MultiCollections) icon=IconName::Copy/>
                     <NavLink href="/media/rerun-collections" label=tr(TextKey::RerunCollections) icon=IconName::Refresh/>

@@ -87,6 +87,37 @@ mod tests {
     const REPORT: &str = "frame=1500\nfps=0.00\nstream_0_0_q=-1.0\nbitrate=4949.6kbits/s\ntotal_size=37141468\nout_time_us=60032000\nout_time_ms=60032000\nout_time=00:01:00.032000\ndup_frames=0\ndrop_frames=0\nspeed=1600x\nprogress=end";
 
     #[test]
+    fn jukebox_finite_clip_uses_stderr_and_keeps_mpegts_on_stdout() {
+        use ersatzrs_ffmpeg::{
+            build_pipeline_for_acceleration, DesiredVideoState, InputFile, PipelineRequest,
+        };
+        let transport_arguments = |claimed| {
+            let mut request = PipelineRequest::new(
+                InputFile::video("clip.mkv"),
+                DesiredVideoState::h264_1080p(),
+            );
+            request.state.report_progress = false;
+            configure(&mut request, claimed);
+            let command = build_pipeline_for_acceleration(
+                ersatzrs_domain::HardwareAccelerationKind::None,
+                request,
+            )
+            .command(&[]);
+            let mut args = Vec::new();
+            for pair in command.arguments.windows(2) {
+                if pair[0] == "-progress" || (pair[0] == "-f" && pair[1] == "mpegts") {
+                    args.extend_from_slice(pair);
+                }
+            }
+            args.push(command.arguments.last().unwrap().clone());
+            args.join(" ")
+        };
+        // ADR 0141 binds a terminal report to the bytes from the real media pipe.
+        insta::assert_snapshot!(transport_arguments(false), @"-f mpegts pipe:1");
+        insta::assert_snapshot!(transport_arguments(true), @"-progress pipe:2 -f mpegts pipe:1");
+    }
+
+    #[test]
     fn completed_report_requires_exact_forwarded_bytes_and_consistent_clocks() {
         assert_eq!(
             completed_duration(REPORT, 37_141_468),

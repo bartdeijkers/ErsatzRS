@@ -181,8 +181,8 @@ implemented Level 2.5 remains experimental with enhanced-only acceptance deferre
 The three stable release deliveries are recorded in `docs/progress/`; unavailable
 native ARM hardware, macOS, optional QTeletextMaker and the explicitly deferred
 1.2.0 Docker image retain their recorded limitations. Do not infer six-platform,
-full enhanced or Docker acceptance. "The Box" video-jukebox work remains Phase 10
-and requires an applicable new maintainer task. Keep the health-check engine
+full enhanced or Docker acceptance. The five Phase 10 video-jukebox milestones are complete
+under ADR 0141. Milestone p10a-03 records the qualified Next worker and platform scope. Keep the health-check engine
 current whenever later work changes FFmpeg capabilities, hardware acceleration,
 schema readiness, media-item state, metadata, schedules or provider availability.
 Run `cargo xtask progress next` for the authoritative current focus and remaining

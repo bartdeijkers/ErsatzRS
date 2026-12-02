@@ -154,6 +154,15 @@ pub async fn run() {
         .expect("database initialisation failed");
 
     init_logging(&startup.pool).await;
+    if startup.schema_status.is_ready() {
+        let repositories = ersatzrs_infra::repositories::make_repositories(startup.pool.clone());
+        ersatzrs_app::jukebox::recover(
+            &repositories.jukebox,
+            &ersatzrs_core::repositories::jukebox::SystemJukeboxClock,
+        )
+        .await
+        .expect("jukebox request recovery failed");
+    }
     ersatzrs_infra::subtitle_cache_nul::repair_once(
         &startup.pool,
         &ersatzrs_infra::file_system_layout::subtitle_cache_folder(),

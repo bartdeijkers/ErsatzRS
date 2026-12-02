@@ -149,6 +149,61 @@ pub struct TeletextAddonData {
 /// Production guide package with a known index and programme-page contract.
 pub(crate) const GUIDE_ADDON: &str = "org.ersatzrs.addon.tvguide-teletext";
 
+/// Official collection-code producer. Its start setting is the first display page.
+pub(crate) const JUKEBOX_TELETEXT_ADDON: &str = "org.ersatzrs.addon.jukebox-teletext";
+
+pub(crate) fn jukebox_start(
+    data: &ChannelTeletextData,
+) -> Result<Option<ersatzrs_domain::TeletextPageNumber>, &'static str> {
+    let Some(addon) = data.addons.iter().find(|a| {
+        a.addon_id == JUKEBOX_TELETEXT_ADDON
+            && a.installed
+            && a.availability == "configured"
+            && a.installation.is_some()
+    }) else {
+        return Ok(None);
+    };
+    let Some(binding) = addon
+        .binding
+        .as_ref()
+        .filter(|b| b.enabled && b.availability == "configured")
+    else {
+        return Ok(None);
+    };
+    let profile = addon
+        .profiles
+        .iter()
+        .find(|p| p.id == binding.profile_id && !p.deleted && p.availability == "configured")
+        .ok_or("selection-changed")?;
+    let setting = addon
+        .settings
+        .iter()
+        .find(|s| s.definition.key == "PAGE_START")
+        .ok_or("invalid-input")?;
+    let value = match profile
+        .settings
+        .iter()
+        .find(|v| v.key == "PAGE_START")
+        .or(setting.inherited.as_ref())
+    {
+        Some(v) if !v.redacted && v.mode == "literal" => v.value.as_str(),
+        Some(_) => return Err("invalid-input"),
+        None => setting
+            .definition
+            .default
+            .as_deref()
+            .ok_or("invalid-input")?,
+    };
+    let start = value
+        .parse::<u16>()
+        .ok()
+        .filter(|v| (100..=850).contains(v))
+        .ok_or("invalid-input")?;
+    ersatzrs_domain::TeletextPageNumber::new(start)
+        .map(Some)
+        .map_err(|_| "invalid-input")
+}
+
 /// The effective value of the first listed setting key for the channel's
 /// selected profile: profile override, then installation value, then default.
 pub(crate) fn effective_setting(addon: &TeletextAddonData, keys: &[&str]) -> Option<String> {

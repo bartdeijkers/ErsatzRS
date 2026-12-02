@@ -3,13 +3,15 @@ use super::{
     admin_loading_resource_view, admin_result_view, btn_class, hidden, load_channel_teletext, tr,
     ButtonVariant, ChannelTeletextData, TextKey,
 };
-use crate::admin::server_fns::teletext::{effective_setting, GUIDE_ADDON};
+use crate::admin::server_fns::teletext::{
+    effective_setting, jukebox_start, GUIDE_ADDON, JUKEBOX_TELETEXT_ADDON,
+};
 use crate::admin::server_fns::teletext_atlas::{
     assignments, element_pages, load_atlas_edition, AtlasEdition, AtlasPage, AtlasPicture,
 };
 use crate::admin::server_fns::teletext_drafts::load_atlas_guide_preview;
 use crate::admin::ui::primitives::settings_navigation::style as tabs;
-use ersatzrs_domain::TeletextPageAddress;
+use ersatzrs_domain::{TeletextPageAddress, TeletextPageNumber};
 use leptos::prelude::*;
 use leptos_router::hooks::use_query_map;
 use serde_json::json;
@@ -65,7 +67,15 @@ pub(super) fn Atlas(channel_id: i64) -> impl IntoView {
                     pages.clear();
                 }
                 pages.extend(element_pages(&data));
-                let first = pages.iter().min_by_key(|p| p.page)?;
+                let jukebox = jukebox_start(&data).ok().flatten();
+                let first = pages.iter().min_by_key(|p| p.page);
+                if let Some(page) = jukebox.filter(|p| first.is_none_or(|f| *p < f.page)) {
+                    return Some(TeletextPageAddress {
+                        page,
+                        subcode: ersatzrs_domain::TeletextSubcode::new(0).ok()?,
+                    });
+                }
+                let first = first?;
                 let count = first.element.as_ref().and_then(|id| {
                     data.custom_pages
                         .as_ref()?
@@ -217,6 +227,8 @@ fn receiver_config(
         "hits": image.map(|p| &p.hits),
         "channels": channels,
         "labels": reader_labels(),
+        "jukeboxPage":jukebox_start(data).ok().flatten(),
+        "jukeboxName":data.addons.iter().find(|a|a.addon_id==JUKEBOX_TELETEXT_ADDON).map(super::addon_name),
         "inventory": image.map_or(&[][..], |p| p.pages.as_slice()),
         "navigation": image.map_or(&[][..], |p| p.navigation.as_slice()),
         "capable": capable,
@@ -256,9 +268,19 @@ fn workspace(
         .unwrap_or_default();
     let binding = addon.and_then(|a| a.binding.as_ref());
     let profile = binding.and_then(|b| addon?.profiles.iter().find(|p| p.id == b.profile_id));
+    let jukebox = jukebox_start(data).ok().flatten();
     let active = image.as_ref().map(|v| v.owner).or(owner);
     let number = active
         .map(|p| p.page.get())
+        .or_else(|| {
+            pages
+                .iter()
+                .filter(|p| enabled || p.element.is_some())
+                .map(|p| p.page)
+                .chain(jukebox)
+                .min()
+                .map(TeletextPageNumber::get)
+        })
         .or_else(|| pages.first().map(|p| p.page.get()))
         .unwrap_or(100);
     let cfg = receiver_config(data, &pages, image.as_ref(), capable, addon);
@@ -269,18 +291,17 @@ fn workspace(
         Some("invalid-policy") => Some(TextKey::TeletextCapacityInvalid),
         _ => None,
     };
-    let fallback=pages.iter().map(|p|{
-        let title=p.title.clone().or_else(||p.element.as_ref().and_then(|id| data.custom_pages.as_ref()?.library.iter().find(|e|e.id.to_string()==*id).map(|e|e.name.clone()))).or_else(||p.source.as_ref().and_then(|id|data.guide_channels.iter().flatten().find(|c|c.id.to_string()==*id).map(|c|c.name.clone()))).unwrap_or_else(||tr(TextKey::AtlasGuideIndex).to_owned());
-        view!{<li><a href=format!("{base}?page={}",p.page)>{format!("{}  {title}",p.page)}</a></li>}
-    }).collect_view();
+    let index = page_index(data, &pages, &base, jukebox, capable || library_count > 0);
     let status = edition_status(edition, error);
     let library = super::super::teletext_custom_pages::custom_pages_island(data);
     let producers = data
         .addons
         .iter()
-        .filter(|addon| addon.addon_id != GUIDE_ADDON)
+        .filter(|addon| addon.addon_id != GUIDE_ADDON && addon.addon_id != JUKEBOX_TELETEXT_ADDON)
         .map(|addon| super::addon_section(data, addon))
         .collect_view();
+    let jukebox_controls=data.addons.iter().find(|a|a.addon_id==JUKEBOX_TELETEXT_ADDON)
+        .map(|addon|view!{<section data-panel="sources" hidden=!sources>{super::addon_section(data,addon)}</section>});
     view!{
         <div data-atlas data-config=cfg.to_string() class=tabs::layout data-testid="channel-teletext-page">
             <link rel="stylesheet" href="/public/teletext-atlas.css"/>
@@ -299,9 +320,7 @@ fn workspace(
                 {hidden("generation",edition.accepted.map(|v|v.to_string()).unwrap_or_default())}{hidden("pending",edition.pending.map(|v|v.to_string()).unwrap_or_default())}
                 {hidden("layout",serde_json::to_string(&pages).unwrap_or_default())}{hidden("tab",tab.to_owned())}
                 <section class="atlas-reader" data-panel="pages" hidden=sources aria-label=tr(TextKey::TeletextPageSetPages)>
-                    <div class="atlas-index"><h2>{tr(TextKey::AtlasIndex)}</h2><ul data-index>{fallback}</ul>
-                        <button class=btn_class(ButtonVariant::Text) type="button" data-do="add" disabled=!capable && library_count==0>"＋ "{tr(TextKey::AtlasAddPages)}</button>
-                    </div>
+                    {index}
                     <figure><div class="atlas-picture">
                         <img data-image hidden=image.is_none() src=image.as_ref().map(|p|p.image.clone()) alt=tr(TextKey::TeletextPreviewPage)/>
                         <span data-empty role=empty_role hidden=image.is_some()>{tr(empty_text)}</span>
@@ -317,8 +336,9 @@ fn workspace(
                 </section>
                 <section class="atlas-sources" data-panel="sources" hidden=!sources><h2>{tr(TextKey::AtlasChannelSource)}</h2>
                     <label><input type="checkbox" name="guide_on" value="1" checked=enabled disabled=!addon.is_some_and(super::source_usable)/>{tr(TextKey::ProgrammeGuide)}</label><div data-mapping></div><a href="/teletext-elements#guide-theme">{tr(TextKey::AtlasTheme)}</a></section>
-                <footer><button type="submit" class=btn_class(ButtonVariant::Primary) disabled=!data.catalog_available || (addon.is_none() && library_count==0)>{tr(TextKey::AtlasSave)}</button><span role=if error.is_empty() || error=="saved-off" {"status"}else{"alert"} data-status>{status}</span></footer>
+                <footer><button type="submit" class=btn_class(ButtonVariant::Primary) disabled=!data.catalog_available || (addon.is_none() && library_count==0 && jukebox.is_none())>{tr(TextKey::AtlasSave)}</button><span role=if error.is_empty() || error=="saved-off" {"status"}else{"alert"} data-status>{status}</span></footer>
             </form>
+            {jukebox_controls}
             <details data-tools hidden=!sources><summary>{tr(TextKey::AtlasAdvanced)}</summary>{producers}{library}<a href=advanced>{tr(TextKey::AtlasAdvanced)}</a></details>
             <noscript><a href=format!("{base}?advanced=1")>{tr(TextKey::AtlasAdvanced)}</a></noscript>
             {page_dialog()}
@@ -327,6 +347,57 @@ fn workspace(
 
         </div>
     }.into_any()
+}
+
+fn page_index(
+    data: &ChannelTeletextData,
+    pages: &[AtlasPage],
+    base: &str,
+    jukebox: Option<TeletextPageNumber>,
+    can_add: bool,
+) -> AnyView {
+    let editable = pages
+        .iter()
+        .map(|page| {
+            let title = page.title.as_deref().or_else(|| {
+                let id = page.element.as_ref()?;
+                data.custom_pages
+                    .as_ref()?
+                    .library
+                    .iter()
+                    .find(|element| element.id.to_string() == *id)
+                    .map(|element| element.name.as_str())
+            }).or_else(|| {
+                let id = page.source.as_ref()?;
+                data.guide_channels
+                    .iter()
+                    .flatten()
+                    .find(|channel| channel.id.to_string() == *id)
+                    .map(|channel| channel.name.as_str())
+            }).unwrap_or_else(|| tr(TextKey::AtlasGuideIndex));
+            let number = page.page;
+            view! { <li><a href=format!("{base}?page={number}")>{format!("{number}  {title}")}</a></li> }
+        })
+        .collect_view();
+    let jukebox_link = jukebox.map(|page| {
+        let name = data
+            .addons
+            .iter()
+            .find(|addon| addon.addon_id == JUKEBOX_TELETEXT_ADDON)
+            .map(super::addon_name)
+            .unwrap_or_default();
+        view! { <li><a href=format!("{base}?page={page}")>{format!("{page}  {name}")}</a></li> }
+    });
+    view! {
+        <div class="atlas-index">
+            <h2>{tr(TextKey::AtlasIndex)}</h2>
+            <ul data-index>{editable}{jukebox_link}</ul>
+            <button class=btn_class(ButtonVariant::Text) type="button" data-do="add" disabled=!can_add>
+                "＋ "{tr(TextKey::AtlasAddPages)}
+            </button>
+        </div>
+    }
+    .into_any()
 }
 
 fn page_dialog() -> AnyView {

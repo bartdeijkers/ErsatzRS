@@ -1,0 +1,166 @@
+//! Clip-code and reserved-range forms use the edition generation for each edit.
+use super::{cooldowns, style, tr, TextKey};
+use crate::admin::ui::primitives::button::{btn_class, ButtonVariant};
+use leptos::prelude::*;
+
+pub(crate) struct Edition {
+    pub generation: String,
+    pub cooldowns: cooldowns::Editor,
+    pub clips: Vec<(i64, String, String, String)>,
+    pub ranges: Vec<(String, u16, u16)>,
+}
+
+pub(super) fn identity(id: i64, generation: &str) -> impl IntoView {
+    view! {
+        <input type="hidden" name="collection_id" value=id.to_string()/>
+        <input type="hidden" name="generation" value=generation.to_owned()/>
+    }
+}
+
+fn number(name: &'static str, label: TextKey, value: String, locked: bool) -> impl IntoView {
+    view! {<label class=style::field><span class=style::label>{tr(label)}</span>
+        <input class=style::input type="number" list=(name=="start").then_some("jukebox-range-starts") name=name min="1" max="999" step="1" inputmode="numeric" value=value readonly=locked required/>
+    </label>}
+}
+
+fn reservation(id: i64, generation: &str, range: Option<(String, u16, u16)>) -> impl IntoView {
+    let fixed = range.is_some();
+    let (name, first, last) = range.unwrap_or_default();
+    view! {
+        <form method="post" action="/admin-api/collections/jukebox/island/save">
+        {identity(id,generation)}
+        <label class=style::field><span class=style::label>{tr(TextKey::Name)}</span>
+            <input class=style::input name="name" value=name maxlength="80" required/>
+        </label>
+        {number("first",TextKey::JukeboxFirst,if fixed{first.to_string()}else{String::new()},fixed)}
+        {number("last",TextKey::JukeboxLast,if fixed{last.to_string()}else{String::new()},false)}
+        <button class=btn_class(ButtonVariant::Primary) type="submit">{tr(TextKey::Save)}</button>
+        {fixed.then(||view!{ " "<button class=btn_class(ButtonVariant::Danger) type="submit" formnovalidate formaction="/admin-api/collections/jukebox/island/delete">{tr(TextKey::Delete)}</button>})}
+        </form>
+    }
+}
+
+pub(super) fn editor(
+    id: i64,
+    edition: Edition,
+    edit: Option<i64>,
+    all: bool,
+    cooldown_result: &str,
+) -> AnyView {
+    let generation = edition.generation;
+    let range_starts = edition
+        .ranges
+        .iter()
+        .map(|(name, first, last)| {
+            let label = format!("{name} · {first:03}–{last:03}");
+            view! {<option value=first.to_string() label=label/>}
+        })
+        .collect_view();
+    let selected = edition.clips.iter().find(|c| Some(c.0) == edit);
+    let select_url = format!("/collections/jukebox?collection_id={id}&select=all#clip-codes");
+    let clear_url = format!("/collections/jukebox?collection_id={id}#clip-codes");
+    view!{
+        <datalist id="jukebox-range-starts">{range_starts}</datalist>
+        {cooldowns::collection_form(id, &generation, &edition.cooldowns, if edit.is_none() { cooldown_result } else { "" })}
+        <section id="code-ranges"><h3>{tr(TextKey::JukeboxIslands)}</h3>
+            <p>{tr(TextKey::JukeboxIslandHint)}</p>
+            {edition.ranges.into_iter().map(|r|{
+                let summary=format!("{:03}–{:03} · {}",r.1,r.2,r.0);
+                view!{<details><summary>{summary}</summary>{reservation(id,&generation,Some(r))}</details>}
+            }).collect_view()}
+            {reservation(id,&generation,None)}
+        </section>
+        <section id="clip-codes"><h3>{tr(TextKey::JukeboxCodes)}</h3>
+        {selected.map(|(clip,code,title,_)|view!{<form id="edit-clip" method="post" action="/admin-api/collections/jukebox/renumber">
+            <h4>{title.clone()}</h4>
+            {identity(id,&generation)}
+            <input type="hidden" name="media_id" value=clip.to_string()/>
+            {number("start",TextKey::JukeboxStart,code.clone(),false)}
+            <label class=style::checkbox_label><input name="swap" type="checkbox" value="true"/> " "{tr(TextKey::JukeboxSwap)}</label>
+            <button class=btn_class(ButtonVariant::Primary) type="submit">{tr(TextKey::Save)}</button>
+        </form>})}
+        {selected.zip(edition.cooldowns.item_video).map(|((clip,_,title,_), field)|cooldowns::item_form(id, &generation, *clip, title, field, cooldown_result))}
+        {if edition.clips.is_empty(){view!{<p>{tr(TextKey::JukeboxNoEligible)}</p>}.into_any()}else{
+            view!{<p>{tr(TextKey::JukeboxBulk)}</p>
+            <p><a href=select_url>{tr(TextKey::JukeboxSelectAll)}</a>" · "<a href=clear_url>{tr(TextKey::ClearSelection)}</a></p>
+            <form method="post" action="/admin-api/collections/jukebox/renumber">
+                {identity(id,&generation)}
+                <ul>{edition.clips.into_iter().map(|(clip,code,title,artist)|{
+                    let edit_url=format!("/collections/jukebox?collection_id={id}&clip={clip}#edit-clip");
+                    let edit_name=format!("{} · {title}",tr(TextKey::Edit));
+                    view!{<li><label><input type="checkbox" name="media_id" value=clip.to_string() checked=all/>" "
+                        <code>{code}</code>" · "{title}" "{artist}</label>" "
+                        <a href=edit_url aria-label=edit_name>{tr(TextKey::Edit)}</a></li>}
+                }).collect_view()}</ul>
+                {number("start",TextKey::JukeboxStart,String::new(),false)}
+                <button class=style::btn_primary type="submit">{tr(TextKey::JukeboxAssign)}</button>
+            </form>}.into_any()
+        }}
+        </section>
+    }.into_any()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::admin::i18n::UiLanguage;
+
+    #[test]
+    fn jukebox_numbering_forms_keep_the_edition_and_display_order_without_javascript() {
+        let html = Owner::new().with(|| {
+            provide_context(UiLanguage::Dutch);
+            editor(
+                4,
+                Edition {
+                    generation: "edition-b".to_owned(),
+                    cooldowns: cooldowns::Editor::fixture(),
+                    clips: vec![
+                        (98, "002".into(), "First song".into(), "Band".into()),
+                        (12, "012".into(), "Second song".into(), "Band".into()),
+                    ],
+                    ranges: vec![("Classics".into(), 200, 249)],
+                },
+                Some(12),
+                true,
+                "",
+            )
+            .to_html()
+        });
+        let (single, bulk) = html
+            .split_once("id=\"edit-clip\"")
+            .unwrap()
+            .1
+            .split_once("</form>")
+            .unwrap();
+        assert!(single.contains("name=\"media_id\" value=\"12\""));
+        assert!(single.contains("name=\"swap\""));
+        assert!(!bulk.contains("name=\"swap\""));
+        assert!(single.contains("name=\"generation\" value=\"edition-b\""));
+        assert!(bulk.contains("name=\"generation\" value=\"edition-b\""));
+        assert!(
+            bulk.find("value=\"98\" checked").unwrap() < bulk.find("value=\"12\" checked").unwrap()
+        );
+        assert!(html.contains("200–249 · Classics"));
+        assert!(html.contains("Begincode"));
+        let collection = html
+            .split_once("id=\"collection-cooldowns\"")
+            .unwrap()
+            .1
+            .split_once("</form>")
+            .unwrap()
+            .0;
+        assert!(collection.contains("name=\"expected_video_minutes\" value=\"12\""));
+        assert!(collection.contains("name=\"expected_artist_minutes\" value=\"\""));
+        let item = html
+            .split_once("id=\"item-cooldown\"")
+            .unwrap()
+            .1
+            .split_once("</form>")
+            .unwrap()
+            .0;
+        assert!(item.contains("name=\"media_id\" value=\"12\""));
+        assert!(item.contains("name=\"expected_video_minutes\" value=\"\""));
+        assert!(item.contains("12 min (Collectie)"));
+        assert!(!item.contains("artist_minutes"));
+    }
+}

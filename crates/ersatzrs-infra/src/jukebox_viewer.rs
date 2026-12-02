@@ -1,0 +1,665 @@
+//! An editor publishes one add-on edition per collection. Channels share the
+//! edition, but retain independent queues, moderation policies and viewers.
+mod codes;
+pub use codes::{code_islands, delete_island, renumber, save_island, swap_codes, CodeIsland};
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
+
+use crate::addons::{self, AddonInvocation, AddonRuntimeContext};
+use crate::db::{begin_write, DbPool};
+use crate::repositories::{
+    common::decode_duration_text, jukebox, SqliteChannelRepository, SqliteFfmpegProfileRepository,
+};
+use ersatzrs_addon_contract::CAPABILITY_JUKEBOX_VIEWER_V1;
+use ersatzrs_core::repositories::{
+    jukebox::SubmitOutcome, ChannelRepository, FfmpegProfileRepository, RepositoryError,
+};
+use ersatzrs_domain::{
+    jukebox::{Admission, CatalogVideo, Submission},
+    FFmpegProfileVideoFormat, StreamingEngine,
+};
+use futures_util::TryStreamExt;
+use serde::{Deserialize, Serialize};
+use sqlx::{Row, SqliteConnection};
+use uuid::Uuid;
+
+// The dot is outside the operator API's source-name alphabet.
+pub const VIEWER_SOURCE: &str = "jukebox.viewer";
+
+#[derive(Debug, thiserror::Error)]
+pub enum ViewerError {
+    #[error("{0}")]
+    Invalid(&'static str),
+    #[error("The edition has changed. Open the current edition and try again.")]
+    Changed,
+    #[error("A destination code is occupied by another video.")]
+    Occupied,
+    #[error("Choose a free range inside one island or outside all islands (001–999).")]
+    Range,
+    #[error("This jukebox is unavailable.")]
+    Unavailable,
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+    #[error(transparent)]
+    Repository(#[from] RepositoryError),
+    #[error(transparent)]
+    Package(#[from] addons::AddonError),
+    #[error("Invalid jukebox edition data")]
+    Document(#[from] serde_json::Error),
+}
+type Result<T> = std::result::Result<T, ViewerError>;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ViewerEntry {
+    pub code: String,
+    pub media_item_id: i64,
+    pub title: String,
+    pub artist: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ViewerEdition {
+    pub generation: String,
+    #[serde(default)]
+    pub collection_name: String,
+    pub title: String,
+    pub prompt: String,
+    pub entries: Vec<ViewerEntry>,
+}
+#[derive(Debug, sqlx::FromRow)]
+pub struct ViewerBinding {
+    pub addon_id: String,
+    pub collection_id: i64,
+    pub automatic_approval: bool,
+}
+#[derive(Debug)]
+pub struct JukeboxCollection {
+    pub collection_id: i64,
+    pub addon_id: String,
+    pub code_count: i64,
+    pub channels: Vec<i64>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Assignment {
+    code: String,
+    media_item_id: i64,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Proposal {
+    title: String,
+    prompt: String,
+    entries: Vec<Assignment>,
+}
+
+async fn repertoire(db: &mut SqliteConnection, collection: i64) -> Result<Vec<CatalogVideo>> {
+    let mut rows = sqlx::query(
+        "SELECT MediaItemId,Title,Artist,Duration FROM JukeboxCollectionCatalog
+        WHERE CollectionId=? ORDER BY MediaItemId",
+    )
+    .bind(collection)
+    .fetch(db);
+    let mut videos = Vec::new();
+    while let Some(row) = rows.try_next().await? {
+        let duration_ms = decode_duration_text(row.try_get("Duration")?).num_milliseconds();
+        if duration_ms > 0 {
+            if videos.len() == 999 {
+                return Err(ViewerError::Invalid(
+                    "A jukebox collection supports up to 999 playable music videos.",
+                ));
+            }
+            videos.push(CatalogVideo {
+                media_item_id: row.try_get("MediaItemId")?,
+                title: row.try_get("Title")?,
+                artist: row.try_get("Artist")?,
+                duration_ms,
+            });
+        }
+    }
+    Ok(videos)
+}
+
+fn valid_copy(value: &str, max_chars: usize) -> bool {
+    !value.trim().is_empty()
+        && value.chars().count() <= max_chars
+        && !value.chars().any(char::is_control)
+}
+fn edition(
+    proposed: Proposal,
+    catalog: &[CatalogVideo],
+    previous: &[Assignment],
+    islands: &[CodeIsland],
+) -> Result<ViewerEdition> {
+    let bad = || ViewerError::Invalid("The add-on returned an invalid jukebox edition.");
+    if !valid_copy(&proposed.title, 80)
+        || !valid_copy(&proposed.prompt, 160)
+        || proposed.entries.len() != catalog.len()
+    {
+        return Err(bad());
+    }
+    let mut videos: BTreeMap<_, _> = catalog.iter().map(|v| (v.media_item_id, v)).collect();
+    let retained: BTreeMap<_, _> = previous
+        .iter()
+        .map(|a| (a.media_item_id, a.code.as_str()))
+        .collect();
+    let mut used = BTreeSet::new();
+    let mut entries = Vec::new();
+    for a in proposed.entries {
+        if a.code.len() != 3
+            || !a.code.bytes().all(|c| c.is_ascii_digit())
+            || a.code == "000"
+            || !used.insert(a.code.clone())
+            || retained.get(&a.media_item_id).is_some_and(|s| *s != a.code)
+        {
+            return Err(bad());
+        }
+        let number = a.code.parse::<u16>().map_err(|_| bad())?;
+        if !retained.contains_key(&a.media_item_id)
+            && islands.iter().any(|i| (i.first..=i.last).contains(&number))
+        {
+            return Err(ViewerError::Range);
+        }
+        let video = videos.remove(&a.media_item_id).ok_or_else(bad)?;
+        entries.push(ViewerEntry {
+            code: a.code,
+            media_item_id: a.media_item_id,
+            title: video.title.clone(),
+            artist: video.artist.clone(),
+        });
+    }
+    entries.sort_by(|a, b| a.code.cmp(&b.code));
+    Ok(ViewerEdition {
+        collection_name: String::new(),
+        generation: Uuid::new_v4().to_string(),
+        title: proposed.title,
+        prompt: proposed.prompt,
+        entries,
+    })
+}
+
+/// Read the last saved edition, including one whose producer is currently disabled.
+///
+/// # Errors
+/// Returns a storage or document error when the edition cannot be read.
+pub async fn collection_catalog(pool: &DbPool, collection: i64) -> Result<Option<ViewerEdition>> {
+    let doc: Option<String> =
+        sqlx::query_scalar("SELECT Document FROM JukeboxEdition WHERE CollectionId=?")
+            .bind(collection)
+            .fetch_optional(pool)
+            .await?;
+    Ok(doc.map(|s| serde_json::from_str(&s)).transpose()?)
+}
+
+/// Publish outside the database writer lock, then compare the catalogue, package
+/// revision and previous generation under the lock before replacing the edition.
+///
+/// # Errors
+/// Rejects unavailable producers, invalid assignments, capacity overflow and concurrent changes.
+pub async fn publish_collection(pool: &DbPool, collection: i64, addon_id: &str) -> Result<()> {
+    let package = addons::load_installed_addon(pool, addon_id)
+        .await?
+        .ok_or(ViewerError::Unavailable)?;
+    let previous = collection_catalog(pool, collection).await?;
+    let previous_generation = previous.as_ref().map(|p| p.generation.clone());
+    let previous_codes = previous
+        .into_iter()
+        .flat_map(|p| p.entries)
+        .map(|e| Assignment {
+            code: e.code,
+            media_item_id: e.media_item_id,
+        })
+        .collect::<Vec<_>>();
+    let catalog = repertoire(&mut *pool.acquire().await?, collection).await?;
+    let islands = code_islands(pool, collection).await?;
+    let unreserved = 999usize
+        - islands
+            .iter()
+            .map(|i| usize::from(i.last - i.first + 1))
+            .sum::<usize>();
+    let reserved_retained = previous_codes
+        .iter()
+        .filter(|a| {
+            let n = a.code.parse::<u16>().unwrap_or_default();
+            catalog
+                .binary_search_by_key(&a.media_item_id, |v| v.media_item_id)
+                .is_ok()
+                && islands.iter().any(|i| (i.first..=i.last).contains(&n))
+        })
+        .count();
+    if catalog.len() > unreserved + reserved_retained {
+        return Err(ViewerError::Range);
+    }
+    let input = serde_json::to_vec(
+        &serde_json::json!({"collection_id":collection,"catalog":catalog,"previous":previous_codes,"islands":islands}),
+    )?;
+    if input.len() > 4 * 1024 * 1024 {
+        return Err(ViewerError::Invalid(
+            "Collection metadata exceeds the add-on input limit.",
+        ));
+    }
+    let response = addons::invoke_enabled_addon_with_input(
+        pool,
+        addon_id,
+        AddonInvocation {
+            capability: CAPABILITY_JUKEBOX_VIEWER_V1,
+            operation: "viewer",
+            runtime: &AddonRuntimeContext::default(),
+            extra_environment: &BTreeMap::new(),
+            timeout: Duration::from_secs(10),
+            max_output_bytes: 128 * 1024,
+        },
+        &input,
+    )
+    .await?;
+    let mut doc = edition(
+        serde_json::from_slice(&response)?,
+        &catalog,
+        &previous_codes,
+        &islands,
+    )?;
+    let mut tx = begin_write(pool).await?;
+    doc.collection_name = sqlx::query_scalar("SELECT COALESCE(Name,'') FROM Collection WHERE Id=?")
+        .bind(collection)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(ViewerError::Invalid("Choose an existing collection."))?;
+    let current: Option<String> =
+        sqlx::query_scalar("SELECT Generation FROM JukeboxEdition WHERE CollectionId=?")
+            .bind(collection)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let package_current:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM AddonInstallation WHERE AddonId=? AND Enabled=1 AND StateRevision=?)")
+        .bind(addon_id).bind(&package.state_revision).fetch_one(&mut *tx).await?;
+    if !package_current
+        || current != previous_generation
+        || repertoire(&mut tx, collection).await? != catalog
+    {
+        return Err(ViewerError::Changed);
+    }
+    sqlx::query("INSERT INTO JukeboxEdition (CollectionId,AddonId,ContentSha256,Generation,Document) VALUES (?,?,?,?,?)
+        ON CONFLICT(CollectionId) DO UPDATE SET AddonId=excluded.AddonId, ContentSha256=excluded.ContentSha256, Generation=excluded.Generation, Document=excluded.Document")
+        .bind(collection).bind(addon_id).bind(package.content_sha256).bind(&doc.generation).bind(serde_json::to_string(&doc)?).execute(&mut *tx).await?;
+    let channels: Vec<i64> =
+        sqlx::query_scalar("SELECT ChannelId FROM JukeboxViewerBinding WHERE CollectionId=?")
+            .bind(collection)
+            .fetch_all(&mut *tx)
+            .await?;
+    for channel in channels {
+        jukebox::request_refresh(&mut tx, channel).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// List published repertoires and the channels using them as their default.
+///
+/// # Errors
+/// Returns a storage error if the edition inventory cannot be read.
+pub async fn list_collections(pool: &DbPool) -> Result<Vec<JukeboxCollection>> {
+    let rows=sqlx::query("SELECT e.CollectionId,e.AddonId,json_array_length(e.Document,'$.entries') AS Codes,b.ChannelId FROM JukeboxEdition e
+        LEFT JOIN JukeboxViewerBinding b ON b.CollectionId=e.CollectionId ORDER BY e.CollectionId,b.ChannelId").fetch_all(pool).await?;
+    let mut collections = BTreeMap::new();
+    for row in rows {
+        let collection_id = row.try_get("CollectionId")?;
+        let c = collections
+            .entry(collection_id)
+            .or_insert(JukeboxCollection {
+                collection_id,
+                addon_id: row.try_get("AddonId")?,
+                code_count: row.try_get("Codes")?,
+                channels: vec![],
+            });
+        if let Some(channel) = row.try_get("ChannelId")? {
+            c.channels.push(channel);
+        }
+    }
+    Ok(collections.into_values().collect())
+}
+
+/// Read the channel’s saved default edition and moderation policy.
+///
+/// # Errors
+/// Returns a storage error if the binding cannot be read.
+pub async fn binding(pool: &DbPool, channel: i64) -> Result<Option<ViewerBinding>> {
+    Ok(sqlx::query_as("SELECT e.AddonId AS addon_id,b.CollectionId AS collection_id,b.AutomaticApproval AS automatic_approval
+        FROM JukeboxViewerBinding b JOIN JukeboxEdition e USING(CollectionId) WHERE ChannelId=?").bind(channel).fetch_optional(pool).await?)
+}
+
+/// Attach a published edition to a channel after checking its playback capabilities.
+///
+/// # Errors
+/// Rejects unavailable editions, unsupported profiles, incompatible workers and failed writes.
+pub async fn bind(
+    pool: &DbPool,
+    channel: i64,
+    collection: i64,
+    addon_id: &str,
+    automatic_approval: bool,
+) -> Result<()> {
+    let settings = SqliteChannelRepository(pool.clone())
+        .get_with_profile(channel)
+        .await?;
+    let profile = SqliteFfmpegProfileRepository(pool.clone())
+        .get(settings.ffmpeg_profile_id)
+        .await?;
+    if !profile.transcode_video || profile.video_format == FFmpegProfileVideoFormat::Copy {
+        return Err(ViewerError::Invalid(
+            "Select a video encoding profile that can render the jukebox ticker.",
+        ));
+    }
+    if settings.streaming_engine == StreamingEngine::Next
+        && crate::next_engine::indexed_runtime::validate_jukebox_worker()
+            .await
+            .is_err()
+    {
+        return Err(ViewerError::Invalid(
+            "Select a Next worker that reports jukebox playback.",
+        ));
+    }
+    let mut tx = begin_write(pool).await?;
+    let available:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM JukeboxEdition e JOIN AddonInstallation a USING(AddonId) WHERE e.CollectionId=? AND e.AddonId=? AND a.Enabled=1 AND e.ContentSha256=a.ContentSha256)")
+        .bind(collection).bind(addon_id).fetch_one(&mut *tx).await?;
+    if !available {
+        return Err(ViewerError::Invalid(
+            "Publish the collection with an enabled jukebox add-on first.",
+        ));
+    }
+    sqlx::query("INSERT INTO JukeboxChannel(ChannelId,CollectionId) VALUES (?,?) ON CONFLICT(ChannelId) DO UPDATE SET CollectionId=excluded.CollectionId").bind(channel).bind(collection).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO JukeboxViewerBinding(ChannelId,CollectionId,AutomaticApproval) VALUES (?,?,?) ON CONFLICT(ChannelId) DO UPDATE SET CollectionId=excluded.CollectionId, AutomaticApproval=excluded.AutomaticApproval").bind(channel).bind(collection).bind(automatic_approval).execute(&mut *tx).await?;
+    jukebox::request_refresh(&mut tx, channel).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Withdraw the viewer and ticker for the channel while retaining its ledger.
+///
+/// # Errors
+/// Returns a storage error if the binding or refresh intent cannot be updated.
+pub async fn unbind(pool: &DbPool, channel: i64) -> Result<()> {
+    let mut tx = begin_write(pool).await?;
+    sqlx::query("DELETE FROM JukeboxViewerBinding WHERE ChannelId=?")
+        .bind(channel)
+        .execute(&mut *tx)
+        .await?;
+    jukebox::request_refresh(&mut tx, channel).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+// Block items carry the regular collection's identity on the materialized occurrence.
+// Evaluate the half-open interval at the reader's clock (including encoder prefetch).
+// An unrelated current Block source has no viewer edition. Before a first item
+// exists, operators can inspect the channel's configured default.
+macro_rules! active_edition_query {
+    ($projection:literal, $suffix:literal) => { concat!($projection, " FROM PublishedJukeboxViewer v WHERE v.ChannelId=?1 AND v.CollectionId=COALESCE((
+    SELECT CASE WHEN pi.FillerKind=0 AND json_valid(pi.CollectionKey) THEN
+        CASE WHEN json_extract(pi.CollectionKey,'$.CollectionType')=0 THEN COALESCE(json_extract(pi.CollectionKey,'$.CollectionId'),-1) ELSE -1 END ELSE -1 END
+    FROM PlayoutItem pi JOIN Playout p ON p.Id=pi.PlayoutId
+    WHERE p.ChannelId=?1 AND p.ScheduleKind=2 AND pi.Start<=?2 AND pi.Finish>?2
+    ORDER BY pi.Start DESC,pi.Id DESC LIMIT 1),v.DefaultCollectionId)", $suffix) };
+}
+
+/// Read the optional output channel source independently of the TV guide's channel list.
+///
+/// # Errors
+/// Returns a storage or decoding error if source identity or timing cannot be established.
+pub async fn teletext_source(
+    db: &mut SqliteConnection,
+    channel: i64,
+    at: ersatzrs_time::DateTime<ersatzrs_time::Utc>,
+) -> Result<Option<ersatzrs_core::repositories::JukeboxTeletextSource>> {
+    let bound:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM ChannelTeletextBinding b JOIN AddonInstallation a ON a.AddonId=b.AddonId AND a.Enabled=1
+        WHERE b.Enabled=1 AND b.ChannelId=? AND EXISTS(SELECT 1 FROM json_each(a.ManifestJson,'$.capabilities') cap WHERE json_extract(cap.value,'$.id')=?))")
+        .bind(channel).bind(ersatzrs_addon_contract::CAPABILITY_JUKEBOX_TELETEXT_CATALOG_V1).fetch_one(&mut *db).await?;
+    if !bound {
+        return Ok(None);
+    }
+    let clock = crate::repositories::common::encode_datetime(at);
+    let version: Option<String> =
+        sqlx::query_scalar(active_edition_query!("SELECT Generation", ""))
+            .bind(channel)
+            .bind(&clock)
+            .fetch_optional(&mut *db)
+            .await?;
+    let boundary:Option<String>=sqlx::query_scalar("SELECT MIN(boundary) FROM (
+        SELECT MIN(pi.Start) AS boundary FROM PlayoutItem pi JOIN Playout p ON p.Id=pi.PlayoutId WHERE p.ChannelId=?1 AND p.ScheduleKind=2 AND pi.Start>?2
+        UNION ALL SELECT MIN(pi.Finish) AS boundary FROM PlayoutItem pi JOIN Playout p ON p.Id=pi.PlayoutId WHERE p.ChannelId=?1 AND p.ScheduleKind=2 AND pi.Start<=?2 AND pi.Finish>?2)")
+        .bind(channel).bind(clock).fetch_one(db).await?;
+    Ok(Some(ersatzrs_core::repositories::JukeboxTeletextSource {
+        channel_id: channel,
+        generation: version
+            .map(|v| Uuid::parse_str(&v))
+            .transpose()
+            .map_err(|_| ViewerError::Unavailable)?,
+        next_boundary: boundary
+            .as_deref()
+            .map(|s| crate::repositories::common::decode_datetime("jukebox block boundary", s))
+            .transpose()?,
+    }))
+}
+/// Provide only on-air code and public clip metadata to a selected text producer.
+///
+/// # Errors
+/// Rejects missing channel authority, invalid edition data and database failures.
+pub async fn teletext_catalog(
+    pool: &DbPool,
+    channel: i64,
+    at: ersatzrs_time::DateTime<ersatzrs_time::Utc>,
+) -> Result<Option<ersatzrs_addon_contract::TeletextJukeboxCatalog>> {
+    // Read-only transaction: the opted-in binding and its published edition must agree.
+    let mut tx = pool.begin().await?;
+    if teletext_source(&mut tx, channel, at).await?.is_none() {
+        return Err(ViewerError::Unavailable);
+    }
+    let row = active_edition(&mut tx, channel, at).await?;
+    let Some((_, _, json)) = row else {
+        return Ok(None);
+    };
+    let edition: ViewerEdition = serde_json::from_str(&json)?;
+    Ok(Some(ersatzrs_addon_contract::TeletextJukeboxCatalog {
+        title: if edition.collection_name.is_empty() {
+            edition.title
+        } else {
+            edition.collection_name
+        },
+        entries: edition
+            .entries
+            .into_iter()
+            .map(|e| ersatzrs_addon_contract::TeletextJukeboxEntry {
+                code: e.code,
+                title: e.title,
+                artist: e.artist,
+            })
+            .collect(),
+    }))
+}
+
+/// Keep the viewer's receipt available while an unrelated block is on air.
+///
+/// # Errors
+/// Returns a storage error if the channel binding cannot be checked.
+pub async fn viewer_channel_enabled(pool: &DbPool, channel: i64) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM PublishedJukeboxViewer WHERE ChannelId=? AND CollectionId=DefaultCollectionId)").bind(channel).fetch_one(pool).await?)
+}
+
+/// Check whether a published collection supplies the ticker at a broadcast instant.
+///
+/// # Errors
+/// Returns a storage error if the scheduled occurrence cannot be resolved.
+pub async fn ticker_enabled_at(
+    pool: &DbPool,
+    channel: i64,
+    at: ersatzrs_time::DateTime<ersatzrs_time::Utc>,
+) -> Result<bool> {
+    ticker_enabled_at_connection(&mut *pool.acquire().await?, channel, at).await
+}
+/// Inspect the same occurrence inside an unpublished playout transaction.
+///
+/// # Errors
+/// Returns a storage error if the candidate occurrence cannot be resolved.
+pub async fn ticker_enabled_at_connection(
+    db: &mut SqliteConnection,
+    channel: i64,
+    at: ersatzrs_time::DateTime<ersatzrs_time::Utc>,
+) -> Result<bool> {
+    let sql = active_edition_query!("SELECT EXISTS(SELECT 1", ")");
+    Ok(sqlx::query_scalar(sql)
+        .bind(channel)
+        .bind(crate::repositories::common::encode_datetime(at))
+        .fetch_one(db)
+        .await?)
+}
+/// Check ticker availability on the channel now.
+///
+/// # Errors
+/// Returns a storage error if the active occurrence cannot be resolved.
+pub async fn ticker_enabled(pool: &DbPool, channel: i64) -> Result<bool> {
+    ticker_enabled_at(pool, channel, ersatzrs_time::Utc::now()).await
+}
+
+async fn active_edition(
+    db: &mut SqliteConnection,
+    channel: i64,
+    at: ersatzrs_time::DateTime<ersatzrs_time::Utc>,
+) -> Result<Option<(i64, bool, String)>> {
+    let sql = active_edition_query!("SELECT CollectionId,AutomaticApproval,Document", "");
+    Ok(sqlx::query_as(sql)
+        .bind(channel)
+        .bind(crate::repositories::common::encode_datetime(at))
+        .fetch_optional(db)
+        .await?)
+}
+
+/// Resolve the published repertoire for an output frame or an editor-supplied instant.
+///
+/// # Errors
+/// Returns an error if the scheduled collection or saved edition cannot be read.
+pub async fn published_catalog_at(
+    pool: &DbPool,
+    channel: i64,
+    at: ersatzrs_time::DateTime<ersatzrs_time::Utc>,
+) -> Result<Option<ViewerEdition>> {
+    let row = active_edition(&mut *pool.acquire().await?, channel, at).await?;
+    Ok(row
+        .map(|(_, _, doc)| serde_json::from_str(&doc))
+        .transpose()?)
+}
+/// Read the edition currently available to viewers.
+///
+/// # Errors
+/// Returns a storage or decoding error if the active edition cannot be read.
+pub async fn published_catalog(pool: &DbPool, channel: i64) -> Result<Option<ViewerEdition>> {
+    published_catalog_at(pool, channel, ersatzrs_time::Utc::now()).await
+}
+
+/// Resolve the displayed code and current channel moderation policy under the
+/// same writer lock used for queue admission, so stale forms cannot change clips.
+///
+/// # Errors
+/// Rejects stale editions, unknown codes and unavailable channels before admission.
+pub async fn submit_code(
+    pool: &DbPool,
+    channel: i64,
+    generation: &str,
+    code: &str,
+    requester: &str,
+    nonce: Uuid,
+) -> Result<SubmitOutcome> {
+    let mut tx = begin_write(pool).await?;
+    let now = ersatzrs_time::Utc::now();
+    let (collection, automatic, json) = active_edition(&mut tx, channel, now)
+        .await?
+        .ok_or(ViewerError::Unavailable)?;
+    let doc: ViewerEdition = serde_json::from_str(&json)?;
+    if doc.generation != generation {
+        return Err(ViewerError::Changed);
+    }
+    let clip = doc
+        .entries
+        .iter()
+        .find(|e| e.code == code)
+        .ok_or(ViewerError::Invalid(
+            "This code is not in the published collection.",
+        ))?;
+    let admission = if automatic {
+        Admission::AutoApprove
+    } else {
+        Admission::Moderate
+    };
+    let submission = Submission {
+        channel_id: channel,
+        source_id: VIEWER_SOURCE.into(),
+        media_item_id: clip.media_item_id,
+        requester_id: requester.into(),
+        idempotency_key: format!("{requester}.{nonce}"),
+    };
+    let outcome =
+        jukebox::submit_in_transaction(&mut tx, &submission, admission, now, Some(collection))
+            .await?;
+    tx.commit().await?;
+    Ok(outcome)
+}
+
+/// Check the private receipt against its channel, source and viewer session.
+///
+/// # Errors
+/// Returns a storage error if the receipt cannot be checked.
+pub async fn owns_request(pool: &DbPool, channel: i64, id: i64, requester: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM JukeboxRequest WHERE ChannelId=? AND Id=? AND SourceId=? AND RequesterId=?)")
+        .bind(channel).bind(id).bind(VIEWER_SOURCE).bind(requester).fetch_one(pool).await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn video(id: i64) -> CatalogVideo {
+        CatalogVideo {
+            media_item_id: id,
+            title: format!("Video {id}"),
+            artist: String::new(),
+            duration_ms: 1000,
+        }
+    }
+    fn codes(rows: &[(&str, i64)]) -> Vec<Assignment> {
+        rows.iter()
+            .map(|(code, id)| Assignment {
+                code: (*code).into(),
+                media_item_id: *id,
+            })
+            .collect()
+    }
+    fn proposal(rows: &[(&str, i64)]) -> Proposal {
+        Proposal {
+            title: "Jukebox".into(),
+            prompt: "Choose a video".into(),
+            entries: codes(rows),
+        }
+    }
+    #[test]
+    fn edition_accepts_both_limits_and_preserves_every_retained_assignment() {
+        let catalog = [video(5), video(11)];
+        let previous = codes(&[("999", 11), ("001", 3)]);
+        let doc = edition(
+            proposal(&[("999", 11), ("001", 5)]),
+            &catalog,
+            &previous,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(doc.entries[0].code, "001");
+        assert_eq!(doc.entries[1].title, "Video 11");
+        for invalid in [
+            [("999", 5), ("001", 11)],
+            [("001", 5), ("001", 11)],
+            [("000", 5), ("999", 11)],
+            [("01", 5), ("999", 11)],
+            [("1000", 5), ("999", 11)],
+            [("001", 3), ("999", 11)],
+            [("001", 5), ("999", 5)],
+        ] {
+            assert!(edition(proposal(&invalid), &catalog, &previous, &[]).is_err());
+        }
+    }
+}

@@ -482,6 +482,14 @@ impl BlockRepository for SqliteBlockRepository {
 
     async fn editor_options_admin(&self) -> Result<BlockEditorOptionsAdmin> {
         Ok(BlockEditorOptionsAdmin {
+            jukebox_collection_ids: sqlx::query_scalar::<_, i64>(
+                r#"SELECT "CollectionId" FROM "JukeboxEdition""#,
+            )
+            .fetch_all(&self.0)
+            .await
+            .repository()?
+            .into_iter()
+            .collect(),
             collections: list_named_options(
                 &self.0,
                 r#"SELECT "Id", "Name" FROM "Collection" ORDER BY "Name", "Id""#,

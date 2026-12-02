@@ -84,9 +84,7 @@ async fn capture(
         .policy
         .guide_limits
         .ok_or_else(|| failure(TeletextAuthoringStatus::InvalidPolicy))?;
-    let ids = input
-        .guide_channel_ids()
-        .ok_or_else(|| failure(TeletextAuthoringStatus::InvalidInput))?;
+    let ids = input.guide_channel_ids().unwrap_or(&[]);
     let mut read = GuideReadBudget::new_with_expansion(
         GuideReadLimits {
             max_records: limits.max_records,
@@ -99,7 +97,10 @@ async fn capture(
     );
     let captured = capture_source_bound_teletext_guide_with_hold(
         pool,
-        ids,
+        crate::host::teletext_guide::GuideChannels {
+            ids,
+            output: Some(input.channel_id()),
+        },
         Utc::now(),
         &mut read,
         operation.deadline,

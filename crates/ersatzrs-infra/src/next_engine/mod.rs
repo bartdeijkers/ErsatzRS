@@ -24,6 +24,7 @@ mod fallback;
 mod graphics;
 pub mod host;
 pub mod indexed_runtime;
+mod jukebox;
 mod live_subtitles;
 pub mod manager;
 pub mod media;

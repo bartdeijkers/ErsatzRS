@@ -7,6 +7,7 @@ pub mod channels;
 pub mod config;
 pub mod health;
 mod health_document;
+pub(crate) mod jukebox;
 pub(crate) mod listeners;
 pub mod media_sources;
 pub mod preparation_worker;

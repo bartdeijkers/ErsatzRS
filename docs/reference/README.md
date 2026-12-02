@@ -25,6 +25,7 @@ supported combinations. Procedures and background are indexed from the
 ## Add-on contracts
 
 - [Add-on platform overview](addons.md)
+- [Video-jukebox API v1](video-jukebox-api.md)
 - [Add-on packages](addon-packages.md)
 - [Add-on repositories](addon-repositories.md)
 - [Add-on runtime](addon-runtime.md)

@@ -669,6 +669,7 @@ fn effective_guide_fence_requests_and_lifecycle_survive_without_live_authority()
     .unwrap();
     let fence = TeletextGuideSourceFence {
         version: TELETEXT_GUIDE_SOURCE_FENCE_VERSION,
+        jukebox: None,
         context_digest_version: TELETEXT_GUIDE_CONTEXT_DIGEST_VERSION,
         context_digest: [0x5a; 32],
         channel_ids: vec![17],

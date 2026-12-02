@@ -1,7 +1,10 @@
 //! The channel save explicitly validates and selects a complete immutable edition.
 use super::{AppState, ControlResult};
 use crate::admin::server_fns::{
-    teletext::{load_channel_teletext_for_application, ChannelTeletextData, GUIDE_ADDON},
+    teletext::{
+        jukebox_start, load_channel_teletext_for_application, ChannelTeletextData, GUIDE_ADDON,
+        JUKEBOX_TELETEXT_ADDON,
+    },
     teletext_atlas::{assignments, AtlasEdition, AtlasPage},
 };
 use crate::host::teletext_authoring::{
@@ -146,6 +149,9 @@ fn candidate(
                     .map_or(1, |e| usize::from(e.subpages))
             });
         input["entry"] = serde_json::json!({"page":link.page.parse::<u16>().map_err(|_|"invalid-input")?,"subcode":u16::from(count>1)});
+    } else if let Some(page) = jukebox_start(data)? {
+        input["entry_addon_id"] = JUKEBOX_TELETEXT_ADDON.into();
+        input["entry"] = serde_json::json!({"page":page,"subcode":0});
     } else {
         return Err("unavailable");
     }
@@ -216,12 +222,11 @@ pub async fn picture(State(state): State<AppState>, Form(form): Form<Submission>
             .await
             .map_err(|e| e.code());
         }
-        let request = candidate(
-            &data,
-            &guides,
-            &pages,
-            true,
-        )?;
+        // A disabled TV guide can still be inspected as a working draft. An
+        // active jukebox owns its own entry page even with the guide disabled.
+        let working_guide = guides.iter().any(|p| p.page == owner.page)
+            && jukebox_start(&data)? != Some(owner.page);
+        let request = candidate(&data, &guides, &pages, form.guide_on.as_deref()==Some("1") || working_guide)?;
         atlas::picture(&state, request, &elements, owner, form.reveal.unwrap_or(false), until)
             .await
             .map_err(|e| e.code())
@@ -325,7 +330,10 @@ async fn publish(state: &AppState, form: &Submission) -> ControlResult<i64> {
     }
     let key = publication_key(&data, &pages, &elements, guide_on)?;
     if let Some(id) = generation {
-        if current.selection.as_deref() == Some(&form.selection)
+        // A repertoire can change independently of the Atlas layout and the
+        // add-on profile. Save must capture those codes again.
+        if jukebox_start(&data)?.is_none()
+            && current.selection.as_deref() == Some(&form.selection)
             && current.publication_key.as_ref() == Some(&key)
         {
             return Ok(id);
@@ -347,7 +355,7 @@ async fn publish(state: &AppState, form: &Submission) -> ControlResult<i64> {
         .await
         .map_err(|_| "unavailable")?
         .ok_or("invalid-input")?;
-    if !guide_on && elements.is_empty() {
+    if !guide_on && elements.is_empty() && jukebox_start(&data)?.is_none() {
         if state
             .application
             .finish_teletext_atlas_off(form.channel_id, revision, generation, pending)
@@ -422,7 +430,28 @@ fn publication_key(
                 .map(|e| (e.id, e.revision))
         })
         .collect::<Vec<_>>();
-    let signature = if guide_on && !elements.is_empty() {
+    let signature = if let Some(first) = jukebox_start(data)? {
+        let source = data
+            .addons
+            .iter()
+            .find(|a| a.addon_id == JUKEBOX_TELETEXT_ADDON)
+            .ok_or("selection-changed")?;
+        let revision = source
+            .binding
+            .as_ref()
+            .and_then(|b| source.profiles.iter().find(|p| p.id == b.profile_id))
+            .map(|p| p.revision);
+        serde_json::to_vec(&(
+            "atlas-jukebox-v1",
+            guide_on,
+            pages,
+            versions,
+            first,
+            &source.installation,
+            &source.binding,
+            revision,
+        ))
+    } else if guide_on && !elements.is_empty() {
         // Earlier mixed editions omitted library destinations from the broadcast index.
         serde_json::to_vec(&("atlas-index-v2", guide_on, pages, versions))
     } else {
@@ -452,7 +481,9 @@ fn validate_layout(
 ) -> ControlResult<(Vec<AtlasPage>, Vec<ersatzrs_domain::TeletextAtlasElement>)> {
     use ersatzrs_domain::{TeletextAtlasElement, TeletextElementInstance, TeletextInstanceSheet};
     let addresses = pages.iter().map(|p| p.page).collect::<BTreeSet<_>>();
-    if pages.is_empty() || addresses.len() != pages.len() {
+    if (pages.is_empty() && (guide_on || jukebox_start(data)?.is_none()))
+        || addresses.len() != pages.len()
+    {
         return Err("invalid-input");
     }
     let inactive = pages

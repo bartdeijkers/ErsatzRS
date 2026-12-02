@@ -17,7 +17,7 @@ setting values use these names:
 |---|---|
 | `ERSATZRS_ADDON_ID`, `ERSATZRS_ADDON_VERSION` | Active package identity. |
 | `ERSATZRS_ADDON_DATA_DIR`, `ERSATZRS_ADDON_CACHE_DIR` | Per-add-on writable roots. |
-| `ERSATZRS_ADDON_SETTING_<KEY>` | Resolved non-secret setting. |
+| `ERSATZRS_ADDON_SETTING_<KEY>` | Resolved non-secret executable setting. Jukebox repeat intervals are host scheduling settings. |
 | `ERSATZRS_ADDON_SECRET_<KEY>` | Secret resolved from a named environment reference. |
 | `ERSATZRS_ADDON_SECRET_FILE_<KEY>` | Configured secret-file path. |
 | `FFMPEG_BIN`, `FFPROBE_BIN` | Managed tool paths when `managed_ffmpeg` is declared. |

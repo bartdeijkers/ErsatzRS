@@ -89,6 +89,7 @@ async fn fence_for_version(fixture: &Fixture, version: u16) -> TeletextGuideSour
     assert_eq!(snapshot.channel(1).unwrap().occurrences().len(), 1);
     TeletextGuideSourceFence {
         version: 1,
+        jukebox: None,
         context_digest_version: version,
         context_digest: digest,
         channel_ids: vec![1],

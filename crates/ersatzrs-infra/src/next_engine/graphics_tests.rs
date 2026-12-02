@@ -511,3 +511,169 @@ fn plain_watermark_fixture() -> Vec<ResolvedPlaybackWatermark> {
         },
     ]
 }
+
+#[tokio::test]
+async fn jukebox_ticker_published_for_native_and_next_only_with_enabled_binding() {
+    let (pool, locker, channel, now) = super::super::schedule::tests::fixture().await;
+    let items = crate::next_engine::schedule::read_locked(
+        &pool,
+        &locker,
+        &channel,
+        now,
+        now + TimeDelta::minutes(2),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let mut media = items.items[0].clone();
+    let mut profile = playback::PlaybackProfile {
+        profile: FFmpegProfile {
+            transcode_video: true,
+            video_format: FFmpegProfileVideoFormat::H264,
+            ..Default::default()
+        },
+        resolution: Resolution {
+            width: 640,
+            height: 360,
+            ..Default::default()
+        },
+    };
+    let frame = ersatzrs_ffmpeg::FrameSize::new(640, 360);
+    let ctx = ticker_context(&channel, &media, frame);
+    let dir = tempfile::tempdir().unwrap();
+    seed_ticker_editions(&pool).await;
+    let native = || playback::render_playback_graphics_overlays(&pool, &[], &ctx, dir.path());
+    assert!(native().await.unwrap().overlays.is_empty());
+    assert!(ticker_projection(&pool, &channel, &media, &profile)
+        .await
+        .is_none());
+    sqlx::query("INSERT INTO JukeboxViewerBinding VALUES (?,700,0)")
+        .bind(channel.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let plan = ticker_projection(&pool, &channel, &media, &profile)
+        .await
+        .unwrap();
+    assert_eq!(
+        plan.binding.region,
+        Some(playback::jukebox_ticker::region(frame))
+    );
+    let artifacts = native().await.unwrap();
+    assert_eq!(artifacts.overlays.len(), 1);
+    let script = std::fs::read_to_string(dir.path().join("jukebox-ticker.ass")).unwrap();
+    assert!(script.contains("}614\n") && script.contains("}On Air  —  Band"));
+    // A second edition takes over at the exact start of the next Block item.
+    let second = &items.items[1];
+    let mut late = ctx.clone();
+    late.render_time = second.item.start;
+    late.playout_item_id = Some(second.item.id);
+    let artifacts = playback::render_playback_graphics_overlays(&pool, &[], &late, dir.path())
+        .await
+        .unwrap();
+    assert_eq!(artifacts.overlays.len(), 1);
+    let script = std::fs::read_to_string(dir.path().join("jukebox-ticker.ass")).unwrap();
+    assert!(script.contains("}231\n") && !script.contains("}614\n"));
+    assert!(ticker_projection(&pool, &channel, second, &profile)
+        .await
+        .is_some());
+
+    // In a candidate transaction the first item becomes ordinary programming.
+    // Its staged projection must agree with that new item even though the
+    // committed reader still sees collection 700 on air.
+    let mut tx = crate::db::begin_write(&pool).await.unwrap();
+    sqlx::query("UPDATE PlayoutItem SET CollectionKey=NULL WHERE Id=1")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    media.candidate_overlays = Some(
+        playback::CandidateOverlayContext::read(&mut tx, media.item.id, now, channel.id, now)
+            .await
+            .unwrap(),
+    );
+    tx.rollback().await.unwrap();
+    assert!(ticker_projection(&pool, &channel, &media, &profile)
+        .await
+        .is_none());
+    media.candidate_overlays = None;
+    assert!(ticker_projection(&pool, &channel, &media, &profile)
+        .await
+        .is_some());
+    profile.profile.video_format = FFmpegProfileVideoFormat::Copy;
+    assert!(ticker_projection(&pool, &channel, &media, &profile)
+        .await
+        .is_none());
+    profile.profile.video_format = FFmpegProfileVideoFormat::H264;
+    sqlx::query("DELETE FROM AddonInstallation WHERE AddonId='test-viewer'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(native().await.unwrap().overlays.is_empty());
+    assert!(ticker_projection(&pool, &channel, &media, &profile)
+        .await
+        .is_none());
+}
+
+async fn ticker_projection(
+    pool: &DbPool,
+    channel: &Channel,
+    media: &ScheduledMedia,
+    profile: &playback::PlaybackProfile,
+) -> Option<Box<CanvasProjection>> {
+    let mut projected = protocol::PlayoutItem {
+        id: "fixture".into(),
+        start: media.item.start,
+        finish: media.item.finish,
+        source: None,
+        tracks: None,
+        watermark: None,
+        graphics: vec![],
+    };
+    project(pool, channel, media, profile, &mut projected, &[], &[])
+        .await
+        .unwrap()
+}
+
+async fn seed_ticker_editions(pool: &DbPool) {
+    sqlx::raw_sql(r#"UPDATE FFmpegProfile SET TranscodeVideo=1, VideoFormat=1 WHERE Id=1;
+        INSERT INTO Collection (Id,Name,UseCustomPlaybackOrder) VALUES (700,'music',0),(701,'late music',0);
+        INSERT INTO AddonInstallation(AddonId,Version,Enabled,PackageSha256,ContentSha256,ManifestJson,InstallPath,InstalledAt,UpdatedAt)
+        VALUES ('test-viewer','1',1,'digest','digest','{}','fixture','2026-01-01','2026-01-01');
+        INSERT INTO JukeboxChannel VALUES (1,700);
+        UPDATE Playout SET ScheduleKind=2 WHERE Id=1;
+        UPDATE PlayoutItem SET CollectionKey='{"CollectionType":0,"CollectionId":700}' WHERE Id=1;
+        UPDATE PlayoutItem SET CollectionKey='{"CollectionType":0,"CollectionId":701}' WHERE Id=2"#).execute(pool).await.unwrap();
+    for (id, generation, code, title) in [
+        (700, "edition-a", "614", "On Air"),
+        (701, "edition-b", "231", "Other video"),
+    ] {
+        let document = serde_json::json!({"generation":generation, "title":"Edition", "prompt":"Request",
+            "entries":[{"code":code,"title":title,"artist":"Band","media_item_id":10}]});
+        sqlx::query("INSERT INTO JukeboxEdition(CollectionId,AddonId,ContentSha256,Generation,Document) VALUES(?,'test-viewer','digest',?,?)")
+            .bind(id).bind(generation).bind(document.to_string()).execute(pool).await.unwrap();
+    }
+}
+
+fn ticker_context(
+    channel: &Channel,
+    media: &ScheduledMedia,
+    frame: ersatzrs_ffmpeg::FrameSize,
+) -> playback::PlaybackGraphicsRenderContext {
+    let now = media.item.start;
+    playback::PlaybackGraphicsRenderContext {
+        channel_id: channel.id,
+        channel_number: channel.number.clone(),
+        render_time: now,
+        playout_item_id: Some(media.item.id),
+        media: crate::graphics_template::GraphicsMedia::Persisted(media.item.media_item_id),
+        media_path: String::new(),
+        channel_start_time: now,
+        content_start_time: now,
+        content_finish_time: None,
+        stream_seek_seconds: 0.0,
+        duration_seconds: 10.0,
+        frame_size: frame,
+        square_pixel_frame_size: frame,
+        frame_rate: None,
+    }
+}

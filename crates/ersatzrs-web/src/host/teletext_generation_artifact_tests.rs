@@ -187,6 +187,7 @@ fn guide_qualification() -> ersatzrs_core::repositories::TeletextGuideGeneration
         .unwrap();
     TeletextGuideSourceFence {
         version: TELETEXT_GUIDE_SOURCE_FENCE_VERSION,
+        jukebox: None,
         context_digest_version: TELETEXT_GUIDE_CONTEXT_DIGEST_VERSION,
         context_digest: [7; 32],
         channel_ids: vec![1, 2],

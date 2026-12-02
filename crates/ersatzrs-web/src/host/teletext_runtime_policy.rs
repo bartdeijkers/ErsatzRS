@@ -359,8 +359,8 @@ fn check_guide_channels(
     if policy.guide_limits.is_none() {
         return Err(TeletextAuthoringPolicyError::InvalidJson);
     }
-    if channels.is_empty() || channels.len() > ersatzrs_addon_contract::MAX_TELETEXT_PAGES_CHANNELS
-    {
+    // The host admits an empty list only when the output has its own jukebox source.
+    if channels.len() > ersatzrs_addon_contract::MAX_TELETEXT_PAGES_CHANNELS {
         return Err(TeletextAuthoringPolicyError::InvalidOwner);
     }
     let mut identities = std::collections::BTreeSet::new();
@@ -1957,8 +1957,12 @@ mod tests {
                 TeletextAuthoringPolicyError::InvalidJson,
             );
         }
+        let mut output_only = baseline.clone();
+        output_only["guide_channel_ids"] = json!([]);
+        let parsed =
+            parse_native_teletext_authoring_input(&output_only.to_string(), &policy).unwrap();
+        assert_eq!(parsed.guide_channel_ids(), Some([].as_slice()));
         for value in [
-            json!([]),
             json!([0]),
             json!([-1]),
             json!([2, 2]),

@@ -34,6 +34,7 @@ pub(super) enum IdlePolicy {
 }
 
 pub struct NextSession {
+    pub(super) jukebox: Option<std::sync::Arc<super::jukebox::Tracker>>,
     pub(super) started_at: ersatzrs_time::DateTime<ersatzrs_time::Utc>,
     number: String,
     output: PathBuf,
@@ -100,6 +101,7 @@ impl NextSession {
     pub fn new(number: String, output: PathBuf, deadline: Instant) -> Self {
         let started_at = ersatzrs_time::Utc::now();
         Self {
+            jukebox: None,
             started_at,
             number,
             output,
@@ -347,7 +349,10 @@ impl NextSession {
                     let last_access = *self.last_access.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     if idle.is_some_and(|timeout| last_access.elapsed() >= timeout) { return Ok(SessionExit::Idle); }
                 }
-                _ = heartbeat.tick(), if matches!(policy, IdlePolicy::Host(_)) => process.touch().await?,
+                _ = heartbeat.tick(), if self.jukebox.is_some() || matches!(policy, IdlePolicy::Host(_)) => {
+                    if matches!(policy, IdlePolicy::Host(_)) { process.touch().await?; }
+                    if let Some(tracker) = &self.jukebox { tracker.reconcile().await; }
+                }
                 () = self.demand.notified(), if matches!(policy, IdlePolicy::Worker) => process.touch().await?,
             }
         }
@@ -372,6 +377,13 @@ impl Drop for TerminalState<'_> {
 
 #[async_trait]
 impl HlsSessionHandle for NextSession {
+    async fn jukebox_receipt(
+        &self,
+        name: &str,
+    ) -> Option<std::sync::Arc<dyn ersatzrs_core::hls::HlsJukeboxReceipt>> {
+        self.jukebox.as_ref()?.receipt(name).await
+    }
+
     fn channel_number(&self) -> &str {
         &self.number
     }

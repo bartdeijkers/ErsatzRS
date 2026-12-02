@@ -66,7 +66,7 @@ const HW_ACCEL_RKMPP: i32 = 7;
 const VAAPI_DRIVER_AUTO: i32 = 0;
 
 #[cfg(test)]
-const REGISTERED_HEALTH_CHECK_TITLES: [&str; 53] = [
+const REGISTERED_HEALTH_CHECK_TITLES: [&str; 54] = [
     "ErsatzTV Downgrade",
     "Database Migration",
     "Database Migration Checksum",
@@ -112,6 +112,7 @@ const REGISTERED_HEALTH_CHECK_TITLES: [&str; 53] = [
     "YAML Playout State",
     "External JSON Playout State",
     "Scan Refresh State",
+    "Video-jukebox requests",
     "Mirror Channels",
     "Output Dynamic Range",
     "Dolby Vision",
@@ -314,6 +315,9 @@ fn registered_health_checks(
         Box::new(YamlPlayoutStateHealthCheck::new(pool.clone())),
         Box::new(ExternalJsonPlayoutStateHealthCheck::new(pool.clone())),
         Box::new(ScanRefreshStateHealthCheck::new(pool.clone())),
+        Box::new(checks::JukeboxHealthCheck(
+            crate::repositories::SqliteJukeboxRepository(pool.clone()),
+        )),
         Box::new(MirrorChannelHealthCheck::new(pool.clone())),
         Box::new(OutputDynamicRangeHealthCheck::new(pool.clone())),
         Box::new(DolbyVisionHealthCheck::new(

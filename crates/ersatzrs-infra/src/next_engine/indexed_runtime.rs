@@ -62,6 +62,8 @@ struct OutputFiles {
     subtitle_playlist: String,
     ready: String,
     heartbeat: String,
+    #[serde(default)]
+    jukebox_observations_v1: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -154,6 +156,24 @@ pub(crate) async fn validate_worker_indexed_session(
     probe_contract(binary, TIMEOUT, None, validate_indexed_session)
         .await
         .map(|_| ())
+}
+
+/// Verify the private playback evidence contract before enabling a Next jukebox.
+///
+/// # Errors
+/// Returns a redacted error for an unavailable executable or missing contract.
+pub async fn validate_jukebox_worker() -> Result<(), IndexedRuntimeError> {
+    let binary = super::host::channel_binary().map_err(|_| IndexedRuntimeError::Probe)?;
+    probe_contract(&binary, TIMEOUT, None, |output| {
+        let files = description(output)?.contract.output_files;
+        if files.jukebox_observations_v1.as_deref() == Some(super::jukebox::FILE) {
+            Ok(())
+        } else {
+            Err(IndexedRuntimeError::Contract)
+        }
+    })
+    .await
+    .map(|_| ())
 }
 
 pub(crate) async fn validate_worker_session(binary: &Path) -> Result<(), IndexedRuntimeError> {

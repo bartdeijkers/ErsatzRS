@@ -45,6 +45,9 @@ impl TeletextGuideSourceFence {
         now: DateTime<Utc>,
     ) -> Result<TeletextGuideGenerationQualification, TeletextGuideQualificationError> {
         let mut valid_until = next_midnight(self)?;
+        if let Some(at) = self.jukebox.as_ref().and_then(|j| j.next_boundary) {
+            valid_until = valid_until.min(at);
+        }
         for programme in programmes {
             for boundary in [programme.programme.start, programme.programme.stop]
                 .into_iter()
@@ -80,7 +83,15 @@ impl TeletextGuideGenerationQualification {
         now: DateTime<Utc>,
     ) -> Result<(), TeletextGuideQualificationError> {
         let midnight = next_midnight(&self.source)?;
-        if self.valid_until <= self.source.captured_at || self.valid_until > midnight {
+        if self.valid_until <= self.source.captured_at
+            || self.valid_until > midnight
+            || self
+                .source
+                .jukebox
+                .as_ref()
+                .and_then(|s| s.next_boundary)
+                .is_some_and(|at| self.valid_until > at)
+        {
             return Err(TeletextGuideQualificationError::Boundary);
         }
         if now < self.source.captured_at {
@@ -97,7 +108,7 @@ fn next_midnight(
     source: &TeletextGuideSourceFence,
 ) -> Result<DateTime<Utc>, TeletextGuideQualificationError> {
     source.validate()?;
-    if source.channel_ids.is_empty() {
+    if source.channel_ids.is_empty() && source.jukebox.is_none() {
         return Err(TeletextGuideSourceFenceError::Channels.into());
     }
     if source.context_digest_version != TELETEXT_GUIDE_CONTEXT_DIGEST_VERSION {

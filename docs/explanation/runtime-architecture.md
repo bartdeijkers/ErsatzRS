@@ -11,6 +11,7 @@ flowchart LR
     Admin[Media administrator] -->|configures sources, schedules, channels, and add-ons| System[ErsatzRS]
     Viewer[Viewer] -->|watches linear channels through a client| Client[IPTV, HLS, or HDHomeRun client]
     Client -->|loads playlists, guide data, and streams| System
+    Adapter[Jukebox adapter] -->|submits viewer requests and reads status| System
     Sources[Local media and provider systems] -->|supply files and metadata| System
     System -->|retrieves metadata and media| Sources
     Admin -->|clones a checkout or uploads an offline bundle| Repository[Local add-on repository]
@@ -35,6 +36,7 @@ types are listed in the [HTTP](../reference/http-endpoints.md) and
 ```mermaid
 flowchart LR
     Admin[Administrator browser]
+    Adapter[Jukebox adapter]
     Client[IPTV / HLS / HDHomeRun client]
     Sources[Media files and provider systems]
     Repository[Operator-managed checkout<br/>or offline bundle]
@@ -61,6 +63,7 @@ flowchart LR
     Scanner -->|scans files and provider metadata| Sources
     Web -->|stores packages and runtime state| State
     Scanner -->|reads installed package state| State
+    Adapter -->|authenticated HTTP requests and SSE| Web
     Admin -->|updates checkout or uploads bundle| Repository
     Web -->|scans manifests and package files| Repository
     Web -->|starts bounded capability operations| Addon
@@ -107,7 +110,8 @@ root, scanner integration, SQL migrations, and process-spawn paths in this
 source tree. The repository node is operator-managed input, not a network
 service or an ErsatzRS-owned Git process.
 
-Teletext runtime components and the Phase 10 video-jukebox request API are not
-shown because they do not yet have implementation evidence. They must not be
-added to this current-state diagram merely because a plan or accepted decision
-describes them.
+An independent jukebox adapter submits requests through the management listener
+and follows the event stream. The host persists requests in SQLite and matches
+playback evidence to each scheduled item. A compatible Next worker supplies
+private segment observations. See the [video-jukebox API](../reference/video-jukebox-api.md)
+and [ADR 0141](../adr/0141-video-jukebox-request-contract.md).

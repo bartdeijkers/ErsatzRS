@@ -2761,8 +2761,12 @@ pub async fn save_addon_setting(
     addon_id: &str,
     setting: &AddonSettingValue,
 ) -> Result<(), AddonError> {
-    let installation = load_installed_addon(pool, addon_id)
-        .await?
+    let mut transaction = crate::db::begin_write(pool).await.map_err(database_error)?;
+    lock_addon_lifecycle(&mut transaction).await?;
+    let installed = list_installed_addons_in_transaction(&mut transaction).await?;
+    let installation = installed
+        .iter()
+        .find(|item| item.addon_id == addon_id)
         .ok_or_else(|| AddonError::NotFound("add-on is not installed".to_owned()))?;
     let definition = installation
         .manifest
@@ -2771,16 +2775,29 @@ pub async fn save_addon_setting(
         .find(|item| item.key == setting.key)
         .ok_or_else(|| AddonError::Validation("setting is not declared by manifest".to_owned()))?;
     let clear_setting = should_clear_optional_setting(&installation.manifest, definition, setting);
+    let host_cooldown = installation
+        .manifest
+        .is_jukebox_cooldown_setting(&setting.key);
+    if host_cooldown
+        && setting
+            .value
+            .as_deref()
+            .and_then(ersatzrs_addon_contract::parse_jukebox_cooldown_minutes)
+            .is_none()
+    {
+        return Err(AddonError::Validation(format!(
+            "{} requires whole minutes between 0 and {}",
+            setting.key,
+            ersatzrs_addon_contract::MAX_JUKEBOX_COOLDOWN_MINUTES
+        )));
+    }
     if !clear_setting {
         validate_setting_value(definition, setting)?;
         validate_storage_path_override(&installation.manifest, setting)?;
     }
 
-    let mut transaction = crate::db::begin_write(pool).await.map_err(database_error)?;
-    lock_addon_lifecycle(&mut transaction).await?;
-    let installed = list_installed_addons_in_transaction(&mut transaction).await?;
     let enabled_dependents = dependent_addon_ids_from_installations(&installed, addon_id, true);
-    if !enabled_dependents.is_empty() {
+    if !host_cooldown && !enabled_dependents.is_empty() {
         return Err(AddonError::Validation(format!(
             "disable dependent add-on(s) before changing {} settings: {}",
             addon_id,
@@ -2795,33 +2812,24 @@ pub async fn save_addon_setting(
             .await
             .map_err(database_error)?;
     } else {
-        let updated = sqlx::query(
-            r#"UPDATE "AddonSetting" SET "Value" = ?, "ReferenceKind" = ?, "Reference" = ?
-               WHERE "AddonId" = ? AND "Key" = ?"#,
+        sqlx::query(
+            r#"INSERT INTO "AddonSetting" ("AddonId", "Key", "Value", "ReferenceKind", "Reference")
+               VALUES (?, ?, ?, ?, ?) ON CONFLICT ("AddonId", "Key") DO UPDATE SET
+               "Value"=excluded."Value", "ReferenceKind"=excluded."ReferenceKind", "Reference"=excluded."Reference""#,
         )
+        .bind(addon_id)
+        .bind(&setting.key)
         .bind(&setting.value)
         .bind(setting.reference_kind.map(AddonSecretReferenceKind::as_str))
         .bind(&setting.reference)
-        .bind(addon_id)
-        .bind(&setting.key)
         .execute(&mut *transaction)
         .await
         .map_err(database_error)?;
-        if updated.rows_affected() == 0 {
-            sqlx::query(
-                r#"INSERT INTO "AddonSetting" (
-                       "AddonId", "Key", "Value", "ReferenceKind", "Reference"
-                   ) VALUES (?, ?, ?, ?, ?)"#,
-            )
-            .bind(addon_id)
-            .bind(&setting.key)
-            .bind(&setting.value)
-            .bind(setting.reference_kind.map(AddonSecretReferenceKind::as_str))
-            .bind(&setting.reference)
-            .execute(&mut *transaction)
-            .await
-            .map_err(database_error)?;
-        }
+    }
+    if host_cooldown {
+        // Only the scheduler reads these values. Executable inputs and readiness stay current.
+        transaction.commit().await.map_err(database_error)?;
+        return Ok(());
     }
     let now = Utc::now().to_rfc3339();
     let next_revision = Uuid::new_v4().to_string();
@@ -3414,6 +3422,13 @@ async fn complete_addon_command(
         runtime,
     )?;
     check_resolution_fence(fence)?;
+    if operation == "pages"
+        && installation
+            .manifest
+            .has_capability(ersatzrs_addon_contract::CAPABILITY_JUKEBOX_TELETEXT_CATALOG_V1)
+    {
+        environment.insert("ERSATZRS_ADDON_JUKEBOX_CATALOG".into(), "1".into());
+    }
     let (program, mut args) = platform_command(kind, &executable)?;
     args.push(operation.to_owned());
     let tool_paths = if fence.is_some() {
@@ -3489,7 +3504,10 @@ async fn resolve_verified_entrypoint(
 fn validate_supported_operation(capability: &str, operation: &str) -> Result<(), AddonError> {
     let supported = matches!(
         (capability, operation),
-        (CAPABILITY_TOOL_UPDATE_V1, "update")
+        (
+            ersatzrs_addon_contract::CAPABILITY_JUKEBOX_VIEWER_V1,
+            "viewer"
+        ) | (CAPABILITY_TOOL_UPDATE_V1, "update")
             | (
                 CAPABILITY_ADDON_CHECK_V1 | CAPABILITY_MEDIA_LIST_SOURCE_CHECK_V1,
                 "check",
@@ -4440,6 +4458,9 @@ fn resolve_setting_environment(
         ),
     ]);
     for definition in &manifest.settings {
+        if manifest.is_jukebox_cooldown_setting(&definition.key) {
+            continue;
+        }
         let setting = configured.get(definition.key.as_str()).copied();
         if definition.kind == AddonSettingKind::SecretReference {
             let Some(setting) = setting else {
@@ -7023,6 +7044,64 @@ printf '%s' '{"status":"warning","code":"tool-update-failed-stale","message":"St
         .await
         .expect("count deleted retained artifacts");
         assert_eq!(retained_state, 0);
+    }
+
+    #[tokio::test]
+    async fn jukebox_cooldown_save_rejects_bad_defaults_without_disabling_the_viewer() {
+        use ersatzrs_addon_contract::{
+            AddonSettingDefinition, CAPABILITY_JUKEBOX_VIEWER_V1, VIDEO_COOLDOWN_MINUTES_KEY,
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let db = format!("sqlite:{}", temp.path().join("settings.db").display());
+        let pool = crate::db::init(&db).await.unwrap();
+        let mut manifest = fixture_manifest("org.ersatzrs.addon.fixture");
+        manifest.capabilities.push(AddonCapability {
+            id: CAPABILITY_JUKEBOX_VIEWER_V1.into(),
+            options: Vec::new(),
+        });
+        manifest.settings.push(AddonSettingDefinition {
+            key: VIDEO_COOLDOWN_MINUTES_KEY.into(),
+            label: localized("Same video"),
+            kind: AddonSettingKind::Integer,
+            required: true,
+            default: Some("60".into()),
+            options: Vec::new(),
+            suggested_reference: None,
+        });
+        insert_fixture_installation(&pool, &manifest, true).await;
+        let mut edit = AddonSettingValue {
+            key: VIDEO_COOLDOWN_MINUTES_KEY.into(),
+            value: Some("180".into()),
+            reference_kind: None,
+            reference: None,
+        };
+        save_addon_setting(&pool, &manifest.id, &edit)
+            .await
+            .unwrap();
+        for bad in ["-1", "1.5", "2147483648", ""] {
+            edit.value = Some(bad.into());
+            assert!(matches!(
+                save_addon_setting(&pool, &manifest.id, &edit).await,
+                Err(AddonError::Validation(_))
+            ));
+        }
+        let stored = load_addon_settings(&pool, &manifest.id).await.unwrap();
+        assert_eq!(stored[0].value.as_deref(), Some("180"));
+        assert!(
+            load_installed_addon(&pool, &manifest.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .enabled
+        );
+        let env = resolve_setting_environment(
+            &manifest,
+            "fixture",
+            &stored,
+            &AddonRuntimeContext::default(),
+        )
+        .unwrap();
+        assert!(!env.contains_key("ERSATZRS_ADDON_SETTING_VIDEO_COOLDOWN_MINUTES"));
     }
 
     #[tokio::test]

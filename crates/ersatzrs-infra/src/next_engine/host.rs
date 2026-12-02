@@ -326,11 +326,19 @@ impl NextHost {
         registry: Arc<dyn HlsSessionRegistry>,
         request: NextStart,
     ) -> Option<tokio::task::JoinHandle<()>> {
-        let session = Arc::new(NextSession::new(
+        let mut session = NextSession::new(
             request.number.clone(),
             request.output.clone(),
             request.deadline,
-        ));
+        );
+        if !request.preview {
+            session.jukebox = Some(super::jukebox::Tracker::new(
+                &request.output,
+                self.pool.clone(),
+                request.channel_id,
+            ));
+        }
+        let session = Arc::new(session);
         if !registry.try_insert(session.clone()).await {
             if let Some(existing) = registry.try_get(&request.number).await {
                 existing.touch();

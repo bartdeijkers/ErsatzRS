@@ -60,7 +60,7 @@ pub(super) fn muxrate() -> i64 {
     MpegTsMuxingOptions::from_bitrates(Some(VIDEO_KBPS), Some(AUDIO_KBPS)).muxrate_bps
 }
 
-fn output_policy() -> TeletextOutputConfig {
+pub(super) fn output_policy() -> TeletextOutputConfig {
     TeletextOutputConfig {
         program: 1,
         elementary_pid: 512,

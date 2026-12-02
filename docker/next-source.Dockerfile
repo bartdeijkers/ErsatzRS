@@ -62,7 +62,11 @@ RUN set -eu; case "$NEXT_TARGET" in \
     esac; \
     version=$(python3 -c 'import json; print(json.load(open("/next/ersatzrs-source.json"))["distribution_version"])'); \
     test "$("$@" /next/ersatztv-channel --version)" = "ersatztv-channel $version"; \
-    "$@" /next/ersatztv-channel describe | python3 -c 'import json,sys; assert "ersatzrs.playout-index.v1" in json.load(sys.stdin)["contract"]["playout_layouts"]'
+    "$@" /next/ersatztv-channel describe | python3 -c 'import json,sys; assert "ersatzrs.playout-index.v1" in json.load(sys.stdin)["contract"]["playout_layouts"]' ; \
+    if [ "$NEXT_REVIEW_MANIFEST" = manifest-jukebox.json ]; then \
+      "$@" /next/ersatztv-channel describe | python3 -c 'import json,sys; assert json.load(sys.stdin)["contract"]["output_files"]["jukebox_observations_v1"] == "jukebox-v1/observations.json"'; \
+    fi
+
 FROM scratch AS candidate-export
 COPY --from=candidate-check /next/ /
 

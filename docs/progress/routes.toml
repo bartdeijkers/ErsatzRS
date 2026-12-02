@@ -2,7 +2,7 @@
 
 [[route]]
 nav     = '/channels'
-backing = '`ChannelsListPage` + add/`:id` editor + `:id/watch` browser player + `:id/teletext` native profile/binding forms'
+backing = '`ChannelsListPage` + add/`:id` editor + `:id/watch` browser player + `:id/teletext` native profile/binding forms + `:id/jukebox` collection assignment and viewer-request moderation'
 routed  = true
 
 [[route]]
@@ -98,6 +98,11 @@ routed  = true
 [[route]]
 nav     = '/media/music/videos'
 backing = 'music-video browser + `:id` detail'
+routed  = true
+
+[[route]]
+nav     = '/collections/jukebox'
+backing = 'Collection publication, stable clip codes, bulk numbering, reserved ranges, collection and item cooldowns, channel assignment and moderation links'
 routed  = true
 
 [[route]]

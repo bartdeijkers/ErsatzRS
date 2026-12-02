@@ -114,7 +114,10 @@ pub(super) async fn capture(
     );
     let captured = capture_source_bound_teletext_guide_with_hold(
         operation.pool,
-        &source.channel_ids,
+        super::teletext_guide::GuideChannels {
+            ids: &source.channel_ids,
+            output: source.jukebox.as_ref().map(|j| j.channel_id),
+        },
         source.captured_at,
         &mut budget,
         operation.deadline,
@@ -155,7 +158,7 @@ pub(super) fn qualify(
 ) -> Result<TeletextGuideGenerationQualification, NativeTeletextGenerationError> {
     check_deadline(deadline)?;
     let inputs = inputs
-        .filter(|inputs| inputs.has_guide_channels())
+        .filter(|inputs| inputs.has_guide_channels() || source.jukebox.is_some())
         .ok_or(NativeTeletextGenerationError::GuideFreshnessRequired)?;
     let mut present = false;
     for (contract, schema) in [
@@ -225,6 +228,17 @@ pub(super) fn fingerprint(
     hash.update(source.version.to_be_bytes());
     hash.update(source.context_digest_version.to_be_bytes());
     hash.update(source.context_digest);
+    if let Some(jukebox) = &source.jukebox {
+        hash.update(b"jukebox.teletext-catalog.v1");
+        hash.update(jukebox.channel_id.to_be_bytes());
+        if let Some(id) = jukebox.generation {
+            hash.update(id.as_bytes());
+        }
+        if let Some(boundary) = jukebox.next_boundary {
+            hash.update(boundary.timestamp().to_be_bytes());
+            hash.update(boundary.timestamp_subsec_nanos().to_be_bytes());
+        }
+    }
     hash.update(
         u64::try_from(source.channel_ids.len())
             .map_err(|_| NativeTeletextGenerationError::ArtifactMismatch)?

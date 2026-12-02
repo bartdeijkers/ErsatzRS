@@ -133,13 +133,16 @@ async fn read_with_candidate(
             }
         };
         for mut item in source_items {
+            let target_start = context.target_time(item.start)?;
             let candidate_overlays = match pending.as_mut() {
-                Some(build) if build.playout_id() == *id => {
-                    Some(build.overlay_context(item.id, item.start).await?)
-                }
+                Some(build) if build.playout_id() == *id => Some(
+                    build
+                        .overlay_context(item.id, item.start, channel.id, target_start)
+                        .await?,
+                ),
                 _ => None,
             };
-            item.start = context.target_time(item.start)?;
+            item.start = target_start;
             item.finish = context.target_time(item.finish)?;
             item.guide_start = item
                 .guide_start

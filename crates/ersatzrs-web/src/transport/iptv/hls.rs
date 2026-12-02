@@ -1,3 +1,6 @@
+#[path = "hls_jukebox_delivery.rs"]
+mod jukebox_delivery;
+
 use axum::{
     extract::{Path, Query, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
@@ -1505,14 +1508,30 @@ pub async fn get_session_segment(
         return serve_troubleshooting_hls_file(&filename).await;
     }
 
-    touch_session_segment(&*state.hls_sessions, &channel_number).await;
-
+    let producer = state.hls_sessions.try_get(&channel_number).await;
+    let receipt = if let Some(handle) = &producer {
+        handle.touch();
+        handle.jukebox_receipt(&filename).await
+    } else {
+        None
+    };
     let path = std::env::temp_dir()
         .join("ersatzrs-hls")
         .join(&channel_number)
         .join(&filename);
-
-    serve_hls_segment_file(path, &channel_number, &filename).await
+    let response = serve_hls_segment_file(path, &channel_number, &filename).await;
+    if let (Some(producer), Some(receipt)) = (producer, receipt) {
+        if response.status().is_success()
+            && state
+                .hls_sessions
+                .try_get(&channel_number)
+                .await
+                .is_some_and(|active| Arc::ptr_eq(&active, &producer))
+        {
+            return jukebox_delivery::observe(response, receipt);
+        }
+    }
+    response
 }
 
 async fn serve_hls_segment_file(
