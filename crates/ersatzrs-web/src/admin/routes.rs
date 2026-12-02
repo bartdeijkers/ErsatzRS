@@ -11,6 +11,7 @@ use leptos_router::{
 use crate::admin::home::HomePage;
 use crate::admin::i18n::{tr, TextKey};
 use crate::admin::pages::addons::{AddonDetailPage, AddonsSettingsPage};
+use crate::admin::pages::channels::jukebox::{ChannelJukeboxPage, JukeboxCollectionsPage};
 use crate::admin::pages::channels::{
     editor::ChannelEditorPage, epg::EpgPreviewPage, list::ChannelsListPage,
     numbers::ChannelNumbersPage, teletext::ChannelTeletextPage, watch::ChannelWatchPage,
@@ -114,8 +115,8 @@ pub fn AdminRoutes() -> impl IntoView {
             <Route path=StaticSegment("") view=HomePage/>
             <Route path=StaticSegment("dev/components") view=ComponentsPage/>
             <Route path=StaticSegment("epg") view=EpgPreviewPage/>
-            <Route path=(StaticSegment("collections"), StaticSegment("jukebox")) view=crate::admin::pages::channels::jukebox::JukeboxCollectionsPage ssr=SsrMode::InOrder/>
-            <Route path=(StaticSegment("channels"), ParamSegment("id"), StaticSegment("jukebox")) view=crate::admin::pages::channels::jukebox::ChannelJukeboxPage ssr=SsrMode::InOrder/>
+            <Route path=(StaticSegment("collections"), StaticSegment("jukebox")) view=JukeboxCollectionsPage ssr=SsrMode::InOrder/>
+            <Route path=(StaticSegment("channels"), ParamSegment("id"), StaticSegment("jukebox")) view=ChannelJukeboxPage ssr=SsrMode::InOrder/>
             <Route path=StaticSegment("channels") view=ChannelsListPage ssr=SsrMode::InOrder/>
             <Route
                 path=(StaticSegment("channels"), StaticSegment("add"))
