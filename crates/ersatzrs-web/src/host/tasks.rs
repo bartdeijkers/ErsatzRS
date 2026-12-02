@@ -385,15 +385,14 @@ async fn run_official_catalog_refresh(pool: DbPool, shutdown: CancellationToken)
             () = shutdown.cancelled() => break,
             _ = interval.tick() => {}
         }
-        let client = match transport.as_ref() {
-            Some(client) => client,
-            None => {
-                let Ok(client) = GithubCatalogTransport::new() else {
-                    tracing::warn!("official add-on repository client could not be initialized");
-                    continue;
-                };
-                transport.insert(client)
-            }
+        let client = if let Some(client) = transport.as_ref() {
+            client
+        } else {
+            let Ok(client) = GithubCatalogTransport::new() else {
+                tracing::warn!("official add-on repository client could not be initialized");
+                continue;
+            };
+            transport.insert(client)
         };
         tokio::select! {
             () = shutdown.cancelled() => break,
