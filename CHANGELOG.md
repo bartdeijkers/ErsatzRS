@@ -41,11 +41,21 @@ release section when tagging a release.
 
 ### Changed
 
+- The Next source candidate now builds from upstream Next v0.2.9 instead of
+  v0.2.8. It keeps all twelve ErsatzRS patches and adds two upstream fixes:
+  NVENC now requires the NVIDIA SDK 12.1 driver interface it actually uses,
+  and AMF falls back from VP9 hardware decoding when surface copies fail.
+  Production keeps the Next 0.2.8 worker until the candidate is qualified
+  and published.
+
 - Let the release Docker recovery workflow rebuild the image for the current
   latest stable release after its archives were already published, through an
   explicit `published_release` input. Draft recovery is unchanged.
 
 ### Fixed
+
+- Fix an error screen during NVIDIA-accelerated playback of programmes with
+  vector graphics overlays.
 
 - Live MPEG-TS teletext retries temporary discovery failures on the same
   connection. Display pages can resume after a video burst or a delayed source
