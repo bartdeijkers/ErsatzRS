@@ -1712,7 +1712,39 @@ pub async fn install_addon_from_local_source(
     {
         return Err(AddonError::OfferChanged);
     }
-    let addon_root = root.join(relative);
+    let (staged, previous) = stage_reviewed_local_offer(
+        pool,
+        root.join(relative),
+        source_id,
+        addon_id,
+        &expected_digest,
+        adopt_legacy,
+    )
+    .await?;
+    persist_local_addon(
+        pool,
+        source_id,
+        source_revision,
+        official_generation,
+        previous.as_ref(),
+        &staged,
+    )
+    .await?;
+    restore_enabled_after_update(pool, addon_id, previous.as_ref(), &staged.manifest, runtime)
+        .await;
+    load_installed_addon(pool, addon_id)
+        .await?
+        .ok_or_else(|| AddonError::Database("local add-on was not persisted".to_owned()))
+}
+
+async fn stage_reviewed_local_offer(
+    pool: &DbPool,
+    addon_root: PathBuf,
+    source_id: &str,
+    addon_id: &str,
+    expected_digest: &str,
+    adopt_legacy: bool,
+) -> Result<(StagedAddonPackage, Option<InstalledAddon>), AddonError> {
     let manifest = validate_extracted_manifest(&addon_root, current_rid()?).await?;
     if manifest.id != addon_id {
         return Err(AddonError::Trust(
@@ -1758,20 +1790,7 @@ pub async fn install_addon_from_local_source(
     let archive = archive_local_addon(addon_root).await?;
     let package_sha256 = sha256_hex(&archive);
     let staged = stage_sideload_package(current_rid()?, archive, package_sha256).await?;
-    persist_local_addon(
-        pool,
-        source_id,
-        source_revision,
-        official_generation,
-        previous.as_ref(),
-        &staged,
-    )
-    .await?;
-    restore_enabled_after_update(pool, addon_id, previous.as_ref(), &staged.manifest, runtime)
-        .await;
-    load_installed_addon(pool, addon_id)
-        .await?
-        .ok_or_else(|| AddonError::Database("local add-on was not persisted".to_owned()))
+    Ok((staged, previous))
 }
 
 async fn scan_local_repository_root(

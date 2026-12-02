@@ -15,7 +15,7 @@ use super::{
 };
 
 const DAY: i64 = 86_400;
-const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(120);
+const ATTEMPT_TIMEOUT: Duration = Duration::from_mins(2);
 const LEASE_SECONDS: i64 = 180;
 const MAX_CHECK_DOWNLOADS: usize = 6;
 const MAX_CHECK_BYTES: u64 = 128 * 1024 * 1024;

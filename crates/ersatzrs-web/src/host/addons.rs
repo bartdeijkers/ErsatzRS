@@ -20,7 +20,7 @@ use ersatzrs_infra::addons::{
 };
 use ersatzrs_infra::db::DbPool;
 
-fn file_review_error(error: ersatzrs_infra::addons::AddonError) -> AddonFileReviewError {
+fn file_review_error(error: &ersatzrs_infra::addons::AddonError) -> AddonFileReviewError {
     use ersatzrs_infra::addons::AddonError;
     match error {
         AddonError::FileReviewExpired => AddonFileReviewError::Expired,
@@ -387,22 +387,7 @@ impl AddonRuntime for NativeAddonRuntime {
             .await
             .map_err(runtime_error)?
             .into_iter()
-            .map(|value| {
-                let icon_url = value.has_local_icon.then(|| {
-                    format!(
-                        "/admin-api/addons/source-icon/{}/{}",
-                        value.repository_id, value.addon.id
-                    )
-                });
-                AvailableAddonRead {
-                    review_token: value.review_token,
-                    icon_url,
-                    repository_id: value.repository_id,
-                    addon: value.addon,
-                    host_compatible: value.host_compatible,
-                    package_available: value.package_available,
-                }
-            })
+            .map(map_available_addon)
             .collect();
         let mut installed = Vec::new();
         for value in list_installed_addons(&self.pool)
@@ -660,13 +645,13 @@ impl AddonRuntime for NativeAddonRuntime {
     ) -> Result<AddonFileReview, AddonFileReviewError> {
         ersatzrs_infra::addons::review::prepare(&self.pool, archive)
             .await
-            .map_err(file_review_error)
+            .map_err(|error| file_review_error(&error))
     }
 
     async fn get_file_review(&self, token: &str) -> Result<AddonFileReview, AddonFileReviewError> {
         ersatzrs_infra::addons::review::get(&self.pool, token)
             .await
-            .map_err(file_review_error)
+            .map_err(|error| file_review_error(&error))
     }
 
     async fn confirm_file_review(
@@ -675,13 +660,13 @@ impl AddonRuntime for NativeAddonRuntime {
     ) -> Result<AddonFileReview, AddonFileReviewError> {
         ersatzrs_infra::addons::review::confirm(&self.pool, token, &runtime_context())
             .await
-            .map_err(file_review_error)
+            .map_err(|error| file_review_error(&error))
     }
 
     async fn cancel_file_review(&self, token: &str) -> Result<(), AddonFileReviewError> {
         ersatzrs_infra::addons::review::cancel(&self.pool, token)
             .await
-            .map_err(file_review_error)
+            .map_err(|error| file_review_error(&error))
     }
 
     async fn install_from_package(&self, archive: Vec<u8>) -> Result<(), AddonRuntimeError> {
@@ -769,6 +754,23 @@ fn valid_icon_bytes(bytes: &[u8], media_type: ersatzrs_addon_contract::AddonIcon
         ersatzrs_addon_contract::AddonIconMediaType::Webp => {
             bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP"
         }
+    }
+}
+
+fn map_available_addon(value: ersatzrs_infra::addons::AvailableAddon) -> AvailableAddonRead {
+    let icon_url = value.has_local_icon.then(|| {
+        format!(
+            "/admin-api/addons/source-icon/{}/{}",
+            value.repository_id, value.addon.id
+        )
+    });
+    AvailableAddonRead {
+        review_token: value.review_token,
+        icon_url,
+        repository_id: value.repository_id,
+        addon: value.addon,
+        host_compatible: value.host_compatible,
+        package_available: value.package_available,
     }
 }
 

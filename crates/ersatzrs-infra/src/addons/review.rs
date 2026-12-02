@@ -212,34 +212,7 @@ async fn inspect_and_save(
     .await
     .map_err(|_| AddonError::InvalidFileReview)??;
 
-    let root = extracted.path();
-    let package = match (
-        root.join("addon.toml").is_file(),
-        root.join("repository.toml").is_file(),
-    ) {
-        (true, false) if size <= MAX_PACKAGE_BYTES => {
-            let manifest = validate_extracted_manifest(root, current_rid()?)
-                .await
-                .map_err(|_| AddonError::InvalidFileReview)?;
-            if !manifest.host_version.matches(&host_version()?) {
-                return Err(AddonError::InvalidFileReview);
-            }
-            AddonFileKind::Addon {
-                manifest: Box::new(manifest),
-            }
-        }
-        (false, true) => {
-            let snapshot = SourceSnapshot::read(root)
-                .await
-                .map_err(|_| AddonError::InvalidFileReview)?;
-            AddonFileKind::Repository {
-                id: snapshot.manifest.id,
-                name: snapshot.manifest.name,
-                offers: snapshot.offers.len(),
-            }
-        }
-        _ => return Err(AddonError::InvalidFileReview),
-    };
+    let package = inspect_package_kind(extracted.path(), size).await?;
     let mut tx = crate::db::begin_write(pool).await.map_err(database_error)?;
     require_enabled(&mut tx).await?;
     let (id, addon) = identity(&package);
@@ -274,6 +247,39 @@ async fn inspect_and_save(
     .map_err(|_| AddonError::FileReviewBusy)?
     .map_err(package_io_error)?;
     Ok(review)
+}
+
+async fn inspect_package_kind(
+    root: &Path,
+    size: u64,
+) -> Result<AddonFileKind<AddonManifest>, AddonError> {
+    match (
+        root.join("addon.toml").is_file(),
+        root.join("repository.toml").is_file(),
+    ) {
+        (true, false) if size <= MAX_PACKAGE_BYTES => {
+            let manifest = validate_extracted_manifest(root, current_rid()?)
+                .await
+                .map_err(|_| AddonError::InvalidFileReview)?;
+            if !manifest.host_version.matches(&host_version()?) {
+                return Err(AddonError::InvalidFileReview);
+            }
+            Ok(AddonFileKind::Addon {
+                manifest: Box::new(manifest),
+            })
+        }
+        (false, true) => {
+            let snapshot = SourceSnapshot::read(root)
+                .await
+                .map_err(|_| AddonError::InvalidFileReview)?;
+            Ok(AddonFileKind::Repository {
+                id: snapshot.manifest.id,
+                name: snapshot.manifest.name,
+                offers: snapshot.offers.len(),
+            })
+        }
+        _ => Err(AddonError::InvalidFileReview),
+    }
 }
 
 fn identity(package: &AddonFileKind<AddonManifest>) -> (&str, bool) {
@@ -437,7 +443,7 @@ async fn confirm_in(
                 .take(u64::try_from(size).map_err(|_| AddonError::InvalidFileReview)? + 1)
                 .read_to_end(&mut bytes)
                 .map_err(package_io_error)?;
-            if bytes.len() as i64 != size || sha256_hex(&bytes) != digest {
+            if usize::try_from(size) != Ok(bytes.len()) || sha256_hex(&bytes) != digest {
                 return Err(AddonError::InvalidFileReview);
             }
             Ok(bytes)

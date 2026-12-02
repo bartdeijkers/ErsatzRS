@@ -202,15 +202,17 @@ fn AddonsSettingsIsland(
                 </div>
             </header>
 
-            {move || current.get().map(|data| manager_body(
-                data,
-                &view_name,
-                &search_value,
-                &filter_value,
-                detail_wait,
-                toast,
-                default_remote_stream_action,
-            ))}
+            {move || current.with(|snapshot| {
+                snapshot.as_ref().map(|data| manager_body(
+                    data,
+                    &view_name,
+                    &search_value,
+                    &filter_value,
+                    detail_wait,
+                    toast,
+                    default_remote_stream_action,
+                ))
+            })}
 
         </section>
     }
@@ -224,7 +226,7 @@ struct DetailWaitEditor {
 }
 
 fn manager_body(
-    data: AddonOverview,
+    data: &AddonOverview,
     view_name: &str,
     search_value: &str,
     filter_value: &str,
@@ -299,7 +301,7 @@ fn manager_body(
     let default_remote_stream_addon = data.default_remote_stream_addon.clone().unwrap_or_default();
 
     view! {
-        {manager_tabs(&data, view_name)}
+        {manager_tabs(data, view_name)}
 
         <form class=style::filters method="get" style:display=if view_name == "sources" { "none" } else { "" }>
             <input type="hidden" name="view" value=view_name.to_owned()/>
@@ -1424,7 +1426,7 @@ mod tests {
                 host_version: semver::VersionReq::STAR,
                 capabilities: Vec::new(),
                 dependencies: Vec::new(),
-                permissions: Default::default(),
+                permissions: ersatzrs_addon_contract::AddonPermissions::default(),
                 packages: BTreeMap::new(),
             },
             host_compatible: true,

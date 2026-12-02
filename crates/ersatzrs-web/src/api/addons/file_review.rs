@@ -17,7 +17,7 @@ use serde::Deserialize;
 pub const MAX_REPOSITORY_UPLOAD_BYTES: usize = 512 * 1024 * 1024;
 // Bound the process-wide upload buffer before reading a potentially large repository ZIP.
 static UPLOAD_SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
-const UPLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+const UPLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_mins(10);
 const SOURCES: &str = "/settings/addons?view=sources";
 
 #[derive(Deserialize)]
@@ -48,7 +48,7 @@ fn review_result(code: &str, token: &str) -> Redirect {
     ))
 }
 
-fn review_error(error: AddonFileReviewError, token: Option<&str>) -> Redirect {
+fn review_error(error: &AddonFileReviewError, token: Option<&str>) -> Redirect {
     let code = match error {
         AddonFileReviewError::Expired => return result("expired"),
         AddonFileReviewError::UnknownSourcesDisabled => "unknown-required",
@@ -127,7 +127,7 @@ pub async fn prepare(
             "{SOURCES}&review={}#addon-file-review",
             urlencoding::encode(&review.token)
         )),
-        Err(error) => review_error(error, None),
+        Err(error) => review_error(&error, None),
     }
 }
 
@@ -153,7 +153,7 @@ pub async fn confirm(
                 urlencoding::encode(&id)
             )),
         },
-        Err(error) => review_error(error, Some(&form.token)),
+        Err(error) => review_error(&error, Some(&form.token)),
     }
 }
 
@@ -170,7 +170,7 @@ pub async fn cancel(
         .await
     {
         Ok(()) => result("cancelled"),
-        Err(error) => review_error(error, Some(&form.token)),
+        Err(error) => review_error(&error, Some(&form.token)),
     }
 }
 

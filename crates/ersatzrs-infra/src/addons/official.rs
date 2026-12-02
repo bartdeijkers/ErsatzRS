@@ -700,7 +700,15 @@ mod tests {
                 .unwrap(),
             Some(detached)
         );
-        let reviewed_offer = list_local_available_addons(&reopened)
+        assert_detached_install_requires_adoption_and_retains_settings(&reopened, &installed_id)
+            .await;
+    }
+
+    async fn assert_detached_install_requires_adoption_and_retains_settings(
+        pool: &DbPool,
+        installed_id: &str,
+    ) {
+        let reviewed_offer = list_local_available_addons(pool)
             .await
             .unwrap()
             .into_iter()
@@ -710,9 +718,9 @@ mod tests {
             .unwrap();
         assert!(matches!(
             super::super::install_addon_from_local_source(
-                &reopened,
+                pool,
                 BUNDLED_REPOSITORY_ID,
-                &installed_id,
+                installed_id,
                 false,
                 &reviewed_offer,
                 &super::super::AddonRuntimeContext::default()
@@ -724,8 +732,8 @@ mod tests {
             sqlx::query_scalar::<_, String>(
                 r#"SELECT "Value" FROM "AddonSetting" WHERE "AddonId" = ? AND "Key" = 'TEST'"#
             )
-            .bind(&installed_id)
-            .fetch_one(&reopened)
+            .bind(installed_id)
+            .fetch_one(pool)
             .await
             .unwrap(),
             "preserved"
