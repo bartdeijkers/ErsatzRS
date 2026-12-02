@@ -63,11 +63,11 @@ source/runtime identities, failed history and acceptance receipts.
 """
 
 [[debt]]
-id = 'ucu18-next-v029'
-description = 'Qualify, publish and adopt the Next v0.2.9 candidate (row 315) for managed playback under ADR 0135, and check that Health shows the Next accel/encoder probe error for software-encode fallbacks.'
+id = 'ucu18-next-probe-error-health'
+description = 'Check whether ErsatzRS Health includes the Next accel/encoder probe error in software-encode warnings, as upstream HardwareAccelerationHealthCheck does since 575e83b5, and port the message detail if it is missing.'
 discovered = '2026-12-02'
 adr = '0135'
-evidence = 'Upstream Next v0.2.9 (e9c1a7be) carries ca22e96 "fix: require nvidia sdk 12.1" and 1069e19 "fix: disable amf vp9 decode when copy_output surfaces fail". Candidate 0.2.9-e9c1a7be-ersatzrs.1 in scripts/release/next-patches/row305 keeps all twelve ErsatzRS patches: they rebase without conflict, 0012 moves its workspace pins to 0.2.9, and only 0011 and 0012 change in content. The prepare script reproduces the rebased tree from the pinned archive. Combined four-target CI qualification, publication by the maintainer and managed adoption remain open. v0.2.9 changes no RTSP or image-repeat code, so the 0001 and 0002 retirement conditions are not met. Upstream ErsatzTV 575e83b5 also appends the probe error to HardwareAccelerationHealthCheck software-encode warnings; the matching ErsatzRS Health surface is not yet verified.'
+evidence = 'Upstream ErsatzTV 575e83b5 (row 315) appends the Next describe-probe error to the HardwareAccelerationHealthCheck software-encode line, with a matching unit test. ErsatzRS ported the probe-driven per-engine Health in row 281; this one-line message change was split from the Next v0.2.9 adoption on 2026-12-02 and is not yet reviewed against the ErsatzRS Health surface.'
 resolved = false
 
 [[debt]]

@@ -41,12 +41,14 @@ release section when tagging a release.
 
 ### Changed
 
-- The Next source candidate now builds from upstream Next v0.2.9 instead of
-  v0.2.8. It keeps all twelve ErsatzRS patches and adds two upstream fixes:
-  NVENC now requires the NVIDIA SDK 12.1 driver interface it actually uses,
-  and AMF falls back from VP9 hardware decoding when surface copies fail.
-  Production keeps the Next 0.2.8 worker until the candidate is qualified
-  and published.
+- Managed playback now uses the published Next 0.2.9 worker
+  (`0.2.9-e9c1a7be-ersatzrs.1`) on the four required targets, with exact
+  archive and payload checksums. It keeps all twelve ErsatzRS patches and adds
+  two upstream fixes: NVENC now requires the NVIDIA SDK 12.1 driver interface
+  it actually uses, and AMF falls back from VP9 hardware decoding when surface
+  copies fail. The video-jukebox worker candidate (`0.2.8-9d4635cf-ersatzrs.2`)
+  keeps its exact reviewed patches in its own folder. Native remains
+  selectable.
 
 - Let the release Docker recovery workflow rebuild the image for the current
   latest stable release after its archives were already published, through an
