@@ -169,3 +169,70 @@ fn retention_failures_and_exposed_windows_have_no_continuation() {
     assert!(gate.check_deadline(Duration::from_secs(5)).is_err());
     assert!(gate.take_plain_continuation().is_none());
 }
+#[test]
+fn live_recovery_reopens_an_interrupted_display_and_preserves_transport_continuity() {
+    let mut raw = source(14);
+    starve(&mut raw, 1..7);
+    let mut gate = TeletextOutputGate::new(config(), set()).unwrap();
+    gate.enable_live_recovery();
+    let mut delivered = Vec::new();
+    let mut now = Duration::ZERO;
+    let mut start = 0;
+    for frame in 1..=14 {
+        let stop = end(frame);
+        // A blocked future row is unknown when the first page header is sent.
+        gate.push(&bytes(&raw[start..stop]), now).unwrap();
+        assert!(gate.prepare_window(stop - start, now).unwrap());
+        let schedule = gate.pending_schedule().unwrap();
+        now = schedule.last_due();
+        delivered.extend_from_slice(gate.pending_packets(schedule.first_due()).unwrap());
+        let receipt = gate.acknowledge_window_with_receipt(schedule, now).unwrap();
+        if frame <= 8 {
+            assert!(
+                !receipt.contains_complete_cycle(),
+                "incomplete display at frame {frame}"
+            );
+        }
+        if frame == 8 {
+            assert!(receipt.is_cycle_boundary());
+        }
+        start = stop;
+    }
+    let mut counters = delivered.iter().filter(|p| pid(p) == 512).map(pmt_cc);
+    let mut last = counters.next().unwrap();
+    for cc in counters {
+        assert_eq!(cc, (last + 1) & 15);
+        last = cc;
+    }
+    assert!(delivered[..end(1)].iter().any(|p| pid(p) == 512));
+    assert!(delivered[end(1)..end(7)].iter().all(|p| pid(p) != 512));
+    assert!(delivered[end(7)..].iter().any(|p| pid(p) == 512));
+    assert!(gate.completed_cycle);
+    for (input, output) in raw.iter().zip(&delivered) {
+        if ![8191, PMT_PID].contains(&pid(input)) {
+            assert_eq!(input, output);
+        }
+    }
+}
+
+#[test]
+fn live_recovery_after_a_source_pause_keeps_encoded_clock_and_packet_positions() {
+    let raw = source(3);
+    let mut gate = TeletextOutputGate::new(config(), set()).unwrap();
+    gate.enable_live_recovery();
+    gate.push(&bytes(&raw[..end(1)]), Duration::ZERO).unwrap();
+    assert!(gate.prepare_window(end(1), Duration::ZERO).unwrap());
+    let read_began = gate.pending_schedule().unwrap().last_due();
+    let mut delivered = expose_and_ack(&mut gate);
+    let arrival = read_began + Duration::from_millis(180);
+    gate.resume_after_source_read(read_began, arrival).unwrap();
+    gate.push(&bytes(&raw[end(1)..]), arrival).unwrap();
+    assert!(gate.prepare_window(end(3) - end(1), arrival).unwrap());
+    delivered.extend(expose_and_ack(&mut gate));
+    assert_eq!(delivered.len(), raw.len());
+    for (before, after) in raw.iter().zip(&delivered) {
+        if pid(before) == 300 {
+            assert_eq!(before, after);
+        }
+    }
+}

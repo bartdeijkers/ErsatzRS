@@ -359,6 +359,9 @@ async fn forward_epoch<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     let first_deadline = absolute(epoch, first_byte_timeout)?;
     absolute(epoch, config.max_hold)?;
     let gate = gate.insert(content.new_gate(config, false)?);
+    if seed.is_some() && progress.control.is_some() {
+        gate.enable_live_recovery();
+    }
     let mut started = seed_gate(gate, seed, first_byte_timeout, epoch)?;
     let mut prefetch = SourcePrefetch::new(source, config)?;
     loop {
@@ -378,8 +381,9 @@ async fn forward_epoch<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
         } else {
             first_deadline
         };
+        let read_started = epoch.elapsed();
         let deadline = gate
-            .next_deadline()?
+            .source_read_deadline()?
             .map(|elapsed| absolute(epoch, elapsed))
             .transpose()?
             .map_or(idle_deadline, |holding| holding.min(idle_deadline));
@@ -400,6 +404,9 @@ async fn forward_epoch<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
         if Instant::now() >= deadline {
             tracing::debug!(stage = "after-source-read", first_packet = progress.emitted, elapsed = ?epoch.elapsed(), deadline = ?deadline.saturating_duration_since(epoch), "teletext output forwarding deadline exceeded");
             return Err(source_deadline_error(started));
+        }
+        if read > 0 {
+            gate.resume_after_source_read(read_started, epoch.elapsed())?;
         }
         if read == 0 {
             prefetch.ended = true;

@@ -308,7 +308,10 @@ pub async fn capture_source_bound_teletext_guide(
 /// Capture the guide inputs and an independently selected output-channel page source.
 /// # Errors
 /// Returns guide capture, bounds and deadline failures.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The output channel is independent of the guide channel selection and shares the same capture deadline and budgets."
+)]
 pub async fn capture_source_bound_teletext_guide_for_channel(
     application: &ersatzrs_app::ApplicationServices,
     pool: &DbPool,

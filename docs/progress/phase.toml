@@ -529,8 +529,10 @@ all required general/base Chromium and Firefox jobs. DCI-06 was measured on
 2026-11-10: the ten-PR cohort averaged 185.5 minutes, so the 15-30 minute goal
 is not met; the limiting factor is the two serial Playwright suites. By
 maintainer task of 2026-11-10, milestone dci-browser-evidence selects browser
-specs per changed admin page and moves the full run to weekly; its PR CI and
-the first real page-scoped PR remain open.
+specs per changed admin page and moves the full run to weekly. By maintainer
+decision of 2026-12-01 it is Complete: selector suites, replays and the weekly
+run replace its cancelled candidate PR CI, and PR #201 is the first real
+page-scoped observation (11 Playwright minutes, no teletext or Next jobs).
 By maintainer decision of 2026-11-13, dci is Complete with that goal not met.
 Milestone ci-workflow-separation has every CIS-04 GitHub observation except the
 first Full verification run, awaited at its schedule (2026-11-16 01:00 UTC).
