@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import textwrap
 import unittest
 from unittest.mock import patch
 
@@ -1947,6 +1948,34 @@ class HostPackageQualification(unittest.TestCase):
     candidate = (flows / "qualify-host-packages.yml").read_text()
     release = (flows / "release.yml").read_text()
     heavy = (flows / "heavy-checks.yml").read_text()
+
+    def test_candidate_reuses_one_pinned_next_download_per_linux_target(self):
+        action = (self.root / ".github/actions/release-docker-inputs/action.yml").read_text()
+        script = textwrap.dedent(action.split("      run: |\n", 1)[1])
+        manifest = json.loads((self.root / "scripts/release/next-patches/manifest.json").read_text())
+        self.assertIn("if: ${{ inputs.candidate-rid == '' }}", action)
+        self.assertNotIn("candidate-rid:", self.release)
+        self.assertLess(self.candidate.index("uses: ./.github/actions/release-host-build"),
+                        self.candidate.index("uses: ./.github/actions/release-docker-inputs"))
+        self.assertLess(self.candidate.index("uses: ./.github/actions/release-docker-inputs"),
+                        self.candidate.index("uses: ./.github/actions/release-host-archive"))
+        self.assertIn("next-snapshot-dir: ${{ matrix.platform != '' && '.next-snapshot' || '' }}", self.candidate)
+        with tempfile.TemporaryDirectory() as temp:
+            gh = Path(temp) / "gh"
+            gh.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
+            gh.chmod(0o755)
+            for rid in ("linux-x64", "linux-arm64", "linux-arm", ""):
+                with self.subTest(rid=rid):
+                    package = manifest["runtime_packages"].get(rid, {})
+                    tag = package.get("distribution_tag", manifest["distribution_tag"])
+                    expected = ["release", "download", tag, "--repo", manifest["distribution_repository"],
+                                "--dir", ".next-snapshot"]
+                    if rid:
+                        expected.extend(["--pattern", package["asset"]])
+                    result = subprocess.run(["bash", "-c", script], cwd=self.root, text=True, capture_output=True,
+                                            env=dict(os.environ, PATH=f"{temp}:{os.environ['PATH']}", CANDIDATE_RID=rid))
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.splitlines(), expected)
 
     def test_release_build_actions_do_not_prune_the_shared_cargo_home(self):
         for name in ("release-web-assets", "release-host-build"):

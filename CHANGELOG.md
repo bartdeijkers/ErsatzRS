@@ -49,6 +49,9 @@ release section when tagging a release.
 
 ### Changed
 
+- Linux release-candidate checks reuse the same web assets and pinned Next
+  archive when assembling a host package and its production image.
+
 - Managed playback now uses the published Next 0.2.9 worker
   (`0.2.9-e9c1a7be-ersatzrs.1`) on the four required targets, with exact
   archive and payload checksums. It keeps all twelve ErsatzRS patches and adds

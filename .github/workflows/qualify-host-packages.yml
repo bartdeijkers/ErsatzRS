@@ -87,6 +87,10 @@ jobs:
           rid: ${{ matrix.rid }}
           target: ${{ matrix.target }}
           cross: ${{ matrix.cross }}
+      - uses: ./.github/actions/release-docker-inputs
+        if: matrix.platform != ''
+        with:
+          candidate-rid: ${{ matrix.rid }}
       - id: archive
         uses: ./.github/actions/release-host-archive
         with:
@@ -94,6 +98,7 @@ jobs:
           target: ${{ matrix.target }}
           archive: ${{ matrix.archive }}
           version: candidate-${{ github.sha }}
+          next-snapshot-dir: ${{ matrix.platform != '' && '.next-snapshot' || '' }}
       - name: Keep host package outputs outside the Docker build context
         if: matrix.platform != ''
         shell: bash
@@ -116,8 +121,6 @@ jobs:
         with:
           platforms: arm64,arm
       - uses: docker/setup-buildx-action@v4
-        if: matrix.platform != ''
-      - uses: ./.github/actions/release-docker-inputs
         if: matrix.platform != ''
       - name: Load this platform's production image locally
         id: image

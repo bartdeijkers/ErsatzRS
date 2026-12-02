@@ -1,6 +1,10 @@
 name: Stage the complete host archive
 description: Stage the complete host archive from the checked-out host source.
 inputs:
+  next-snapshot-dir:
+    description: Reuse the job's pinned Next download from this snapshot directory
+    default: ''
+    required: false
   rid:
     description: Release runtime identifier
     required: true
@@ -41,6 +45,7 @@ runs:
         TARGET: ${{ inputs.target }}
         VERSION: ${{ inputs.version }}
         ARCHIVE: ${{ inputs.archive }}
+        NEXT_SNAPSHOT_DIR: ${{ inputs.next-snapshot-dir }}
       run: |
         set -euo pipefail
         stage="ersatzrs-${VERSION}-${RID}"
@@ -69,7 +74,11 @@ runs:
           echo "Windows release archive must contain a non-empty ErsatzRS.exe startup launcher" >&2
           exit 1
         fi
-        python scripts/release/stage-next.py --rid "$RID" --output "$stage/next"
+        snapshot=()
+        if [[ -n "$NEXT_SNAPSHOT_DIR" ]]; then
+          snapshot+=(--snapshot-dir "$NEXT_SNAPSHOT_DIR")
+        fi
+        python scripts/release/stage-next.py --rid "$RID" --output "$stage/next" "${snapshot[@]}"
         for next_payload in "$stage/next/"*; do
           case "${next_payload##*/}" in
             LICENSE|origin.json) continue ;;

@@ -189,7 +189,10 @@ The run retains the four complete host archives and per-platform runtime
 reports as Actions artifacts. It tests Linux x64 and Windows x64 natively,
 Linux ARM64 and ARMv7 under QEMU, and each Linux production image locally on
 the runner. The offline profile starts with the packaged Next runtime and a
-previously provisioned managed FFmpeg. Release publication is a separate workflow.
+previously provisioned managed FFmpeg. Each Linux job downloads its pinned
+Next archive and web assets once. Both the host package and the production
+image stage Next from that archive and verify it against the release manifest.
+Release publication is a separate workflow.
 
 Cancelling an ARM cross-build stops its Docker compiler. If the runner itself
 disappears first, its next cross-build clears any compiler it left behind.
