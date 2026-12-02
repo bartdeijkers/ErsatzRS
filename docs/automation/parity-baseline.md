@@ -144,6 +144,12 @@ next-0.2.8-9d4635cf-ersatzrs.1. Managed playback adopts it under ADR 0135 in the
 same delivery as this pin, under the daily catch-up routine's release follow-through.
 Native ARM, macOS and unavailable hardware retain their approved deferrals.
 
+Row315 (575e83b5, after v26.14.0) moves upstream Next to v0.2.9 (e9c1a7be). The
+worker with all twelve ErsatzRS patches qualified on all four required targets in
+the PR224 CI, is published unchanged as release next-0.2.9-e9c1a7be-ersatzrs.1 and
+is adopted for managed playback on 2026-12-02. The pin stays at v26.14.0 until the
+next upstream release.
+
 At each start, print the pin, last processed ledger row (initial pin when no
 rows are processed), and upstream HEAD. Stop on disagreement; do not
 automatically checkout or change the pin to repair it. Then fetch the upstream target while

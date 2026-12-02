@@ -47,7 +47,7 @@ jobs:
     env:
       RID: ${{ matrix.rid }}
       WORKER_TARGET: ${{ matrix.target }}
-      REVIEW: ${{ inputs.candidate == 'jukebox' && 'scripts/release/next-patches/manifest-jukebox.json' || 'scripts/release/next-patches/row305/manifest.json' }}
+      REVIEW: ${{ inputs.candidate == 'jukebox' && 'scripts/release/next-patches/jukebox/manifest-jukebox.json' || 'scripts/release/next-patches/row305/manifest.json' }}
       CARGO_BUILD_JOBS: "1"
     steps:
       # The packaging steps read only scripts/ and docker/. A full checkout
@@ -163,7 +163,7 @@ jobs:
             --rustc "$(tr -d '\r' < candidate-payload/rustc-version.txt)" --output candidate-packages
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ env.REVIEW == 'scripts/release/next-patches/manifest-jukebox.json' && 'next-jukebox' || 'next-row305' }}-${{ matrix.rid }}
+          name: ${{ env.REVIEW == 'scripts/release/next-patches/jukebox/manifest-jukebox.json' && 'next-jukebox' || 'next-row305' }}-${{ matrix.rid }}
           path: candidate-packages/
           if-no-files-found: error
           retention-days: 14
