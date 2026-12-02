@@ -1610,6 +1610,19 @@ fn build_transcode_pipeline(
             && input.is_image_based_subtitle
             && input.subtitle_method == Some(SubtitleMethod::Burn)
     });
+    request.graphics_overlays.extend(
+        request
+            .drawvg_filters
+            .drain(..)
+            .map(|filter| GraphicsPipelineOverlay::drawvg(0, filter)),
+    );
+    request
+        .graphics_overlays
+        .sort_by_key(GraphicsPipelineOverlay::z_index);
+    let has_drawvg_graphics = request
+        .graphics_overlays
+        .iter()
+        .any(|overlay| matches!(overlay, GraphicsPipelineOverlay::Drawvg { .. }));
     let has_native_graphics_overlay = request
         .graphics_overlays
         .iter()
@@ -1623,8 +1636,12 @@ fn build_transcode_pipeline(
             && !input.is_image_based_subtitle
             && input.subtitle_method == Some(SubtitleMethod::Burn)
     });
-    download_hardware_frames_for_drawtext(
-        has_drawtext_graphics,
+    let nvenc_drawvg = has_drawvg_graphics
+        && effective_acceleration == HardwareAccelerationKind::Nvenc
+        && !is_video_copy;
+    let software_graphics = has_drawtext_graphics || nvenc_drawvg;
+    download_hardware_frames_for_graphics(
+        software_graphics,
         &request.desired,
         &mut target_state,
         &mut filter_chain,
@@ -1632,7 +1649,7 @@ fn build_transcode_pipeline(
     let use_cuda_overlay = uses_cuda_overlay(effective_acceleration, &request.desired)
         && profile_5_operation(&request).is_none()
         && !has_text_subtitle_burn
-        && !has_drawtext_graphics;
+        && !software_graphics;
     let force_vaapi_software_overlay = force_vaapi_software_overlay(
         &request.desired,
         has_watermark_overlay,
@@ -1804,7 +1821,7 @@ fn build_transcode_pipeline(
         &request,
         effective_acceleration,
         use_cuda_overlay,
-        has_watermark_overlay || has_native_graphics_overlay || !request.drawvg_filters.is_empty(),
+        has_watermark_overlay || has_native_graphics_overlay || has_drawvg_graphics,
         &mut target_state,
         &mut filter_chain,
     );
@@ -1861,20 +1878,6 @@ fn build_transcode_pipeline(
         }
     }
 
-    request.graphics_overlays.extend(
-        request
-            .drawvg_filters
-            .iter()
-            .cloned()
-            .map(|filter| GraphicsPipelineOverlay::drawvg(0, filter)),
-    );
-    request
-        .graphics_overlays
-        .sort_by_key(GraphicsPipelineOverlay::z_index);
-    let has_drawvg_graphics = request
-        .graphics_overlays
-        .iter()
-        .any(|overlay| matches!(overlay, GraphicsPipelineOverlay::Drawvg { .. }));
     let mut emit_pixel_format_output_option =
         should_emit_pixel_format_output_option(&request, effective_acceleration, &target_state);
 
@@ -1946,7 +1949,14 @@ fn build_transcode_pipeline(
             }
         }
     }
-    if (has_drawtext_graphics
+    if nvenc_drawvg {
+        // Cairo outputs RGB. Convert to the encoder surface layout in software
+        // before uploading, including when a drawtext or image overlay follows it.
+        let format = hardware_surface_format(request.desired.bit_depth);
+        filter_chain.pixel_format.push(format!("format={format}"));
+        filter_chain.pixel_format.push(cuda_overlay_upload);
+        emit_pixel_format_output_option = false;
+    } else if (has_drawtext_graphics
         || (effective_acceleration == HardwareAccelerationKind::Vaapi
             && force_vaapi_software_overlay
             && has_native_graphics_overlay))
@@ -3458,13 +3468,14 @@ fn download_cuda_frames_for_software_overlay(
     target_state.pixel_format = desired.pixel_format();
 }
 
-fn download_hardware_frames_for_drawtext(
-    has_drawtext: bool,
+fn download_hardware_frames_for_graphics(
+    software_graphics: bool,
     desired: &DesiredVideoState,
     target_state: &mut FrameState,
     filter_chain: &mut FilterChain,
 ) {
-    if !has_drawtext || target_state.frame_data_location != crate::FrameDataLocation::Hardware {
+    if !software_graphics || target_state.frame_data_location != crate::FrameDataLocation::Hardware
+    {
         return;
     }
 

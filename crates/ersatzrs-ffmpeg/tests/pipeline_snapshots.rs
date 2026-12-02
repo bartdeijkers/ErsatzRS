@@ -4224,6 +4224,38 @@ fn pipeline_interleaves_native_drawtext_and_drawvg_by_z_index_snapshot() {
 }
 
 #[test]
+fn nvenc_drawvg_with_programme_clock_and_image_overlay_snapshot() {
+    let mut request = h264_request(DesiredVideoState::h264_1080p());
+    request.desired.video_preset = Some("p4".into());
+    request.graphics_overlays.push(
+        GraphicsPipelineOverlay::drawvg(20, "drawvg=script='rect 4 4 16 16 setcolor red fill'")
+            .with_programme_offset(Duration::from_secs(3)),
+    );
+    request
+        .graphics_overlays
+        .push(GraphicsPipelineOverlay::native_image(
+            10,
+            InputFile::graphics_image("/media/logo.png"),
+            WatermarkOverlay::default(),
+        ));
+
+    let pipeline = NvencPipelineBuilder.build(request.clone());
+    insta::assert_snapshot!(pipeline.command(&request.inputs).arguments.join(" "));
+}
+
+#[test]
+fn nvenc_drawvg_filter_with_ten_bit_output_snapshot() {
+    let mut request = h264_request(hevc_10bit_desired());
+    request.desired.video_preset = Some("p4".into());
+    request
+        .drawvg_filters
+        .push("drawvg=script='rect 4 4 16 16 setcolor red fill'".into());
+
+    let pipeline = NvencPipelineBuilder.build(request.clone());
+    insta::assert_snapshot!(pipeline.command(&request.inputs).arguments.join(" "));
+}
+
+#[test]
 fn nvenc_drawtext_downloads_and_reuploads_software_frames_snapshot() {
     let mut request = h264_request(DesiredVideoState::h264_1080p());
     request

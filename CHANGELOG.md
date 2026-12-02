@@ -40,6 +40,9 @@ release section when tagging a release.
 
 ### Fixed
 
+- Fix an error screen during NVIDIA-accelerated playback of programmes with
+  vector graphics overlays.
+
 - Live MPEG-TS teletext retries temporary discovery failures on the same
   connection. Display pages can resume after a video burst or a delayed source
   read while retaining the programme clock and audiovisual packets. The closing
