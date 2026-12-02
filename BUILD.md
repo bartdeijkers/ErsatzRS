@@ -191,6 +191,12 @@ Linux ARM64 and ARMv7 under QEMU, and each Linux production image locally on
 the runner. The offline profile starts with the packaged Next runtime and a
 previously provisioned managed FFmpeg. Release publication is a separate workflow.
 
+Cancelling an ARM cross-build stops its Docker compiler. If the runner itself
+disappears first, its next cross-build clears any compiler it left behind.
+To find a surviving compiler before then, use
+`docker ps --filter label=org.ersatzrs.release-run=<run-id>` on the release
+host and stop the listed container for the cancelled job.
+
 For a dependency-audit correction, use the existing workflow's focused mode:
 
 ```bash

@@ -20514,6 +20514,10 @@ tool versions were verified. Run 46934767552 on
 3484a91c6041d708ac5ad6acc051aa4733f8cb24 was cancelled by the maintainer.
 It retained the shared web assets only (artifact 15636938744). The four host
 archives and three Linux runtime images still need package qualification.
+The cancelled ARM64 job left a compiler running in Docker. Its removal was
+verified on the host. A local shell regression with simulated cross and
+Docker commands covers SIGINT, SIGTERM, stale-container recovery and
+propagation of the compiler exit code. This is separate from platform proof.
 Web parity passed all 2,058 selected tests. The earlier workspace run
 passed 8,796 of 8,797 tests; the corrected Next manifest regression passed
 in the focused run. The final workspace closeout, including doctests, was

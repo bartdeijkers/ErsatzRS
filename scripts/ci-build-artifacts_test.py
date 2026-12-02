@@ -1954,6 +1954,49 @@ class HostPackageQualification(unittest.TestCase):
                 action = (self.root / ".github/actions" / name / "action.yml").read_text()
                 self.assertNotRegex(action.lower(), r"uses:\s*swatinem/rust-cache@")
 
+    def test_cross_build_stops_only_its_runner_compilers_on_cancel_and_restart(self):
+        action = self.root / ".github/actions/release-host-build"
+        self.assertIn('exec bash "$GITHUB_ACTION_PATH/cross-build.sh" "$TARGET"', (action / "action.yml").read_text())
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            owner = hashlib.sha256(f"99\0shared runner 2\0{temp}\0".encode()).hexdigest()
+            label = f"org.ersatzrs.release-cross-runner={owner}"
+            docker = root / "docker"
+            docker.write_text("""#!/bin/bash
+set -eu
+case "$1" in
+    ps) [[ "$*" == "ps --quiet --filter label=$EXPECTED_LABEL" ]]; cat owned ;;
+    stop) [[ "$*" == "stop --timeout 2 $(cat owned)" ]]; cat owned >> stopped; : > owned ;;
+    *) exit 88 ;;
+esac
+""")
+            cross = root / "cross"
+            cross.write_text("""#!/bin/bash
+set -eu
+[[ "$CROSS_CONTAINER_OPTS" == "--label=$EXPECTED_LABEL --label=org.ersatzrs.release-run=42" ]]
+[[ "$*" == "build --release --bin ersatzrs-web --bin ersatzrs-scanner --bin ersatzrs-healthcheck --target arm-target" ]]
+if [[ "$OUTCOME" == INT || "$OUTCOME" == TERM ]]; then
+    echo active > owned
+    kill -s "$OUTCOME" "$PPID"
+    exec sleep 3
+fi
+exit "$OUTCOME"
+""")
+            for path in (docker, cross):
+                path.chmod(0o755)
+            for outcome, code in (("0", 0), ("17", 17), ("INT", 130), ("TERM", 143)):
+                with self.subTest(outcome=outcome):
+                    (root / "owned").write_text("stale\n")
+                    (root / "stopped").write_text("")
+                    env = dict(os.environ, PATH=f"{temp}:{os.environ['PATH']}", GITHUB_REPOSITORY_ID="99",
+                               RUNNER_NAME="shared runner 2", RUNNER_TEMP=temp, GITHUB_RUN_ID="42",
+                               EXPECTED_LABEL=label, OUTCOME=outcome, CROSS_CONTAINER_OPTS="")
+                    result = subprocess.run(["bash", str(action / "cross-build.sh"), "arm-target"],
+                                            cwd=root, env=env, timeout=5, capture_output=True)
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    self.assertEqual((root / "stopped").read_text().splitlines(),
+                                     ["stale", "active"] if outcome in ("INT", "TERM") else ["stale"])
+
     def test_candidate_requires_manual_dispatch_exact_branch_sha_and_self_hosted_pool(self):
         packages = self.heavy.split("  packages:\n", 1)[1]
         self.assertIn("github.event_name == 'workflow_dispatch' && inputs.qualify_packages", packages)

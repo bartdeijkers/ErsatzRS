@@ -53,8 +53,9 @@ runs:
       if: ${{ inputs.cross == 'true' }}
       env:
         ERSATZRS_SKIP_STYLANCE: "1"
+        TARGET: ${{ inputs.target }}
       shell: bash
-      run: cross build --release --bin ersatzrs-web --bin ersatzrs-scanner --bin ersatzrs-healthcheck --target ${{ inputs.target }}
+      run: exec bash "$GITHUB_ACTION_PATH/cross-build.sh" "$TARGET"
     - name: Test Windows startup registration
       if: ${{ inputs.rid == 'win-x64' }}
       shell: pwsh

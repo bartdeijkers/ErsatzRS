@@ -64,6 +64,10 @@ release section when tagging a release.
 
 ### Fixed
 
+- Cancelling an ARM release build stops its compiler container on the runner.
+  If the runner loses its connection and exits during the build, its next ARM
+  build clears the old compiler before starting.
+
 - Fix an error screen during NVIDIA-accelerated playback of programmes with
   vector graphics overlays.
 
