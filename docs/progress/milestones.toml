@@ -20483,7 +20483,22 @@ and changelog only with delivered behavior. Local acceptance, exact-SHA CI and
 release publication remain separately evidenced; this plan does not authorize
 publishing a release or bypassing prerequisite phases.
 '''
-evidence = ''
+evidence = '''
+On 2026-12-02 the matched local Linux x64 server from PR 229 at 924ecf8e
+(binary SHA-256 764e46bc6c939920bd1051fe5003546e45e3f21ccd01b513afb129da62a6378a)
+promoted the published v0.13.0 repository to v0.13.2 on a Sources request
+while one MPEG-TS client decoded continuously. The client reached frames 61,
+695 and 936 before the request, at the observed promotion and after it,
+with zero FFmpeg decoder errors and 19 passing TSDuck checks. The yt-dlp
+offer advanced from 0.11.14 to 0.11.16. Installed 0.11.14 bytes, manifest,
+permissions, settings, enablement, saved list and published playlist matched
+their pre-refresh hashes. The standard runtime smoke served both transport
+endpoints and the HLS segment playlist. The full TSDuck playback gate passed
+93 checks across legacy and hybrid transport and segmenter and direct HLS.
+All 36 Sources browser cases passed
+on the matched host. The complete release archives, Linux images and final
+candidate checks remain open.
+'''
 
 [[milestone]]
 id         = 'ab-01'

@@ -1,0 +1,45 @@
+name: Build matched release web assets
+description: Build matched release web assets from the checked-out host source.
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@1.97.1
+      with:
+        targets: wasm32-unknown-unknown
+    - uses: Swatinem/rust-cache@v2
+      with:
+        key: release-web-assets
+        cache-bin: "true"
+    - name: Install web asset tools
+      shell: bash
+      run: |
+        set -euo pipefail
+        if ! command -v stylance >/dev/null 2>&1 || [ "$(stylance --version)" != "stylance-cli 0.8.2" ]; then
+          cargo install stylance-cli --version 0.8.2 --locked
+        fi
+        if ! command -v cargo-leptos >/dev/null 2>&1 || [ "$(cargo leptos --version)" != "cargo-leptos 0.3.6" ]; then
+          cargo install cargo-leptos --version 0.3.6 --locked
+        fi
+    - name: Build Leptos site assets
+      shell: bash
+      run: |
+        set -euo pipefail
+        (cd crates/ersatzrs-web && cargo leptos build --release --frontend-only --lib-features hydrate)
+        test -f crates/ersatzrs-web/public/bundle.css
+        test -d target/site/pkg
+    - name: Stage web assets
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p release-web-assets
+        cp -R target/site release-web-assets/site
+        # Frontend-only builds do not consistently copy assets-dir content
+        # into site-root on every platform. Merge the generated public
+        # source explicitly while retaining the single site/ archive layout.
+        cp -R crates/ersatzrs-web/public/. release-web-assets/site/
+        test -f release-web-assets/site/bundle.css
+    - name: Upload web assets
+      uses: actions/upload-artifact@v7
+      with:
+        name: web-assets
+        path: release-web-assets/

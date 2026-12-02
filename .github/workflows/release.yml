@@ -176,43 +176,7 @@ jobs:
       LEPTOS_OUTPUT_NAME: "ersatzrs-web"
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.97.1
-        with:
-          targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: release-web-assets
-          cache-bin: "true"
-      - name: Install web asset tools
-        run: |
-          set -euo pipefail
-          if ! command -v stylance >/dev/null 2>&1 || [ "$(stylance --version)" != "stylance-cli 0.8.2" ]; then
-            cargo install stylance-cli --version 0.8.2 --locked
-          fi
-          if ! command -v cargo-leptos >/dev/null 2>&1 || [ "$(cargo leptos --version)" != "cargo-leptos 0.3.6" ]; then
-            cargo install cargo-leptos --version 0.3.6 --locked
-          fi
-      - name: Build Leptos site assets
-        run: |
-          set -euo pipefail
-          (cd crates/ersatzrs-web && cargo leptos build --release --frontend-only --lib-features hydrate)
-          test -f crates/ersatzrs-web/public/bundle.css
-          test -d target/site/pkg
-      - name: Stage web assets
-        run: |
-          set -euo pipefail
-          mkdir -p release-web-assets
-          cp -R target/site release-web-assets/site
-          # Frontend-only builds do not consistently copy assets-dir content
-          # into site-root on every platform. Merge the generated public
-          # source explicitly while retaining the single site/ archive layout.
-          cp -R crates/ersatzrs-web/public/. release-web-assets/site/
-          test -f release-web-assets/site/bundle.css
-      - name: Upload web assets
-        uses: actions/upload-artifact@v7
-        with:
-          name: web-assets
-          path: release-web-assets/
+      - uses: ./.github/actions/release-web-assets
 
   binaries:
     # Build active Linux/Windows release binaries and attach them as archives
@@ -290,73 +254,11 @@ jobs:
             archive: zip
     steps:
       - uses: actions/checkout@v7
-      - name: Prefer Git Bash on Windows
-        if: ${{ matrix.rid == 'win-x64' }}
-        shell: pwsh
-        run: |
-          # WSL bash cannot execute GitHub Actions' Windows temp script paths.
-          "C:\Program Files\Git\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: ./.github/actions/release-host-build
         with:
-          targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: release-${{ matrix.rid }}
-          # Self-hosted runner shares $CARGO_HOME/bin with the developer
-          # shell, so don't let rust-cache prune cargo-leptos /
-          # stylance-cli / wasm-bindgen / cross between runs.
-          cache-bin: "false"
-      - name: Install cross
-        if: ${{ matrix.cross }}
-        run: cargo install cross --locked
-      - name: Download web assets
-        uses: actions/download-artifact@v8
-        with:
-          name: web-assets
-          path: release-web-assets
-      - name: Build (cargo)
-        if: ${{ !matrix.cross }}
-        shell: bash
-        env:
-          RID: ${{ matrix.rid }}
-          TARGET: ${{ matrix.target }}
-          ERSATZRS_SKIP_STYLANCE: "1"
-        run: |
-          set -euo pipefail
-          # win-x64 also ships the tray launcher; build it in this single cargo
-          # invocation instead of a separate one to avoid a redundant build.
-          bins=(--bin ersatzrs-web --bin ersatzrs-scanner --bin ersatzrs-healthcheck)
-          if [ "$RID" = "win-x64" ]; then
-            bins+=(--bin ersatzrs-launcher)
-          fi
-          cargo build --release "${bins[@]}" --target "$TARGET"
-      - name: Build (cross)
-        if: ${{ matrix.cross }}
-        env:
-          ERSATZRS_SKIP_STYLANCE: "1"
-        run: cross build --release --bin ersatzrs-web --bin ersatzrs-scanner --bin ersatzrs-healthcheck --target ${{ matrix.target }}
-      - name: Test Windows startup registration
-        if: ${{ matrix.rid == 'win-x64' }}
-        shell: pwsh
-        env:
-          ERSATZRS_SKIP_STYLANCE: "1"
-        run: |
-          $ErrorActionPreference = 'Stop'
-          cargo test -p ersatzrs-platform --target x86_64-pc-windows-msvc windows_startup
-      # Boot the assembled bundle (this RID's freshly built SSR binary + the
-      # web-assets artifact) and fail the release if any `/pkg` hydration asset
-      # 404s. This is the structural catch for the recurring "wasm checksum
-      # mismatch" breakage, which no other step detects. Runs on linux-x64 only:
-      # the self-hosted linux runner can execute the native binary and the asset
-      # URLs the server emits are platform-independent, so one RID proves the
-      # whole bundle is consistent.
-      - name: Verify web bundle (wasm checksum gate)
-        if: ${{ matrix.rid == 'linux-x64' }}
-        shell: bash
-        env:
-          ERSATZRS_WEB_BIN: ${{ github.workspace }}/target/${{ matrix.target }}/release/ersatzrs-web
-          ERSATZRS_SITE_ROOT: ${{ github.workspace }}/release-web-assets/site
-        run: scripts/release/verify-web-bundle.sh
+          rid: ${{ matrix.rid }}
+          target: ${{ matrix.target }}
+          cross: ${{ matrix.cross }}
       # --- Optional Windows code signing (skipped until secrets exist) ---------
       # Disabled by default: both steps are skipped unless AZURE_CLIENT_ID is set.
       # Signs the built exes in place (before staging) so the copies that get
@@ -381,76 +283,12 @@ jobs:
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
       # -------------------------------------------------------------------------
-      - uses: actions/setup-python@v7
-        if: ${{ matrix.rid != 'win-x64' }}
+      - uses: ./.github/actions/release-host-archive
         with:
-          python-version: '3.12'
-      - name: Use installed Python on Windows
-        if: ${{ matrix.rid == 'win-x64' }}
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          python -c "import sys; assert sys.version_info >= (3, 12), 'Python 3.12 or newer is required'"
-          if ($LASTEXITCODE -ne 0) { throw 'Install Python 3.12 or newer on the Windows release runner' }
-          $pythonDirectory = python -c "import os, sys; print(os.path.dirname(sys.executable))"
-          if ($LASTEXITCODE -ne 0) { throw 'Cannot locate installed Python' }
-          $pythonDirectory | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      - name: Verify Next staging (offline)
-        run: python scripts/release/test-stage-next.py
-      - name: Stage archive
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RID: ${{ matrix.rid }}
-          TARGET: ${{ matrix.target }}
-          VERSION: ${{ github.ref_name }}
-          ARCHIVE: ${{ matrix.archive }}
-        run: |
-          set -euo pipefail
-          stage="ersatzrs-${VERSION}-${RID}"
-          mkdir -p "$stage"
-          if [ "$RID" = "win-x64" ]; then
-            cp "target/${TARGET}/release/ersatzrs-web.exe" "$stage/"
-            cp "target/${TARGET}/release/ersatzrs-scanner.exe" "$stage/"
-            cp "target/${TARGET}/release/ersatzrs-healthcheck.exe" "$stage/"
-            # The launcher is the user-facing entry point; ship it as ErsatzRS.exe.
-            cp "target/${TARGET}/release/ersatzrs-launcher.exe" "$stage/ErsatzRS.exe"
-          else
-            cp "target/${TARGET}/release/ersatzrs-web" "$stage/"
-            cp "target/${TARGET}/release/ersatzrs-scanner" "$stage/"
-            cp "target/${TARGET}/release/ersatzrs-healthcheck" "$stage/"
-          fi
-          cp -R release-web-assets/site "$stage/site"
-          cp -R assets "$stage/assets"
-          python scripts/release/verify-official-addons.py --package-root "$stage"
-          cp LICENSE "$stage/"
-          cp README.md "$stage/"
-          if find "$stage" \( -iname 'ffmpeg*' -o -iname 'ffprobe*' \) -print -quit | grep -q .; then
-            echo "release archives must not bundle ffmpeg or ffprobe" >&2
-            exit 1
-          fi
-          if [ "$RID" = "win-x64" ] && [ ! -s "$stage/ErsatzRS.exe" ]; then
-            echo "Windows release archive must contain a non-empty ErsatzRS.exe startup launcher" >&2
-            exit 1
-          fi
-          python scripts/release/stage-next.py --rid "$RID" --output "$stage/next"
-          for next_payload in "$stage/next/"*; do
-            case "${next_payload##*/}" in
-              LICENSE|origin.json) continue ;;
-            esac
-            mv "$next_payload" "$stage/"
-          done
-          if [ "$ARCHIVE" = "zip" ]; then
-            7z a -tzip "${stage}.zip" "$stage" >/dev/null
-            if [ "$RID" = "win-x64" ] && ! 7z l -slt "${stage}.zip" | tr "\\\\" "/" | grep -Fx "Path = ${stage}/ErsatzRS.exe" >/dev/null; then
-              echo "Windows zip must contain ErsatzRS.exe at its package root" >&2
-              exit 1
-            fi
-            echo "ARCHIVE_PATH=${stage}.zip" >> "$GITHUB_ENV"
-          else
-            tar -czf "${stage}.tar.gz" "$stage"
-            echo "ARCHIVE_PATH=${stage}.tar.gz" >> "$GITHUB_ENV"
-          fi
+          rid: ${{ matrix.rid }}
+          target: ${{ matrix.target }}
+          archive: ${{ matrix.archive }}
+          version: ${{ github.ref_name }}
       - name: Upload to release
         shell: bash
         env:
@@ -496,20 +334,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Download web assets
-        uses: actions/download-artifact@v8
-        with:
-          name: web-assets
-          path: release-web-assets
-
-      - name: Stage pinned Next snapshot for Docker
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          next_repository=$(python3 -c 'import runpy; print(runpy.run_path("scripts/release/stage-next.py")["DISTRIBUTION_REPOSITORY"])')
-          next_tag=$(python3 -c 'import runpy; print(runpy.run_path("scripts/release/stage-next.py")["DISTRIBUTION_TAG"])')
-          gh release download "$next_tag" --repo "$next_repository" --dir .next-snapshot
-
+      - uses: ./.github/actions/release-docker-inputs
       - name: Build and push multi-arch image
         uses: docker/bake-action@v7
         with:

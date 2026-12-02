@@ -10,6 +10,13 @@ name: Heavy checks
 on:
   workflow_dispatch:
     inputs:
+      qualify_packages:
+        description: Qualify the four complete release archives and three Linux runtime images without publishing
+        type: boolean
+        default: false
+      expected_sha:
+        description: Exact branch commit required for package qualification
+        type: string
       runner:
         description: Runner used for this heavy run
         type: choice
@@ -22,12 +29,14 @@ permissions:
   actions: read
   pull-requests: read
 concurrency:
+  # Package qualification is independent of the heavy Rust/browser suite.
   # A label other than `heavy-checks` gets its own group, so it can never
   # cancel a heavy run that is already going.
-  group: heavy-checks-${{ (github.event.action == 'labeled' && github.event.label.name != 'heavy-checks') && format('label-{0}', github.run_id) || github.head_ref || github.ref_name }}-${{ inputs.runner || 'self-hosted' }}
+  group: ${{ inputs.qualify_packages && 'package-qualification' || 'heavy-checks' }}-${{ (github.event.action == 'labeled' && github.event.label.name != 'heavy-checks') && format('label-{0}', github.run_id) || github.head_ref || github.ref_name }}-${{ inputs.runner || 'self-hosted' }}
   cancel-in-progress: true
 jobs:
   select:
+    if: ${{ !inputs.qualify_packages }}
     name: Select heavy run
     runs-on: ubuntu-24.04
     outputs:
@@ -70,3 +79,11 @@ jobs:
       runner: ${{ inputs.runner || '' }}
       full_lane: true
     secrets: inherit
+  packages:
+    if: github.event_name == 'workflow_dispatch' && inputs.qualify_packages
+    uses: ./.github/workflows/qualify-host-packages.yml
+    permissions:
+      contents: read
+    with:
+      expected_sha: ${{ inputs.expected_sha }}
+      runner: ${{ inputs.runner }}

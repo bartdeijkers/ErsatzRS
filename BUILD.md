@@ -177,6 +177,20 @@ cannot cancel a running heavy run. It builds its own artifacts and reports
 `verify / CI ok`, never the required `CI ok` check. Pull-request heavy runs use
 the self-hosted pool; a manual run may choose `github-hosted`.
 
+To qualify the official add-on catalog in a release candidate, select the
+pushed branch and its full commit SHA. Use the self-hosted release runners:
+
+```bash
+gh workflow run heavy-checks.yml --ref <branch> -f runner=self-hosted \
+  -F qualify_packages=true -f expected_sha=<full-commit-sha>
+```
+
+The run retains the four complete host archives and per-platform runtime
+reports as Actions artifacts. It tests Linux x64 and Windows x64 natively,
+Linux ARM64 and ARMv7 under QEMU, and each Linux production image locally on
+the runner. The offline profile starts with the packaged Next runtime and a
+previously provisioned managed FFmpeg. Release publication is a separate workflow.
+
 For a dependency-audit correction, use the existing workflow's focused mode:
 
 ```bash

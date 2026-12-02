@@ -46,8 +46,10 @@ or repository ZIP. Technical Git/storage details do not obstruct those tasks.
   The four manifests admit host 1.4.0 and exclude 1.5.0. The tag contains
   the repository license separately. The two merged jukebox add-ons await a
   later add-ons release. Repeat compatibility checks when the host version changes.
-- All native release paths, including Windows recovery, and both Dockerfiles
-  already ship the root `assets/` directory beside the executable. Carry the
+- The native release paths (including Windows recovery) and the main Docker
+  release image already ship `assets/` beside the executable. The alternative
+  `docker/Dockerfile` runtime stored the catalog under `/app/assets` and also
+  needs the official snapshot under the executable directory. Carry the
   exact published ZIP (about 1 MiB), its identity and tag-matched license
   under `assets/official-addons/`. This reuses the ordinary offline packaging
   path. Each bundle update adds a binary revision to Git. Keep the expected

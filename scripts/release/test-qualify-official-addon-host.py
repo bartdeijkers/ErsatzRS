@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Fast fixture and isolation checks for the packaged-host gate (no host or network required)."""
+
+import contextlib
+import hashlib
+from pathlib import Path
+import runpy
+import sqlite3
+import tempfile
+import unittest
+
+q = runpy.run_path(str(Path(__file__).with_name("qualify-official-addon-host.py")))
+
+
+class QualificationFixtures(unittest.TestCase):
+    def test_historical_database_is_migratable_and_never_implicitly_adopts(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp, "profile.db")
+            previous, count = q["historical_profile"](path)
+            migration = q["FIRST_OFFICIAL_MIGRATION"]
+            directory = q["ROOT"] / "migrations"
+            expected = sorted(f for f in directory.glob("*.sql") if int(f.stem.split("_")[0]) < migration)
+            self.assertEqual(len(expected), count)
+            self.assertEqual(previous, int(expected[-1].stem.split("_")[0]))
+            with contextlib.closing(sqlite3.connect(path)) as conn:
+                checksums = dict(conn.execute("SELECT version,checksum FROM _sqlx_migrations"))
+                for file in expected:
+                    self.assertEqual(checksums[int(file.stem.split("_")[0])],
+                                     hashlib.sha384(file.read_bytes()).digest())
+                for file in sorted(directory.glob("*.sql")):
+                    if int(file.stem.split("_")[0]) >= migration:
+                        conn.executescript(file.read_text())
+                self.assertEqual(conn.execute("SELECT State,Enabled,AutomaticUpdates FROM OfficialAddonSource")
+                                 .fetchone(), ("existing", 0, 0))
+                self.assertEqual(conn.execute("SELECT Value FROM ConfigElement WHERE Key='oad.qualification.marker'")
+                                 .fetchone(), ("preserve",))
+
+    def test_known_local_bundle_contains_distinct_identified_offers_and_matches_pin(self):
+        offers = q["bundled_offers"]()
+        self.assertTrue(offers)
+        self.assertEqual(len(offers), len({item["AddonId"] for item in offers}))
+        self.assertTrue(all(item["Version"] for item in offers))
+        self.assertEqual(q["sha"](q["PIN_DIR"] / "ErsatzRS-addons.zip"), q["PIN"]["sha256"])
+
+    def test_sources_token_parser_ignores_other_form_tokens(self):
+        form = q["SourceToken"]()
+        form.feed('<form action="/other"><input name="expected_owner" value="stale"></form>'
+                  '<form method="post" action="/admin-api/addons/official-source">'
+                  '<input name="expected_owner" value="current"></form>')
+        self.assertEqual(form.tokens, {"current"})
+
+    def test_managed_copy_only_contains_runtime_and_not_unrelated_state(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            cache = root / "managed"
+            current = cache / "current"
+            current.mkdir(parents=True)
+            (cache / "current-tag").write_text(q["ffmpeg_tag"]())
+            for name in ("ffmpeg", "ffprobe", "ffmpeg.real"):
+                (current / name).write_bytes(name.encode())
+            (cache / "staging").write_bytes(b"partial")
+            profile = q["new_profile"](root, "candidate", cache)
+            copied = profile / "state/ffmpeg"
+            self.assertFalse((copied / "staging").exists())
+            self.assertEqual(q["managed_identity"](cache, "linux-x64"),
+                             q["managed_identity"](copied, "linux-x64"))
+            (copied / "current/ffmpeg.real").write_bytes(b"changed")
+            self.assertNotEqual((current / "ffmpeg.real").read_bytes(), b"changed")
+
+
+if __name__ == "__main__":
+    unittest.main()
