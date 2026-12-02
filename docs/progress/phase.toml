@@ -2,7 +2,7 @@
 # fine-grained execution state lives in milestones.toml.
 
 current_phase = 'Post-Phase 10 — Official add-on distribution and Sources UX'
-current_focus = 'OAD-04: retain verified Sources and playback evidence; four host packages, three Docker images and the final workspace closeout remain open.'
+current_focus = 'OAD closed at OAD-03. OAD-04 was withdrawn by the maintainer on 2026-12-02.'
 
 summary = '''
 The five original Phase 10 milestones are Complete under ADR 0141. The native and Next
@@ -104,9 +104,7 @@ backup, rollback, quarantine and expanded administration, not defers them.
 next_steps = '''
 OAD-01 completed offline catalog bootstrap and explicit adoption for existing
 profiles. OAD-02 completed saved-policy refresh, retry and stale-review protection. OAD-03 completed the Sources workflows and matched-browser acceptance.
-OAD-04 packaged playback must use the current managed Next pin in
-`scripts/release/next-patches/manifest.json`. Jukebox channels select their
-separately qualified worker explicitly.
+No OAD milestone remains actionable. Record any concrete startup defect in the PR where it is observed.
 
 Preserve the completed UCU-16, Classic, Phase 9 and custom-page acceptance.
 Use the authoritative Pin table for ordinary gap discovery. Post-pin rows
@@ -148,7 +146,7 @@ The maintainer authorized ready PR merges on 2026-11-13; release and live
 installation changes still require their own applicable authorization.
 Initial inventory: A=20, B=15, C=14.
 At classification: A=18, B=16, C=14; one original A item resolved in PR153.
-The active OAD program now owns its four original bucket C items. See
+The OAD disposition for the four original bucket C items is recorded in
 parity/official-addon-distribution.toml and milestones oad-01 through oad-04.
 
 Bucket A:
@@ -3992,8 +3990,7 @@ not waive them. plans/teletext-support.md owns detailed future sequencing.
 
 OAD-01 completed after both prerequisites closed. OAD-01 through OAD-04 own
 official source initialization, automatic refresh, the locked Sources v0.1
-design and integrated acceptance. OAD-04 records the 2026-12-02 four-target
-agreement. Phase 11 numbering is unchanged.
+design and the historical integrated qualification trial. OAD-04 records its withdrawal. Phase 11 numbering is unchanged.
 
 Deferred maintainer tooling (retained from the former plan index): evaluate
 mdBook or another documentation build system, and validate the Claude hook

@@ -1,11 +1,11 @@
 feature    = 'Bundled official add-on repository, automatic refresh and Sources UX'
 etv_source = 'ErsatzRS product extension; no repository-backed ErsatzTV equivalent'
 rs_target  = 'Release/Docker packaging; ersatzrs-app source ports; ersatzrs-infra add-on storage and Health; ersatzrs-web bootstrap and Sources; separate ErsatzRS-addons repository'
-status     = 'In progress'
+status     = 'Ported'
 adr        = ['0081', '0118']
 summary    = '''
 Both Phase 9 teletext and Phase 10 jukebox prerequisites are Complete.
-OAD-01 through OAD-03 are complete. OAD-04 is in progress. Milestones oad-01 through oad-04 own acceptance and
+OAD-01 through OAD-03 complete the agreed scope. OAD-04 was withdrawn. Milestones oad-01 through oad-04 own acceptance and
 evidence; plans/official-addon-distribution.md records the implementation
 sequence and the source/release audit at e2b4b786.
 
@@ -21,13 +21,5 @@ The maintainer locked HTML/CSS design v0.1 on 2026-10-09 under
 docs/reference/ui/design-artifacts/addon-sources/LOCK.md. New design revisions
 may be refined while teletext/jukebox coding continues. It is synthetic design
 evidence only; it does not implement or accept runtime behavior. Operator-owned Git and ZIP sources retain their local behavior under
-addon-platform. OAD-04 records the four-target acceptance amendment.
+addon-platform. OAD-04 records the limits of packaged runtime evidence at withdrawal.
 '''
-
-[[debt]]
-id          = 'official-distribution-integrated-acceptance'
-description = 'Prove exact native/Docker packages, offline first run, persisted choices, adoption, cancellation/restart recovery and installed-state/playback preservation.'
-discovered  = '2026-10-09'
-adr         = '0118'
-resolved    = false
-evidence    = 'OAD-04 owns final candidate package, native/emulated runtime, Docker and playback evidence. Reuse component proofs from OAD-01 through OAD-03 where inputs remain applicable.'

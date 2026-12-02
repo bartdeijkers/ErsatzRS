@@ -20347,7 +20347,7 @@ manifest validator accepted the repository and all four add-ons. Their 16
 entrypoints exist across the four target RIDs. Native tar/ZIP layout trials
 and the Docker assets COPY layer for amd64/arm64/armv7 preserved the pinned
 bytes; altering one byte failed verification. Full packaged startup and
-upgrade proof belongs to oad-04. Chromium tested the pinned catalog with and
+upgrade proof was assigned to the subsequently withdrawn oad-04. Chromium tested the pinned catalog with and
 without JavaScript against isolated profiles and two server restarts per case.
 All four bundled offers appeared; installation with Unknown sources Off kept
 the selected offer's content digest and initially disabled state. Disable,
@@ -20402,7 +20402,7 @@ Both JavaScript modes displayed actual offline failure, kept four offers,
 persisted automatic Off across restart, allowed a manual check and saved On
 again. A refreshed offer invalidated an open permission review and left the
 installed version, digest and enablement untouched. Architecture and hydration
-lint passed. OAD-04 retains final platform and active playback evidence.
+lint passed. See oad-04 for the playback evidence and platform limits at withdrawal.
 '''
 
 [[milestone]]
@@ -20452,38 +20452,31 @@ Thirty-six matched Chromium/Firefox tests passed, including the two ZIP
 formats, invalid-file recovery, retained permissions, no-JS cancel/remove,
 offline catalog browsing, saved policy and explicit import/install/enable.
 The browser rendered all nine cultures, measured text contrast in both themes,
-and verified keyboard disclosure, 320px reflow and 200% zoom. OAD-04 retains
-packaged runtime, playback and cross-platform qualification.
+and verified keyboard disclosure, 320px reflow and 200% zoom. See oad-04 for the available runtime evidence and the maintainer’s scope decision.
 '''
 
 [[milestone]]
 id         = 'oad-04'
 phase      = 'Post-Phase 10 — Official add-on distribution and Sources UX'
-title      = 'Verify packaged first run, upgrades and safe repository refresh'
-status     = 'In progress'
+title      = 'Withdrawn: qualify packaged first run, upgrades and safe repository refresh'
+status     = 'Deferred'
 feature    = 'official-addon-distribution'
 plan       = 'plans/official-addon-distribution.md'
 depends_on = ['oad-03']
 acceptance = '''
-Record exact host/bundle identities and validate the linux-x64, linux-arm64,
-linux-arm and win-x64 distribution layouts and applicable Docker images.
-The 2026-12-02 maintainer amendment accepts emulation for both Linux ARM
-runtime checks. Native ARM execution and both macOS targets are deferred. Platform-appropriate runtime
-proof covers fresh offline/online profiles, persistent-profile restart/application
-upgrade, read-only installation files, compatible bootstrap and preserved user
-choices. Linux x64 and Windows x64 retain their native runtime checks. Integrated fault/restart and
-concurrent manual/automatic tests preserve the last complete repository and
-installed package hashes, settings, enablement, saved lists and publication.
-Actual playback remains uninterrupted by repository refresh. Both ZIP formats
-and existing-profile adoption pass through the delivered admin/API flows.
-Run the required closeout, strict Clippy, matched Leptos/browser, web parity,
-runtime smoke, packaging and progress gates on the final candidate; select any
-additional changed-playback gates from the actual diff. Update current references
-and changelog only with delivered behavior. Local acceptance, exact-SHA CI and
-release publication remain separately evidenced; this plan does not authorize
-publishing a release or bypassing prerequisite phases.
+The maintainer withdrew this milestone on 2026-12-02 to proceed with other
+PRs. OAD closes with oad-01 through oad-03. Any startup defect observed
+during subsequent work can be handled in its own PR, with a temporary
+workaround where practical. Deferred is the tracker's inactive status for
+a withdrawn milestone. There is no scheduled follow-up.
 '''
 evidence = '''
+The withdrawn qualification covered native Linux x64 and Windows x64, Linux
+ARM64 and ARMv7 under emulation, and three Linux runtime images. Packaged
+startup and upgrade evidence across that matrix and the final workspace run
+including doctests were incomplete. Native ARM and macOS were already deferred.
+The withdrawal applies only to OAD. The component results below are retained.
+
 On 2026-12-02 the matched local Linux x64 server from PR 229 at 924ecf8e
 (binary SHA-256 764e46bc6c939920bd1051fe5003546e45e3f21ccd01b513afb129da62a6378a)
 promoted the published v0.13.0 repository to v0.13.2 on a Sources request
@@ -20524,7 +20517,8 @@ in the focused run. The final workspace closeout, including doctests, was
 stopped to reduce workstation load. On PR 229 at 5a8e8bb1, Clippy and
 commitlint passed. Cargo deny reported the yanked pin-project-lite 0.2.17
 already present on the base branch. The maintainer removed the aggregate
-CI ok merge requirement; package and workspace evidence remain open.
+CI ok merge requirement. PR 231 subsequently updated the yanked dependency.
+The dependency audit passed on both OAD PRs.
 '''
 
 [[milestone]]

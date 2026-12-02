@@ -21,7 +21,8 @@ release section when tagging a release.
   from Sources. Automatic or manual checks refresh available offers. Installed
   packages keep their reviewed version and settings until explicitly updated.
   Use one file picker in Sources to review an individual add-on or a repository
-  bundle before confirming installation or import.
+  bundle before confirming installation or import. Separate qualification of
+  packaged startup and upgrades was withdrawn for this milestone.
 
 - Add an opt-in video jukebox for Block channels. Adapters can search a music-video
   collection, submit requests and follow their status. Operators can moderate requests

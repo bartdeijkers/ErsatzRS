@@ -12,12 +12,14 @@ accepted reference; design approval does not start the implementation milestones
 
 ## Implementation
 
-Partial. The host ships a pinned offline repository and distinguishes new
+Implemented. The host ships a pinned offline repository and distinguishes new
 profiles from upgrades. Operators can enable, remove or explicitly adopt the
 source. Background checks on the fixed public release origin refresh offers
 under the saved policy. Package updates require an explicit review of the
-current offer. Milestones `oad-01` through `oad-04` own verification, Sources
-administration and package acceptance.
+current offer. Milestones `oad-01` through `oad-03` record acceptance of the
+bundled catalog, refresh and Sources administration. The maintainer withdrew
+separate OAD package qualification on 2026-12-02. Milestone `oad-04`
+identifies the package and startup scenarios still unverified.
 
 ## Context
 

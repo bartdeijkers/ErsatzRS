@@ -3,7 +3,7 @@
 ## Status and ownership
 
 Phase 9 teletext (`p9b-02`) and Phase 10 video jukebox (`p10b-02`)
-are complete. OAD-01 through OAD-03 are complete. OAD-04 started on 2026-12-02. Milestones `oad-01` through
+are complete. OAD-01 through OAD-03 are complete. The maintainer withdrew OAD-04 on 2026-12-02. Milestones `oad-01` through
 `oad-04` in [structured progress](../docs/progress/milestones.toml) own the
 acceptance criteria and evidence. [ADR 0118](../docs/adr/0118-bundle-and-refresh-official-addon-repository.md)
 owns the product decisions.
@@ -54,7 +54,7 @@ or repository ZIP. Technical Git/storage details do not obstruct those tasks.
   under `assets/official-addons/`. This reuses the ordinary offline packaging
   path. Each bundle update adds a binary revision to Git. Keep the expected
   digest in host-owned metadata so changes in a writable profile cannot grant
-  official trust. OAD-04 records the four-target packaging and runtime evidence.
+  official trust. OAD-04 records which package and runtime trials were completed.
 - The current detail page already separates browsing, reviewing permissions,
   installing and enabling. Use the selected offer's permissions for install or
   update, and the installed manifest's permissions for enablement. The existing
@@ -88,7 +88,7 @@ or repository ZIP. Technical Git/storage details do not obstruct those tasks.
 | `oad-01` | Compatible bundled source, provenance, first-run defaults and existing-profile adoption | `p9b-02`, `p10b-02` |
 | `oad-02` | Persisted automatic repository update policy and bounded refresh | `oad-01` |
 | `oad-03` | Implement locked Sources v0.1, localized UI and preserved ZIP/Git workflows | `oad-02` |
-| `oad-04` | Integrated packages, migration, failure recovery and preservation proof | `oad-03` |
+| `oad-04` | Withdrawn by the maintainer on 2026-12-02 | `oad-03` |
 
 ### OAD-01: Bundle and initialize
 
@@ -173,29 +173,12 @@ Changing that interaction requires a new explicitly accepted design revision.
 Add-on IDs, local paths and hashes belong in supporting details unless needed
 to resolve a concrete conflict.
 
-### OAD-04: Integrated acceptance
+### OAD-04 (withdrawn)
 
-Execute the canonical milestone acceptance against exact package and bundle
-identities. Reuse evidence that remains valid. Inspect all supported package
-layouts and run platform-appropriate first-run/upgrade checks; record missing
-native evidence explicitly rather than borrowing unrelated phase exceptions.
-Test Docker with fresh/persistent profiles and read-only installation files.
-
-Validate offline bootstrap, preserved opt-out after restart/application upgrade,
-manual refresh, fault/cancellation recovery, source adoption and both ZIP kinds.
-Prove a repository refresh leaves running package bytes, enablement, settings,
-saved lists, publication and playback unchanged. Select ordinary smoke and any
-playback-sensitive gates from the actual diff; do not waive the repository's
-final closeout or packaged acceptance contracts.
-
-For the playback-during-refresh trial, seed the isolated upgrade profile from
-the published v0.13.0 ZIP (1,020,877 bytes, SHA-256
-`c19f3e38db590b2f268481779167f0f94843f382272a1071ca199b8b3902f7bd`).
-It includes yt-dlp 0.11.14. Start continuous playback before requesting a check
-from Sources. Record the promoted catalog digest, generation and offer change
-(v0.13.2 supplies yt-dlp 0.11.16), together with the decoded output across the
-promotion on the same connection. The immutable installed package is measured
-separately. Updating a last-check timestamp alone cannot demonstrate promotion.
+The maintainer closed OAD after the Sources implementation and chose to handle
+startup issues as they arise in later PRs. The [milestone record](../docs/progress/milestones.toml)
+preserves the Linux playback results and the limits of package and workspace
+verification when this separate qualification milestone was withdrawn.
 
 ## Design revision policy
 
@@ -218,15 +201,3 @@ only the reviewed design paths; release publication requires separate authorizat
   part of this plan.
 - Design draft approval, implementation completion, exact-SHA CI, native package
   acceptance and release publication remain distinct gates.
-
-## Resume commands
-
-```bash
-cargo xtask progress milestones --id p9b-02 --full
-cargo xtask progress milestones --id p10b-02 --full
-cargo xtask progress milestones --feature official-addon-distribution
-cargo xtask progress parity --feature official-addon-distribution --full
-cargo xtask progress milestones --runnable
-```
-
-Use the first open OAD milestone and its recorded evidence to resume work.

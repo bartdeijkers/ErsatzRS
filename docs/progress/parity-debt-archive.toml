@@ -5551,3 +5551,12 @@ discovered  = '2026-10-09'
 adr         = '0118'
 resolved    = true
 evidence    = 'OAD-03 records the locked design, 16 passing focused Rust cases and 36 matched browser cases for consent, both ZIP workflows, responsive layout, cultures and accessibility.'
+
+[[debt]]
+feature     = 'official-addon-distribution'
+id          = 'official-distribution-integrated-acceptance'
+description = 'Prove exact native/Docker packages, offline first run, persisted choices, adoption, cancellation/restart recovery and installed-state/playback preservation.'
+discovered  = '2026-10-09'
+adr         = '0118'
+resolved    = true
+evidence    = 'Retired by maintainer scope decision on 2026-12-02. OAD-04 records the completed trials and unverified package and workspace coverage. The separate proof obligation was withdrawn.'
