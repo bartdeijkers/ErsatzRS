@@ -1,8 +1,8 @@
 # Current program-level state. Feature/debt details live in parity/*.toml and
 # fine-grained execution state lives in milestones.toml.
 
-current_phase = 'Phase 10 — Video jukebox complete'
-current_focus = 'Phase 10 and the p10b-04 cooldown extension are locally verified. Official add-on distribution is tracked by oad-01.'
+current_phase = 'Post-Phase 10 — Official add-on distribution and Sources UX'
+current_focus = 'OAD closed at OAD-03. OAD-04 was withdrawn by the maintainer on 2026-12-02.'
 
 summary = '''
 The five original Phase 10 milestones are Complete under ADR 0141. The native and Next
@@ -102,10 +102,9 @@ backup, rollback, quarantine and expanded administration, not defers them.
 '''
 
 next_steps = '''
-With p9b-02 and p10b-02 Complete, the existing oad-01 dependency is satisfied.
-Official add-on distribution has its own acceptance and scope. Next jukebox
-channels select the qualified ersatzrs.2 worker explicitly. The managed worker
-remains ersatzrs.1.
+OAD-01 completed offline catalog bootstrap and explicit adoption for existing
+profiles. OAD-02 completed saved-policy refresh, retry and stale-review protection. OAD-03 completed the Sources workflows and matched-browser acceptance.
+No OAD milestone remains actionable. Record any concrete startup defect in the PR where it is observed.
 
 Preserve the completed UCU-16, Classic, Phase 9 and custom-page acceptance.
 Use the authoritative Pin table for ordinary gap discovery. Post-pin rows
@@ -146,7 +145,9 @@ Each slice needs focused verification and exact-head required CI before merging.
 The maintainer authorized ready PR merges on 2026-11-13; release and live
 installation changes still require their own applicable authorization.
 Initial inventory: A=20, B=15, C=14.
-Current outstanding: A=18, B=16, C=14; one original A item resolved in PR153.
+At classification: A=18, B=16, C=14; one original A item resolved in PR153.
+The OAD disposition for the four original bucket C items is recorded in
+parity/official-addon-distribution.toml and milestones oad-01 through oad-04.
 
 Bucket A:
 - addon-preparation-readmission-context (parity/addon-metadata-management.toml): Implement or verify
@@ -314,18 +315,6 @@ Bucket C:
   approval and that contract; close with uploaded package/feed resolution, automatic library
   import/enrichment and operator/runtime acceptance. Existing source resolver does not establish
   import acceptance.
-- official-repository-bootstrap-and-adoption (parity/official-addon-distribution.toml): Parked under
-  the existing OAD programme after teletext and jukebox acceptance. Resume only through its
-  authorized owning milestone; close with oad-01 bootstrap/adoption acceptance.
-- official-repository-automatic-refresh (parity/official-addon-distribution.toml): Parked under the
-  existing OAD programme after teletext and jukebox acceptance. Resume only through its authorized
-  owning milestone; close with oad-02 automatic refresh acceptance.
-- sources-task-hierarchy-and-file-installation (parity/official-addon-distribution.toml): Parked
-  under the existing OAD programme after teletext and jukebox acceptance. Resume only through its
-  authorized owning milestone; close with oad-03 Sources/file-installation acceptance.
-- official-distribution-integrated-acceptance (parity/official-addon-distribution.toml): Parked
-  under the existing OAD programme after teletext and jukebox acceptance. Resume only through its
-  authorized owning milestone; close with oad-04 integrated distribution acceptance.
 - teletext-editorial-resource-warm-publication-lifecycle (parity/teletext-support.toml): Current
   owning evidence explicitly limits the remainder to enhanced-only or optional-QTM acceptance.
   Resume enhanced work only on a new explicit task with suitable open-source client capability; QTM
@@ -3999,15 +3988,9 @@ Existing native/Next, source subtitle, six-RID,
 localized admin, health and runtime gates remain; UCU platform exceptions do
 not waive them. plans/teletext-support.md owns detailed future sequencing.
 
-Deferred product work accepted 2026-10-09: after both p9b-02 (teletext) and
-p10b-02 (video jukebox), resume oad-01 through oad-04 for bundled official
-add-ons, automatic repository updates On at first run and improved Sources UX.
-The official-addon-distribution parity record and plans/official-addon-distribution.md
-own the queue; dependency edges prevent early implementation. The maintainer
-locked docs/reference/ui/design-artifacts/addon-sources/ v0.1 on 2026-10-09;
-further refinement uses new revisions alongside phase work. Preserve both ZIP kinds;
-repository enablement does not authorize automatic yt-dlp installation. This
-does not change current focus or Phase 11 numbering.
+OAD-01 completed after both prerequisites closed. OAD-01 through OAD-04 own
+official source initialization, automatic refresh, the locked Sources v0.1
+design and the historical integrated qualification trial. OAD-04 records its withdrawal. Phase 11 numbering is unchanged.
 
 Deferred maintainer tooling (retained from the former plan index): evaluate
 mdBook or another documentation build system, and validate the Claude hook

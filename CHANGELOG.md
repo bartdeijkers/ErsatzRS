@@ -15,6 +15,15 @@ release section when tagging a release.
 
 ### Added
 
+- Browse the official add-on catalog offline on first start, with Unknown sources
+  turned off. The bundled v0.13.2 catalog includes Internet Archive, TV Guide
+  Teletext, X-Ray Trivia and yt-dlp. Existing profiles can adopt the repository
+  from Sources. Automatic or manual checks refresh available offers. Installed
+  packages keep their reviewed version and settings until explicitly updated.
+  Use one file picker in Sources to review an individual add-on or a repository
+  bundle before confirming installation or import. Separate qualification of
+  packaged startup and upgrades was withdrawn for this milestone.
+
 - Add an opt-in video jukebox for Block channels. Adapters can search a music-video
   collection, submit requests and follow their status. Operators can moderate requests
   and inspect the queue. With the Video Jukebox add-on, publish a collection of
@@ -41,6 +50,9 @@ release section when tagging a release.
 
 ### Changed
 
+- Linux release-candidate checks reuse the same web assets and pinned Next
+  archive when assembling a host package and its production image.
+
 - Managed playback now uses the published Next 0.2.9 worker
   (`0.2.9-e9c1a7be-ersatzrs.1`) on the four required targets, with exact
   archive and payload checksums. It keeps all twelve ErsatzRS patches and adds
@@ -55,6 +67,10 @@ release section when tagging a release.
   explicit `published_release` input. Draft recovery is unchanged.
 
 ### Fixed
+
+- Cancelling an ARM release build stops its compiler container on the runner.
+  If the runner loses its connection and exits during the build, its next ARM
+  build clears the old compiler before starting.
 
 - Fix an error screen during NVIDIA-accelerated playback of programmes with
   vector graphics overlays.

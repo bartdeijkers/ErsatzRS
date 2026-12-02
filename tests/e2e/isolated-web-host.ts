@@ -1,6 +1,6 @@
 import { expect, test as base } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { closeSync, mkdirSync, mkdtempSync, openSync, writeFileSync } from 'node:fs';
+import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { snapshotOwnedStartup, startupOwner } from './helpers/isolated-host-startup';
@@ -75,8 +75,30 @@ async function stopOwned(host: OwnedHost, history: HostStop[], evidence: string)
 
 // Destructive database faults and restart trials must never affect the shared
 // suite's host/workers. All persistent paths survive owned process replacement.
-export const test = base.extend<{ isolatedWebHost: IsolatedWebHost }>({
-  isolatedWebHost: [async ({ request }, use, info) => {
+export const test = base.extend<{
+  isolatedWebHost: IsolatedWebHost;
+  offlineHostHttps: boolean;
+  hostHttpsProxy: string | undefined;
+}>({
+  offlineHostHttps: [false, { option: true }],
+  hostHttpsProxy: async ({ offlineHostHttps }, use) => {
+    if (!offlineHostHttps) return use(undefined);
+    // Keep ownership of the ephemeral port across restarts. Every CONNECT
+    // fails locally, even on a runner with working internet or a global proxy.
+    const sink = createServer(socket => socket.destroy());
+    await new Promise<void>((resolve, reject) => {
+      sink.once('error', reject);
+      sink.listen(0, '127.0.0.1', resolve);
+    });
+    try {
+      const address = sink.address();
+      if (!address || typeof address === 'string') throw new Error('No owned HTTPS proxy port');
+      await use(`http://127.0.0.1:${address.port}`);
+    } finally {
+      await new Promise<void>((resolve, reject) => sink.close(error => error ? reject(error) : resolve()));
+    }
+  },
+  isolatedWebHost: [async ({ request, hostHttpsProxy }, use, info) => {
     const server = process.env.E2E_SERVER_BIN;
     const site = process.env.E2E_SITE_ROOT;
     const wrapperDb = process.env.E2E_DB_PATH;
@@ -96,6 +118,12 @@ export const test = base.extend<{ isolatedWebHost: IsolatedWebHost }>({
     const root = mkdtempSync(join(dirname(wrapperDb), 'storage-failure-'));
     const databasePath = join(root, 'isolated.db');
     for (const directory of ['state', 'data', 'tmp']) mkdirSync(join(root, directory));
+    // Managed Next is a separate offline runtime prerequisite. The wrapper's
+    // fresh profile already acquired the package for this exact host and RID.
+    if (hostHttpsProxy && process.env.E2E_APP_STATE_DIR) {
+      const qualifiedNext = join(process.env.E2E_APP_STATE_DIR, 'next');
+      if (existsSync(qualifiedNext)) cpSync(qualifiedNext, join(root, 'state', 'next'), { recursive: true });
+    }
     const listener = createServer();
     await new Promise<void>((resolve, reject) => {
       listener.once('error', reject);
@@ -113,6 +141,13 @@ export const test = base.extend<{ isolatedWebHost: IsolatedWebHost }>({
       ERSATZRS_APP_STATE_DIR: join(root, 'state'), ERSATZRS_APP_DATA_DIR: join(root, 'data'),
       TMPDIR: join(root, 'tmp'), LEPTOS_SITE_ROOT: site, LEPTOS_OUTPUT_NAME: 'ersatzrs-web',
       LEPTOS_SITE_ADDR: `${bindHost}:${address.port}` };
+    if (hostHttpsProxy) {
+      // reqwest reads both spellings. Replace any inherited wildcard or GitHub
+      // NO_PROXY entry and retain local host-to-host HTTPS connectivity.
+      const bypass = 'localhost,127.0.0.1,::1';
+      Object.assign(environment, { HTTPS_PROXY: hostHttpsProxy, https_proxy: hostHttpsProxy,
+        NO_PROXY: bypass, no_proxy: bypass });
+    }
     const stops: HostStop[] = [];
     const evidence = info.outputPath('isolated-host-stops.json');
     let host: OwnedHost | undefined;

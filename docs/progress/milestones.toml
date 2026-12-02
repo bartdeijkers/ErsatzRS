@@ -20317,7 +20317,7 @@ failures. The extension was verified locally on Linux x64.
 id         = 'oad-01'
 phase      = 'Post-Phase 10 — Official add-on distribution and Sources UX'
 title      = 'Start new profiles with a bundled official add-on repository'
-status     = 'Not started'
+status     = 'Complete'
 feature    = 'official-addon-distribution'
 plan       = 'plans/official-addon-distribution.md'
 depends_on = ['p9b-02', 'p10b-02']
@@ -20338,16 +20338,36 @@ profile classification, retry after interrupted initialization, identity
 conflicts and state-preserving adoption with focused native/package tests.
 '''
 evidence = '''
-2026-10-09: planning accepted; ADR 0118 and the deferred feature/plan are recorded.
-Production implementation has not started. Both prerequisites remain required;
-visual artifact refinement may proceed independently before they close.
+2026-12-02: Both prerequisites are Complete on main at e2b4b786. Anonymous
+download of the v0.13.2 official release ZIP passed ZIP CRC and matched the
+GitHub asset SHA-256 87f8292ea56930432bde8dfdee9ec63fd726cf64a1e73e1797fd9793d5d2c988
+(1,021,826 bytes). Its four manifests accept host 1.4.0. The same ZIP,
+tag-matched license and pin ship in the existing assets directory. The
+manifest validator accepted the repository and all four add-ons. Their 16
+entrypoints exist across the four target RIDs. Native tar/ZIP layout trials
+and the Docker assets COPY layer for amd64/arm64/armv7 preserved the pinned
+bytes; altering one byte failed verification. Full packaged startup and
+upgrade proof was assigned to the subsequently withdrawn oad-04. Chromium tested the pinned catalog with and
+without JavaScript against isolated profiles and two server restarts per case.
+All four bundled offers appeared; installation with Unknown sources Off kept
+the selected offer's content digest and initially disabled state. Disable,
+remove and explicit re-adoption survived restart. Three infra tests covered
+interrupted staging, preserved policy, checkout ownership, stale scans and
+subsequent manual same-ID ZIP import. Final nextest coverage rejected stale
+installs across a removed and recreated source identity. With main at 00579bd3,
+six Chromium/Firefox cases passed: both JavaScript modes exercised source
+controls across restarts, and explicit same-version package adoption retained
+settings, content digest and disabled state. The Update and Enable dialogs
+showed the offered and installed permissions respectively. The focused route
+selector test rejected a fallback to an unrelated owner. OAD-01 is complete
+within its offline bootstrap scope.
 '''
 
 [[milestone]]
 id         = 'oad-02'
 phase      = 'Post-Phase 10 — Official add-on distribution and Sources UX'
 title      = 'Keep official repository offers current under a saved update policy'
-status     = 'Not started'
+status     = 'Complete'
 feature    = 'official-addon-distribution'
 plan       = 'plans/official-addon-distribution.md'
 depends_on = ['oad-01']
@@ -20367,13 +20387,29 @@ refresh changes offers only; installed package bytes, permissions, enablement,
 settings and native tool maintenance remain unchanged. Focused tests prove
 manual/automatic concurrency, restart/failure recovery and these invariants.
 '''
-evidence = ''
+evidence = '''
+On the 00579bd3 main baseline, 21 focused nextest cases passed, including
+nine offline coordinator cases and six release-transport cases. A shared
+persisted lease, publisher cooldown and generation/source checks survived
+manual/automatic overlap, late responses, cancelled downloads, process
+replacement and a rename before commit. The tests promoted a compatible
+release, kept immutable installed bytes, rejected altered digests and recovered
+a previously downloaded catalog after removal without network access. The
+existing Health engine classified remote failure, 48-hour staleness and
+intentional opt-out. The live v0.13.2 asset matched its published origin,
+size and SHA-256. Six Chromium/Firefox cases passed on the matched host.
+Both JavaScript modes displayed actual offline failure, kept four offers,
+persisted automatic Off across restart, allowed a manual check and saved On
+again. A refreshed offer invalidated an open permission review and left the
+installed version, digest and enablement untouched. Architecture and hydration
+lint passed. See oad-04 for the playback evidence and platform limits at withdrawal.
+'''
 
 [[milestone]]
 id         = 'oad-03'
 phase      = 'Post-Phase 10 — Official add-on distribution and Sources UX'
 title      = 'Make official sources and installation from either ZIP easy to use'
-status     = 'Not started'
+status     = 'Complete'
 feature    = 'official-addon-distribution'
 plan       = 'plans/official-addon-distribution.md'
 depends_on = ['oad-02']
@@ -20406,35 +20442,84 @@ the tested HTML/CSS hashes: four documents, two themes, widths 320/390/768/1440,
 plus keyboard switch/disclosure, enlarged-text and file-label checks. Dark/light
 desktop and mobile previews were visually inspected and retained. Live browser
 zoom, assistive technology and production state changes remain unverified.
+
+2026-12-02 production acceptance. The locked v0.1 manifest verified all ten files. The existing admin route
+now renders official discovery first and uses one labelled ZIP picker with a
+native review, explicit trust change and cancel/confirm actions. Sixteen
+focused Rust tests passed, including multipart validation, profile limits,
+expiry, stale claims, direct import during review and delete/recreate.
+Thirty-six matched Chromium/Firefox tests passed, including the two ZIP
+formats, invalid-file recovery, retained permissions, no-JS cancel/remove,
+offline catalog browsing, saved policy and explicit import/install/enable.
+The browser rendered all nine cultures, measured text contrast in both themes,
+and verified keyboard disclosure, 320px reflow and 200% zoom. See oad-04 for the available runtime evidence and the maintainer’s scope decision.
 '''
 
 [[milestone]]
 id         = 'oad-04'
 phase      = 'Post-Phase 10 — Official add-on distribution and Sources UX'
-title      = 'Verify packaged first run, upgrades and safe repository refresh'
-status     = 'Not started'
+title      = 'Withdrawn: qualify packaged first run, upgrades and safe repository refresh'
+status     = 'Deferred'
 feature    = 'official-addon-distribution'
 plan       = 'plans/official-addon-distribution.md'
 depends_on = ['oad-03']
 acceptance = '''
-Record exact host/bundle identities and validate all six supported native
-distribution layouts and applicable Docker images. Platform-appropriate runtime
-proof covers fresh offline/online profiles, persistent-profile restart/application
-upgrade, read-only installation files, compatible bootstrap and preserved user
-choices. Missing native evidence remains a blocker unless separately accepted;
-unrelated phase exceptions do not waive this scope. Integrated fault/restart and
-concurrent manual/automatic tests preserve the last complete repository and
-installed package hashes, settings, enablement, saved lists and publication.
-Actual playback remains uninterrupted by repository refresh. Both ZIP formats
-and existing-profile adoption pass through the delivered admin/API flows.
-Run the required closeout, strict Clippy, matched Leptos/browser, web parity,
-runtime smoke, packaging and progress gates on the final candidate; select any
-additional changed-playback gates from the actual diff. Update current references
-and changelog only with delivered behavior. Local acceptance, exact-SHA CI and
-release publication remain separately evidenced; this plan does not authorize
-publishing a release or bypassing prerequisite phases.
+The maintainer withdrew this milestone on 2026-12-02 to proceed with other
+PRs. OAD closes with oad-01 through oad-03. Any startup defect observed
+during subsequent work can be handled in its own PR, with a temporary
+workaround where practical. Deferred is the tracker's inactive status for
+a withdrawn milestone. There is no scheduled follow-up.
 '''
-evidence = ''
+evidence = '''
+The withdrawn qualification covered native Linux x64 and Windows x64, Linux
+ARM64 and ARMv7 under emulation, and three Linux runtime images. Packaged
+startup and upgrade evidence across that matrix and the final workspace run
+including doctests were incomplete. Native ARM and macOS were already deferred.
+The withdrawal applies only to OAD. The component results below are retained.
+
+On 2026-12-02 the matched local Linux x64 server from PR 229 at 924ecf8e
+(binary SHA-256 764e46bc6c939920bd1051fe5003546e45e3f21ccd01b513afb129da62a6378a)
+promoted the published v0.13.0 repository to v0.13.2 on a Sources request
+while one MPEG-TS client decoded continuously. The client reached frames 61,
+695 and 936 before the request, at the observed promotion and after it,
+with zero FFmpeg decoder errors and 19 passing TSDuck checks. The yt-dlp
+offer advanced from 0.11.14 to 0.11.16. Installed 0.11.14 bytes, manifest,
+permissions, settings, enablement, saved list and published playlist matched
+their pre-refresh hashes. The standard runtime smoke served both transport
+endpoints and the HLS segment playlist. The full TSDuck playback gate passed
+93 checks across legacy and hybrid transport and segmenter and direct HLS.
+All 36 Sources browser cases passed on the matched host.
+
+On candidate 3484a91c the rebuilt Linux x64 host (SHA-256
+4474061722782e5c08900252657a59b6a236cd735a30976736825a59f95588ce)
+repeated the promotion with a recently matched list. The client reached
+frames 62, 709 and 949, with zero decoder errors, 19 passing transport checks
+and identical installation and publication hashes. The standard TS/HLS smoke,
+all 36 matched browser cases, strict workspace Clippy and 27 focused catalog,
+ZIP and managed Next tests passed. The managed v0.2.9 XMLTV regression fixture
+retains its published patch and retirement criteria.
+
+Package run 46933009487 was cancelled after the Linux Docker engine was
+unavailable and the release web-assets cache pruned shared Cargo tools.
+Both release build actions now preserve the shared Cargo home. Docker
+executed a Linux container under the runner account, and the registered
+tool versions were verified. Run 46934767552 on
+3484a91c6041d708ac5ad6acc051aa4733f8cb24 was cancelled by the maintainer.
+It retained the shared web assets only (artifact 15636938744). The four host
+archives and three Linux runtime images still need package qualification.
+The cancelled ARM64 job left a compiler running in Docker. Its removal was
+verified on the host. A local shell regression with simulated cross and
+Docker commands covers SIGINT, SIGTERM, stale-container recovery and
+propagation of the compiler exit code. This is separate from platform proof.
+Web parity passed all 2,058 selected tests. The earlier workspace run
+passed 8,796 of 8,797 tests; the corrected Next manifest regression passed
+in the focused run. The final workspace closeout, including doctests, was
+stopped to reduce workstation load. On PR 229 at 5a8e8bb1, Clippy and
+commitlint passed. Cargo deny reported the yanked pin-project-lite 0.2.17
+already present on the base branch. The maintainer removed the aggregate
+CI ok merge requirement. PR 231 subsequently updated the yanked dependency.
+The dependency audit passed on both OAD PRs.
+'''
 
 [[milestone]]
 id         = 'ab-01'

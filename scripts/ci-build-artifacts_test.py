@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import textwrap
 import unittest
 from unittest.mock import patch
 
@@ -1937,6 +1938,152 @@ class FocusedAuditSelection(unittest.TestCase):
                 self.assertEqual(Path(values["ERSATZRS_NEXT_TEST_PACKAGE_ARCHIVE"]),
                                  packages / manifest["runtime_packages"]["linux-x64"]["asset"])
                 self.assertEqual(Path(values["ERSATZRS_NEXT_TEST_PACKAGE_MANIFEST"]), manifest_path)
+
+
+class HostPackageQualification(unittest.TestCase):
+    """The manual candidate reuses production recipes without release authority."""
+
+    root = Path(__file__).resolve().parents[1]
+    flows = root / ".github/workflows"
+    candidate = (flows / "qualify-host-packages.yml").read_text()
+    release = (flows / "release.yml").read_text()
+    heavy = (flows / "heavy-checks.yml").read_text()
+
+    def test_candidate_reuses_one_pinned_next_download_per_linux_target(self):
+        action = (self.root / ".github/actions/release-docker-inputs/action.yml").read_text()
+        script = textwrap.dedent(action.split("      run: |\n", 1)[1])
+        manifest = json.loads((self.root / "scripts/release/next-patches/manifest.json").read_text())
+        self.assertIn("if: ${{ inputs.candidate-rid == '' }}", action)
+        self.assertNotIn("candidate-rid:", self.release)
+        self.assertLess(self.candidate.index("uses: ./.github/actions/release-host-build"),
+                        self.candidate.index("uses: ./.github/actions/release-docker-inputs"))
+        self.assertLess(self.candidate.index("uses: ./.github/actions/release-docker-inputs"),
+                        self.candidate.index("uses: ./.github/actions/release-host-archive"))
+        self.assertIn("next-snapshot-dir: ${{ matrix.platform != '' && '.next-snapshot' || '' }}", self.candidate)
+        with tempfile.TemporaryDirectory() as temp:
+            gh = Path(temp) / "gh"
+            gh.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
+            gh.chmod(0o755)
+            for rid in ("linux-x64", "linux-arm64", "linux-arm", ""):
+                with self.subTest(rid=rid):
+                    package = manifest["runtime_packages"].get(rid, {})
+                    tag = package.get("distribution_tag", manifest["distribution_tag"])
+                    expected = ["release", "download", tag, "--repo", manifest["distribution_repository"],
+                                "--dir", ".next-snapshot"]
+                    if rid:
+                        expected.extend(["--pattern", package["asset"]])
+                    result = subprocess.run(["bash", "-c", script], cwd=self.root, text=True, capture_output=True,
+                                            env=dict(os.environ, PATH=f"{temp}:{os.environ['PATH']}", CANDIDATE_RID=rid))
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.splitlines(), expected)
+
+    def test_release_build_actions_do_not_prune_the_shared_cargo_home(self):
+        for name in ("release-web-assets", "release-host-build"):
+            with self.subTest(action=name):
+                action = (self.root / ".github/actions" / name / "action.yml").read_text()
+                self.assertNotRegex(action.lower(), r"uses:\s*swatinem/rust-cache@")
+
+    def test_cross_build_stops_only_its_runner_compilers_on_cancel_and_restart(self):
+        action = self.root / ".github/actions/release-host-build"
+        self.assertIn('exec bash "$GITHUB_ACTION_PATH/cross-build.sh" "$TARGET"', (action / "action.yml").read_text())
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            owner = hashlib.sha256(f"99\0shared runner 2\0{temp}\0".encode()).hexdigest()
+            label = f"org.ersatzrs.release-cross-runner={owner}"
+            docker = root / "docker"
+            docker.write_text("""#!/bin/bash
+set -eu
+case "$1" in
+    ps) [[ "$*" == "ps --quiet --filter label=$EXPECTED_LABEL" ]]; cat owned ;;
+    stop) [[ "$*" == "stop --timeout 2 $(cat owned)" ]]; cat owned >> stopped; : > owned ;;
+    *) exit 88 ;;
+esac
+""")
+            cross = root / "cross"
+            cross.write_text("""#!/bin/bash
+set -eu
+[[ "$CROSS_CONTAINER_OPTS" == "--label=$EXPECTED_LABEL --label=org.ersatzrs.release-run=42" ]]
+[[ "$*" == "build --release --bin ersatzrs-web --bin ersatzrs-scanner --bin ersatzrs-healthcheck --target arm-target" ]]
+if [[ "$OUTCOME" == INT || "$OUTCOME" == TERM ]]; then
+    echo active > owned
+    kill -s "$OUTCOME" "$PPID"
+    exec sleep 3
+fi
+exit "$OUTCOME"
+""")
+            for path in (docker, cross):
+                path.chmod(0o755)
+            for outcome, code in (("0", 0), ("17", 17), ("INT", 130), ("TERM", 143)):
+                with self.subTest(outcome=outcome):
+                    (root / "owned").write_text("stale\n")
+                    (root / "stopped").write_text("")
+                    env = dict(os.environ, PATH=f"{temp}:{os.environ['PATH']}", GITHUB_REPOSITORY_ID="99",
+                               RUNNER_NAME="shared runner 2", RUNNER_TEMP=temp, GITHUB_RUN_ID="42",
+                               EXPECTED_LABEL=label, OUTCOME=outcome, CROSS_CONTAINER_OPTS="")
+                    result = subprocess.run(["bash", str(action / "cross-build.sh"), "arm-target"],
+                                            cwd=root, env=env, timeout=5, capture_output=True)
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    self.assertEqual((root / "stopped").read_text().splitlines(),
+                                     ["stale", "active"] if outcome in ("INT", "TERM") else ["stale"])
+
+    def test_candidate_requires_manual_dispatch_exact_branch_sha_and_self_hosted_pool(self):
+        packages = self.heavy.split("  packages:\n", 1)[1]
+        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.qualify_packages", packages)
+        self.assertNotIn("secrets:", packages)
+        self.assertIn("type: boolean\n        default: false", self.heavy)
+        start = self.candidate.index("          set -euo pipefail")
+        end = self.candidate.index("      - uses: actions/checkout", start)
+        guard = self.candidate[start:end]
+        sha = "a" * 40
+        env = dict(os.environ, GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF_TYPE="branch",
+                   GITHUB_SHA=sha, EXPECTED=sha, RUNNER_POOL="self-hosted")
+        for overrides in ({}, {"EXPECTED": ""}, {"EXPECTED": "b" * 40}, {"EXPECTED": "a" * 7},
+                          {"RUNNER_POOL": "github-hosted"}, {"GITHUB_REF_TYPE": "tag"},
+                          {"GITHUB_EVENT_NAME": "pull_request"}):
+            with self.subTest(overrides=overrides):
+                result = subprocess.run(["bash", "-c", guard], env=env | overrides, check=False)
+                self.assertEqual(result.returncode == 0, not overrides)
+        self.assertEqual(self.candidate.count("ref: ${{ github.sha }}"), 2)
+
+    def test_candidate_follows_release_matrix_and_builds_real_archives_and_images(self):
+        def matrix(text):
+            entries = re.findall(r"^          - rid: ([^\n]+)\n((?:            [^\n]+\n)+)", text, re.M)
+            return {rid: dict(line.strip().split(": ", 1) for line in block.splitlines())
+                    for rid, block in entries}
+
+        rid_targets = matrix(self.candidate)
+        self.assertEqual(set(rid_targets), {"linux-x64", "linux-arm", "linux-arm64", "win-x64"})
+        release_targets = matrix(self.release)
+        self.assertEqual({rid: {k: v for k, v in entry.items() if k != "platform"}
+                          for rid, entry in rid_targets.items()}, release_targets)
+        self.assertEqual({entry["platform"] for entry in rid_targets.values()},
+                         {'""', "linux/amd64", "linux/arm64", "linux/arm/v7"})
+        self.assertIn('--archive "$ARCHIVE_PATH"', self.candidate)
+        self.assertIn('--runtime-image "$LOCAL_IMAGE"', self.candidate)
+        self.assertIn('--image "$LOCAL_IMAGE"', self.candidate)
+        self.assertIn('ersatzrs-release.output=type=docker', self.candidate)
+        for action in ("release-web-assets", "release-host-build", "release-host-archive", "release-docker-inputs"):
+            call = f"uses: ./.github/actions/{action}"
+            self.assertIn(call, self.candidate)
+            self.assertIn(call, self.release)
+
+    def test_publication_remains_in_tag_workflow(self):
+        recipes = [path.read_text() for path in (self.root / ".github/actions").glob("release-*/action.yml")]
+        effects = ("secrets.", "contents: write", "packages: write", "id-token: write", "docker push",
+                   "--push", "push: true", "docker/login-action", "azure/login", "gh release upload",
+                   "gh release create", "gh release edit", "git tag", "git push", "imagetools create")
+        for source in [self.candidate, *recipes]:
+            for effect in effects:
+                self.assertNotIn(effect, source)
+        self.assertIn("contents: read", self.candidate)
+        self.assertIn("tags:", self.release)
+        self.assertNotIn("workflow_dispatch:", self.release)
+        self.assertIn("gh release upload", self.release)
+        self.assertIn("push: true", self.release)
+        sign = self.release.index("azure/trusted-signing-action")
+        self.assertLess(self.release.index("uses: ./.github/actions/release-host-build"), sign)
+        self.assertLess(sign, self.release.index("uses: ./.github/actions/release-host-archive"))
+
 
 
 if __name__ == "__main__":

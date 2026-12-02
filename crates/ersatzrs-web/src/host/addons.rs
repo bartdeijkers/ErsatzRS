@@ -1,4 +1,7 @@
 use async_trait::async_trait;
+use ersatzrs_app::ports::{
+    AddonFileReview, AddonFileReviewError, OfficialSourceAction, OfficialSourceChangeError,
+};
 use ersatzrs_app::{
     AddonIconRead, AddonOverviewRead, AddonRepositoryRead, AddonRuntime, AddonRuntimeError,
     AddonSettingEdit, AddonSettingRead, AvailableAddonRead, InstalledAddonRead, SourceAddonRouting,
@@ -16,6 +19,21 @@ use ersatzrs_infra::addons::{
     LocalAddonSource,
 };
 use ersatzrs_infra::db::DbPool;
+
+fn file_review_error(error: &ersatzrs_infra::addons::AddonError) -> AddonFileReviewError {
+    use ersatzrs_infra::addons::AddonError;
+    match error {
+        AddonError::FileReviewExpired => AddonFileReviewError::Expired,
+        AddonError::FileReviewBusy => AddonFileReviewError::Busy,
+        AddonError::UnknownSourcesDisabled => AddonFileReviewError::UnknownSourcesDisabled,
+        AddonError::InvalidFileReview | AddonError::Validation(_) => AddonFileReviewError::Invalid,
+        AddonError::OfficialSourceChanged
+        | AddonError::OfferChanged
+        | AddonError::Trust(_)
+        | AddonError::OfficialSourceConflict => AddonFileReviewError::Conflict,
+        _ => AddonFileReviewError::Unavailable,
+    }
+}
 
 #[derive(Clone)]
 pub struct NativeAddonRuntime {
@@ -369,21 +387,7 @@ impl AddonRuntime for NativeAddonRuntime {
             .await
             .map_err(runtime_error)?
             .into_iter()
-            .map(|value| {
-                let icon_url = value.has_local_icon.then(|| {
-                    format!(
-                        "/admin-api/addons/source-icon/{}/{}",
-                        value.repository_id, value.addon.id
-                    )
-                });
-                AvailableAddonRead {
-                    icon_url,
-                    repository_id: value.repository_id,
-                    addon: value.addon,
-                    host_compatible: value.host_compatible,
-                    package_available: value.package_available,
-                }
-            })
+            .map(map_available_addon)
             .collect();
         let mut installed = Vec::new();
         for value in list_installed_addons(&self.pool)
@@ -406,6 +410,7 @@ impl AddonRuntime for NativeAddonRuntime {
                     reference: setting.reference,
                 })
                 .collect();
+            let requires_source_adoption = value.requires_source_adoption();
             let mut manifest = value.manifest;
             ersatzrs_infra::addon_media_storage::apply_effective_storage_default(
                 &mut manifest,
@@ -431,6 +436,7 @@ impl AddonRuntime for NativeAddonRuntime {
                 repository_id: value.source_id.or(value.repository_id),
                 version: value.version.to_string(),
                 enabled: value.enabled,
+                requires_source_adoption,
                 trust_tier: if is_legacy {
                     "legacy".to_owned()
                 } else {
@@ -447,9 +453,10 @@ impl AddonRuntime for NativeAddonRuntime {
             });
         }
         Ok(AddonOverviewRead {
-            unverified_sources_enabled: unverified_sources_enabled(&self.pool)
+            official_source: ersatzrs_infra::addons::official::status(&self.pool)
                 .await
                 .map_err(runtime_error)?,
+            unverified_sources_enabled: self.unverified_sources_enabled().await?,
             checkout_path: ensure_addon_checkouts_folder()
                 .await
                 .map_err(runtime_error)?
@@ -506,6 +513,47 @@ impl AddonRuntime for NativeAddonRuntime {
             .map_err(runtime_error)
     }
 
+    async fn initialize_official_source(&self) -> Result<(), AddonRuntimeError> {
+        let archive = super::assets::bundled_official_addons().map_err(runtime_error)?;
+        ersatzrs_infra::addons::official::initialize(&self.pool, &archive)
+            .await
+            .map_err(runtime_error)
+    }
+
+    async fn change_official_source(
+        &self,
+        action: OfficialSourceAction,
+        expected_owner: &str,
+    ) -> Result<(), OfficialSourceChangeError> {
+        use ersatzrs_infra::addons::{official, AddonError};
+        match action {
+            OfficialSourceAction::Adopt => {
+                let archive = super::assets::bundled_official_addons().map_err(runtime_error)?;
+                official::adopt(&self.pool, &archive, expected_owner).await
+            }
+            OfficialSourceAction::Enable | OfficialSourceAction::Disable => {
+                official::set_enabled(
+                    &self.pool,
+                    matches!(action, OfficialSourceAction::Enable),
+                    expected_owner,
+                )
+                .await
+            }
+            OfficialSourceAction::Remove => official::remove(&self.pool, expected_owner).await,
+            OfficialSourceAction::CheckNow => {
+                official::refresh::request_manual(&self.pool, expected_owner).await
+            }
+            OfficialSourceAction::SetAutomatic(enabled) => {
+                official::refresh::set_automatic(&self.pool, enabled, expected_owner).await
+            }
+        }
+        .map_err(|error| match error {
+            AddonError::OfficialSourceChanged => OfficialSourceChangeError::Changed,
+            AddonError::OfficialSourceConflict => OfficialSourceChangeError::Conflict,
+            other => OfficialSourceChangeError::Unavailable(runtime_error(other)),
+        })
+    }
+
     async fn scan_repositories(&self) -> Result<(), AddonRuntimeError> {
         scan_local_addon_repositories(&self.pool)
             .await
@@ -524,17 +572,30 @@ impl AddonRuntime for NativeAddonRuntime {
         repository_id: String,
         addon_id: String,
         adopt_legacy: bool,
-    ) -> Result<(), AddonRuntimeError> {
+        review_token: String,
+    ) -> Result<(), ersatzrs_app::ports::AddonInstallError> {
         install_addon_from_local_source(
             &self.pool,
             &repository_id,
             &addon_id,
             adopt_legacy,
+            &review_token,
             &runtime_context(),
         )
         .await
         .map(|_| ())
-        .map_err(runtime_error)
+        .map_err(|error| match error {
+            ersatzrs_infra::addons::AddonError::OfferChanged => {
+                ersatzrs_app::ports::AddonInstallError::Changed
+            }
+            other => runtime_error(other).into(),
+        })
+    }
+
+    async fn unverified_sources_enabled(&self) -> Result<bool, AddonRuntimeError> {
+        unverified_sources_enabled(&self.pool)
+            .await
+            .map_err(runtime_error)
     }
 
     async fn set_unverified_sources(&self, enabled: bool) -> Result<(), AddonRuntimeError> {
@@ -576,6 +637,36 @@ impl AddonRuntime for NativeAddonRuntime {
         set_default_remote_stream_addon(&self.pool, addon_id.as_deref())
             .await
             .map_err(runtime_error)
+    }
+
+    async fn prepare_file_review(
+        &self,
+        archive: Vec<u8>,
+    ) -> Result<AddonFileReview, AddonFileReviewError> {
+        ersatzrs_infra::addons::review::prepare(&self.pool, archive)
+            .await
+            .map_err(|error| file_review_error(&error))
+    }
+
+    async fn get_file_review(&self, token: &str) -> Result<AddonFileReview, AddonFileReviewError> {
+        ersatzrs_infra::addons::review::get(&self.pool, token)
+            .await
+            .map_err(|error| file_review_error(&error))
+    }
+
+    async fn confirm_file_review(
+        &self,
+        token: &str,
+    ) -> Result<AddonFileReview, AddonFileReviewError> {
+        ersatzrs_infra::addons::review::confirm(&self.pool, token, &runtime_context())
+            .await
+            .map_err(|error| file_review_error(&error))
+    }
+
+    async fn cancel_file_review(&self, token: &str) -> Result<(), AddonFileReviewError> {
+        ersatzrs_infra::addons::review::cancel(&self.pool, token)
+            .await
+            .map_err(|error| file_review_error(&error))
     }
 
     async fn install_from_package(&self, archive: Vec<u8>) -> Result<(), AddonRuntimeError> {
@@ -663,6 +754,23 @@ fn valid_icon_bytes(bytes: &[u8], media_type: ersatzrs_addon_contract::AddonIcon
         ersatzrs_addon_contract::AddonIconMediaType::Webp => {
             bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP"
         }
+    }
+}
+
+fn map_available_addon(value: ersatzrs_infra::addons::AvailableAddon) -> AvailableAddonRead {
+    let icon_url = value.has_local_icon.then(|| {
+        format!(
+            "/admin-api/addons/source-icon/{}/{}",
+            value.repository_id, value.addon.id
+        )
+    });
+    AvailableAddonRead {
+        review_token: value.review_token,
+        icon_url,
+        repository_id: value.repository_id,
+        addon: value.addon,
+        host_compatible: value.host_compatible,
+        package_available: value.package_available,
     }
 }
 

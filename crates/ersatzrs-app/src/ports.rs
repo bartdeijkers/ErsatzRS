@@ -632,6 +632,27 @@ pub trait RemoteStreamPlaylistRuntime: Send + Sync {
     ) -> Result<RemoteStreamPlaylistTroubleshootingRead, RemoteStreamPlaylistRuntimeError>;
 }
 
+/// Reviewed contents of one staged upload awaiting an explicit operator decision.
+pub type AddonFileReview =
+    ersatzrs_domain::addon_file_review::AddonFileReview<ersatzrs_addon_contract::AddonManifest>;
+
+/// Safe failure classes exposed by the file review workflow.
+#[derive(Debug, thiserror::Error)]
+pub enum AddonFileReviewError {
+    #[error("the file review expired")]
+    Expired,
+    #[error("unknown sources must be enabled")]
+    UnknownSourcesDisabled,
+    #[error("another file review is in progress")]
+    Busy,
+    #[error("the file could not be validated")]
+    Invalid,
+    #[error("the reviewed operation conflicts with current state")]
+    Conflict,
+    #[error("file reviews are temporarily unavailable")]
+    Unavailable,
+}
+
 /// Exact repository and offer count committed by a bundle import.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AddonRepositoryImportRead {
@@ -654,6 +675,7 @@ pub struct AddonRepositoryRead {
 /// One validated local offer paired with its source repository.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AvailableAddonRead {
+    pub review_token: Option<String>,
     pub repository_id: String,
     pub addon: ersatzrs_addon_contract::CatalogAddon,
     pub host_compatible: bool,
@@ -696,6 +718,7 @@ pub struct InstalledAddonRead {
     pub repository_id: Option<String>,
     pub version: String,
     pub enabled: bool,
+    pub requires_source_adoption: bool,
     pub trust_tier: String,
     pub manifest: ersatzrs_addon_contract::AddonManifest,
     pub settings: Vec<AddonSettingRead>,
@@ -713,11 +736,37 @@ pub struct InstalledAddonRead {
 /// Complete read model for the add-on settings page.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AddonOverviewRead {
+    pub official_source: ersatzrs_domain::official_addons::OfficialAddonSource,
     pub unverified_sources_enabled: bool,
     pub checkout_path: String,
     pub repositories: Vec<AddonRepositoryRead>,
     pub available: Vec<AvailableAddonRead>,
     pub installed: Vec<InstalledAddonRead>,
+}
+
+/// Operator decisions about the official repository. Each submitted change is
+/// fenced against the ownership the operator saw on the Sources page.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OfficialSourceAction {
+    Adopt,
+    Enable,
+    Disable,
+    Remove,
+    CheckNow,
+    /// Submitted by the native policy form; an unchecked checkbox saves false.
+    #[serde(skip)]
+    SetAutomatic(bool),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum OfficialSourceChangeError {
+    #[error("the reviewed source changed")]
+    Changed,
+    #[error("the existing source cannot be adopted without losing offers")]
+    Conflict,
+    #[error(transparent)]
+    Unavailable(#[from] AddonRuntimeError),
 }
 
 /// Bounded package artwork served through the host-owned admin API.
@@ -757,6 +806,15 @@ pub struct AddonItemAccessRead {
     pub outcome: Option<ersatzrs_addon_contract::MediaListAccessCheckOutcome>,
     pub next_eligible_at: Option<ersatzrs_time::DateTime<ersatzrs_time::Utc>>,
     pub expires_at: Option<ersatzrs_time::DateTime<ersatzrs_time::Utc>>,
+}
+
+/// Result of installing a specific permission-reviewed offer.
+#[derive(Debug, thiserror::Error)]
+pub enum AddonInstallError {
+    #[error("the reviewed add-on offer changed")]
+    Changed,
+    #[error(transparent)]
+    Unavailable(#[from] AddonRuntimeError),
 }
 
 /// Failure from the native add-on lifecycle adapter.
@@ -939,6 +997,12 @@ pub trait AddonRuntime: Send + Sync {
         source_id: String,
         addon_id: String,
     ) -> Result<Option<AddonIconRead>, AddonRuntimeError>;
+    async fn initialize_official_source(&self) -> Result<(), AddonRuntimeError>;
+    async fn change_official_source(
+        &self,
+        action: OfficialSourceAction,
+        expected_owner: &str,
+    ) -> Result<(), OfficialSourceChangeError>;
     async fn scan_repositories(&self) -> Result<(), AddonRuntimeError>;
     async fn remove_repository(&self, repository_id: String) -> Result<(), AddonRuntimeError>;
     async fn install(
@@ -946,7 +1010,9 @@ pub trait AddonRuntime: Send + Sync {
         repository_id: String,
         addon_id: String,
         adopt_legacy: bool,
-    ) -> Result<(), AddonRuntimeError>;
+        review_token: String,
+    ) -> Result<(), AddonInstallError>;
+    async fn unverified_sources_enabled(&self) -> Result<bool, AddonRuntimeError>;
     async fn set_unverified_sources(&self, enabled: bool) -> Result<(), AddonRuntimeError>;
     /// Select the add-on that should process one operator-supplied source URL.
     async fn resolve_source_addon(
@@ -959,6 +1025,16 @@ pub trait AddonRuntime: Send + Sync {
         &self,
         addon_id: Option<String>,
     ) -> Result<(), AddonRuntimeError>;
+    async fn prepare_file_review(
+        &self,
+        archive: Vec<u8>,
+    ) -> Result<AddonFileReview, AddonFileReviewError>;
+    async fn get_file_review(&self, token: &str) -> Result<AddonFileReview, AddonFileReviewError>;
+    async fn confirm_file_review(
+        &self,
+        token: &str,
+    ) -> Result<AddonFileReview, AddonFileReviewError>;
+    async fn cancel_file_review(&self, token: &str) -> Result<(), AddonFileReviewError>;
     async fn install_from_package(&self, archive: Vec<u8>) -> Result<(), AddonRuntimeError>;
     async fn install_repository_bundle(
         &self,

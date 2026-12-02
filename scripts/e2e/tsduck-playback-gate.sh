@@ -568,4 +568,7 @@ main() {
   esac
 }
 
-main "$@"
+# Other qualification harnesses reuse seed_db and the transport checks.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi

@@ -41,6 +41,7 @@ async fn install(fixture: &Fixture) {
             &sources[0].id,
             id,
             false,
+            &reviewed_offer(fixture, &sources[0].id, id).await,
             &AddonRuntimeContext::default(),
         )
         .await

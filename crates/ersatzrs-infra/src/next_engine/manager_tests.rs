@@ -162,16 +162,39 @@ fn managed_next_manifest_maps_six_exact_packages_and_retains_patch_identity() {
     }
     let value: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
     for patch in value["patches"].as_array().unwrap() {
+        let file = patch["file"].as_str().unwrap();
         let retirement = patch["retire_when"].as_str().unwrap();
-        assert!(retirement.contains("upstream") && retirement.contains("pass"));
-        assert!([
-            "Remove this patch, not the tests",
-            "Preserve the tests",
-            "Retain the tests",
-            "Preserve the regression",
-        ]
-        .iter()
-        .any(|condition| retirement.contains(condition)));
+        // This patch carries a regression fixture. Retire it when the upstream
+        // suite covers all three cases recorded for that fixture.
+        if file == "0013-preserve-xmltv-regression.patch" {
+            for requirement in [
+                "upstream XMLTV",
+                "entity decoding",
+                "international text",
+                "retention boundaries",
+            ] {
+                assert!(
+                    retirement.contains(requirement),
+                    "{file}: missing {requirement}"
+                );
+            }
+            continue;
+        }
+        assert!(
+            retirement.contains("upstream") && retirement.contains("pass"),
+            "{file}"
+        );
+        assert!(
+            [
+                "Remove this patch, not the tests",
+                "Preserve the tests",
+                "Retain the tests",
+                "Preserve the regression",
+            ]
+            .iter()
+            .any(|condition| retirement.contains(condition)),
+            "{file}"
+        );
     }
 }
 

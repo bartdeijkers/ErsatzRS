@@ -286,7 +286,12 @@ async fn restore_package(
     let application = &fixture.state.application;
     if uninstall {
         application
-            .install_addon(source.to_owned(), TVGUIDE.to_owned(), false)
+            .install_addon(
+                source.to_owned(),
+                TVGUIDE.to_owned(),
+                false,
+                reviewed_offer(fixture, source, TVGUIDE).await,
+            )
             .await
             .unwrap();
         availability(fixture, TeletextProfileAvailability::DisabledInstallation).await;

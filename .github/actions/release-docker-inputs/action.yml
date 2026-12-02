@@ -1,0 +1,38 @@
+name: Stage the release image build context
+description: Stage the release image build context from the checked-out host source.
+inputs:
+  candidate-rid:
+    description: Single-platform candidate whose host build already downloaded the matched web assets
+    default: ''
+    required: false
+runs:
+  using: composite
+  steps:
+    - name: Download web assets
+      if: ${{ inputs.candidate-rid == '' }}
+      uses: actions/download-artifact@v8
+      with:
+        name: web-assets
+        path: release-web-assets
+
+    - name: Stage pinned Next snapshot for Docker
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CANDIDATE_RID: ${{ inputs.candidate-rid }}
+      shell: bash
+      run: |
+        python3 - <<'PY'
+        import os
+        import runpy
+        import subprocess
+
+        stage = runpy.run_path("scripts/release/stage-next.py")
+        rid = os.environ["CANDIDATE_RID"]
+        tag = stage["DISTRIBUTION_TAG"]
+        assets = []
+        if rid and stage["PATCHED_DISTRIBUTION_VERSION"]:
+            _, tag, _ = stage["distribution_for"](rid)
+            assets = ["--pattern", stage["package_url"](rid).rsplit("/", 1)[1]]
+        subprocess.run(["gh", "release", "download", tag, "--repo", stage["DISTRIBUTION_REPOSITORY"],
+                        "--dir", ".next-snapshot", *assets], check=True)
+        PY

@@ -177,6 +177,29 @@ cannot cancel a running heavy run. It builds its own artifacts and reports
 `verify / CI ok`, never the required `CI ok` check. Pull-request heavy runs use
 the self-hosted pool; a manual run may choose `github-hosted`.
 
+To qualify the official add-on catalog in a release candidate, select the
+pushed branch and its full commit SHA. Use the self-hosted release runners:
+
+```bash
+gh workflow run heavy-checks.yml --ref <branch> -f runner=self-hosted \
+  -F qualify_packages=true -f expected_sha=<full-commit-sha>
+```
+
+The run retains the four complete host archives and per-platform runtime
+reports as Actions artifacts. It tests Linux x64 and Windows x64 natively,
+Linux ARM64 and ARMv7 under QEMU, and each Linux production image locally on
+the runner. The offline profile starts with the packaged Next runtime and a
+previously provisioned managed FFmpeg. Each Linux job downloads its pinned
+Next archive and web assets once. Both the host package and the production
+image stage Next from that archive and verify it against the release manifest.
+Release publication is a separate workflow.
+
+Cancelling an ARM cross-build stops its Docker compiler. If the runner itself
+disappears first, its next cross-build clears any compiler it left behind.
+To find a surviving compiler before then, use
+`docker ps --filter label=org.ersatzrs.release-run=<run-id>` on the release
+host and stop the listed container for the cancelled job.
+
 For a dependency-audit correction, use the existing workflow's focused mode:
 
 ```bash

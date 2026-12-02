@@ -8,6 +8,33 @@ const BUNDLED_SITE_ROOT: &str = "site";
 const DEFAULT_SITE_PKG_DIR: &str = "pkg";
 const PUBLIC_MARKER_FILE: &str = "bundle.css";
 
+/// Keep the bundled repository outside the publicly served site and the writable
+/// profile. The native add-on adapter verifies its compiled-in digest before use.
+pub(super) fn bundled_official_addons() -> std::io::Result<PathBuf> {
+    let executable = std::env::current_exe()?;
+    let package_dir = executable
+        .parent()
+        .ok_or_else(|| std::io::Error::other("cannot locate the server installation folder"))?;
+    let checkout = cfg!(debug_assertions).then(|| Path::new(WEB_CRATE_DIR).join("../.."));
+    bundled_official_addons_in(package_dir, checkout.as_deref())
+}
+
+fn bundled_official_addons_in(
+    package_dir: &Path,
+    checkout: Option<&Path>,
+) -> std::io::Result<PathBuf> {
+    let relative = Path::new("assets/official-addons/ErsatzRS-addons.zip");
+    let archive = package_dir.join(relative);
+    // cargo-run and Playwright's debug server keep release assets in the checkout.
+    // A missing archive in an installed release must remain visible as an error.
+    if let Some(checkout) = checkout {
+        if !archive.try_exists()? {
+            return Ok(checkout.join(relative));
+        }
+    }
+    Ok(archive)
+}
+
 /// Resolve the directory serving static admin-UI assets (CSS, fonts, images,
 /// hand-written JS) under `/public`.
 ///
@@ -145,6 +172,28 @@ fn candidate_site_roots_from_dirs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn official_addons_resolve_installation_first_and_only_fall_back_for_development() {
+        let install = tempfile::tempdir().unwrap();
+        let checkout = tempfile::tempdir().unwrap();
+        let relative = Path::new("assets/official-addons/ErsatzRS-addons.zip");
+        let archive = install.path().join(relative);
+        assert_eq!(
+            bundled_official_addons_in(install.path(), None).unwrap(),
+            archive
+        );
+        assert_eq!(
+            bundled_official_addons_in(install.path(), Some(checkout.path())).unwrap(),
+            checkout.path().join(relative),
+        );
+        std::fs::create_dir_all(archive.parent().unwrap()).unwrap();
+        std::fs::write(&archive, b"packaged file").unwrap();
+        assert_eq!(
+            bundled_official_addons_in(install.path(), Some(checkout.path())).unwrap(),
+            archive,
+        );
+    }
 
     #[test]
     fn default_target_site_also_checks_release_site_dir() {

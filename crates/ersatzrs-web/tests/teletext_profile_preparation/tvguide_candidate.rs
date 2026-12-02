@@ -84,12 +84,23 @@ async fn repository_fixture() -> (Fixture, String) {
     (fixture, imported.id)
 }
 
+async fn reviewed_offer(fixture: &Fixture, source: &str, addon: &str) -> String {
+    ersatzrs_infra::addons::list_local_available_addons(&fixture.state.pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|offer| offer.repository_id == source && offer.addon.id == addon)
+        .and_then(|offer| offer.review_token)
+        .expect("fixture must review an available offer")
+}
+
 async fn install_guide(fixture: &Fixture, source: &str) {
     let installed = install_addon_from_local_source(
         &fixture.state.pool,
         source,
         TVGUIDE,
         false,
+        &reviewed_offer(fixture, source, TVGUIDE).await,
         &AddonRuntimeContext::default(),
     )
     .await
