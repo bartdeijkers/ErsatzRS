@@ -63,6 +63,18 @@ routes = ['/playouts', '/playouts/add', '/playouts/add/:kind', '/playouts/classi
 notes  = 'Whole-app smoke passed 56/56 on 2026-06-23. Seeded browser spot-check proved row selection opens Playout Detail and the per-row Refresh Playout control attaches without hydration/page errors. 2026-07-22: `tests/e2e/playouts-feedback.spec.ts` covers the detailed list/detail and dialog workflow plus rebuild feedback. 2026-07-31: `tests/e2e/channel-watch.spec.ts` proves `/playouts/add` disables a mirror backed by a source playout. The production router contract is audited by `tests/e2e/admin-route-contract.spec.ts`; kind and nested editor workflows remain covered by their owning scheduling/browser specs. UCU-09 row164: concrete server-resolved template island props and in-order SSR pass Chromium/Firefox selection and save/reload checks in dependent-group-selections.spec.ts, without hydration errors. Finding 10 uses in-order SSR for /playouts, exposes latest failures in Activity without JavaScript, retains the published timeline below rejected-build diagnostics, and refreshes recovered status. Chromium/Firefox, mobile English and desktop Dutch acceptance is recorded in v111-findings-10. 2026-10-09: kind-editor loaders resolve before emitting concrete-data islands, with in-order SSR and document-language context. Headed Chromium/Firefox prove populated no-JS forms, completed hydration, real Scripted rejection/persistence and Block interaction in English desktop and Dutch mobile; installed native Scripted detail also passes. 2026-11-10: pagination-all.spec.ts passes Chromium/Firefox list-only All selection, page reset, full row count, disabled navigation, return to ten rows and applicable saved-preference reload.'
 
 [[page]]
+name   = 'JukeboxCollectionsPage'
+status = '✅'
+routes = ['/collections/jukebox']
+notes  = 'The in-order SSR editor uses native forms. The Chromium trial in `scripts/e2e/jukebox_viewer.cjs` edited named ranges, swapped occupied codes and verified bulk numbering in two published channel views (p10b-03). Its `jukebox_cooldowns.cjs` checks saved collection and item overrides with JavaScript disabled (p10b-04).'
+
+[[page]]
+name   = 'ChannelJukeboxPage'
+status = '✅'
+routes = ['/channels/:id/jukebox']
+notes  = 'The channel desk uses in-order SSR and native forms. In `scripts/e2e/jukebox_viewer.cjs`, Chromium verified the public viewer link on the assigned channel desk. The same trial exercised the assignment, moderation and disable endpoints (p10b-03).'
+
+[[page]]
 name   = 'CollectionsPage'
 status = '✅'
 routes = ['/media/collections', '/media/collections/add', '/media/collections/:id/edit']
