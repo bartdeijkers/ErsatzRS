@@ -2,7 +2,7 @@
 # fine-grained execution state lives in milestones.toml.
 
 current_phase = 'Post-Phase 10 — Official add-on distribution and Sources UX'
-current_focus = 'OAD-04: qualify the complete four-target packages, Docker images and uninterrupted playback across a real catalog promotion.'
+current_focus = 'OAD-04: retain verified Sources and playback evidence; four host packages, three Docker images and the final workspace closeout remain open.'
 
 summary = '''
 The five original Phase 10 milestones are Complete under ADR 0141. The native and Next
