@@ -913,7 +913,7 @@
         }
       }
       sync();
-      if (!pages.length) {
+      if (!pages.length && !cfg.jukeboxPage) {
         e.preventDefault();
         tab("pages");
         find('[data-do="add"]').focus();

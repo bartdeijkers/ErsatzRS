@@ -7,7 +7,7 @@ use axum::{
 use std::collections::BTreeMap;
 use tower::ServiceExt as _;
 
-pub(super) async fn assert_standalone(fixture: &Fixture) {
+pub(super) async fn assert_standalone(fixture: &Fixture, code: &str) -> i64 {
     crate::authoring::setting(
         fixture,
         "teletext.authoring.policy",
@@ -63,8 +63,7 @@ pub(super) async fn assert_standalone(fixture: &Fixture) {
         }
     }
     assert_eq!(fields.get("channel_id").map(String::as_str), Some("1"));
-    // Empty local guide layout is what a host without a TV-guide package sends.
-    fields.insert("layout".into(), "[]".into());
+    assert_eq!(fields.get("layout").map(String::as_str), Some("[]"));
     fields.insert("page".into(), "300".into());
     fields.insert("subcode".into(), "0".into());
     let post = |path: &str| {
@@ -101,6 +100,10 @@ pub(super) async fn assert_standalone(fixture: &Fixture) {
         !location.contains("error") && !location.contains("guide=off"),
         "{location}"
     );
+    assert_accepted_edition(fixture, code).await
+}
+
+async fn assert_accepted_edition(fixture: &Fixture, code: &str) -> i64 {
     let application = &fixture.state.application;
     let accepted = application
         .accepted_teletext_generation(1)
@@ -123,6 +126,22 @@ pub(super) async fn assert_standalone(fixture: &Fixture) {
     .unwrap()
     .into_parts();
     let fence = restored.guide_source.expect("source-bound original");
-    assert_eq!(fence.jukebox.expect("jukebox source").channel_id, 1);
+    let source = fence.jukebox.expect("jukebox source");
+    let edition = ersatzrs_infra::jukebox_viewer::published_catalog(&fixture.state.pool, 1)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(source.channel_id, 1);
+    assert_eq!(source.generation, Some(edition.generation.parse().unwrap()));
     assert!(fence.channel_ids.is_empty());
+    let clip = format!("{code} Request clip");
+    assert!(restored.documents.iter().any(|document| {
+        document.pages_draft().pages.iter().any(|page| {
+            page.address.page.get() == 300
+                && page.rows.iter().flat_map(|row| &row.runs).any(|run| {
+                    matches!(&run.content, ersatzrs_domain::TeletextRunContent::Text { text } if text.contains(&clip))
+                })
+        })
+    }));
+    accepted.id
 }

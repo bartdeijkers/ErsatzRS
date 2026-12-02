@@ -114,7 +114,7 @@ fn assert_pages(saved: &SavedOriginalTeletextDesign, code: &str) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires the official bundle with TV guide, video jukebox and jukebox teletext; isolated state/data directories and exact FFmpeg/ffprobe 9"]
 async fn jukebox_teletext_managed_producers_encode_the_edited_code_and_fence_old_guide() {
-    let fixture = installed_fixture().await;
+    let (fixture, source_id) = repository_fixture().await;
     guide_capture::seed_guide(&fixture).await;
     install(&fixture).await;
     repertoire(&fixture).await;
@@ -159,13 +159,25 @@ async fn jukebox_teletext_managed_producers_encode_the_edited_code_and_fence_old
             .get(),
         300
     );
-    jukebox_atlas::assert_standalone(&fixture).await;
+    let initial = jukebox_atlas::assert_standalone(&fixture, "314").await;
+    change_code(&fixture, 418).await;
+    let republished = jukebox_atlas::assert_standalone(&fixture, "418").await;
+    assert_ne!(initial, republished);
+    install_guide(&fixture, &source_id).await;
     let day = profile(&fixture, "Programmes", &[]).await;
     fixture.bind(1, &day, None).await;
     // The guide lists channel 2, independently of the jukebox output on channel 1.
     let first = capture_and_save(&fixture, 1, None).await;
-    assert_pages(&first, "314");
-    let TeletextPublicationMutation::Requested(pending) = request(&fixture, &first, None).await
+    assert_pages(&first, "418");
+    let prior_request = fixture
+        .state
+        .application
+        .teletext_publication_request(1)
+        .await
+        .unwrap()
+        .map(|r| r.id);
+    let TeletextPublicationMutation::Requested(pending) =
+        request(&fixture, &first, prior_request).await
     else {
         panic!("current guide and jukebox publication")
     };
@@ -177,7 +189,7 @@ async fn jukebox_teletext_managed_producers_encode_the_edited_code_and_fence_old
     ));
     let next = capture_and_save(&fixture, 1, Some((first.head().id, first.head().revision))).await;
     assert_pages(&next, "917");
-    assert!(!text(next.candidate().encoded().unwrap()).contains("314 Request clip"));
+    assert!(!text(next.candidate().encoded().unwrap()).contains("418 Request clip"));
     let TeletextPublicationMutation::Requested(pending) =
         request(&fixture, &next, Some(previous)).await
     else {
@@ -210,7 +222,7 @@ async fn decode_transport(fixture: &Fixture, pending: RequestedOriginalTeletextP
     .unwrap();
     let transmitted = client_capture::decode_page_text(&ffmpeg, &stream, "300").await;
     assert!(transmitted.contains("917 Request clip"));
-    assert!(!transmitted.contains("314 Request clip"));
+    assert!(!transmitted.contains("418 Request clip"));
     let guide = client_capture::decode_page_text(&ffmpeg, &stream, "200").await;
     assert!(
         !guide.trim().is_empty(),

@@ -43,7 +43,7 @@ fn session(headers: &HeaderMap) -> Option<Uuid> {
 fn requester(token: Uuid) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes()))
 }
-fn failure(error: ViewerError) -> Response {
+fn failure(error: &ViewerError) -> Response {
     match error {
         ViewerError::Changed => (
             StatusCode::CONFLICT,
@@ -51,7 +51,7 @@ fn failure(error: ViewerError) -> Response {
         )
             .into_response(),
         ViewerError::Unavailable => StatusCode::NOT_FOUND.into_response(),
-        ViewerError::Invalid(reason) => (StatusCode::BAD_REQUEST, reason).into_response(),
+        ViewerError::Invalid(reason) => (StatusCode::BAD_REQUEST, *reason).into_response(),
         ViewerError::Repository(ersatzrs_core::repositories::RepositoryError::Conflict(_)) => {
             StatusCode::CONFLICT.into_response()
         }
@@ -75,9 +75,9 @@ async fn page(
         Ok(None) => match viewer::viewer_channel_enabled(&state.pool, channel).await {
             Ok(true) => None,
             Ok(false) => return StatusCode::NOT_FOUND.into_response(),
-            Err(e) => return failure(e),
+            Err(e) => return failure(&e),
         },
-        Err(e) => return failure(e),
+        Err(e) => return failure(&e),
     };
     let existing = session(&headers);
     let token = existing.unwrap_or_else(Uuid::new_v4);
@@ -85,7 +85,7 @@ async fn page(
         match viewer::owns_request(&state.pool, channel, id, &requester(token)).await {
             Ok(true) => {}
             Ok(false) => return StatusCode::NOT_FOUND.into_response(),
-            Err(e) => return failure(e),
+            Err(e) => return failure(&e),
         }
         let row = match state
             .repositories
@@ -182,6 +182,6 @@ async fn submit(
             let page = view! {<main><h1>"Collection changed"</h1><p>"The schedule or selection codes have changed."</p><a href=format!("/jukebox/watch/{channel}")>"Open current collection"</a></main>};
             (StatusCode::CONFLICT, Html(page.to_html())).into_response()
         }
-        Err(e) => failure(e),
+        Err(e) => failure(&e),
     }
 }

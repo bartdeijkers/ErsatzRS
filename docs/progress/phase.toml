@@ -1,14 +1,18 @@
 # Current program-level state. Feature/debt details live in parity/*.toml and
 # fine-grained execution state lives in milestones.toml.
 
-current_phase = 'Phase 10 — Operator-authored jukebox collections'
-current_focus = 'Verify the installed viewer, scheduled repertoires and optional teletext under p10b-03.'
+current_phase = 'Phase 10 — Video jukebox complete'
+current_focus = 'Phase 10 verification complete. Official add-on distribution is tracked by oad-01.'
 
 summary = '''
 The five original Phase 10 milestones are Complete under ADR 0141. The native and Next
 public playback trials verified one reservation and one completed request after
 restart. Milestone p10b-02 owns phase closeout and p10a-03 owns qualification
 of the selectable Next worker.
+
+Milestone p10b-03 verifies named code ranges, scheduled collections, shared
+viewer and ticker codes, and standalone or combined jukebox teletext. Both
+installable Phase 10 packages are in ErsatzRS-addons.
 
 UCU-16 continuation rows290–296 are accepted. The ledger contains296
 processed rows and zero pending in the fixed scope. Jiff is on main through

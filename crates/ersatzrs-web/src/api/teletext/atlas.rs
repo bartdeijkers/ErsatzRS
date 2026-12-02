@@ -330,7 +330,10 @@ async fn publish(state: &AppState, form: &Submission) -> ControlResult<i64> {
     }
     let key = publication_key(&data, &pages, &elements, guide_on)?;
     if let Some(id) = generation {
-        if current.selection.as_deref() == Some(&form.selection)
+        // A repertoire can change independently of the Atlas layout and the
+        // add-on profile. Save must capture those codes again.
+        if jukebox_start(&data)?.is_none()
+            && current.selection.as_deref() == Some(&form.selection)
             && current.publication_key.as_ref() == Some(&key)
         {
             return Ok(id);

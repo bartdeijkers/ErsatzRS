@@ -59,6 +59,12 @@ async fn profile(fixture: &Fixture, name: &str, entries: &[(&str, &str)]) -> Tel
 }
 
 async fn installed_fixture() -> Fixture {
+    let (fixture, source) = repository_fixture().await;
+    install_guide(&fixture, &source).await;
+    fixture
+}
+
+async fn repository_fixture() -> (Fixture, String) {
     let zip = super::client_capture::selected("ERSATZRS_TVGUIDE_CANDIDATE_ZIP");
     for key in ["ERSATZRS_APP_STATE_DIR", "ERSATZRS_APP_DATA_DIR"] {
         let value = super::client_capture::selected(key);
@@ -75,9 +81,13 @@ async fn installed_fixture() -> Fixture {
         install_local_repository_bundle(&fixture.state.pool, std::fs::read(zip).unwrap())
             .await
             .unwrap();
+    (fixture, imported.id)
+}
+
+async fn install_guide(fixture: &Fixture, source: &str) {
     let installed = install_addon_from_local_source(
         &fixture.state.pool,
-        &imported.id,
+        source,
         TVGUIDE,
         false,
         &AddonRuntimeContext::default(),
@@ -96,7 +106,6 @@ async fn installed_fixture() -> Fixture {
         .enable_addon(TVGUIDE.to_owned())
         .await
         .unwrap();
-    fixture
 }
 
 fn assert_candidate(

@@ -21,7 +21,9 @@ release section when tagging a release.
   up to 999 coded videos, link it to several channels and share each channel’s
   viewer page. Edit individual codes or renumber a selection into a reserved
   range. Scheduled blocks can switch repertoires during the day. The on-air
-  ticker and optional Jukebox teletext add-on use the active codes. Approved videos take a fitting rotation slot and retain their
+  ticker and optional Jukebox teletext add-on use the active codes. Saving a
+  teletext edition in Atlas picks up edited codes even when its layout is
+  unchanged. Approved videos take a fitting rotation slot and retain their
   reservation across refreshes. [Jukebox API](docs/reference/video-jukebox-api.md)
 
 - Add a repeatable channel 1 playback test with a fresh SQLite database, two

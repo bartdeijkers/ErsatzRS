@@ -3,6 +3,7 @@
 
 import argparse
 import datetime as dt
+import json
 import os
 from pathlib import Path
 import socket
@@ -14,11 +15,32 @@ import uuid
 import jukebox
 
 
+def seed_authoring_policy(conn):
+    fixture = (Path(__file__).resolve().parents[2] / "crates/ersatzrs-web/tests/fixtures"
+               / "teletext-output-policy-v1.json")
+    policy = json.loads(fixture.read_text(encoding="utf-8"))
+    del policy["source"], policy["recovery_timeout_ms"]
+    policy.update(
+        version=2,
+        operation_timeout_ms=30_000,
+        preview=dict(max_pages=16, max_model_records=32_768, max_pixels=168_000,
+                     max_diagnostics=1_400, max_work=50_000_000),
+        guide_limits=dict(max_records=1_000, max_source_bytes=1_048_576,
+                          max_model_nodes=10_000, max_model_bytes=16_777_216,
+                          max_digest_fields=100_000, max_digest_bytes=16_777_216),
+    )
+    conn.executemany('REPLACE INTO "ConfigElement" ("Key", "Value") VALUES (?, ?)', [
+        ("teletext.authoring.policy", json.dumps(policy)),
+        ("teletext.work.max_concurrent", "1"),
+    ])
+
+
 def seed_channels(db, clip):
     start = dt.datetime.now(dt.timezone.utc).replace(second=0, microsecond=0) + dt.timedelta(minutes=15)
     jukebox.seed(db, clip, start, 12)
     with sqlite3.connect(db) as conn:
         conn.execute("PRAGMA foreign_keys=ON")
+        seed_authoring_policy(conn)
         # The playback-only seed uses a one-minute block. Editor durations use five-minute increments.
         conn.execute("UPDATE Block SET Minutes=5 WHERE Id=10")
         # Start two otherwise identical Block channels without depending on optional channel fields.
@@ -83,7 +105,7 @@ if __name__ == '__main__':
     parser.add_argument('--server', type=Path, required=True, help='candidate host binary')
     parser.add_argument('--site', type=Path, required=True, help='matched Leptos site directory')
     parser.add_argument('--ffmpeg', type=Path, required=True, help='FFmpeg 9 executable')
-    parser.add_argument('--bundle', type=Path, required=True, help='candidate official add-on repository ZIP')
+    parser.add_argument('--bundle', type=Path, required=True, help='repository ZIP with both jukebox add-ons')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='ersatzrs-jukebox-viewer-') as tmp:
         exercise(args.server.resolve(), args.site.resolve(), args.ffmpeg.resolve(), args.bundle.resolve(), Path(tmp))

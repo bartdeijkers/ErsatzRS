@@ -4,6 +4,8 @@ const { DatabaseSync } = require("node:sqlite");
 const { chromium, expect } = require("@playwright/test");
 
 const addonId = "org.ersatzrs.addon.video-jukebox";
+const teletextAddonId = "org.ersatzrs.addon.jukebox-teletext";
+const guideAddonId = "org.ersatzrs.addon.tvguide-teletext";
 const [baseURL, publicURL, bundle, dbPath] = process.argv.slice(2);
 
 async function hydrated(page, path) {
@@ -28,13 +30,15 @@ async function install(page) {
   const upload = await uploadResponse;
   assert.equal(upload.status(), 200, "official repository bundle accepted");
   const source = (await upload.json()).repository.id;
-  await hydrated(page, `/settings/addons/${addonId}?source=${encodeURIComponent(source)}`);
-  await page.getByRole("button", { name: "Install", exact: true }).click();
-  await confirm(page, "addon-install-dialog");
-  await page.getByRole("button", { name: "Enable", exact: true }).click();
-  await confirm(page, "addon-toggle-dialog");
-  await expect(page.getByRole("button", { name: "Disable", exact: true })).toBeVisible();
-  console.log("The management UI accepted the repository ZIP, installed the jukebox and enabled the managed copy.");
+  for (const id of [addonId, teletextAddonId]) {
+    await hydrated(page, `/settings/addons/${id}?source=${encodeURIComponent(source)}`);
+    await page.getByRole("button", { name: "Install", exact: true }).click();
+    await confirm(page, "addon-install-dialog");
+    await page.getByRole("button", { name: "Enable", exact: true }).click();
+    await confirm(page, "addon-toggle-dialog");
+    await expect(page.getByRole("button", { name: "Disable", exact: true })).toBeVisible();
+  }
+  console.log("The management UI accepted the repository ZIP and enabled both installed jukebox add-ons.");
 }
 
 async function form(page, route, fields, status) {
@@ -66,6 +70,63 @@ async function saveAdminForm(page, editor) {
     reply.request().method() === "POST" && new URL(reply.url()).pathname === action);
   await editor.getByRole("button", { name: /save|assign/i }).first().click();
   assert.equal((await response).status(), 303, action);
+}
+
+function teletextResponse(page, action) {
+  return page.waitForResponse(reply =>
+    reply.request().method() === "POST" && new URL(reply.url()).pathname === action,
+    { timeout: 45000 });
+}
+
+async function enableJukeboxTeletext(page, db) {
+  assert.equal(db.prepare("SELECT 1 FROM AddonInstallation WHERE AddonId=?").get(guideAddonId), undefined);
+  await hydrated(page, "/channels/1/teletext?tab=sources");
+  const source = page.locator(`[data-addon-id="${teletextAddonId}"]`);
+  await source.getByRole("button", { name: "Turn on for this channel", exact: true }).click();
+  await expect(page).toHaveURL(/saved=binding$/);
+  const binding = db.prepare("SELECT ProfileId FROM ChannelTeletextBinding WHERE ChannelId=1 AND AddonId=? AND Enabled=1");
+  assert.ok(binding.get(teletextAddonId)?.ProfileId, "the channel enabled its default jukebox profile");
+  const [preview] = await Promise.all([
+    teletextResponse(page, "/admin-api/teletext/atlas/picture"),
+    hydrated(page, "/channels/1/teletext"),
+  ]);
+  if (!preview.ok()) assert.fail(`Atlas preview returned ${preview.status()}: ${await preview.text()}`);
+  assert.equal((await preview.json()).owner.page, 300);
+  const atlas = page.locator("[data-atlas]");
+  await expect(atlas).toHaveAttribute("data-ready", "true");
+  await expect(atlas.locator("#atlas-number")).toHaveValue("300");
+  await expect(atlas.locator("[data-image]")).toBeVisible({ timeout: 45000 });
+  await expect(atlas.locator("[data-image]")).toHaveAttribute("src", /^data:image\//);
+  assert.equal(db.prepare("SELECT GenerationId FROM TeletextAcceptedGenerationCurrent WHERE ChannelId=1").get(), undefined);
+}
+
+async function saveTeletextEdition(page, db, catalogGeneration) {
+  const atlas = page.locator("[data-atlas]");
+  await expect(atlas).toHaveAttribute("data-ready", "true");
+  await expect(atlas.locator('input[name="layout"]')).toHaveValue("[]");
+  const [response] = await Promise.all([
+    teletextResponse(page, "/admin-api/teletext/atlas/save"),
+    atlas.getByRole("button", { name: "Save teletext", exact: true }).click(),
+  ]);
+  assert.equal(response.status(), 303);
+  const location = new URL(response.headers().location, baseURL);
+  const edition = location.searchParams.get("edition");
+  assert.match(edition ?? "", /^[1-9]\d*$/, location.href);
+  await expect(page).toHaveURL(location.href);
+  await expect(atlas.locator("[data-status]")).toHaveText(`Published · ${edition}`);
+  const accepted = db.prepare(`SELECT current.GenerationId, revision.Document
+    FROM TeletextAcceptedGenerationCurrent AS current
+    JOIN TeletextAcceptedGeneration AS generation ON generation.Id=current.GenerationId
+    JOIN TeletextPublicationRequest AS request ON request.Id=generation.RequestId
+    JOIN TeletextDesignRevision AS revision ON revision.DesignId=request.DesignId AND revision.Revision=request.Revision
+    WHERE current.ChannelId=1`).get();
+  assert.equal(accepted?.GenerationId, Number(edition));
+  const document = JSON.parse(Buffer.from(accepted.Document).toString("utf8"));
+  assert.equal(document.entry_addon_id, teletextAddonId);
+  assert.deepEqual(document.guide_source.channel_ids, []);
+  assert.equal(document.guide_source.jukebox.channel_id, 1);
+  assert.equal(document.guide_source.jukebox.generation, catalogGeneration);
+  return edition;
 }
 
 async function verifyBlockPicker(browser, admin, db) {
@@ -114,14 +175,15 @@ async function verifyViewer(browser, admin) {
     }
     assert.equal((await admin.goto("/channels/1/jukebox")).status(), 200);
     await expect(admin.locator(`a[href="${new URL(path, publicURL).href}"]`)).toBeVisible();
-    assert.equal((await admin.goto("/collections/jukebox?collection_id=10")).status(), 200);
-    await expect(admin.locator('form[action="/admin-api/collections/jukebox/publish"]')).toBeVisible();
     const before = await publishedCodes(first, 1);
     assert.deepEqual(before, ["001 Request clip"]);
     assert.deepEqual(await publishedCodes(second, 2), before);
+    const morningForm = await submission(first, "001");
+    await enableJukeboxTeletext(admin, db);
+    const firstTeletextEdition = await saveTeletextEdition(admin, db, morningForm.generation);
+    console.log("Atlas previewed page 300 and saved the standalone jukebox edition without TV Guide installed.");
     // The Rust scheduling test verifies real materialization. Place one occurrence
     // at the browser's wall clock to exercise the viewer boundary without sleeping.
-    const morningForm = await submission(first, "001");
     const occurrence = db.prepare(`INSERT INTO PlayoutItem
       (PlayoutId,MediaItemId,Start,Finish,InPoint,OutPoint,GuideGroup,FillerKind,DisableWatermarks,CollectionKey)
       VALUES (10,12,datetime('now','-1 minute'),datetime('now','+1 minute'),'00:00:00','00:00:12',0,0,0,?)`)
@@ -129,19 +191,24 @@ async function verifyViewer(browser, admin) {
     try {
       assert.deepEqual(await publishedCodes(first, 1), ["001 Second clip"]);
       assert.deepEqual(await publishedCodes(second, 2), before);
+      const eveningForm = await submission(first, "001");
+      await hydrated(admin, "/channels/1/teletext");
+      assert.notEqual(await saveTeletextEdition(admin, db, eveningForm.generation), firstTeletextEdition);
       await form(first, path, morningForm, 409);
-      const location = await form(first, path, await submission(first, "001"), 303);
+      const location = await form(first, path, eveningForm, 303);
       const requestId = new URL(location, publicURL).searchParams.get("request");
       const eveningRequest = db.prepare("SELECT MediaItemId, JukeboxCollectionId FROM JukeboxRequest WHERE Id=?").get(requestId);
       assert.equal(eveningRequest.MediaItemId, 12);
       assert.equal(eveningRequest.JukeboxCollectionId, 20);
-      console.log("The active block changed code 001 to the evening video on channel 1. Its earlier form was refused.");
+      console.log("The active block selected the evening edition for both the viewer and teletext. Its earlier form was refused.");
     } finally {
       db.prepare("DELETE FROM PlayoutItem WHERE Id=?").run(occurrence.lastInsertRowid);
     }
     assert.deepEqual(await publishedCodes(first, 1), before);
     const stale = await submission(first, "001");
     assert.ok(stale.generation && stale.nonce, "viewer form carries edition and submission nonce");
+    assert.equal((await admin.goto("/collections/jukebox?collection_id=10")).status(), 200);
+    await expect(admin.locator('form[action="/admin-api/collections/jukebox/publish"]')).toBeVisible();
     const range = admin.locator('#code-ranges form[action$="/island/save"]').last();
     await range.locator('[name="name"]').fill("Singles");
     await range.locator('[name="first"]').fill("2");
@@ -188,6 +255,10 @@ async function verifyViewer(browser, admin) {
     console.log("Single and bulk placement populated reserved pockets; both published channel views retained those codes after refresh.");
 
     const fresh = await submission(first, "003");
+    assert.notEqual(fresh.generation, morningForm.generation);
+    await hydrated(admin, "/channels/1/teletext");
+    assert.notEqual(await saveTeletextEdition(admin, db, fresh.generation), firstTeletextEdition);
+    console.log("Saving the empty Atlas layout again accepted a new teletext edition with the latest jukebox catalog.");
     await form(second, path, fresh, 400); // A channel-2 cookie cannot submit on channel 1.
     await first.locator('input[name="code"]').fill("003");
     await first.getByRole("button", { name: "Request video" }).click();
