@@ -178,6 +178,13 @@ pub enum MaintenanceError {
     BuildWorker(#[from] tokio::task::JoinError),
 }
 
+impl MaintenanceError {
+    fn is_jukebox_cooldown_conflict(&self) -> bool {
+        matches!(self, Self::Repository(RepositoryError::Conflict(reason))
+            if reason == crate::repositories::jukebox::preservation::COOLDOWN_CHANGED)
+    }
+}
+
 /// Owner-supplied cancellation signal shared with the synchronous build worker.
 pub type PlayoutBuildCancellation = Arc<dyn Fn() -> bool + Send + Sync>;
 
@@ -605,57 +612,7 @@ pub async fn run_requested_playout_build_with_execution(
         Err(error) => {
             let message = error.to_string();
             if let Some(generation) = refresh_generation {
-                if matches!(
-                    &error,
-                    MaintenanceError::Repository(RepositoryError::Unavailable {
-                        operation: crate::scripted_dependencies::PUBLICATION_OPERATION,
-                        ..
-                    })
-                ) {
-                    crate::scan_refresh::defer_refresh(
-                        pool,
-                        request.playout_id,
-                        generation,
-                        Utc::now(),
-                    )
-                    .await?;
-                } else if matches!(
-                    &error,
-                    MaintenanceError::Repository(RepositoryError::Unavailable {
-                        operation: SqlitePlayoutRepository::PRESERVATION_PUBLICATION_OPERATION,
-                        ..
-                    })
-                ) {
-                    crate::scan_refresh::defer_boundary_refresh(
-                        pool,
-                        request.playout_id,
-                        generation,
-                        Utc::now(),
-                    )
-                    .await?;
-                } else if matches!(
-                    &error,
-                    MaintenanceError::Repository(RepositoryError::Unavailable {
-                        operation: PLAYOUT_PUBLICATION_OPERATION,
-                        ..
-                    }) | MaintenanceError::Scheduling(SchedulingError::Cancelled)
-                ) {
-                    crate::scan_refresh::defer_session_publication(
-                        pool,
-                        request.playout_id,
-                        generation,
-                        Utc::now(),
-                    )
-                    .await?;
-                } else {
-                    crate::scan_refresh::fail_refresh(
-                        pool,
-                        request.playout_id,
-                        generation,
-                        &message,
-                    )
-                    .await?;
-                }
+                settle_failed_refresh(pool, request.playout_id, generation, &error).await?;
             }
             let repository = SqlitePlayoutRepository(pool.clone());
             repository
@@ -669,6 +626,53 @@ pub async fn run_requested_playout_build_with_execution(
             Err(error)
         }
     }
+}
+
+async fn settle_failed_refresh(
+    pool: &Pool<Db>,
+    playout_id: i64,
+    generation: i64,
+    error: &MaintenanceError,
+) -> Result<()> {
+    if error.is_jukebox_cooldown_conflict() {
+        crate::scan_refresh::defer_refresh_with_diagnostic(
+            pool,
+            playout_id,
+            generation,
+            Utc::now(),
+            crate::repositories::jukebox::preservation::COOLDOWN_CHANGED,
+        )
+        .await?;
+    } else if matches!(
+        error,
+        MaintenanceError::Repository(RepositoryError::Unavailable {
+            operation: crate::scripted_dependencies::PUBLICATION_OPERATION,
+            ..
+        })
+    ) {
+        crate::scan_refresh::defer_refresh(pool, playout_id, generation, Utc::now()).await?;
+    } else if matches!(
+        error,
+        MaintenanceError::Repository(RepositoryError::Unavailable {
+            operation: SqlitePlayoutRepository::PRESERVATION_PUBLICATION_OPERATION,
+            ..
+        })
+    ) {
+        crate::scan_refresh::defer_boundary_refresh(pool, playout_id, generation, Utc::now())
+            .await?;
+    } else if matches!(
+        error,
+        MaintenanceError::Repository(RepositoryError::Unavailable {
+            operation: PLAYOUT_PUBLICATION_OPERATION,
+            ..
+        }) | MaintenanceError::Scheduling(SchedulingError::Cancelled)
+    ) {
+        crate::scan_refresh::defer_session_publication(pool, playout_id, generation, Utc::now())
+            .await?;
+    } else {
+        crate::scan_refresh::fail_refresh(pool, playout_id, generation, &error.to_string()).await?;
+    }
+    Ok(())
 }
 
 /// Repair Classic playouts whose persisted enumerator state cannot safely continue.
@@ -982,6 +986,7 @@ async fn load_scheduling_reference_data(
         pool,
         playout.channel_id,
         now,
+        &reference,
     ))
     .await?
     .map(std::sync::Arc::new);

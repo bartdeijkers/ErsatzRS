@@ -2,7 +2,7 @@
 # fine-grained execution state lives in milestones.toml.
 
 current_phase = 'Phase 10 — Video jukebox complete'
-current_focus = 'Phase 10 verification complete. Official add-on distribution is tracked by oad-01.'
+current_focus = 'Phase 10 and the p10b-04 cooldown extension are locally verified. Official add-on distribution is tracked by oad-01.'
 
 summary = '''
 The five original Phase 10 milestones are Complete under ADR 0141. The native and Next
@@ -12,7 +12,9 @@ of the selectable Next worker.
 
 Milestone p10b-03 verifies named code ranges, scheduled collections, shared
 viewer and ticker codes, and standalone or combined jukebox teletext. Both
-installable Phase 10 packages are in ErsatzRS-addons.
+installable Phase 10 packages are in ErsatzRS-addons. Milestone p10b-04 verifies configurable
+video and artist repeat intervals under ADR 0143, including inherited
+settings and decisions at real Block boundaries.
 
 UCU-16 continuation rows290–296 are accepted. The ledger contains296
 processed rows and zero pending in the fixed scope. Jiff is on main through

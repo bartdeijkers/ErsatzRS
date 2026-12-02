@@ -45,14 +45,14 @@ pub(crate) async fn reserved_count(
 }
 
 /// Check the request's original collection under the playout writer lock.
-pub(crate) async fn eligible_claim(
+pub(crate) async fn eligible_collection(
     db: &mut SqliteConnection,
     channel: i64,
     request: i64,
     item: &ersatzrs_domain::PlayoutItem,
-) -> Result<bool> {
-    let duration: Option<String> = sqlx::query_scalar(
-        r#"SELECT c."Duration" FROM "JukeboxRequestCatalog" c
+) -> Result<Option<i64>> {
+    let row: Option<(i64, String)> = sqlx::query_as(
+        r#"SELECT c."CollectionId",c."Duration" FROM "JukeboxRequestCatalog" c
         JOIN "JukeboxRequest" r ON r."Id"=c."RequestId"
         WHERE r."ChannelId"=?1 AND r."Id"=?2 AND c."MediaItemId"=?3 AND
           CASE WHEN ?4 IS NULL THEN r."JukeboxCollectionId" IS NULL
@@ -67,10 +67,13 @@ pub(crate) async fn eligible_claim(
     .fetch_optional(db)
     .await
     .repository()?;
-    Ok(duration.is_some_and(|text| {
-        crate::repositories::common::decode_duration_text(&text).num_milliseconds() > 0
+    Ok(row.and_then(|(id, duration)| {
+        (crate::repositories::common::decode_duration_text(&duration).num_milliseconds() > 0)
+            .then_some(id)
     }))
 }
+
+pub(crate) const COOLDOWN_CHANGED: &str = "jukebox_cooldown_changed";
 
 /// Re-evaluate the proposed start after all rows including decorations have
 /// been written. The reservation and event roll back with an invalid timeline.
@@ -78,26 +81,29 @@ pub(crate) async fn validate_cooldown(
     db: &mut SqliteConnection,
     channel: i64,
     item: &ersatzrs_domain::PlayoutItem,
+    cooldowns: ersatzrs_core::scheduling::jukebox::JukeboxCooldowns,
 ) -> Result<()> {
-    use ersatzrs_core::repositories::jukebox::{DefaultJukeboxPolicy, JukeboxPolicy};
     let (video, artist): (Option<String>, Option<String>) = sqlx::query_as(
         r#"WITH recent AS (
             SELECT pi."Start" AS start, pi."MediaItemId" AS media FROM "PlayoutItem" pi
             JOIN "Playout" p ON p."Id"=pi."PlayoutId" WHERE p."ChannelId"=?1
               AND pi."Start" BETWEEN ?2 AND ?3 AND pi."JukeboxRequestId" IS NOT ?4
+        ), video_starts AS (
+            SELECT start FROM recent WHERE media=?5
+            UNION ALL SELECT "Start" FROM "JukeboxLastVideoStart"
+              WHERE "ChannelId"=?1 AND "MediaItemId"=?5 AND "Start" BETWEEN ?2 AND ?3
+        ), requested_artists AS (
+            SELECT "ArtistKey" FROM "JukeboxArtistCredit" WHERE "MediaItemId"=?5
+        ), artist_starts AS (
+            SELECT recent.start FROM recent JOIN "JukeboxArtistCredit" c ON c."MediaItemId"=recent.media
+              WHERE c."ArtistKey" IN requested_artists
+            UNION ALL SELECT "Start" FROM "JukeboxLastArtistStart"
+              WHERE "ChannelId"=?1 AND "ArtistKey" IN requested_artists AND "Start" BETWEEN ?2 AND ?3
         )
-        SELECT MAX(CASE WHEN media=?5 THEN start END),
-               MAX(CASE WHEN EXISTS (
-                   SELECT 1 FROM "JukeboxArtistCredit" other
-                   JOIN "JukeboxArtistCredit" requested ON requested."ArtistKey"=other."ArtistKey"
-                   WHERE requested."MediaItemId"=?5 AND other."MediaItemId"=recent.media)
-                   THEN start END)
-        FROM recent"#,
+        SELECT (SELECT MAX(start) FROM video_starts), (SELECT MAX(start) FROM artist_starts)"#,
     )
     .bind(channel)
-    .bind(encode_datetime(
-        item.start - ersatzrs_time::Duration::hours(1),
-    ))
+    .bind(encode_datetime(item.start.checked_sub_signed(cooldowns.lookback()).unwrap_or(DateTime::MIN_UTC)))
     .bind(encode_datetime(item.start))
     .bind(item.jukebox_request_id)
     .bind(item.media_item_id)
@@ -110,12 +116,9 @@ pub(crate) async fn validate_cooldown(
             .map(|s| decode_datetime("jukebox cooldown start", s))
             .transpose()
     };
-    if DefaultJukeboxPolicy
-        .earliest_repeat(timestamp(video)?, timestamp(artist)?)
-        .is_some_and(|earliest| earliest > item.start)
-    {
+    if !cooldowns.permits(item.start, timestamp(video)?, timestamp(artist)?) {
         return Err(ersatzrs_core::repositories::RepositoryError::Conflict(
-            "jukebox_cooldown_changed".into(),
+            COOLDOWN_CHANGED.into(),
         ));
     }
     Ok(())

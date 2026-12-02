@@ -1,7 +1,7 @@
 use super::{decode_datetime, encode_datetime, DbPool, SqlxResultExt};
 use ersatzrs_core::repositories::Result;
 use ersatzrs_core::scheduling::jukebox::{JukeboxRotation, RotationRequest};
-use ersatzrs_time::{DateTime, Duration, Utc};
+use ersatzrs_time::{DateTime, Utc};
 use sqlx::Row;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,80 +10,94 @@ pub(crate) async fn load(
     pool: &DbPool,
     channel: i64,
     now: DateTime<Utc>,
+    reference: &ersatzrs_core::scheduling::SchedulingReferenceData,
 ) -> Result<Option<JukeboxRotation>> {
     // Read-only transaction: Queue order and cooldowns must come from the same scheduling snapshot.
     let mut tx = pool.begin().await.repository()?;
-    let rows = sqlx::query(
-        r#"SELECT r."Id",r."MediaItemId",r."ExpiresAt",c."CollectionId" FROM "JukeboxRequest" r
-        JOIN "JukeboxRequestCatalog" c ON c."RequestId"=r."Id"
-        WHERE r."State"='Accepted' AND r."ChannelId"=? AND r."ExpiresAt">?2
-            AND (r."RetryAfter" IS NULL OR r."RetryAfter"<=?2) ORDER BY r."QueuePosition""#,
-    )
-    .bind(channel)
-    .bind(encode_datetime(now))
-    .fetch_all(&mut *tx)
-    .await
-    .repository()?;
-    if rows.is_empty() {
+    let requests = accepted_requests(&mut tx, channel, now).await?;
+    let Some(lookback) = requests.iter().map(|r| r.cooldowns.lookback()).max() else {
         return Ok(None);
-    }
-    let requests = rows
-        .iter()
-        .map(|row| {
-            Ok(RotationRequest {
-                id: row.try_get("Id").repository()?,
-                collection_id: row.try_get("CollectionId").repository()?,
-                media_id: row.try_get("MediaItemId").repository()?,
-                expires_at: decode_datetime(
-                    "jukebox expiry",
-                    row.try_get("ExpiresAt").repository()?,
-                )?,
-            })
-        })
-        .collect::<Result<_>>()?;
-    let rows = sqlx::query(
-        r#"SELECT pi."MediaItemId", MAX(pi."Start") AS "LastStart" FROM "PlayoutItem" pi
-        JOIN "Playout" p ON p."Id"=pi."PlayoutId" JOIN "MusicVideo" v ON v."Id"=pi."MediaItemId"
-        WHERE p."ChannelId"=? AND pi."Start">? AND pi."Start"<=? GROUP BY pi."MediaItemId""#,
+    };
+    let since = encode_datetime(
+        now.checked_sub_signed(lookback)
+            .unwrap_or(DateTime::MIN_UTC),
+    );
+    let now_text = encode_datetime(now);
+    let videos: Vec<(i64, String)> = sqlx::query_as(
+        r#"SELECT media, MAX(start) FROM (
+            SELECT pi."MediaItemId" AS media, pi."Start" AS start FROM "PlayoutItem" pi
+            JOIN "Playout" p ON p."Id"=pi."PlayoutId" JOIN "MusicVideo" v ON v."Id"=pi."MediaItemId"
+            WHERE p."ChannelId"=?1 AND pi."Start" BETWEEN ?2 AND ?3
+            UNION ALL
+            SELECT "MediaItemId","Start" FROM "JukeboxLastVideoStart"
+            WHERE "ChannelId"=?1 AND "Start" BETWEEN ?2 AND ?3)
+        GROUP BY media"#,
     )
     .bind(channel)
-    .bind(encode_datetime(now - Duration::hours(1)))
-    .bind(encode_datetime(now))
+    .bind(&since)
+    .bind(&now_text)
     .fetch_all(&mut *tx)
     .await
     .repository()?;
-    let prior_starts = rows
-        .iter()
-        .map(|r| {
-            Ok((
-                r.try_get("MediaItemId").repository()?,
-                decode_datetime(
-                    "last scheduled music video",
-                    r.try_get("LastStart").repository()?,
-                )?,
-            ))
-        })
+    let prior_starts = videos
+        .into_iter()
+        .map(|(id, at)| Ok((id, decode_datetime("last scheduled music video", &at)?)))
         .collect::<Result<BTreeMap<_, _>>>()?;
-    let credits: Vec<(i64, String)> = sqlx::query_as(
-        r#"WITH relevant(id) AS (
-            SELECT ci."MediaItemId" FROM "CollectionItem" ci
-            WHERE ci."CollectionId" IN (
-                SELECT c."CollectionId" FROM "JukeboxRequest" r
-                JOIN "JukeboxRequestCatalog" c ON c."RequestId"=r."Id"
-                WHERE r."State"='Accepted' AND r."ChannelId"=?1 AND r."ExpiresAt">?2
-                UNION SELECT bi."CollectionId" FROM "BlockItem" bi
-                JOIN "TemplateItem" ti ON ti."BlockId"=bi."BlockId"
-                JOIN "PlayoutTemplate" pt ON pt."TemplateId"=ti."TemplateId"
-                JOIN "Playout" p ON p."Id"=pt."PlayoutId"
-                WHERE p."ChannelId"=?1 AND bi."CollectionId" IS NOT NULL)
-            UNION SELECT pi."MediaItemId" FROM "PlayoutItem" pi
-                JOIN "Playout" p ON p."Id"=pi."PlayoutId" WHERE p."ChannelId"=?1 AND pi."Finish">?3)
-        SELECT c."MediaItemId", c."ArtistKey" FROM relevant t
-        JOIN "JukeboxArtistCredit" c ON c."MediaItemId"=t.id"#,
+    let artists: Vec<(String, String)> = sqlx::query_as(
+        r#"SELECT artist, MAX(start) FROM (
+            SELECT c."ArtistKey" AS artist, pi."Start" AS start FROM "PlayoutItem" pi
+            JOIN "Playout" p ON p."Id"=pi."PlayoutId"
+            JOIN "JukeboxArtistCredit" c ON c."MediaItemId"=pi."MediaItemId"
+            WHERE p."ChannelId"=?1 AND pi."Start" BETWEEN ?2 AND ?3 AND c."ArtistKey" IS NOT NULL
+            UNION ALL
+            SELECT "ArtistKey","Start" FROM "JukeboxLastArtistStart"
+            WHERE "ChannelId"=?1 AND "Start" BETWEEN ?2 AND ?3)
+        GROUP BY artist"#,
     )
     .bind(channel)
-    .bind(encode_datetime(now))
-    .bind(encode_datetime(now - Duration::hours(1)))
+    .bind(&since)
+    .bind(&now_text)
+    .fetch_all(&mut *tx)
+    .await
+    .repository()?;
+    let prior_artist_starts = artists
+        .into_iter()
+        .map(|(key, at)| Ok((key, decode_datetime("last scheduled artist", &at)?)))
+        .collect::<Result<BTreeMap<_, _>>>()?;
+    // Include actual loaded sources: decorations and global gap filler may use
+    // tracks outside the regular block collection.
+    let ids: BTreeSet<_> = reference
+        .media_by_key
+        .values()
+        .flatten()
+        .map(|m| m.id)
+        .chain(
+            reference
+                .playlist_items_by_key
+                .values()
+                .flatten()
+                .flat_map(|p| p.media_items.iter().map(|m| m.id)),
+        )
+        .chain(
+            reference
+                .global_fallback
+                .iter()
+                .flat_map(|p| p.media_items.iter().map(|m| m.id)),
+        )
+        .chain(reference.existing_items.iter().map(|i| i.media_item_id))
+        .chain(requests.iter().map(|r| r.media_id))
+        .collect();
+    let ids = serde_json::to_string(&ids).map_err(|error| {
+        ersatzrs_core::repositories::RepositoryError::unavailable(
+            "jukebox artist credits",
+            error.to_string(),
+        )
+    })?;
+    let credits: Vec<(i64, String)> = sqlx::query_as(
+        r#"SELECT c."MediaItemId", c."ArtistKey" FROM "JukeboxArtistCredit" c
+           WHERE c."MediaItemId" IN (SELECT value FROM json_each(?)) AND c."ArtistKey" IS NOT NULL"#,
+    )
+    .bind(ids)
     .fetch_all(&mut *tx)
     .await
     .repository()?;
@@ -96,6 +110,59 @@ pub(crate) async fn load(
         not_before: now,
         requests,
         prior_starts,
+        prior_artist_starts,
         artist_keys,
     }))
+}
+
+async fn accepted_requests(
+    db: &mut sqlx::SqliteConnection,
+    channel: i64,
+    now: DateTime<Utc>,
+) -> Result<Vec<RotationRequest>> {
+    let rows = sqlx::query(
+        r#"SELECT r."Id",r."MediaItemId",r."ExpiresAt",c."CollectionId" FROM "JukeboxRequest" r
+        JOIN "JukeboxRequestCatalog" c ON c."RequestId"=r."Id"
+        WHERE r."State"='Accepted' AND r."ChannelId"=? AND r."ExpiresAt">?2
+            AND (r."RetryAfter" IS NULL OR r."RetryAfter"<=?2) ORDER BY r."QueuePosition""#,
+    )
+    .bind(channel)
+    .bind(encode_datetime(now))
+    .fetch_all(&mut *db)
+    .await
+    .repository()?;
+    let mut settings = BTreeMap::new();
+    let mut requests = Vec::with_capacity(rows.len());
+    for row in rows {
+        let collection_id = row.try_get("CollectionId").repository()?;
+        let media_id = row.try_get("MediaItemId").repository()?;
+        requests.push(RotationRequest {
+            id: row.try_get("Id").repository()?,
+            collection_id,
+            media_id,
+            deferred: Vec::new(),
+            cooldowns: cached_cooldowns(db, &mut settings, collection_id, media_id).await?,
+            expires_at: decode_datetime("jukebox expiry", row.try_get("ExpiresAt").repository()?)?,
+        });
+    }
+    Ok(requests)
+}
+
+/// Reuse each repertoire's settings while reading claims in a single transaction.
+pub(crate) async fn cached_cooldowns(
+    db: &mut sqlx::SqliteConnection,
+    settings: &mut BTreeMap<i64, crate::jukebox_cooldowns::CollectionCooldowns>,
+    collection: i64,
+    media: i64,
+) -> Result<ersatzrs_core::scheduling::jukebox::JukeboxCooldowns> {
+    use std::collections::btree_map::Entry;
+    let settings = match settings.entry(collection) {
+        Entry::Occupied(entry) => entry.into_mut(),
+        Entry::Vacant(entry) => entry.insert(
+            crate::jukebox_cooldowns::load(db, collection)
+                .await
+                .repository()?,
+        ),
+    };
+    Ok(settings.effective(Some(media)))
 }

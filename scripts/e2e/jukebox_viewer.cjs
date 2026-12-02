@@ -2,6 +2,7 @@
 const assert = require("node:assert/strict");
 const { DatabaseSync } = require("node:sqlite");
 const { chromium, expect } = require("@playwright/test");
+const { verifyCooldowns } = require("./jukebox_cooldowns.cjs");
 
 const addonId = "org.ersatzrs.addon.video-jukebox";
 const teletextAddonId = "org.ersatzrs.addon.jukebox-teletext";
@@ -166,6 +167,7 @@ async function verifyViewer(browser, admin) {
     assert.equal((await first.request.post(publish, { form: edition })).status(), 404);
     await form(admin, publish, edition, 303);
     await form(admin, publish, { ...edition, collection_id: "20" }, 303);
+    await verifyCooldowns(browser, admin, db, baseURL, hydrated);
     await verifyBlockPicker(browser, admin, db);
     for (const channel of [1, 2]) {
       assert.equal((await first.request.get(`/jukebox/watch/${channel}`)).status(), 404);

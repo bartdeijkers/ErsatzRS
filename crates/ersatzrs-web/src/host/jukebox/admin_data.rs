@@ -1,6 +1,6 @@
 //! SSR reads for ordinary admin form navigation.
 use crate::admin::i18n::{tr, use_i18n, TextKey};
-use crate::admin::pages::channels::jukebox::{codes, ChannelDesk, Published, Workspace};
+use crate::admin::pages::channels::jukebox::{codes, cooldowns, ChannelDesk, Published, Workspace};
 use crate::host::state::AppState;
 use ersatzrs_core::repositories::{
     jukebox::{JukeboxRepository, RequestActor, RequestQuery},
@@ -22,7 +22,10 @@ fn read<T>(
     )
 }
 
-pub(crate) fn workspace(selected: Option<i64>) -> Result<Workspace, String> {
+pub(crate) fn workspace(
+    selected: Option<i64>,
+    edit_clip: Option<i64>,
+) -> Result<Workspace, String> {
     let state = expect_context::<AppState>();
     let locale = use_i18n().code();
     read(async {
@@ -74,7 +77,9 @@ pub(crate) fn workspace(selected: Option<i64>) -> Result<Workspace, String> {
                     .into_iter()
                     .map(|r| (r.name, r.first, r.last))
                     .collect();
+                let policy = ersatzrs_infra::jukebox_cooldowns::for_editor(&state.pool, id).await?;
                 Some(codes::Edition {
+                    cooldowns: cooldowns::Editor::from_policy(&policy, edit_clip),
                     generation: doc.generation,
                     clips: doc
                         .entries

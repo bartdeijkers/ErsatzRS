@@ -210,24 +210,27 @@ impl SqlitePlayoutRepository {
                 "jukebox_claim_requires_preserving_refresh".into(),
             ));
         }
+        let mut claims = Vec::new();
         for item in &result.added_items {
             let claim = item.jukebox_request_id;
             if let Some(request) = claim {
-                if item.filler_kind != ersatzrs_domain::FillerKind::None
-                    || item.playout_id != playout.id
-                    || item.start <= Utc::now()
-                    || !super::super::jukebox::preservation::eligible_claim(
-                        &mut tx,
-                        playout.channel_id,
-                        request,
-                        item,
-                    )
-                    .await?
-                {
+                let collection = super::super::jukebox::preservation::eligible_collection(
+                    &mut tx,
+                    playout.channel_id,
+                    request,
+                    item,
+                )
+                .await?;
+                let Some(collection) = collection.filter(|_| {
+                    item.filler_kind == ersatzrs_domain::FillerKind::None
+                        && item.playout_id == playout.id
+                        && item.start > Utc::now()
+                }) else {
                     return Err(RepositoryError::Conflict(
                         "jukebox_boundary_or_media_changed".into(),
                     ));
-                }
+                };
+                claims.push((collection, item));
             }
             // Insert without an explicit Id so SQLite auto-assigns one.
             let inserted = sqlx::query(
@@ -294,15 +297,22 @@ impl SqlitePlayoutRepository {
         // gaps entirely, and cannot be used as the persisted UI projection.
         rebuild_playout_gaps(&mut tx, playout.id).await?;
 
-        for item in &result.added_items {
-            if item.jukebox_request_id.is_some() {
-                super::super::jukebox::preservation::validate_cooldown(
-                    &mut tx,
-                    playout.channel_id,
-                    item,
-                )
-                .await?;
-            }
+        let mut settings = std::collections::BTreeMap::new();
+        for (collection, item) in claims {
+            let policy = super::super::jukebox::rotation::cached_cooldowns(
+                &mut tx,
+                &mut settings,
+                collection,
+                item.media_item_id,
+            )
+            .await?;
+            super::super::jukebox::preservation::validate_cooldown(
+                &mut tx,
+                playout.channel_id,
+                item,
+                policy,
+            )
+            .await?;
         }
 
         // ── history ───────────────────────────────────────────────────────────

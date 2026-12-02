@@ -562,7 +562,7 @@ pub(crate) async fn defer_session_publication(
     .await
 }
 
-async fn defer_refresh_with_diagnostic(
+pub(crate) async fn defer_refresh_with_diagnostic(
     pool: &DbPool,
     playout_id: EntityId,
     generation: i64,

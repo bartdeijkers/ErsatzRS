@@ -1138,6 +1138,10 @@ fn AddonDetailIsland(detail: AddonDetail, source: Option<String>) -> impl IntoVi
                 .collect::<BTreeMap<_, _>>()
         })
         .unwrap_or_default();
+    let jukebox_viewer = installed.as_ref().is_some_and(|item| {
+        item.manifest
+            .has_capability(ersatzrs_addon_contract::CAPABILITY_JUKEBOX_VIEWER_V1)
+    });
     let setting_definitions = installed
         .as_ref()
         .map(|item| item.manifest.settings.clone())
@@ -1236,6 +1240,7 @@ fn AddonDetailIsland(detail: AddonDetail, source: Option<String>) -> impl IntoVi
                 <div class=style::settings_grid>
                     {setting_definitions.into_iter().map(|definition| setting_editor(
                         addon_id_for_settings.clone(),
+                        jukebox_viewer && ersatzrs_addon_contract::is_jukebox_cooldown_key(&definition.key),
                         definition.clone(),
                         stored.get(&definition.key).cloned(),
                         feedback,
@@ -1474,6 +1479,7 @@ fn format_check_timestamp(value: &str) -> String {
 
 fn setting_editor(
     addon_id: String,
+    host_cooldown: bool,
     definition: AddonSettingDefinition,
     stored: Option<AddonSettingRow>,
     feedback: AddonDetailFeedback,
@@ -1485,6 +1491,10 @@ fn setting_editor(
     Effect::new(move |_| match action.value().get() {
         Some(Ok(())) => {
             feedback.saving.set(false);
+            if host_cooldown {
+                message.set(tr(TextKey::Saved).to_owned());
+                return;
+            }
             feedback.enabled.set(false);
             feedback
                 .status
@@ -1557,6 +1567,11 @@ fn setting_editor(
                 <input id=input_id disabled=move || feedback.saving.get() || checking.get() prop:value=move || reference.get() on:input=move |event| { reference.set(event_target_value(&event)); message.set(String::new()); }/>
             </div>
         }.into_any(),
+        AddonSettingKind::Integer if host_cooldown => view! {
+            <input id=input_id type="number" min="0" max=ersatzrs_addon_contract::MAX_JUKEBOX_COOLDOWN_MINUTES
+                step="1" disabled=move || feedback.saving.get() || checking.get()
+                prop:value=move || value.get() on:input=move |event| { value.set(event_target_value(&event)); message.set(String::new()); }/>
+        }.into_any(),
         _ => view! { <input id=input_id disabled=move || feedback.saving.get() || checking.get() prop:value=move || value.get() on:input=move |event| { value.set(event_target_value(&event)); message.set(String::new()); }/> }.into_any(),
     };
     let is_secret = definition.kind == AddonSettingKind::SecretReference;
@@ -1565,6 +1580,10 @@ fn setting_editor(
             <label for=label_for>{label}<span class=style::muted>{key.clone()}</span></label>
             {input}
             <button type="button" class=style::btn_secondary disabled=move || feedback.saving.get() || checking.get() on:click=move |_| {
+                if host_cooldown && ersatzrs_addon_contract::parse_jukebox_cooldown_minutes(&value.get_untracked()).is_none() {
+                    message.set(tr(TextKey::JukeboxCooldownInvalid).replace("{max}", &ersatzrs_addon_contract::MAX_JUKEBOX_COOLDOWN_MINUTES.to_string()));
+                    return;
+                }
                 feedback.saving.set(true);
                 message.set(String::new());
                 action.dispatch(AddonSettingEditor {

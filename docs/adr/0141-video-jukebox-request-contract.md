@@ -150,6 +150,7 @@ request with a single materialized item and observed playback completion.
 
 ## References
 
+- [Configurable repeat intervals and inheritance](0143-jukebox-request-cooldowns.md)
 - [Phase 10 plan and completion rules](../../plans/application-layer-and-video-jukebox.md)
 - [Feature status and remaining debt](../progress/parity/video-jukebox-addon-api.toml)
 - [Application boundary](0051-application-boundary-and-composition-root.md)

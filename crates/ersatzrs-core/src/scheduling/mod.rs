@@ -847,6 +847,8 @@ pub struct SchedulingResult {
     pub retain_through: Option<DateTime<Utc>>,
     pub remove_before: Option<DateTime<Utc>>,
     pub added_items: Vec<PlayoutItem>,
+    /// First proposed boundary per new jukebox claim, before decoration shifts its start.
+    pub jukebox_boundaries: BTreeMap<EntityId, DateTime<Utc>>,
     pub added_gaps: Vec<PlayoutGap>,
     pub added_history: Vec<PlayoutHistory>,
     pub history_to_remove: Vec<EntityId>,

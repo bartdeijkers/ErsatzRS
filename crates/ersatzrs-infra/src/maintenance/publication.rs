@@ -37,10 +37,12 @@ pub(super) async fn publish_build(
     )
     .await;
     if let Err(error) = &published {
-        if !matches!(
-            error,
-            super::MaintenanceError::Scheduling(SchedulingError::Cancelled)
-        ) {
+        if !error.is_jukebox_cooldown_conflict()
+            && !matches!(
+                error,
+                super::MaintenanceError::Scheduling(SchedulingError::Cancelled)
+            )
+        {
             crate::repositories::jukebox::retry::after_publication_failure(
                 &repository.0,
                 result,

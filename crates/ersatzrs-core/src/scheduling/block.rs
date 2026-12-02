@@ -482,15 +482,12 @@ fn schedule_updated_blocks(
     Ok(())
 }
 
-fn schedule_block_items(
+fn next_block_boundary(
     request: &SchedulingRequest,
     block: &EffectiveBlock,
-    collection_etags: &BTreeMap<String, String>,
-    smart_shuffle_state: &mut super::SchedulingSmartShuffleState,
-    result: &mut SchedulingResult,
-) -> Result<(), SchedulingError> {
-    let block_finish = block.start + block.duration;
-    let mut current_time = request
+    result: &SchedulingResult,
+) -> DateTime<Utc> {
+    request
         .reference_data
         .existing_items
         .iter()
@@ -499,7 +496,18 @@ fn schedule_block_items(
         .map(|item| item.finish)
         .max()
         .unwrap_or(block.start)
-        .max(block.start);
+        .max(block.start)
+}
+
+fn schedule_block_items(
+    request: &SchedulingRequest,
+    block: &EffectiveBlock,
+    collection_etags: &BTreeMap<String, String>,
+    smart_shuffle_state: &mut super::SchedulingSmartShuffleState,
+    result: &mut SchedulingResult,
+) -> Result<(), SchedulingError> {
+    let block_finish = block.start + block.duration;
+    let mut current_time = next_block_boundary(request, block, result);
 
     for block_item in &block.items {
         if current_time >= block_finish {
@@ -561,6 +569,9 @@ fn schedule_block_items(
             &source,
         );
         item.jukebox_request_id = claim;
+        if let Some(id) = claim {
+            result.jukebox_boundaries.insert(id, current_time);
+        }
         let selected_index = source.enumerator.current_index();
         current_time = item.finish;
         smart_shuffle_state.record_unit(

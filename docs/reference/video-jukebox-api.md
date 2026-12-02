@@ -48,6 +48,29 @@ and can take a fitting slot in that repertoire. The configured channel
 collection remains the default before the first block is materialized and
 for external adapters using the v1 catalogue endpoint.
 
+### Set repeat intervals for requests
+
+In **Settings → Add-ons → Video jukebox**, set **Same video (minutes)** and
+**Same artist (minutes)**. Their initial values are 60 and 15. In **Collections
+→ Jukebox collections**, open a published repertoire to override either value.
+Open a clip to override its video interval. Each field shows the effective
+number of minutes and where it comes from. A clip keeps its override when its
+code changes.
+
+Leave a collection or item override empty to inherit. Enter `0` to turn off
+that interval. Use whole minutes from 0 to 2,147,483,647. Saving applies to the
+next scheduling decision for an unclaimed request. A shared collection uses
+the same policy on all its channels. Each channel tracks its own starts.
+
+A viewer can submit a request while the clip is cooling down. The request keeps
+its place until both intervals allow it to take a fitting slot. For example, a
+clip with a 5-minute override and a 20-minute artist interval can repeat after
+20 minutes if no other video by that artist starts in between. A change of
+daypart selects the new collection's intervals and keeps the channel's history.
+On upgrade, confirmed requests and starts still on the timeline count toward
+the intervals. Earlier ordinary plays already removed from the timeline have
+no recoverable start record.
+
 ### Include selection codes on teletext
 
 Install and enable **Jukebox teletext** from ErsatzRS-addons. Open the channel’s
@@ -73,6 +96,11 @@ and `entries`, each an object with a three-digit `code` string and integer
 `media_item_id`. Each eligible video must occur exactly once. Titles and artists
 come from the library. Input is bounded to 4 MiB, output to 128 KiB and
 execution to ten seconds.
+
+A viewer producer may declare the integer settings `VIDEO_COOLDOWN_MINUTES`
+and `ARTIST_COOLDOWN_MINUTES`. The host reads their values when scheduling.
+Saving either setting keeps the installed viewer enabled. Older packages and
+adapter-only channels can use the built-in intervals.
 
 ## Channel setup
 

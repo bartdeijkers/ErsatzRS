@@ -39,12 +39,6 @@ pub trait JukeboxPolicy: Send + Sync {
     fn submissions_per_minute(&self) -> i64;
     /// Time to keep unclaimed requests eligible from their initial submission.
     fn request_lifetime(&self) -> ersatzrs_time::Duration;
-    /// Earliest permitted repeat for this video and its known artists.
-    fn earliest_repeat(
-        &self,
-        video_start: Option<DateTime<Utc>>,
-        artist_start: Option<DateTime<Utc>>,
-    ) -> Option<DateTime<Utc>>;
 }
 
 /// Accepted defaults from ADR 0141.
@@ -56,15 +50,6 @@ impl JukeboxPolicy for DefaultJukeboxPolicy {
     }
     fn request_lifetime(&self) -> ersatzrs_time::Duration {
         ersatzrs_time::Duration::hours(24)
-    }
-    fn earliest_repeat(
-        &self,
-        video_start: Option<DateTime<Utc>>,
-        artist_start: Option<DateTime<Utc>>,
-    ) -> Option<DateTime<Utc>> {
-        video_start
-            .map(|at| at + ersatzrs_time::Duration::minutes(60))
-            .max(artist_start.map(|at| at + ersatzrs_time::Duration::minutes(15)))
     }
 }
 

@@ -74,6 +74,31 @@ pub const CAPABILITY_MEDIA_LIST_OPTIONS_V1: &str = "media-list.options.v1";
 pub const CAPABILITY_MEDIA_LIST_SOURCE_CHECK_V1: &str = "media-list.source-check.v1";
 /// Assign stable three-digit codes to an editor-published collection.
 pub const CAPABILITY_JUKEBOX_VIEWER_V1: &str = "jukebox.viewer.v1";
+/// Host scheduling settings on a viewer producer's manifest.
+pub const VIDEO_COOLDOWN_MINUTES_KEY: &str = "VIDEO_COOLDOWN_MINUTES";
+/// Minimum interval between two music videos with a shared artist credit.
+pub const ARTIST_COOLDOWN_MINUTES_KEY: &str = "ARTIST_COOLDOWN_MINUTES";
+/// Largest representable jukebox interval in whole minutes.
+pub const MAX_JUKEBOX_COOLDOWN_MINUTES: u32 = i32::MAX as u32;
+
+/// Whether this key names a host scheduling setting on a jukebox viewer.
+#[must_use]
+pub fn is_jukebox_cooldown_key(key: &str) -> bool {
+    matches!(
+        key,
+        VIDEO_COOLDOWN_MINUTES_KEY | ARTIST_COOLDOWN_MINUTES_KEY
+    )
+}
+
+/// Parse a whole, nonnegative repeat interval accepted by the host.
+#[must_use]
+pub fn parse_jukebox_cooldown_minutes(value: &str) -> Option<u32> {
+    value
+        .parse::<u32>()
+        .ok()
+        .filter(|minutes| *minutes <= MAX_JUKEBOX_COOLDOWN_MINUTES)
+}
+
 /// Supply the current channel's public jukebox catalogue to its v3 page producer.
 pub const CAPABILITY_JUKEBOX_TELETEXT_CATALOG_V1: &str = "jukebox.teletext-catalog.v1";
 /// Host-rendered declarative add-on panel schema.
@@ -1757,6 +1782,18 @@ impl AddonManifest {
         let mut setting_keys = BTreeSet::new();
         for setting in &self.settings {
             setting.validate(self.manifest_version)?;
+            if self.is_jukebox_cooldown_setting(&setting.key)
+                && (setting.kind != AddonSettingKind::Integer
+                    || setting
+                        .default
+                        .as_deref()
+                        .is_some_and(|v| parse_jukebox_cooldown_minutes(v).is_none()))
+            {
+                return invalid(
+                    "settings",
+                    "jukebox cooldowns require integer minutes in the supported range",
+                );
+            }
             if !setting_keys.insert(setting.key.as_str()) {
                 return invalid("settings", "duplicate setting key");
             }
@@ -1777,6 +1814,12 @@ impl AddonManifest {
             }
         }
         Ok(())
+    }
+
+    /// Host-only repeat policy fields do not affect executable readiness.
+    #[must_use]
+    pub fn is_jukebox_cooldown_setting(&self, key: &str) -> bool {
+        is_jukebox_cooldown_key(key) && self.has_capability(CAPABILITY_JUKEBOX_VIEWER_V1)
     }
 
     fn validate_tool_update_capability(&self) -> Result<(), ContractError> {
@@ -4519,6 +4562,38 @@ mod tests {
             choices: Vec::new(),
             requires_preparation: false,
         }
+    }
+
+    #[test]
+    fn jukebox_cooldown_fields_are_optional_and_bounded_for_viewer_producers() {
+        let mut manifest = valid_manifest();
+        manifest.capabilities.push(AddonCapability {
+            id: CAPABILITY_JUKEBOX_VIEWER_V1.into(),
+            options: Vec::new(),
+        });
+        manifest.validate().expect("legacy viewer package");
+        manifest.settings.push(AddonSettingDefinition {
+            key: ARTIST_COOLDOWN_MINUTES_KEY.into(),
+            label: localized("Same artist"),
+            kind: AddonSettingKind::Integer,
+            required: true,
+            default: Some("0".into()),
+            options: Vec::new(),
+            suggested_reference: None,
+        });
+        for valid in ["0", "121", "2147483647"] {
+            manifest.settings[0].default = Some(valid.into());
+            manifest.validate().unwrap();
+        }
+        for invalid in ["", "-1", "1.5", "2147483648"] {
+            manifest.settings[0].default = Some(invalid.into());
+            assert!(manifest.validate().is_err());
+        }
+        manifest.settings[0].default = Some("60".into());
+        manifest.settings[0].kind = AddonSettingKind::String;
+        assert!(manifest.validate().is_err());
+        manifest.capabilities.pop();
+        manifest.validate().expect("independent package setting");
     }
 
     #[test]

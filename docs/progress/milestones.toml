@@ -20238,8 +20238,9 @@ The managed teletext integration test installed the official packages, saved
 and re-saved a jukebox-only edition from the normal Atlas form before installing
 TV Guide, and refused a publication request based on old codes. FFmpeg 9 decoded
 pages 200 and 300 from the combined MPEG-TS and verified the edited code.
-Logs are in `dist/phase-10-verification/` in the primary checkout. The package
-ZIP is in the add-on worktree's `dist/`.
+Logs and the digest-verified original package ZIP,
+`box-jukebox-original-addons.zip`, are in `dist/phase-10-verification/` in the
+primary checkout.
 
 Strict all-target Clippy passed for the five changed Rust packages. Formatting,
 architecture, hydration and progress checks passed. The browser test and
@@ -20247,6 +20248,51 @@ playback smoke passed again against the final matched Leptos build. The
 `box-jukebox-closeout-build.sha256` file identifies that server and its web
 assets. The original Next package and platform evidence remains in p10a-03.
 '''
+
+[[milestone]]
+id         = 'p10b-04'
+phase      = 'Phase 10B — Operator-authored jukebox collections'
+title      = 'Set repeat intervals for viewers’ jukebox requests'
+status     = 'Complete'
+feature    = 'video-jukebox-addon-api'
+plan       = 'plans/application-layer-and-video-jukebox.md'
+depends_on = ['p10b-03']
+acceptance = """
+ADR 0143 defines per-video and per-artist intervals. Verify operator edits at
+each supported level, effective value and source, explicit zero and clearing,
+number changes and reuse, and legacy defaults. Verify real Block selection and
+transactional reservation against other programmes across dayparts, channels,
+restart, history pruning and an overlapping policy edit. Run the existing
+viewer browser gate with the installed package and the playback safety gates.
+"""
+evidence = """
+The SQLite Block suite exercises normal play, per-item overrides, independent
+channel histories, cross-daypart shared artist credits and exact boundaries over
+an hour. It verifies all four slots of a programme with two conflicting musical
+bumpers, a different eligible request and a later slot for the original clip.
+Another case changes the artist interval between scheduling and reservation,
+checks the atomic rollback, retries without a lost queue position and preserves
+a committed reservation across refresh (17 passing, cooldown-scheduling-deco-final.log).
+The storage and upgrade suite opens a populated pre-0143 database, then reopens
+it after migration, confirming the original codes, ledger and confirmed starts.
+It exercises clear, zero, conflict, renumbering and code reuse. Four tests passed
+(cooldown-upgrade.log). Prior ordinary plays already pruned on an older host
+cannot be reconstructed. The nine add-on tests and packaged manifest pass.
+The paired Linux build passed the browser trial with the installed Video
+jukebox 0.2.0 package. It saved 130/45 minutes in the hydrated add-on editor,
+verified the package stayed enabled and used native HTML forms for both
+collection and item overrides. Effective values and their sources updated
+without publishing a new edition. The package ZIP has SHA-256
+92863967c73df114ed818dcef5d5ba56da7e88b6e832e51feb3207f40cc9297d.
+The browser and smoke logs and the server, JS, WASM and ZIP hashes are in
+`dist/phase-10-verification/cooldown-*` in the primary checkout. Strict
+all-target Clippy passed for the affected host crates. The 16 focused library
+tests passed, including validation, Health and request handling. All 342
+selected scheduling and Block continuation regressions passed, as did
+formatting, architecture and hydration lint. Playback smoke passed on the
+same server. The manual four-mode TSDuck gate passed 93 checks with zero
+failures. The extension was verified locally on Linux x64.
+"""
 
 [[milestone]]
 id         = 'oad-01'

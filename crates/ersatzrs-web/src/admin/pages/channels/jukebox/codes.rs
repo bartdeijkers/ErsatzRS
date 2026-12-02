@@ -1,15 +1,16 @@
 //! Clip-code and reserved-range forms use the edition generation for each edit.
-use super::{style, tr, TextKey};
+use super::{cooldowns, style, tr, TextKey};
 use crate::admin::ui::primitives::button::{btn_class, ButtonVariant};
 use leptos::prelude::*;
 
 pub(crate) struct Edition {
     pub generation: String,
+    pub cooldowns: cooldowns::Editor,
     pub clips: Vec<(i64, String, String, String)>,
     pub ranges: Vec<(String, u16, u16)>,
 }
 
-fn identity(id: i64, generation: &str) -> impl IntoView {
+pub(super) fn identity(id: i64, generation: &str) -> impl IntoView {
     view! {
         <input type="hidden" name="collection_id" value=id.to_string()/>
         <input type="hidden" name="generation" value=generation.to_owned()/>
@@ -39,7 +40,13 @@ fn reservation(id: i64, generation: &str, range: Option<(String, u16, u16)>) -> 
     }
 }
 
-pub(super) fn editor(id: i64, edition: Edition, edit: Option<i64>, all: bool) -> AnyView {
+pub(super) fn editor(
+    id: i64,
+    edition: Edition,
+    edit: Option<i64>,
+    all: bool,
+    cooldown_result: &str,
+) -> AnyView {
     let generation = edition.generation;
     let range_starts = edition
         .ranges
@@ -54,6 +61,7 @@ pub(super) fn editor(id: i64, edition: Edition, edit: Option<i64>, all: bool) ->
     let clear_url = format!("/collections/jukebox?collection_id={id}#clip-codes");
     view!{
         <datalist id="jukebox-range-starts">{range_starts}</datalist>
+        {cooldowns::collection_form(id, &generation, &edition.cooldowns, if edit.is_none() { cooldown_result } else { "" })}
         <section id="code-ranges"><h3>{tr(TextKey::JukeboxIslands)}</h3>
             <p>{tr(TextKey::JukeboxIslandHint)}</p>
             {edition.ranges.into_iter().map(|r|{
@@ -71,6 +79,7 @@ pub(super) fn editor(id: i64, edition: Edition, edit: Option<i64>, all: bool) ->
             <label class=style::checkbox_label><input name="swap" type="checkbox" value="true"/> " "{tr(TextKey::JukeboxSwap)}</label>
             <button class=btn_class(ButtonVariant::Primary) type="submit">{tr(TextKey::Save)}</button>
         </form>})}
+        {selected.zip(edition.cooldowns.item_video).map(|((clip,_,title,_), field)|cooldowns::item_form(id, &generation, *clip, title, field, cooldown_result))}
         {if edition.clips.is_empty(){view!{<p>{tr(TextKey::JukeboxNoEligible)}</p>}.into_any()}else{
             view!{<p>{tr(TextKey::JukeboxBulk)}</p>
             <p><a href=select_url>{tr(TextKey::JukeboxSelectAll)}</a>" · "<a href=clear_url>{tr(TextKey::ClearSelection)}</a></p>
@@ -104,6 +113,7 @@ mod tests {
                 4,
                 Edition {
                     generation: "edition-b".to_owned(),
+                    cooldowns: cooldowns::Editor::fixture(),
                     clips: vec![
                         (98, "002".into(), "First song".into(), "Band".into()),
                         (12, "012".into(), "Second song".into(), "Band".into()),
@@ -112,6 +122,7 @@ mod tests {
                 },
                 Some(12),
                 true,
+                "",
             )
             .to_html()
         });
@@ -131,5 +142,25 @@ mod tests {
         );
         assert!(html.contains("200–249 · Classics"));
         assert!(html.contains("Begincode"));
+        let collection = html
+            .split_once("id=\"collection-cooldowns\"")
+            .unwrap()
+            .1
+            .split_once("</form>")
+            .unwrap()
+            .0;
+        assert!(collection.contains("name=\"expected_video_minutes\" value=\"12\""));
+        assert!(collection.contains("name=\"expected_artist_minutes\" value=\"\""));
+        let item = html
+            .split_once("id=\"item-cooldown\"")
+            .unwrap()
+            .1
+            .split_once("</form>")
+            .unwrap()
+            .0;
+        assert!(item.contains("name=\"media_id\" value=\"12\""));
+        assert!(item.contains("name=\"expected_video_minutes\" value=\"\""));
+        assert!(item.contains("12 min (Collectie)"));
+        assert!(!item.contains("artist_minutes"));
     }
 }

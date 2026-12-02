@@ -102,7 +102,7 @@ routed  = true
 
 [[route]]
 nav     = '/collections/jukebox'
-backing = 'Collection publication, stable clip codes, bulk numbering, reserved ranges, channel assignment and moderation links'
+backing = 'Collection publication, stable clip codes, bulk numbering, reserved ranges, collection and item cooldowns, channel assignment and moderation links'
 routed  = true
 
 [[route]]

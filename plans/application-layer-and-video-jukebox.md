@@ -4,6 +4,10 @@ The subsequent collection editor, daypart scheduling and optional teletext
 producer are tracked by milestone `p10b-03`. Their ownership and publication
 contract are in [ADR 0142](../docs/adr/0142-jukebox-collection-editions.md).
 
+Milestone `p10b-04` records verification of configurable repeat intervals
+for jukebox requests. [ADR 0143](../docs/adr/0143-jukebox-request-cooldowns.md)
+defines how collections and individual clips inherit the Video Jukebox
+add-on defaults.
 
 Phase 10 follows completed teletext milestone `p9b-02`. Milestones `p10a-01`
 through `p10b-02` in [the tracker](../docs/progress/milestones.toml) own

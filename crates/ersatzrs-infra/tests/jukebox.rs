@@ -876,3 +876,6 @@ async fn jukebox_monitoring_reports_queue_age_access_and_unavailable_media() {
         (0, 0, 0)
     );
 }
+
+#[path = "jukebox/cooldowns.rs"]
+mod cooldowns;

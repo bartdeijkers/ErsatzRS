@@ -10,6 +10,7 @@ use ersatzrs_domain::jukebox::RequestState;
 use super::editor::style;
 
 pub(crate) mod codes;
+pub(crate) mod cooldowns;
 #[cfg(feature = "ssr")]
 use crate::host::jukebox::admin_data as load;
 
@@ -65,8 +66,9 @@ pub fn JukeboxCollectionsPage() -> impl IntoView {
     let result = q.get("result").unwrap_or_default();
     let edit_clip = q.get("clip").and_then(|v| v.parse::<i64>().ok());
     let select_all = q.get("select").as_deref() == Some("all");
+    let cooldown_result = q.get("cooldown_result").unwrap_or_default();
     #[cfg(feature = "ssr")]
-    let data = load::workspace(selected);
+    let data = load::workspace(selected, edit_clip);
     #[cfg(not(feature = "ssr"))]
     let data = Ok::<_, String>(Workspace::default());
     admin_result_view(data, move |data| {
@@ -76,11 +78,16 @@ pub fn JukeboxCollectionsPage() -> impl IntoView {
         let no_addon = data.addons.is_empty();
         let no_collection = data.collections.is_empty();
         let has_details = chosen.is_some();
+        let show_cooldown_feedback_at_top = !has_details
+            || data.edition.as_ref().is_none_or(|edition| {
+                edit_clip.is_some_and(|id| !edition.clips.iter().any(|clip| clip.0 == id))
+            });
         let regular = selected.filter(|id| data.collections.iter().any(|(i, _)| i == id));
         view!{
             <div class=style::page>
             <h1 class=style::page_title>{tr(TextKey::JukeboxCollections)}</h1>
             {feedback(&result)}
+            {(show_cooldown_feedback_at_top && !cooldown_result.is_empty()).then(||cooldowns::feedback(&cooldown_result))}
             <section class=style::card>
                 <h2>{tr(TextKey::JukeboxPublish)}</h2>
                 <p>{tr(TextKey::JukeboxPublishHint)}</p>
@@ -126,7 +133,7 @@ pub fn JukeboxCollectionsPage() -> impl IntoView {
                     </select></label>
                     <button class=style::btn_primary type="submit">{tr(TextKey::JukeboxAttach)}</button>
                 </form>
-                {data.edition.map(|edition|codes::editor(id,edition,edit_clip,select_all))}
+                {data.edition.map(|edition|codes::editor(id,edition,edit_clip,select_all,&cooldown_result))}
                 </section>
             })}
             </div>

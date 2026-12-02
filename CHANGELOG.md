@@ -23,8 +23,11 @@ release section when tagging a release.
   range. Scheduled blocks can switch repertoires during the day. The on-air
   ticker and optional Jukebox teletext add-on use the active codes. Saving a
   teletext edition in Atlas picks up edited codes even when its layout is
-  unchanged. Approved videos take a fitting rotation slot and retain their
-  reservation across refreshes. [Jukebox API](docs/reference/video-jukebox-api.md)
+  unchanged. Set repeat intervals for videos and artists in the Video Jukebox
+  add-on, override either for a collection, or give one clip its own video
+  interval. Each channel keeps its own history across scheduled collections.
+  Approved requests take a fitting rotation slot and retain their reservation
+  across refreshes. [Jukebox API](docs/reference/video-jukebox-api.md)
 
 - Add a repeatable channel 1 playback test with a fresh SQLite database, two
   AC-3 tones and timed DVB teletext page 888. It checks both the served

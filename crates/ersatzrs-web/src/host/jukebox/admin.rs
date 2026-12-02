@@ -1,4 +1,6 @@
 //! Same-origin browser forms on the management listener.
+mod cooldowns;
+
 use super::AppState;
 use axum::{
     extract::{Path, Query, State},
@@ -32,6 +34,14 @@ pub(super) fn routes() -> Router<AppState> {
         .route(
             "/admin-api/collections/jukebox/island/delete",
             post(delete_island),
+        )
+        .route(
+            "/admin-api/collections/jukebox/cooldowns",
+            post(cooldowns::save_collection),
+        )
+        .route(
+            "/admin-api/collections/jukebox/item-cooldown",
+            post(cooldowns::save_item),
         )
         .route("/admin-api/collections/jukebox/publish", post(publish))
         .route("/admin-api/channels/{id}/jukebox/save", post(save))

@@ -5494,3 +5494,12 @@ programme with a ten-second source in-point show the opening graphic, clear
 frames after encoder starts at 44 and 185 seconds, and its scheduled return
 as the generation starting at second 1,199 crosses 1,200 seconds.
 '''
+
+[[debt]]
+feature     = 'video-jukebox-addon-api'
+id          = 'jukebox-configurable-repeat-intervals'
+description = 'Expose add-on defaults for video and artist repeats, collection overrides for both, and a collection-item override for the video. Apply the effective settings at selection and atomic reservation.'
+discovered  = '2026-12-02'
+evidence    = 'Milestone p10b-04 verifies the installed add-on defaults, collection and item forms, history after upgrading and pruning, and transaction-safe Block scheduling across dayparts. The final browser, smoke and 93-check TSDuck gate passed.'
+adr         = '0143'
+resolved    = true
