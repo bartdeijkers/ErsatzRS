@@ -260,6 +260,15 @@ pub async fn run() {
         super::artwork_cleanup::TokioArtworkCleanupQueue::channel();
     app_state.artwork_cleanup = std::sync::Arc::new(artwork_cleanup);
 
+    if app_state.system_startup.is_ready() {
+        if let Err(error) = app_state
+            .application
+            .initialize_official_addon_source()
+            .await
+        {
+            tracing::warn!(%error, "bundled official add-on source initialization failed; startup will retry on the next launch");
+        }
+    }
     scan_local_addon_repositories_on_startup(&app_state.pool).await;
 
     let recovered_refreshes =

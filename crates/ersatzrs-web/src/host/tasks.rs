@@ -255,7 +255,7 @@ pub fn spawn_background_tasks(
             maintenance.artwork_cleanup_rx,
             shutdown.clone(),
         )),
-        tokio::spawn(run_addon_media_list_maintenance(
+        tokio::spawn(run_addon_profile_maintenance(
             maintenance.pool.clone(),
             maintenance.application.clone(),
             shutdown.clone(),
@@ -271,6 +271,10 @@ pub fn spawn_background_tasks(
             shutdown.clone(),
         )),
         tokio::spawn(run_addon_item_operations(
+            maintenance.pool.clone(),
+            shutdown.clone(),
+        )),
+        tokio::spawn(run_official_catalog_refresh(
             maintenance.pool.clone(),
             shutdown.clone(),
         )),
@@ -362,6 +366,40 @@ async fn run_addon_media_list_imports(
             result = work => {
                 if let Err(error) = result {
                     tracing::warn!(error = %error, "add-on list import worker iteration failed");
+                }
+            }
+        }
+    }
+}
+
+async fn run_official_catalog_refresh(pool: DbPool, shutdown: CancellationToken) {
+    use ersatzrs_infra::addons::official::{refresh::run_due, transport::GithubCatalogTransport};
+
+    // The durable source policy determines eligibility. Short ticks also pick
+    // up manual checks without holding an admin request open.
+    let mut interval = tokio::time::interval(std::time::Duration::from_secs(15));
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut transport = None;
+    loop {
+        tokio::select! {
+            () = shutdown.cancelled() => break,
+            _ = interval.tick() => {}
+        }
+        let client = match transport.as_ref() {
+            Some(client) => client,
+            None => match GithubCatalogTransport::new() {
+                Ok(client) => transport.insert(client),
+                Err(_) => {
+                    tracing::warn!("official add-on repository client could not be initialized");
+                    continue;
+                }
+            },
+        };
+        tokio::select! {
+            () = shutdown.cancelled() => break,
+            result = run_due(&pool, client) => {
+                if let Err(error) = result {
+                    tracing::warn!(%error, "official add-on repository check could not be recorded");
                 }
             }
         }
@@ -518,7 +556,7 @@ async fn run_maintenance_scheduler(
     }
 }
 
-async fn run_addon_media_list_maintenance(
+async fn run_addon_profile_maintenance(
     pool: DbPool,
     application: Arc<ersatzrs_app::ApplicationServices>,
     shutdown: CancellationToken,
@@ -538,6 +576,11 @@ async fn run_addon_media_list_maintenance(
             _ = interval.tick() => {}
         }
 
+        // User interactions also prune expired reviews. The hourly profile
+        // sweep recovers abandoned uploads even when nobody revisits Sources.
+        if let Err(error) = ersatzrs_infra::addons::review::cleanup(&pool).await {
+            tracing::warn!(%error, "could not prune expired add-on file reviews");
+        }
         if let Err(error) = application
             .prune_addon_media_list_publication_history()
             .await

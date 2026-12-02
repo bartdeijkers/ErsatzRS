@@ -1,3 +1,4 @@
+import { allowUnknownAddonSources, confirmAddonFile, releaseBundledAddonSource, reviewAddonFile } from './helpers/addon-sources';
 import { Browser, BrowserContext, expect, Locator, Page } from '@playwright/test';
 import { test } from './isolated-web-host';
 import { createHash } from 'node:crypto';
@@ -159,16 +160,13 @@ async function installProduction(browser: Browser, baseURL: string | undefined, 
     });
     await page.goto('/settings/addons?view=sources');
     await waitForHydration(page);
-    await page.getByRole('button', { name: 'Enable', exact: true }).click();
-    await page.getByRole('dialog').getByRole('button', { name: 'Confirm', exact: true }).click();
-    const upload = page.getByLabel('Repository package', { exact: true });
-    await expect(upload).toBeEnabled();
-    await upload.setInputFiles(candidateZip!);
-    await page.getByRole('button', { name: 'Add repository', exact: true }).click();
-    const feedback = page.locator('#repository-package-feedback');
-    await expect(feedback).toContainText('Official ErsatzRS add-ons');
+    await releaseBundledAddonSource(page);
+    await allowUnknownAddonSources(page);
+    await reviewAddonFile(page, candidateZip!);
+    await expect(page.locator('#addon-file-review')).toContainText('Official ErsatzRS add-ons');
     expect(installation(selectedPath)).toBeUndefined();
-    await feedback.getByRole('link').click();
+    await confirmAddonFile(page);
+    await page.locator('#install-from-file a[href*="view=browse"]').click();
     await waitForHydration(page);
     await page.getByTestId('available-addon-row').filter({ hasText: 'TV-guide teletext' }).getByRole('link').click();
     await waitForHydration(page);

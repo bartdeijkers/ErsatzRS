@@ -1,3 +1,4 @@
+import { allowUnknownAddonSources, releaseBundledAddonSource } from './helpers/addon-sources';
 // Manual AMM-M-01A host probe. Opt in with E2E_SPONSORBLOCK_ADDON_CHECKOUT.
 // Browser frame cadence and captured packets do not prove decoded content or audible continuity.
 import { expect, test, type Page } from '@playwright/test';
@@ -39,10 +40,12 @@ async function installCheckout(page: Page): Promise<void> {
   cpSync(join(resolve(checkout!), 'repository.toml'), join(root, 'repository.toml'));
   cpSync(join(resolve(checkout!), 'addons', addonId), join(root, 'addons', addonId), { recursive: true });
   await hydrated(page, '/settings/addons?view=sources');
-  await page.getByRole('button', { name: 'Enable', exact: true }).click();
-  await confirm(page, 'addon-unknown-sources-dialog');
+  await releaseBundledAddonSource(page);
+  await allowUnknownAddonSources(page);
   await expect.poll(() => sqlite(`SELECT "Value" FROM "ConfigElement" WHERE "Key"='addons.allow_unverified_sources';`)).toBe('true');
-  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  const advanced = page.locator('details#addon-source-advanced');
+  await advanced.locator('summary').click();
+  await advanced.locator('form[action$="/rescan"] button').click();
   await expect.poll(() => sqlite(`SELECT COUNT(*) FROM "AddonSourceOffer" WHERE "AddonId"=${quote(addonId)};`), { timeout: 30_000 }).toBe('1');
   const sourceId = sqlite(`SELECT "SourceId" FROM "AddonSourceOffer" WHERE "AddonId"=${quote(addonId)};`);
   await hydrated(page, `/settings/addons/${addonId}?source=${encodeURIComponent(sourceId)}`);

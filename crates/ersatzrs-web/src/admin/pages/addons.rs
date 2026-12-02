@@ -1,5 +1,8 @@
 #![allow(clippy::too_many_lines)]
 
+mod official_source;
+mod sources;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use ersatzrs_addon_contract::{
@@ -8,20 +11,19 @@ use ersatzrs_addon_contract::{
     CAPABILITY_MEDIA_LIST_LIST_V2, CAPABILITY_MEDIA_LIST_LIST_V3, CAPABILITY_MEDIA_LIST_LIST_V4,
     CAPABILITY_MEDIA_LIST_LIST_V5, CAPABILITY_MEDIA_LIST_LIST_V6,
 };
-use leptos::{html, prelude::*};
+use leptos::prelude::*;
 use leptos_router::hooks::{use_params_map, use_query_map};
 
 use crate::admin::i18n::{provide_i18n_context, tr, use_i18n, TextKey};
 use crate::admin::server_fns::addons::load_addon_detail;
 use crate::admin::server_fns::addons::{
     check_addon_package, disable_addon_package, enable_addon_package, install_addon_package,
-    load_addon_overview, remove_addon_repository, save_addon_configuration,
-    save_addon_detail_wait_settings, scan_addon_repositories, set_default_remote_stream_addon,
-    set_unverified_addon_sources, uninstall_addon_package, AddonDetail,
+    load_addon_overview, save_addon_configuration, save_addon_detail_wait_settings,
+    set_default_remote_stream_addon, uninstall_addon_package, AddonDetail,
     AddonDetailWaitSettingsForm, AddonOverview, AddonRepositoryRow, AddonSettingEditor,
     AddonSettingRow, AddonToolMaintenanceRow, AvailableAddonRow, InstalledAddonRow,
 };
-use crate::admin::ui::primitives::dialog::{DeleteDialog, Modal};
+use crate::admin::ui::primitives::dialog::Modal;
 use crate::admin::ui::primitives::help_disclosure::HelpDisclosure;
 use crate::admin::ui::primitives::resource_state::AdminErrorState;
 use crate::admin::ui::primitives::settings_navigation::{
@@ -30,14 +32,6 @@ use crate::admin::ui::primitives::settings_navigation::{
 use crate::admin::ui::primitives::toast::{load_or_notify, use_toast, ToastSeverity, ToastStore};
 
 stylance::import_crate_style!(style, "src/admin/pages/addons.module.css");
-/// The media-source pages own the house style for a list of external sources
-/// with row actions; the repository list is the same thing and reuses it.
-mod source_style {
-    #![allow(dead_code)]
-    stylance::import_crate_style!(s, "src/admin/pages/media_sources/shared.module.css");
-    pub use s::*;
-}
-
 #[component]
 pub fn AddonsSettingsPage() -> impl IntoView {
     let query = use_query_map();
@@ -57,6 +51,19 @@ pub fn AddonsSettingsPage() -> impl IntoView {
         )
     });
     match load_addon_overview_initial() {
+        Ok(Some(overview)) if initial_view == "sources" => {
+            let route = query.with_untracked(|params| sources::SourceRoute {
+                official: params.get("official").unwrap_or_default(),
+                result: params.get("sources_result").unwrap_or_default(),
+                review: params.get("review"),
+                repository: params.get("repository"),
+                remove: params.get("remove"),
+                confirm_trust: params.get("trust").as_deref() == Some("enable"),
+                advanced: params.get("advanced").as_deref() == Some("1"),
+            });
+            view! { <SettingsPageLayout>{sources::page(overview, &route)}</SettingsPageLayout> }
+                .into_any()
+        }
         Ok(initial_overview) => view! {
             <SettingsPageLayout>
                 <AddonsSettingsIsland
@@ -98,7 +105,13 @@ pub fn AddonDetailPage() -> impl IntoView {
     let addon_id = params.with_untracked(|params| params.get("addon_id").unwrap_or_default());
     let source = query.with_untracked(|params| params.get("source"));
     match load_addon_detail_initial(addon_id) {
-        Ok(Some(detail)) => view! { <AddonDetailIsland detail source/> }.into_any(),
+        Ok(Some(detail)) => {
+            let installed_from_file = detail.installed.is_some()
+                && query.with_untracked(|params| {
+                    params.get("sources_result").as_deref() == Some("package-installed")
+                });
+            view! { <AddonDetailIsland detail source installed_from_file/> }.into_any()
+        }
         Ok(None) => view! {
             <SettingsPageLayout>
                 <div class=style::not_found>
@@ -164,33 +177,8 @@ fn AddonsSettingsIsland(
         }
     });
 
-    let pickers = FilePickers {
-        addon: NodeRef::<html::Input>::new(),
-        addon_name: RwSignal::new(String::new()),
-        addon_feedback: RwSignal::new(String::new()),
-        addon_pending: RwSignal::new(false),
-        repository: NodeRef::<html::Input>::new(),
-        repository_name: RwSignal::new(String::new()),
-        repository_feedback: RwSignal::new(String::new()),
-        repository_browse: RwSignal::new(String::new()),
-        repository_pending: RwSignal::new(false),
-    };
-    let unknown_sources_confirm_open = RwSignal::new(false);
-    let repository_delete_open = RwSignal::new(false);
-    let repository_delete_target = RwSignal::new(None::<(String, String)>);
-
-    let scan_action = Action::new(move |(): &()| scan_addon_repositories());
-    let remove_repository_action =
-        Action::new(move |repository_id: &String| remove_addon_repository(repository_id.clone()));
-    let unknown_sources_action =
-        Action::new(move |enabled: &bool| set_unverified_addon_sources(*enabled));
     let default_remote_stream_action =
         Action::new(move |addon_id: &String| set_default_remote_stream_addon(addon_id.clone()));
-    Effect::new(move |_| action_result(scan_action.value().get(), overview, toast));
-    Effect::new(move |_| action_result(unknown_sources_action.value().get(), overview, toast));
-    Effect::new(move |_| {
-        action_result(remove_repository_action.value().get(), overview, toast);
-    });
     Effect::new(move |_| {
         action_result(default_remote_stream_action.value().get(), overview, toast);
     });
@@ -206,76 +194,12 @@ fn AddonsSettingsIsland(
     let view_name = initial_view.clone();
     let search_value = initial_search.clone();
     let filter_value = initial_filter.clone();
-    let upload_addon = move |_| {
-        #[cfg(target_arch = "wasm32")]
-        if let Some(input) = pickers.addon.get() {
-            pickers.addon_pending.set(true);
-            pickers.addon_feedback.set(String::new());
-            leptos::task::spawn_local(async move {
-                match upload_selected_file(input, "/admin-api/addons/package").await {
-                    Ok(_) => {
-                        toast.push(tr(TextKey::Install).to_owned(), ToastSeverity::Success);
-                        overview.refetch();
-                        pickers.addon_feedback.set(tr(TextKey::Saved).to_owned());
-                    }
-                    Err(error) => pickers
-                        .addon_feedback
-                        .set(package_upload_feedback(&error, true)),
-                }
-                pickers.addon_pending.set(false);
-            });
-        }
-    };
-    let upload_repository = move |_| {
-        #[cfg(target_arch = "wasm32")]
-        if let Some(input) = pickers.repository.get() {
-            pickers.repository_pending.set(true);
-            pickers.repository_feedback.set(String::new());
-            pickers.repository_browse.set(String::new());
-            leptos::task::spawn_local(async move {
-                match upload_selected_file(input, "/admin-api/addons/repository-bundle").await {
-                    Ok(receipt) => {
-                        if let (Some(id), Some(name), Some(count)) = (
-                            receipt["repository"]["id"].as_str(),
-                            receipt["repository"]["name"].as_str(),
-                            receipt["repository"]["available_count"].as_u64(),
-                        ) {
-                            pickers.repository_feedback.set(format!(
-                                "{}: {name} · {}: {count}",
-                                tr(TextKey::AddRepository),
-                                tr(TextKey::AvailableAddons)
-                            ));
-                            pickers.repository_browse.set(format!(
-                                "/settings/addons?view=browse&state=repository%3A{id}"
-                            ));
-                        } else {
-                            pickers
-                                .repository_feedback
-                                .set(tr(TextKey::Saved).to_owned());
-                        }
-                        overview.refetch();
-                    }
-                    Err(error) => pickers
-                        .repository_feedback
-                        .set(package_upload_feedback(&error, false)),
-                }
-                pickers.repository_pending.set(false);
-            });
-        }
-    };
-
     view! {
         <section class=style::page data-testid="addons-settings-page">
             <header class=style::page_header>
                 <div>
                     <h1>{tr(TextKey::Addons)}</h1>
-                    <p>{tr(TextKey::ThirdPartyRepositoryWarning)}</p>
                 </div>
-                <button
-                    type="button"
-                    class=style::btn_secondary
-                    on:click=move |_| { scan_action.dispatch(()); }
-                >{tr(TextKey::Refresh)}</button>
             </header>
 
             {move || current.get().map(|data| manager_body(
@@ -283,48 +207,11 @@ fn AddonsSettingsIsland(
                 &view_name,
                 &search_value,
                 &filter_value,
-                pickers,
                 detail_wait,
                 toast,
-                unknown_sources_confirm_open,
-                unknown_sources_action,
                 default_remote_stream_action,
-                repository_delete_open,
-                repository_delete_target,
-                upload_addon,
-                upload_repository,
             ))}
 
-            <Modal
-                dialog_id="addon-unknown-sources-dialog"
-                open=unknown_sources_confirm_open
-                title=tr(TextKey::UnknownSources).to_owned()
-                on_close=Callback::new(move |confirmed| {
-                    if confirmed {
-                        unknown_sources_action.dispatch(true);
-                    }
-                })
-            >
-                <p>{tr(TextKey::UnknownSourcesHelp)}</p>
-            </Modal>
-
-            <DeleteDialog
-                dialog_id="addon-repository-delete-dialog"
-                open=repository_delete_open
-                entity_name=Signal::derive(move || {
-                    repository_delete_target
-                        .get()
-                        .map_or_else(String::new, |(_, name)| name)
-                })
-                on_confirm=Callback::new(move |confirmed| {
-                    if confirmed {
-                        if let Some((repository_id, _)) = repository_delete_target.get_untracked() {
-                            remove_repository_action.dispatch(repository_id);
-                        }
-                    }
-                    repository_delete_target.set(None);
-                })
-            />
         </section>
     }
 }
@@ -336,80 +223,27 @@ struct DetailWaitEditor {
     save: Action<AddonDetailWaitSettingsForm, Result<(), ServerFnError>>,
 }
 
-/// The two local-package pickers in the Sources view. The names are kept
-/// beside the inputs so the page can render the chosen file itself instead of
-/// leaving the browser's own, unlocalized file-input chrome on screen.
-#[derive(Clone, Copy)]
-struct FilePickers {
-    addon: NodeRef<html::Input>,
-    addon_name: RwSignal<String>,
-    addon_feedback: RwSignal<String>,
-    addon_pending: RwSignal<bool>,
-    repository: NodeRef<html::Input>,
-    repository_name: RwSignal<String>,
-    repository_feedback: RwSignal<String>,
-    repository_browse: RwSignal<String>,
-    repository_pending: RwSignal<bool>,
-}
-
-#[allow(clippy::too_many_arguments)]
 fn manager_body(
     data: AddonOverview,
     view_name: &str,
     search_value: &str,
     filter_value: &str,
-    pickers: FilePickers,
     detail_wait: DetailWaitEditor,
     toast: ToastStore,
-    unknown_sources_confirm_open: RwSignal<bool>,
-    unknown_sources_action: Action<bool, Result<(), ServerFnError>>,
     default_remote_stream_action: Action<String, Result<(), ServerFnError>>,
-    repository_delete_open: RwSignal<bool>,
-    repository_delete_target: RwSignal<Option<(String, String)>>,
-    upload_addon: impl Fn(leptos::ev::MouseEvent) + Copy + Send + 'static,
-    upload_repository: impl Fn(leptos::ev::MouseEvent) + Copy + Send + 'static,
 ) -> AnyView {
     let installed_count = data.installed.len();
-    let enabled_count = data.installed.iter().filter(|item| item.enabled).count();
-    let installed_versions = data
+    let installed_by_id = data
         .installed
         .iter()
-        .map(|item| {
-            (
-                item.addon_id.clone(),
-                (item.version.clone(), item.trust_tier.clone()),
-            )
-        })
+        .map(|item| (item.addon_id.as_str(), item))
         .collect::<BTreeMap<_, _>>();
-    let update_ids = data
-        .available
-        .iter()
-        .filter(|offer| {
-            installed_versions
-                .get(&offer.addon.id)
-                .and_then(|(version, trust)| {
-                    semver::Version::parse(version)
-                        .ok()
-                        .map(|version| (version, trust))
-                })
-                .is_some_and(|(version, trust)| {
-                    offer.addon.version > version
-                        || (trust == "legacy" && offer.addon.version == version)
-                })
-        })
-        .map(|offer| offer.addon.id.clone())
-        .collect::<BTreeSet<_>>();
-    let source_count = data.repositories.len();
+    let is_update = |offer: &AvailableAddonRow| {
+        installed_by_id
+            .get(offer.addon.id.as_str())
+            .is_some_and(|item| can_update_from_offer(item, offer))
+    };
     let available_count = data.available.len();
-    let checkout_path = data.checkout_path.clone();
-    let has_repositories = !data.repositories.is_empty();
-    let offers_per_repository =
-        data.available
-            .iter()
-            .fold(BTreeMap::<String, usize>::new(), |mut counts, offer| {
-                *counts.entry(offer.repository_id.clone()).or_default() += 1;
-                counts
-            });
     let query = search_value.trim().to_ascii_lowercase();
     let repository_tiers = data
         .repositories
@@ -451,10 +285,9 @@ fn manager_body(
         .collect::<Vec<_>>();
     let update_cards = browse_cards
         .iter()
-        .filter(|item| update_ids.contains(&item.addon.id))
+        .filter(|offer| is_update(offer))
         .cloned()
         .collect::<Vec<_>>();
-    let unknown_enabled = data.unverified_sources_enabled;
     // Only an enabled package that can actually play a remote stream may be the
     // fallback, mirroring the check the save path enforces server-side.
     let remote_stream_addons = data
@@ -466,12 +299,7 @@ fn manager_body(
     let default_remote_stream_addon = data.default_remote_stream_addon.clone().unwrap_or_default();
 
     view! {
-        <nav class=style::tabs aria-label=tr(TextKey::Addons)>
-            {manager_tab("installed", tr(TextKey::InstalledAddons), Some(format!("{enabled_count}/{installed_count}")), view_name)}
-            {manager_tab("browse", tr(TextKey::BrowseAddons), None, view_name)}
-            {manager_tab("updates", tr(TextKey::AddonUpdates), Some(update_ids.len().to_string()), view_name)}
-            {manager_tab("sources", tr(TextKey::AddonSources), Some(source_count.to_string()), view_name)}
-        </nav>
+        {manager_tabs(&data, view_name)}
 
         <form class=style::filters method="get" style:display=if view_name == "sources" { "none" } else { "" }>
             <input type="hidden" name="view" value=view_name.to_owned()/>
@@ -603,187 +431,6 @@ fn manager_body(
             }).collect(), updates_empty_message(search_value, filter_value))}
         </section>
 
-        <section class=style::sources style:display=if view_name == "sources" { "" } else { "none" }>
-            <div class=style::section>
-                <div class=style::section_header>
-                    <h2>{tr(TextKey::UnknownSources)}</h2>
-                    <div class=style::section_actions>
-                        <span class=format!(
-                            "{} {}",
-                            style::badge,
-                            if unknown_enabled { style::badge_warn } else { style::badge_neutral },
-                        )>
-                            {if unknown_enabled { tr(TextKey::Enabled) } else { tr(TextKey::Disabled) }}
-                        </span>
-                        // Danger marks the risky click, not the safe one:
-                        // turning unknown sources on is what deserves a second
-                        // thought, and turning them off never does.
-                        <button
-                            type="button"
-                            class=if unknown_enabled { style::btn_secondary } else { style::btn_danger }
-                            on:click=move |_| {
-                                if unknown_enabled {
-                                    unknown_sources_action.dispatch(false);
-                                } else {
-                                    unknown_sources_confirm_open.set(true);
-                                }
-                            }
-                        >{if unknown_enabled { tr(TextKey::Disable) } else { tr(TextKey::Enable) }}</button>
-                    </div>
-                </div>
-                <div class=style::section_divider></div>
-                <p class=style::section_help>{tr(TextKey::UnknownSourcesHelp)}</p>
-            </div>
-
-            <div class=style::section>
-                <div class=style::section_header>
-                    <h2 class=style::section_heading>{tr(TextKey::AddonRepositories)}</h2>
-                    <code class=style::checkout_path>{checkout_path}</code>
-                </div>
-                <div class=style::section_divider></div>
-                <p class=style::empty style:display=if has_repositories { "none" } else { "" }>{tr(TextKey::NoRepositories)}</p>
-                <div class=source_style::path_table_wrap style:display=if has_repositories { "" } else { "none" }>
-                    <table class=style::repo_table>
-                        <thead>
-                            <tr>
-                                <th>{tr(TextKey::Name)}</th>
-                                <th>{tr(TextKey::Addons)}</th>
-                                <th>{tr(TextKey::LastRefresh)}</th>
-                                <th>{tr(TextKey::Status)}</th>
-                                <th/>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {data.repositories.into_iter().map(|repository| {
-                                repository_row(
-                                    repository,
-                                    &offers_per_repository,
-                                    repository_delete_open,
-                                    repository_delete_target,
-                                )
-                            }).collect_view()}
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-
-            <div class=style::section id="install-from-file">
-                <div class=style::section_header>
-                    <h2 class=style::section_heading>{tr(TextKey::InstallFromFile)}</h2>
-                </div>
-                <div class=style::section_divider></div>
-                <p class=style::section_help style:display=if unknown_enabled { "none" } else { "" }>{tr(TextKey::UnknownSourcesRequired)}</p>
-                <p id="addon-package-help" class=style::section_help>{tr(TextKey::AddonPackageHelp)}</p>
-                <div class=style::file_row>
-                    <span class=style::file_row_label>{tr(TextKey::AddonPackage)}</span>
-                    <label class=style::file_button aria-disabled=!unknown_enabled title=(!unknown_enabled).then(|| tr(TextKey::UnknownSourcesRequired))>
-                        {tr(TextKey::ChooseFile)}
-                        <input
-                            node_ref=pickers.addon
-                            class=style::file_input
-                            type="file"
-                            aria-label=tr(TextKey::AddonPackage)
-                            aria-describedby="addon-package-help addon-package-feedback"
-                            accept=".zip,application/zip"
-                            disabled=!unknown_enabled
-                            on:change=move |event| pickers.addon_name.set(chosen_file_name(&event_target_value(&event)))
-                        />
-                    </label>
-                    <span class=style::file_name>
-                        {move || {
-                            let name = pickers.addon_name.get();
-                            if name.is_empty() { tr(TextKey::NoFileSelected).to_owned() } else { name }
-                        }}
-                    </span>
-                    <button type="button" class=style::btn_secondary disabled=move || !unknown_enabled || pickers.addon_pending.get() on:click=upload_addon>{move || if pickers.addon_pending.get() { tr(TextKey::Loading) } else { tr(TextKey::Install) }}</button>
-                </div>
-                <p id="addon-package-feedback" class=style::action_feedback role="status">{move || pickers.addon_feedback.get()}</p>
-                <p id="repository-package-help" class=style::section_help>{tr(TextKey::AddonRepositoryPackageHelp)}</p>
-                <div class=style::file_row>
-                    <span class=style::file_row_label>{tr(TextKey::RepositoryPackage)}</span>
-                    <label
-                        class=style::file_button
-                        aria-disabled=!unknown_enabled
-                        title=(!unknown_enabled).then(|| tr(TextKey::UnknownSourcesRequired))
-                    >
-                        {tr(TextKey::ChooseFile)}
-                        <input
-                            node_ref=pickers.repository
-                            class=style::file_input
-                            type="file"
-                            aria-label=tr(TextKey::RepositoryPackage)
-                            aria-describedby="repository-package-help repository-package-feedback"
-                            accept=".zip,application/zip"
-                            disabled=!unknown_enabled
-                            on:change=move |event| pickers.repository_name.set(chosen_file_name(&event_target_value(&event)))
-                        />
-                    </label>
-                    <span class=style::file_name>
-                        {move || {
-                            let name = pickers.repository_name.get();
-                            if name.is_empty() { tr(TextKey::NoFileSelected).to_owned() } else { name }
-                        }}
-                    </span>
-                    <button type="button" class=style::btn_secondary disabled=move || !unknown_enabled || pickers.repository_pending.get() on:click=upload_repository>{move || if pickers.repository_pending.get() { tr(TextKey::Loading) } else { tr(TextKey::AddRepository) }}</button>
-                </div>
-                <p id="repository-package-feedback" class=style::action_feedback role="status">{move || pickers.repository_feedback.get()}" "<a href=move || pickers.repository_browse.get() hidden=move || pickers.repository_browse.get().is_empty()>{tr(TextKey::BrowseAddons)}</a></p>
-            </div>
-        </section>
-    }
-    .into_any()
-}
-
-/// One local source row: its identity, on-disk location, last scan, and error.
-#[allow(clippy::needless_pass_by_value)]
-fn repository_row(
-    repository: AddonRepositoryRow,
-    offers: &BTreeMap<String, usize>,
-    delete_open: RwSignal<bool>,
-    delete_target: RwSignal<Option<(String, String)>>,
-) -> AnyView {
-    let offered = offers.get(&repository.id).copied().unwrap_or_default();
-    let last_error = repository.last_error.clone();
-    let removable = repository.kind == "bundle";
-    let repository_id = repository.id.clone();
-    let repository_name = repository.name.clone();
-    view! {
-        <tr data-testid="addon-repository-row">
-            <td>
-                <div class=style::repo_name>
-                    <div class=style::card_title_row>
-                        <strong>{repository.name}</strong>
-                        {status_badge(&repository.kind)}
-                    </div>
-                    <span class=style::muted>{repository.id}</span>
-                    <span class=style::muted>{repository.root_path}</span>
-                </div>
-            </td>
-            <td>{offered}</td>
-            <td class=source_style::cell_muted>{refresh_timestamp(Some(&repository.last_scan))}</td>
-            <td>
-                <div class=style::repo_status>
-                    {status_badge(if repository.last_error.is_some() { "warning" } else { "ready" })}
-                    {last_error.map(|error| view! { <span class=style::error>{error}</span> })}
-                </div>
-            </td>
-            <td>
-                {removable.then(|| view! {
-                    <form method="post" action="/admin-api/addons/repository-bundle/remove">
-                        <input type="hidden" name="repository_id" value=repository_id.clone()/>
-                        <button
-                            type="submit"
-                            class=source_style::row_btn_del
-                            data-testid="remove-addon-repository"
-                            on:click=move |event| {
-                                event.prevent_default();
-                                delete_target.set(Some((repository_id.clone(), repository_name.clone())));
-                                delete_open.set(true);
-                            }
-                        >{tr(TextKey::Delete)}</button>
-                    </form>
-                })}
-            </td>
-        </tr>
     }
     .into_any()
 }
@@ -803,14 +450,31 @@ fn refresh_timestamp(value: Option<&str>) -> String {
         )
 }
 
-/// The file name out of an `<input type="file">` value, which browsers report
-/// as a fake path (`C:\fakepath\package.zip`).
-fn chosen_file_name(value: &str) -> String {
-    value
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or_default()
-        .to_owned()
+fn manager_tabs(data: &AddonOverview, view_name: &str) -> AnyView {
+    let installed: BTreeMap<_, _> = data
+        .installed
+        .iter()
+        .map(|item| (&item.addon_id, item))
+        .collect();
+    let updates: BTreeSet<_> = data
+        .available
+        .iter()
+        .filter(|offer| {
+            installed
+                .get(&offer.addon.id)
+                .is_some_and(|item| can_update_from_offer(item, offer))
+        })
+        .map(|offer| &offer.addon.id)
+        .collect();
+    let enabled = data.installed.iter().filter(|item| item.enabled).count();
+    view! {
+        <nav class=style::tabs aria-label=tr(TextKey::Addons)>
+            {manager_tab("installed", tr(TextKey::InstalledAddons), Some(format!("{enabled}/{}", installed.len())), view_name)}
+            {manager_tab("browse", tr(TextKey::BrowseAddons), None, view_name)}
+            {manager_tab("updates", tr(TextKey::AddonUpdates), Some(updates.len().to_string()), view_name)}
+            {manager_tab("sources", tr(TextKey::AddonSources), Some(data.repositories.len().to_string()), view_name)}
+        </nav>
+    }.into_any()
 }
 
 /// One manager tab, optionally carrying the count of what it holds.
@@ -831,7 +495,7 @@ fn manager_tab(
         Some(count) => format!("{label} ({count})"),
         None => label.to_owned(),
     };
-    view! { <a href=href class=if selected == view { style::tab_active } else { style::tab }>{label}</a> }.into_any()
+    view! { <a href=href aria-current=(selected == view).then_some("page") class=if selected == view { style::tab_active } else { style::tab }>{label}</a> }.into_any()
 }
 
 fn filter_options(view_name: &str, selected: &str) -> AnyView {
@@ -875,20 +539,6 @@ fn manager_empty_message(total: usize, empty: TextKey) -> &'static str {
     } else {
         TextKey::NoAddonsMatch
     })
-}
-
-#[cfg(any(target_arch = "wasm32", test))]
-fn package_upload_feedback(error: &str, addon: bool) -> String {
-    let help = tr(if addon {
-        TextKey::AddonPackageUploadHelp
-    } else {
-        TextKey::AddonRepositoryUploadHelp
-    });
-    if error.contains("has no root addon.toml") || error.contains("has no root repository.toml") {
-        help.to_owned()
-    } else {
-        format!("{error} {help}")
-    }
 }
 
 fn addon_grid(cards: Vec<AnyView>, empty: &'static str) -> AnyView {
@@ -1001,7 +651,11 @@ fn addon_matches(name: &str, id: &str, query: &str) -> bool {
 }
 
 #[island]
-fn AddonDetailIsland(detail: AddonDetail, source: Option<String>) -> impl IntoView {
+fn AddonDetailIsland(
+    detail: AddonDetail,
+    source: Option<String>,
+    installed_from_file: bool,
+) -> impl IntoView {
     provide_i18n_context();
     let toast = use_toast();
     let install_confirm = RwSignal::new(false);
@@ -1010,19 +664,25 @@ fn AddonDetailIsland(detail: AddonDetail, source: Option<String>) -> impl IntoVi
     let selected_offer = select_offer(&detail, source.as_deref());
     let installed = detail.installed.clone();
     let addon_id = detail.addon_id.clone();
-    let adopt_legacy = installed
+    let adopt_source = installed
         .as_ref()
-        .is_some_and(|item| item.trust_tier == "legacy");
-    let install_target = selected_offer.as_ref().map(|offer| {
-        (
-            offer.repository_id.clone(),
-            offer.addon.id.clone(),
-            adopt_legacy,
-        )
+        .is_some_and(|item| item.requires_source_adoption);
+    let install_target = selected_offer.as_ref().and_then(|offer| {
+        Some(InstallOffer {
+            repository_id: offer.repository_id.clone(),
+            addon_id: offer.addon.id.clone(),
+            adopt_source,
+            review_token: offer.review_token.clone()?,
+        })
     });
 
-    let install_action = Action::new(move |target: &(String, String, bool)| {
-        install_addon_package(target.0.clone(), target.1.clone(), target.2)
+    let install_action = Action::new(move |offer: &InstallOffer| {
+        install_addon_package(
+            offer.repository_id.clone(),
+            offer.addon_id.clone(),
+            offer.adopt_source,
+            offer.review_token.clone(),
+        )
     });
     let feedback = AddonDetailFeedback {
         enabled: RwSignal::new(installed.as_ref().is_some_and(|item| item.enabled)),
@@ -1101,18 +761,16 @@ fn AddonDetailIsland(detail: AddonDetail, source: Option<String>) -> impl IntoVi
     ) = detail_identity(&detail, selected_offer.as_ref());
     let is_installed = installed.is_some();
     let update_available = match (&installed, &selected_offer) {
-        (Some(installed), Some(offer)) => {
-            semver::Version::parse(&installed.version).is_ok_and(|version| {
-                offer.addon.version > version || (adopt_legacy && offer.addon.version == version)
-            })
-        }
+        (Some(installed), Some(offer)) => can_update_from_offer(installed, offer),
         (None, Some(_)) => true,
         _ => false,
     };
-    let offer_installable = selected_offer
-        .as_ref()
-        .is_some_and(|offer| offer.host_compatible && offer.package_available);
-    let can_install = offer_installable && install_target.is_some() && update_available;
+    let offer_status = match selected_offer.as_ref() {
+        Some(offer) if !offer.host_compatible => "incompatible",
+        Some(offer) if offer.package_available => "ready",
+        _ => "unavailable",
+    };
+    let can_install = offer_status == "ready" && update_available && install_target.is_some();
     let supports_import = supports_media_list_import(&permissions.0);
     let import_list_href = format!("/media/addon-lists/add?addon_id={addon_id}");
     let selected_offer_note = is_installed
@@ -1169,19 +827,29 @@ fn AddonDetailIsland(detail: AddonDetail, source: Option<String>) -> impl IntoVi
         .iter()
         .find(|repository| repository.id == modal_source)
         .map_or_else(|| trust.clone(), |repository| repository.kind.clone());
-    let install_permissions = permissions.clone();
+    let official_offer = modal_trust == "official";
+    let install_permissions =
+        selected_offer.map(|offer| (offer.addon.capabilities, offer.addon.permissions));
     let toggle_permissions = permissions.clone();
+    let install_label = if adopt_source {
+        TextKey::AdoptAddonSource
+    } else if is_installed {
+        TextKey::UpdateAddon
+    } else {
+        TextKey::Install
+    };
 
     view! {
         <SettingsPageLayoutForPath current_path="/settings/addons">
             <section class=style::detail data-testid="addon-detail-page">
+                <p role="status" hidden=!installed_from_file>{tr(TextKey::FilePackageInstalled)}</p>
             <a class=style::back href="/settings/addons">{"← "}{tr(TextKey::BackToAddons)}</a>
             <header class=style::detail_hero>
                 {addon_icon(icon_url, &name)}
                 <div class=style::detail_heading>
                     <h1>{name}</h1>
                     <p>{summary.clone()}</p>
-                    <div class=style::badges>{status_badge(&trust)}{move || status_badge(if feedback.enabled.get() { "enabled" } else if is_installed { "disabled" } else { "available" })}</div>
+                    <div class=style::badges>{status_badge(&trust)}{move || status_badge(if feedback.enabled.get() { "enabled" } else if is_installed { "disabled" } else { offer_status })}</div>
                     <p class=style::muted>{format!("{} · {} {} · {} {}", addon_id, tr(TextKey::Version), version, tr(TextKey::Source), source_id)}</p>
                     {selected_offer_note.map(|note| view! { <p class=style::muted>{note}</p> })}
                 </div>
@@ -1192,7 +860,7 @@ fn AddonDetailIsland(detail: AddonDetail, source: Option<String>) -> impl IntoVi
                         style:display=move || if feedback.enabled.get() && supports_import { "inline-flex" } else { "none" }
                     >{tr(TextKey::ImportAList)}</a>
                     <button type="button" class=style::btn_primary disabled=!can_install on:click=move |_| install_confirm.set(true)>
-                        {if is_installed { tr(TextKey::UpdateAddon) } else { tr(TextKey::Install) }}
+                        {tr(install_label)}
                     </button>
                     <button type="button" class=style::btn_secondary disabled=move || !is_installed || feedback.saving.get() || check_action.pending().get() on:click=move |_| toggle_confirm.set(true)>
                         {move || if feedback.enabled.get() { tr(TextKey::Disable) } else { tr(TextKey::Enable) }}
@@ -1277,16 +945,16 @@ fn AddonDetailIsland(detail: AddonDetail, source: Option<String>) -> impl IntoVi
 
             {panels.into_iter().map(panel_view).collect_view()}
 
-            <Modal dialog_id="addon-install-dialog" open=install_confirm title=format!("{} · {} {}", tr(TextKey::Install), modal_name, modal_version) on_close=Callback::new(move |confirmed| {
+            <Modal dialog_id="addon-install-dialog" open=install_confirm title=format!("{} · {} {}", tr(install_label), modal_name, modal_version) on_close=Callback::new(move |confirmed| {
                 if confirmed {
                     if let Some(target) = install_target.clone() { install_action.dispatch(target); }
                 }
             })>
                 <p>{format!("{}: {} · {}: {}", tr(TextKey::Source), modal_source, tr(TextKey::Status), modal_trust)}</p>
-                <p style:display=if adopt_legacy { "block" } else { "none" }>{tr(TextKey::LegacyAdoptionHelp)}</p>
-                <p>{tr(TextKey::InstallLeavesDisabled)}</p>
-                <p>{tr(TextKey::ThirdPartyRepositoryWarning)}</p>
-                {permissions_view(&install_permissions.0, &install_permissions.1)}
+                <p style:display=if adopt_source { "block" } else { "none" }>{tr(TextKey::LegacyAdoptionHelp)}</p>
+                <p hidden=is_installed>{tr(TextKey::InstallLeavesDisabled)}</p>
+                <p hidden=official_offer>{tr(TextKey::ThirdPartyRepositoryWarning)}</p>
+                {install_permissions.as_ref().map(|(capabilities, permissions)| permissions_view(capabilities, permissions))}
             </Modal>
             <Modal dialog_id="addon-toggle-dialog" open=toggle_confirm title=Signal::derive(move || if feedback.enabled.get() { tr(TextKey::Disable).to_owned() } else { tr(TextKey::Enable).to_owned() }) on_close=Callback::new(move |confirmed| {
                 if confirmed {
@@ -1320,23 +988,43 @@ fn supports_media_list_import(capabilities: &[String]) -> bool {
     })
 }
 
+#[derive(Clone)]
+struct InstallOffer {
+    repository_id: String,
+    addon_id: String,
+    adopt_source: bool,
+    review_token: String,
+}
+
+fn can_update_from_offer(installed: &InstalledAddonRow, offer: &AvailableAddonRow) -> bool {
+    if !installed.requires_source_adoption
+        && installed.repository_id.as_deref() != Some(&offer.repository_id)
+    {
+        return false;
+    }
+    semver::Version::parse(&installed.version).is_ok_and(|version| {
+        offer.addon.version > version
+            || (installed.requires_source_adoption && offer.addon.version == version)
+    })
+}
+
 fn select_offer(detail: &AddonDetail, source: Option<&str>) -> Option<AvailableAddonRow> {
-    source
+    if let Some(source) = source {
+        return detail
+            .offers
+            .iter()
+            .find(|offer| offer.repository_id == source)
+            .cloned();
+    }
+    detail
+        .installed
+        .as_ref()
+        .and_then(|installed| installed.repository_id.as_deref())
         .and_then(|source| {
             detail
                 .offers
                 .iter()
                 .find(|offer| offer.repository_id == source)
-        })
-        .or_else(|| {
-            detail.installed.as_ref().and_then(|installed| {
-                installed.repository_id.as_deref().and_then(|source| {
-                    detail
-                        .offers
-                        .iter()
-                        .find(|offer| offer.repository_id == source)
-                })
-            })
         })
         .or_else(|| {
             detail
@@ -1372,10 +1060,14 @@ fn detail_identity(
             installed.icon_url.clone(),
             installed.version.clone(),
             installed.trust_tier.clone(),
-            installed
-                .repository_id
-                .clone()
-                .unwrap_or_else(|| tr(TextKey::Sideloaded).to_owned()),
+            installed.repository_id.clone().unwrap_or_else(|| {
+                tr(if installed.requires_source_adoption {
+                    TextKey::Removed
+                } else {
+                    TextKey::Sideloaded
+                })
+                .to_owned()
+            }),
             true,
             (
                 installed
@@ -1696,39 +1388,6 @@ fn panel_view(panel: AddonPanel) -> AnyView {
     }.into_any()
 }
 
-#[cfg(target_arch = "wasm32")]
-async fn upload_selected_file(
-    input: web_sys::HtmlInputElement,
-    endpoint: &str,
-) -> Result<serde_json::Value, String> {
-    use gloo_net::http::Request;
-    use web_sys::FormData;
-    let file = input
-        .files()
-        .and_then(|files| files.get(0))
-        .ok_or_else(|| crate::admin::i18n::upload_error_text(use_i18n(), "No file field"))?;
-    let form = FormData::new().map_err(|error| format!("{error:?}"))?;
-    let blob: &web_sys::Blob = file.as_ref();
-    form.append_with_blob_and_filename("file", blob, &file.name())
-        .map_err(|error| format!("{error:?}"))?;
-    let response = Request::post(endpoint)
-        .body(form)
-        .map_err(|error| error.to_string())?
-        .send()
-        .await
-        .map_err(|error| error.to_string())?;
-    let status = response.status();
-    let json: serde_json::Value = response.json().await.map_err(|error| error.to_string())?;
-    if !(200..300).contains(&status) {
-        return Err(json
-            .get("error")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or(tr(TextKey::RequestFailed))
-            .to_owned());
-    }
-    Ok(json)
-}
-
 fn reload_page() {
     #[cfg(target_arch = "wasm32")]
     if let Some(window) = web_sys::window() {
@@ -1739,7 +1398,7 @@ fn reload_page() {
 #[cfg(test)]
 mod tests {
     use super::{
-        format_check_timestamp, localized_for_code, manager_empty_message, package_upload_feedback,
+        format_check_timestamp, localized_for_code, manager_empty_message,
         supports_media_list_import, updates_empty_message,
     };
     use crate::admin::i18n::{tr, TextKey};
@@ -1750,35 +1409,49 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[test]
+    fn unavailable_explicit_source_never_selects_another_offer() {
+        let local = super::AvailableAddonRow {
+            review_token: Some("reviewed".into()),
+            repository_id: "org.example.repository.local".into(),
+            addon: ersatzrs_addon_contract::CatalogAddon {
+                id: "org.example.addon.shared".into(),
+                version: semver::Version::new(1, 0, 0),
+                name: BTreeMap::new(),
+                summary: BTreeMap::new(),
+                icon: None,
+                license: "MIT".into(),
+                source_url: "https://example.test/addon".into(),
+                host_version: semver::VersionReq::STAR,
+                capabilities: Vec::new(),
+                dependencies: Vec::new(),
+                permissions: Default::default(),
+                packages: BTreeMap::new(),
+            },
+            host_compatible: true,
+            package_available: true,
+            icon_url: None,
+        };
+        let detail = super::AddonDetail {
+            addon_id: local.addon.id.clone(),
+            installed: None,
+            offers: vec![local.clone()],
+            repositories: Vec::new(),
+        };
+
+        assert!(super::select_offer(&detail, Some("org.ersatzrs.repository.official")).is_none());
+        assert_eq!(
+            super::select_offer(&detail, Some(&local.repository_id)),
+            Some(local.clone())
+        );
+        assert_eq!(super::select_offer(&detail, None), Some(local));
+    }
+
+    #[test]
     fn manager_empty_states_distinguish_setup_from_filtered_results() {
         for key in [TextKey::AddonsNoneInstalled, TextKey::AddonsNoneAvailable] {
             assert_eq!(manager_empty_message(0, key), tr(key));
             assert_eq!(manager_empty_message(1, key), tr(TextKey::NoAddonsMatch));
         }
-    }
-
-    #[test]
-    fn package_type_errors_offer_the_other_upload_row_without_manifest_jargon() {
-        assert_eq!(
-            package_upload_feedback(
-                "add-on validation failed: package has no root addon.toml",
-                true
-            ),
-            tr(TextKey::AddonPackageUploadHelp)
-        );
-        for error in [
-            "package has no root repository.toml",
-            "repository has no root repository.toml",
-        ] {
-            assert_eq!(
-                package_upload_feedback(error, false),
-                tr(TextKey::AddonRepositoryUploadHelp)
-            );
-        }
-        assert!(
-            package_upload_feedback("Upload exceeds maximum allowed size", true)
-                .contains("Upload exceeds maximum allowed size")
-        );
     }
 
     #[test]

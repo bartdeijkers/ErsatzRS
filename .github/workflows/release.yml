@@ -102,6 +102,8 @@ jobs:
           # the archive still exposes one complete site/ runtime tree.
           Copy-Item -Recurse -Force "crates/ersatzrs-web/public/*" "$stage/site"
           Copy-Item -Recurse assets "$stage/assets"
+          python scripts/release/verify-official-addons.py --package-root "$stage"
+          if ($LASTEXITCODE -ne 0) { throw 'Official add-on bundle verification failed' }
           Copy-Item LICENSE, README.md $stage
           $css = Get-Item "$stage/site/bundle.css" -ErrorAction Stop
           if ($css.Length -eq 0) {
@@ -420,6 +422,7 @@ jobs:
           fi
           cp -R release-web-assets/site "$stage/site"
           cp -R assets "$stage/assets"
+          python scripts/release/verify-official-addons.py --package-root "$stage"
           cp LICENSE "$stage/"
           cp README.md "$stage/"
           if find "$stage" \( -iname 'ffmpeg*' -o -iname 'ffprobe*' \) -print -quit | grep -q .; then

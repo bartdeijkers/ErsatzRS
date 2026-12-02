@@ -2,17 +2,11 @@
 
 ## Status and ownership
 
-Planned on 2026-10-09; production implementation is deferred until both Phase 9
-teletext (`p9b-02`) and Phase 10 video jukebox (`p10b-02`) are Complete.
-Milestones `oad-01` through `oad-04` in
-[structured progress](../docs/progress/milestones.toml) own acceptance and
-evidence. [ADR 0118](../docs/adr/0118-bundle-and-refresh-official-addon-repository.md)
-owns the accepted direction. This plan owns implementation sequencing and
-unsettled details, not a second acceptance checklist.
-
-The feature is Deferred. Its milestones are Not started with dependency edges
-so `cargo xtask progress milestones --runnable` will discover the work after
-the prerequisites close. The current focus and Phase 11 numbering are unchanged.
+Phase 9 teletext (`p9b-02`) and Phase 10 video jukebox (`p10b-02`)
+are complete. OAD-01 through OAD-03 are complete. OAD-04 started on 2026-12-02. Milestones `oad-01` through
+`oad-04` in [structured progress](../docs/progress/milestones.toml) own the
+acceptance criteria and evidence. [ADR 0118](../docs/adr/0118-bundle-and-refresh-official-addon-repository.md)
+owns the product decisions.
 
 The [HTML/CSS design artifact v0.1](../docs/reference/ui/design-artifacts/addon-sources/LOCK.md)
 was explicitly locked by the maintainer on 2026-10-09. Further refinements may
@@ -27,27 +21,63 @@ receives refreshed official offers without repeated uploads, can disable
 automatic repository updates, and can still install an unknown-source add-on
 or repository ZIP. Technical Git/storage details do not obstruct those tasks.
 
-## Evidence to revalidate at implementation start
+## Baseline reviewed on 2026-12-02
 
-- `crates/ersatzrs-web/src/host/bootstrap.rs` currently scans local repositories
-  at startup only when Unknown sources is enabled.
-- `crates/ersatzrs-infra/src/addons.rs` owns the local source scan, safe ZIP
-  import, revision/fingerprint guards, atomic source replacement and immutable
-  installed snapshots. It currently gates bundle import on Unknown sources.
-- `crates/ersatzrs-web/src/host/addons.rs` composes the admin runtime; app
-  service/port boundaries must continue to own use cases.
-- `crates/ersatzrs-web/src/admin/pages/addons.rs` renders an unlabelled checkout
-  path as code, a local scan action labelled Refresh, and separate ZIP rows.
-  Its source-removal confirmation differs between hydrated and native POST
-  paths. Reinspect these findings because intervening phase work may fix them.
-- `.github/workflows/release.yml`, `scripts/release/`, and Docker packaging own
-  actual distributions. Packaging is undergoing separate maintenance; inspect
-  its final native-archive/image flow instead of copying today's staging logic.
-- The official repository was public at the planning review. Release v0.11.6
-  supplies a repository ZIP and checksum file; this is historical discovery,
-  not a selected implementation pin or verified compatibility claim.
-- The screenshot/source audit established task friction and source-level
-  contrast concerns, not mobile, light-theme or live keyboard acceptance.
+- Startup scans local checkouts with Unknown sources enabled. Both uploading a
+  bundle and installing an offer currently pass through the unknown-source gate.
+  Official installation therefore needs application-owned provenance throughout
+  discovery and installation. Keep the saved opt-out separate from ownership
+  of the repository ID: after removal an operator must still be able to
+  import a newer offline ZIP from the same publisher under Unknown sources.
+  A link to an unavailable source must never pick another source implicitly.
+  See `host/bootstrap.rs` in the web crate and `crates/ersatzrs-infra/src/addons.rs`.
+- Reuse the existing ZIP validation, immutable installed snapshots, explicit
+  legacy package adoption and source-removal preservation tests. Whole-source
+  adoption, durable first-run identity and coordination between filesystem
+  promotion and database writes still need coverage. The legacy JSON catalog
+  client uses a different format from the published repository ZIP.
+- The Sources page already shows source kind, local scan time, errors, upload
+  feedback and a Browse action after repository import. It still has two
+  JavaScript-only file pickers, a checkout path shown as code and different
+  removal confirmation behavior for native and hydrated forms. Update the
+  assertions in `tests/e2e/addons.spec.ts` that require the old interactions.
+- The stable [v0.13.2 repository ZIP](https://github.com/bartdeijkers/ErsatzRS-addons/releases/tag/v0.13.2)
+  is publicly downloadable. GitHub supplies its digest as release asset metadata.
+  The four manifests admit host 1.4.0 and exclude 1.5.0. The tag contains
+  the repository license separately. The two merged jukebox add-ons await a
+  later add-ons release. Repeat compatibility checks when the host version changes.
+- All native release paths, including Windows recovery, and both Dockerfiles
+  already ship the root `assets/` directory beside the executable. Carry the
+  exact published ZIP (about 1 MiB), its identity and tag-matched license
+  under `assets/official-addons/`. This reuses the ordinary offline packaging
+  path. Each bundle update adds a binary revision to Git. Keep the expected
+  digest in host-owned metadata so changes in a writable profile cannot grant
+  official trust. OAD-04 records the four-target packaging and runtime evidence.
+- The current detail page already separates browsing, reviewing permissions,
+  installing and enabling. Use the selected offer's permissions for install or
+  update, and the installed manifest's permissions for enablement. The existing
+  install command takes the repository and add-on IDs and resolves the revision
+  after submission. A background refresh can otherwise change what the operator
+  approved. Carry the reviewed offer fingerprint through confirmation and the
+  final storage write. Show stale review as a recoverable change in the offer.
+- The managed Next downloader demonstrates size and time limits. The FFmpeg
+  release client already understands GitHub asset digests. Both acquire
+  executables; the official catalog must refresh only offers. Local maintenance
+  already coalesces startup/daily work and uses expiring, owner-fenced claims
+  (`addon_tool_maintenance.rs`). Reuse the applicable HTTP and coordination
+  behavior while keeping tool and catalog policy independent. Add source
+  freshness to the existing add-on Health projection.
+- The channel editor and teletext element editor already use native multipart
+  forms, and both add-on import endpoints already parse multipart. Use one
+  native form. Detect and validate the ZIP before any installation: routing
+  straight to the existing individual-package upload would install it before
+  the v0.1 review step. Bind confirmation to the reviewed bytes. Reuse the current
+  Sources import feedback, permission review on the package details page and
+  the native disclosure primitive for Advanced Git. As on the jukebox forms,
+  render the localized result on the destination after a POST redirect. Existing browser coverage for
+  source removal proves that installed packages survive. Its single-click
+  no-JavaScript expectation must change to exercise the required confirmation
+  and cancellation instead.
 
 ## Implementation sequence
 
@@ -86,9 +116,11 @@ validation and background-work capabilities. A remote Git checkout, private
 credentials, general plugin marketplace and generic updater framework are out
 of scope. Arbitrary third-party online repositories are not required here.
 
-Proposed cadence: a due check after startup and once per day, with bounded
-backoff and remote Retry-After handling. Confirm concrete cadence, download
-limits and timeout values against the current infrastructure before coding.
+The host polls persisted eligibility after startup. Successful checks are due
+daily, with one minute between manual checks. Failed checks back off for 5,
+10 and 20 minutes plus jitter, then daily, respecting a longer publisher delay.
+One attempt has a two-minute deadline and at most six downloads totalling
+128 MiB.
 Only published compatible stable releases are candidates by default.
 
 Persist source policy, last attempt, last successful check, installed repository
@@ -154,23 +186,31 @@ saved lists, publication and playback unchanged. Select ordinary smoke and any
 playback-sensitive gates from the actual diff; do not waive the repository's
 final closeout or packaged acceptance contracts.
 
-## Design iteration before implementation
+For the playback-during-refresh trial, seed the isolated upgrade profile from
+the published v0.13.0 ZIP (1,020,877 bytes, SHA-256
+`c19f3e38db590b2f268481779167f0f94843f382272a1071ca199b8b3902f7bd`).
+It includes yt-dlp 0.11.14. Start continuous playback before requesting a check
+from Sources. Record the promoted catalog digest, generation and offer change
+(v0.13.2 supplies yt-dlp 0.11.16), together with the decoded output across the
+promotion on the same connection. The immutable installed package is measured
+separately. Updating a last-check timestamp alone cannot demonstrate promotion.
+
+## Design revision policy
 
 The artifact README owns preview commands, review prompts and revision procedure;
 LOCK.md pins the accepted v0.1 reference. Create further design drafts in a new
 sibling artifact directory instead of changing locked files. Change
 the ADR/milestone agreement only for an explicitly accepted scope decision.
 Use an isolated worktree for simultaneous design and runtime coding, and merge
-only the reviewed design paths; neither design review nor locking authorizes
-starting the deferred implementation or publishing a release.
+only the reviewed design paths; release publication requires separate authorization.
 
 ## Open decisions and exclusions
 
 - No affirmative choice to preinstall/enable yt-dlp was recorded. The accepted
   baseline enables the repository only. Revisit executable defaults only if
   the maintainer explicitly requests them; package readiness is separate.
-- Exact cadence, stable release selection, provenance transport and initial
-  migration UX require bounded implementation decisions in OAD-01/OAD-02.
+- Existing profiles adopt the bundled repository through a reviewed Sources action.
+  The official updater uses the public GitHub releases API and digest-pinned assets.
 - General third-party online catalogs, signing-key infrastructure, new native
   tool maintenance, automatic executable upgrades and a shell redesign are not
   part of this plan.
@@ -187,5 +227,4 @@ cargo xtask progress parity --feature official-addon-distribution --full
 cargo xtask progress milestones --runnable
 ```
 
-After both phase gates close, start at OAD-01, reread the current source map,
-ADR and artifact revision, then update the feature from Deferred to In progress.
+Use the first open OAD milestone and its recorded evidence to resume work.

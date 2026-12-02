@@ -190,6 +190,26 @@ GitHub-hosted minutes.
 A local Windows fallback can restore only the Windows archive; it does not
 produce the Linux archives.
 
+### Verify or rotate the bundled official add-ons
+
+Every native package and runtime image carries the same published repository ZIP
+under `assets/official-addons/` beside the server executable. Run
+`python3 scripts/release/verify-official-addons.py --package-root PATH` against
+the extracted native directory or a copy of the image's `/usr/local/bin`.
+This compares the ZIP, license and provenance with the pins in the application
+source used for that release.
+
+When rotating the snapshot, download `ErsatzRS-addons.zip` from the official
+repository's published stable GitHub release. Compare its size and SHA-256 with
+the release asset metadata. Copy the complete ZIP unchanged, copy the license
+from the exact release commit and update `assets/official-addons/pin.json` in
+the same change. A release-asset digest verifies the downloaded bytes but is
+not an independent publisher signature. Run
+`python3 scripts/release/verify-official-addons.py --manifests` to validate the
+contained manifests and the four target entrypoints per add-on. Verify host
+compatibility through an offline first run on the intended host version before
+accepting the new snapshot.
+
 ### Recover a Docker build recipe failure
 
 If the archive source has passed CI but the Docker build recipe fails, preserve

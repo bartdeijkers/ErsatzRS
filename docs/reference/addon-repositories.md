@@ -1,12 +1,36 @@
 # Add-on repository reference
 
-ErsatzRS discovers add-on repositories from operator-managed local Git
-checkouts or from complete offline ZIP bundles. It never invokes Git, receives
-Git credentials, downloads a catalog, or updates a checkout.
+A new profile starts with the official repository available from the application
+package. Its offers appear in **Settings > Add-ons > Browse** on the first
+offline start. **Unknown sources** stays off. Choose an offer to review and
+install it, then enable the installed add-on separately.
 
-The off-by-default **Unknown sources** setting gates repository scanning,
-repository-bundle upload, and installation from every local source. Installed
-add-ons continue to run when that setting is turned off.
+**Settings > Add-ons > Sources** controls which official offers appear. Disabling
+or removing the source preserves installed packages, settings and saved data
+across restarts. On an existing profile, choose **Use official repository** to
+adopt it explicitly. ErsatzRS uses the bundled catalog or the last downloaded
+copy if it is newer. If a local repository already owns the same ID, the host
+checks its offers before switching. Operator checkout files stay in place.
+
+Operators can also use local Git checkouts and complete repository ZIPs.
+**Unknown sources** controls local checkout scans, imports and installation
+from these operator-provided sources. Uploading an official-named ZIP uses
+the same policy. Installed add-ons continue to run after the setting is turned off.
+
+## Official catalog updates
+
+A new profile checks the public ErsatzRS-addons releases in the background
+when due, normally once per day. **Sources** shows the catalog version, its
+bundled or downloaded origin, and the most recent attempt and success.
+Turn automatic checks off to keep the current catalog. A manual check remains
+available while the source is enabled and observes the same retry deadline.
+Network failures leave the last complete catalog available offline.
+
+ErsatzRS validates the size, SHA-256, repository identity and compatible
+contents before making a new catalog visible. Catalog refresh only updates
+offers. To change an installed package, review its current offer and confirm
+the update. If the offer changes during review, open it again to see the
+current permissions.
 
 ## Repository layout
 
@@ -55,10 +79,10 @@ cargo xtask validate-addon-manifest path/to/repository.toml
 
 ## Manual Git checkout
 
-Settings > Add-ons > Sources shows the fixed checkout directory for the active
-ErsatzRS profile. Clone each repository as one direct child of that directory,
+Under **Settings > Add-ons > Sources**, expand the advanced Git section to
+find the checkout directory for the active profile. Clone each repository as one direct child of that directory,
 using normal operator tooling and credentials. Then enable Unknown sources and
-choose **Refresh**. ErsatzRS also performs this scan during startup when the
+choose **Rescan folder**. ErsatzRS also performs this scan during startup when the
 gate is enabled.
 
 A failed repository scan records a health warning and preserves the previous
@@ -68,6 +92,14 @@ new commits changes no running package until the operator refreshes and
 explicitly updates that add-on.
 
 ## Offline repository bundle
+
+Under **Install from file**, enable **Unknown sources** and confirm the trust
+change. Choose one ZIP and select **Review file**. ErsatzRS identifies an
+individual package by its root `addon.toml`, or a repository by its root
+`repository.toml`. A package review shows the add-on and its requested
+permissions. A repository review shows the source identity and offer count.
+Confirm to install the individual package or import the repository, or cancel
+to discard the upload.
 
 A repository bundle is a ZIP whose root contains the complete layout above.
 Uploading it creates or replaces one managed local source and lists its offers;
@@ -95,10 +127,9 @@ package store, and records both archive and content hashes. Runtime invocation
 uses only that immutable installed snapshot.
 
 Updates are manual per add-on. ErsatzRS refuses source changes, downgrades, and
-same-version replacement. The only same-version exception is an explicit
-adoption of a legacy catalog installation; that transition preserves settings
-and the add-on data namespace while replacing its provenance with the selected
-local source.
+same-version replacement. A legacy catalog installation or an installation detached from a removed
+local repository can be explicitly adopted at the same version. Adoption
+preserves settings and the add-on data namespace.
 
 Installations left behind by the former HTTPS catalog model remain runnable as
 **Legacy catalog · unmanaged**. They have no automatic update source and are

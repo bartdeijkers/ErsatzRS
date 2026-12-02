@@ -8,3 +8,4 @@ Cargo.lock text eol=lf linguist-generated=false
 crates/ersatzrs-web/public/vendor/** -whitespace linguist-vendored
 # Unified diffs retain blank context markers, including at the end of a hunk.
 scripts/release/next-patches/**/*.patch whitespace=-blank-at-eol,-blank-at-eof
+assets/official-addons/*.zip binary

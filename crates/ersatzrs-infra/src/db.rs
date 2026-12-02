@@ -381,6 +381,22 @@ async fn run_migrations(
     pool: &DbPool,
     database_backend: DatabaseBackend,
 ) -> Result<(), sqlx::Error> {
+    // SQLx commits each migration independently. Persist the first-start decision
+    // before migration 0001 so process death or a scanner-first start can retry.
+    if !migrations_table_exists(pool, database_backend).await? {
+        let mut tx = begin_write(pool).await?;
+        let empty: bool = sqlx::query_scalar(
+            "SELECT NOT EXISTS (SELECT 1 FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*')",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        if empty {
+            sqlx::query(r#"CREATE TABLE "OfficialAddonFirstStart" ("Id" INTEGER PRIMARY KEY)"#)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+    }
     migrator_for_backend(database_backend).run(pool).await?;
     Ok(())
 }

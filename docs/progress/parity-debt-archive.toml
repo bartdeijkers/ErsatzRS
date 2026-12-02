@@ -5524,3 +5524,30 @@ discovered  = '2026-12-02'
 evidence    = 'Milestone p10b-04 verifies the installed add-on defaults, collection and item forms, history after upgrading and pruning, and transaction-safe Block scheduling across dayparts. The final browser, smoke and 93-check TSDuck gate passed.'
 adr         = '0143'
 resolved    = true
+
+[[debt]]
+feature     = 'official-addon-distribution'
+id          = 'official-repository-bootstrap-and-adoption'
+description = 'Bundle a compatible official repository and initialize new profiles with the accepted defaults, preserving source provenance and existing-profile state.'
+discovered  = '2026-10-09'
+adr         = '0118'
+resolved    = true
+evidence    = 'OAD-01 records the pinned four-target bundle, local and browser restart, collision and explicit source/package adoption evidence.'
+
+[[debt]]
+feature     = 'official-addon-distribution'
+id          = 'official-repository-automatic-refresh'
+description = 'Persist the per-repository automatic update toggle and refresh published compatible offers in bounded background work without changing installed executables.'
+discovered  = '2026-10-09'
+adr         = '0118'
+resolved    = true
+evidence    = 'OAD-02 records 21 passing focused Rust tests and six matched-browser cases proving persisted policy, safe refresh and explicit installation consent.'
+
+[[debt]]
+feature     = 'official-addon-distribution'
+id          = 'sources-task-hierarchy-and-file-installation'
+description = 'Deliver the reviewed Sources design: official availability first, visible installation of both ZIP kinds, labelled subordinate Git details, honest freshness and accessible state/recovery handling.'
+discovered  = '2026-10-09'
+adr         = '0118'
+resolved    = true
+evidence    = 'OAD-03 records the locked design, 16 passing focused Rust cases and 36 matched browser cases for consent, both ZIP workflows, responsive layout, cultures and accessibility.'

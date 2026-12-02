@@ -130,6 +130,25 @@ impl ApplicationServices {
         self.ports.addons().scan_repositories().await
     }
 
+    /// Initialize a fresh profile from the application-owned offline catalog.
+    pub async fn initialize_official_addon_source(
+        &self,
+    ) -> std::result::Result<(), AddonRuntimeError> {
+        self.ports.addons().initialize_official_source().await
+    }
+
+    /// Apply an explicit operator decision to the reviewed official source.
+    pub async fn change_official_addon_source(
+        &self,
+        action: ports::OfficialSourceAction,
+        expected_owner: &str,
+    ) -> std::result::Result<(), ports::OfficialSourceChangeError> {
+        self.ports
+            .addons()
+            .change_official_source(action, expected_owner)
+            .await
+    }
+
     pub async fn remove_addon_repository(
         &self,
         repository_id: String,
@@ -142,11 +161,18 @@ impl ApplicationServices {
         repository_id: String,
         addon_id: String,
         adopt_legacy: bool,
-    ) -> std::result::Result<(), AddonRuntimeError> {
+        review_token: String,
+    ) -> std::result::Result<(), ports::AddonInstallError> {
         self.ports
             .addons()
-            .install(repository_id, addon_id, adopt_legacy)
+            .install(repository_id, addon_id, adopt_legacy, review_token)
             .await
+    }
+
+    pub async fn unverified_addon_sources_enabled(
+        &self,
+    ) -> std::result::Result<bool, AddonRuntimeError> {
+        self.ports.addons().unverified_sources_enabled().await
     }
 
     pub async fn set_unverified_addon_sources(
@@ -184,6 +210,34 @@ impl ApplicationServices {
             .addons()
             .set_default_remote_stream_addon(addon_id)
             .await
+    }
+
+    pub async fn prepare_addon_file_review(
+        &self,
+        archive: Vec<u8>,
+    ) -> std::result::Result<ports::AddonFileReview, ports::AddonFileReviewError> {
+        self.ports.addons().prepare_file_review(archive).await
+    }
+
+    pub async fn addon_file_review(
+        &self,
+        token: &str,
+    ) -> std::result::Result<ports::AddonFileReview, ports::AddonFileReviewError> {
+        self.ports.addons().get_file_review(token).await
+    }
+
+    pub async fn confirm_addon_file_review(
+        &self,
+        token: &str,
+    ) -> std::result::Result<ports::AddonFileReview, ports::AddonFileReviewError> {
+        self.ports.addons().confirm_file_review(token).await
+    }
+
+    pub async fn cancel_addon_file_review(
+        &self,
+        token: &str,
+    ) -> std::result::Result<(), ports::AddonFileReviewError> {
+        self.ports.addons().cancel_file_review(token).await
     }
 
     pub async fn install_addon_from_package(

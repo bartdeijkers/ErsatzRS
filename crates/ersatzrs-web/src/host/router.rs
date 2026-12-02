@@ -155,9 +155,40 @@ pub fn build_app(app_state: AppState) -> Router {
                 get(api::addon_media_lists::uploaded_artwork),
             )
             .route(
+                "/admin-api/addons/file-review",
+                post(api::addons::file_review::prepare).layer(DefaultBodyLimit::max(
+                    api::addons::file_review::MAX_REPOSITORY_UPLOAD_BYTES + 1024 * 1024,
+                )),
+            )
+            .route(
+                "/admin-api/addons/file-review/confirm",
+                post(api::addons::file_review::confirm),
+            )
+            .route(
+                "/admin-api/addons/file-review/cancel",
+                post(api::addons::file_review::cancel),
+            )
+            .route(
+                "/admin-api/addons/unknown-sources",
+                post(api::addons::file_review::set_unknown_sources),
+            )
+            .route(
+                "/admin-api/addons/rescan",
+                post(api::addons::file_review::rescan),
+            )
+            .route(
+                "/admin-api/addons/official-source/automatic",
+                post(api::addons::save_official_source_policy),
+            )
+            .route(
+                "/admin-api/addons/official-source",
+                post(api::addons::change_official_source),
+            )
+            .route(
                 "/admin-api/addons/repository-bundle",
-                post(api::addons::upload_repository_bundle)
-                    .layer(DefaultBodyLimit::max(512 * 1024 * 1024 + 1024 * 1024)),
+                post(api::addons::upload_repository_bundle).layer(DefaultBodyLimit::max(
+                    api::addons::file_review::MAX_REPOSITORY_UPLOAD_BYTES + 1024 * 1024,
+                )),
             )
             .route(
                 "/admin-api/addons/repository-bundle/remove",

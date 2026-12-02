@@ -240,6 +240,10 @@ jobs:
           fi
           cp -R release-web-assets/site "$stage/site"
           cp -R assets "$stage/assets"
+          # Older immutable application tags predate the official bundle.
+          if [ -f scripts/release/verify-official-addons.py ]; then
+            python scripts/release/verify-official-addons.py --package-root "$stage"
+          fi
           cp LICENSE "$stage/"
           cp README.md "$stage/"
           if find "$stage" \( -iname 'ffmpeg*' -o -iname 'ffprobe*' \) -print -quit | grep -q .; then

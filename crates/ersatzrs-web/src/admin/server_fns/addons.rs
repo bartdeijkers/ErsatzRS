@@ -14,6 +14,7 @@ pub struct AddonRepositoryRow {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AvailableAddonRow {
+    pub review_token: Option<String>,
     pub repository_id: String,
     pub addon: CatalogAddon,
     pub host_compatible: bool,
@@ -47,6 +48,7 @@ pub struct InstalledAddonRow {
     pub repository_id: Option<String>,
     pub version: String,
     pub enabled: bool,
+    pub requires_source_adoption: bool,
     pub trust_tier: String,
     pub manifest: AddonManifest,
     pub settings: Vec<AddonSettingRow>,
@@ -61,6 +63,7 @@ pub struct InstalledAddonRow {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AddonOverview {
+    pub official_source: ersatzrs_domain::official_addons::OfficialAddonSource,
     pub unverified_sources_enabled: bool,
     pub checkout_path: String,
     /// Add-on used for source URLs no installed package claims, if configured.
@@ -101,6 +104,25 @@ pub struct AddonSettingEditor {
     pub value: Option<String>,
     pub reference_kind: Option<String>,
     pub reference: Option<String>,
+}
+
+pub type AddonFileReview = ersatzrs_domain::addon_file_review::AddonFileReview<AddonManifest>;
+
+#[server(prefix = "/admin-api")]
+pub async fn load_addon_file_review(
+    token: String,
+) -> Result<Option<AddonFileReview>, ServerFnError> {
+    use crate::host::state::AppState;
+    use ersatzrs_app::ports::AddonFileReviewError;
+    match expect_context::<AppState>()
+        .application
+        .addon_file_review(&token)
+        .await
+    {
+        Ok(review) => Ok(Some(review)),
+        Err(AddonFileReviewError::Expired) => Ok(None),
+        Err(error) => Err(ServerFnError::new(error)),
+    }
 }
 
 #[server(prefix = "/admin-api")]
@@ -222,14 +244,30 @@ pub async fn install_addon_package(
     repository_id: String,
     addon_id: String,
     adopt_legacy: bool,
+    review_token: String,
 ) -> Result<(), ServerFnError> {
     use crate::host::state::AppState;
 
-    expect_context::<AppState>()
+    let state = expect_context::<AppState>();
+    match state
         .application
-        .install_addon(repository_id, addon_id, adopt_legacy)
+        .install_addon(repository_id, addon_id, adopt_legacy, review_token)
         .await
-        .map_err(ServerFnError::new)
+    {
+        Ok(()) => Ok(()),
+        Err(ersatzrs_app::ports::AddonInstallError::Changed) => {
+            use crate::admin::i18n::{text, TextKey};
+            let language = super::settings::load_ui_language_for_api(
+                state.application.ports().admin_settings(),
+            )
+            .await?;
+            Err(ServerFnError::new(text(
+                language,
+                TextKey::OfficialSourceChanged,
+            )))
+        }
+        Err(error) => Err(ServerFnError::new(error)),
+    }
 }
 
 #[server(prefix = "/admin-api")]
@@ -312,6 +350,7 @@ impl From<ersatzrs_app::ports::AddonToolMaintenanceRead> for AddonToolMaintenanc
 impl From<ersatzrs_app::AddonOverviewRead> for AddonOverview {
     fn from(value: ersatzrs_app::AddonOverviewRead) -> Self {
         Self {
+            official_source: value.official_source,
             unverified_sources_enabled: value.unverified_sources_enabled,
             checkout_path: value.checkout_path,
             // Loaded alongside the overview rather than through the read model,
@@ -334,6 +373,7 @@ impl From<ersatzrs_app::AddonOverviewRead> for AddonOverview {
                 .available
                 .into_iter()
                 .map(|item| AvailableAddonRow {
+                    review_token: item.review_token,
                     repository_id: item.repository_id,
                     addon: item.addon,
                     host_compatible: item.host_compatible,
@@ -350,6 +390,7 @@ impl From<ersatzrs_app::AddonOverviewRead> for AddonOverview {
                     repository_id: item.repository_id,
                     version: item.version,
                     enabled: item.enabled,
+                    requires_source_adoption: item.requires_source_adoption,
                     trust_tier: item.trust_tier,
                     manifest: item.manifest,
                     settings: item

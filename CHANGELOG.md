@@ -15,6 +15,14 @@ release section when tagging a release.
 
 ### Added
 
+- Browse the official add-on catalog offline on first start, with Unknown sources
+  turned off. The bundled v0.13.2 catalog includes Internet Archive, TV Guide
+  Teletext, X-Ray Trivia and yt-dlp. Existing profiles can adopt the repository
+  from Sources. Automatic or manual checks refresh available offers. Installed
+  packages keep their reviewed version and settings until explicitly updated.
+  Use one file picker in Sources to review an individual add-on or a repository
+  bundle before confirming installation or import.
+
 - Add an opt-in video jukebox for Block channels. Adapters can search a music-video
   collection, submit requests and follow their status. Operators can moderate requests
   and inspect the queue. With the Video Jukebox add-on, publish a collection of
