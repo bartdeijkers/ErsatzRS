@@ -14,8 +14,10 @@ pub enum OfficialSourceState {
 }
 
 /// Source state and the ownership fence displayed to an operator reviewing a change.
-// The independent source-policy, provenance and worker flags also cross the SSR boundary.
-#[allow(clippy::struct_excessive_bools)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "The serialized source view exposes separately persisted policy and refresh flags."
+)]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OfficialAddonSource {
     pub state: OfficialSourceState,
