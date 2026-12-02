@@ -1948,6 +1948,12 @@ class HostPackageQualification(unittest.TestCase):
     release = (flows / "release.yml").read_text()
     heavy = (flows / "heavy-checks.yml").read_text()
 
+    def test_release_build_actions_do_not_prune_the_shared_cargo_home(self):
+        for name in ("release-web-assets", "release-host-build"):
+            with self.subTest(action=name):
+                action = (self.root / ".github/actions" / name / "action.yml").read_text()
+                self.assertNotRegex(action.lower(), r"uses:\s*swatinem/rust-cache@")
+
     def test_candidate_requires_manual_dispatch_exact_branch_sha_and_self_hosted_pool(self):
         packages = self.heavy.split("  packages:\n", 1)[1]
         self.assertIn("github.event_name == 'workflow_dispatch' && inputs.qualify_packages", packages)

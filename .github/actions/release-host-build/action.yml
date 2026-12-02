@@ -22,13 +22,8 @@ runs:
     - uses: dtolnay/rust-toolchain@1.97.1
       with:
         targets: ${{ inputs.target }}
-    - uses: Swatinem/rust-cache@v2
-      with:
-        key: release-${{ inputs.rid }}
-        # Self-hosted runner shares $CARGO_HOME/bin with the developer
-        # shell, so don't let rust-cache prune cargo-leptos /
-        # stylance-cli / wasm-bindgen / cross between runs.
-        cache-bin: "false"
+    # Release runners share CARGO_HOME with other jobs and local users.
+    # A remote Rust cache save would prune that shared directory in place.
     - name: Install cross
       if: ${{ inputs.cross == 'true' }}
       shell: bash

@@ -6,10 +6,8 @@ runs:
     - uses: dtolnay/rust-toolchain@1.97.1
       with:
         targets: wasm32-unknown-unknown
-    - uses: Swatinem/rust-cache@v2
-      with:
-        key: release-web-assets
-        cache-bin: "true"
+    # Release runners share CARGO_HOME with other jobs and local users.
+    # A remote Rust cache save would prune that shared directory in place.
     - name: Install web asset tools
       shell: bash
       run: |
