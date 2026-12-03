@@ -6,7 +6,9 @@ Proposed. The maintainer selected a collection-owned repertoire with codes 001 t
 
 ## Implementation
 
-Implemented
+Partial. Edition publication currently selects directly added music videos.
+Artist expansion when adding to a jukebox collection remains open in the
+video-jukebox parity record.
 
 ## Context
 
@@ -23,6 +25,16 @@ eligible clips and its previous assignments. The host checks complete coverage,
 unique three-digit codes and stability for every retained clip. It commits the
 edition only if the previous generation, producer revision and repertoire still
 match. Every attached channel and its on-air ticker read that edition.
+
+Adding an artist to an explicitly selected jukebox collection adds the
+artist's current music videos as individual collection members. This also
+applies when preparing the first edition. Each direct membership can be
+removed on its own. Adding the artist again can include newly scanned clips.
+All other collection and playlist types retain their existing artist-add
+behavior. Compatibility with earlier jukebox collections that store artists
+as members is outside this change. The maintainer will recreate the test
+collection after implementation. Codes are unique per media item. Playout
+retains intentional playback variants under ADR 0048.
 
 The producer supplies the viewer heading, prompt and assignments in one bounded
 invocation at publication. The host renders text on the public viewer route.
