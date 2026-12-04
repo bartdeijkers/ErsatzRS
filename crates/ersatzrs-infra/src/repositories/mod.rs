@@ -18,6 +18,7 @@ mod ffmpeg_profile;
 mod filler;
 mod graphics;
 mod graphics_attachments;
+pub(crate) mod jukebox;
 mod library;
 pub(crate) mod managed_library_operation;
 mod media_item;
@@ -49,6 +50,7 @@ pub use ffmpeg_profile::SqliteFfmpegProfileRepository;
 pub(crate) use ffmpeg_profile::{decode_hdr_content_light, decode_hdr_mastering_display};
 pub use filler::SqliteFillerRepository;
 pub use graphics::SqliteGraphicsRepository;
+pub use jukebox::SqliteJukeboxRepository;
 pub use library::SqliteLibraryRepository;
 pub use managed_library_operation::{claim_is_current, SqliteManagedLibraryOperationRepository};
 pub use media_item::SqliteMediaItemRepository;
@@ -62,6 +64,7 @@ use sqlx::Pool;
 pub use teletext_designs::SqliteTeletextDesignRepository;
 pub use teletext_elements::SqliteTeletextElementRepository;
 pub use teletext_generations::SqliteTeletextGenerationRepository;
+pub(crate) use teletext_profiles::AtlasGuideSettings;
 pub use teletext_profiles::SqliteTeletextProfileRepository;
 pub use teletext_publications::SqliteTeletextPublicationRepository;
 pub use television::SqliteTelevisionRepository;
@@ -100,6 +103,7 @@ pub struct Repositories {
     pub template: SqliteTemplateRepository,
     pub media_item: SqliteMediaItemRepository,
     pub managed_library_operations: SqliteManagedLibraryOperationRepository,
+    pub jukebox: SqliteJukeboxRepository,
     pub library: SqliteLibraryRepository,
     pub media_source: SqliteMediaSourceRepository,
     pub collection: SqliteCollectionRepository,
@@ -135,6 +139,7 @@ pub fn make_repositories(pool: Pool<crate::db::Db>) -> Repositories {
         template: SqliteTemplateRepository(pool.clone()),
         media_item: SqliteMediaItemRepository(pool.clone()),
         managed_library_operations: SqliteManagedLibraryOperationRepository(pool.clone()),
+        jukebox: SqliteJukeboxRepository(pool.clone()),
         library: SqliteLibraryRepository(pool.clone()),
         media_source: SqliteMediaSourceRepository(pool.clone()),
         collection: SqliteCollectionRepository(pool.clone()),

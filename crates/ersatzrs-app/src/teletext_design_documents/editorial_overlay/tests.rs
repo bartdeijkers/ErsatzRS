@@ -147,6 +147,7 @@ pub(super) fn original_with_context() -> Vec<u8> {
         programmes: &[],
     }];
     let context = SuppliedTeletextGuideContext {
+        page_layout: None,
         generation: GENERATION,
         locale: "nl",
         supported_locales: &["nl"],
@@ -162,6 +163,7 @@ pub(super) fn original_with_context() -> Vec<u8> {
         ersatzrs_addon_contract::TeletextPagesRequest::from_json_for_schema(request, 3).unwrap();
     value["guide_source"] = serde_json::to_value(TeletextGuideSourceFence {
         version: TELETEXT_GUIDE_SOURCE_FENCE_VERSION,
+        jukebox: None,
         context_digest_version: TELETEXT_GUIDE_CONTEXT_DIGEST_VERSION,
         context_digest: [0x5a; 32],
         channel_ids: vec![17],

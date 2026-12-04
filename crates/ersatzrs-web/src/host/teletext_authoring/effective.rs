@@ -64,31 +64,29 @@ pub(super) async fn prepare_design(
             |input| operation.policy.encoding_policy(input),
         )
         .map_err(|_| failure(TeletextAuthoringStatus::InvalidInput))?;
-    let candidate = if input
-        .as_ref()
-        .is_some_and(|input| input.guide_channel_ids().is_some())
-    {
-        super::guide::prepare_effective(
-            application,
-            pool.ok_or_else(|| failure(TeletextAuthoringStatus::InvalidInput))?,
-            input
-                .as_ref()
-                .ok_or_else(|| failure(TeletextAuthoringStatus::InvalidInput))?,
-            &selection,
-            operation,
-        )
-        .await?
-    } else {
-        prepare_static_candidate(
-            application,
-            input.as_ref(),
-            policy,
-            &selection,
-            operation,
-            absent,
-        )
-        .await?
-    };
+    let candidate =
+        if super::requires_source_capture(pool, input.as_ref(), operation.deadline).await? {
+            super::guide::prepare_effective(
+                application,
+                pool.ok_or_else(|| failure(TeletextAuthoringStatus::InvalidInput))?,
+                input
+                    .as_ref()
+                    .ok_or_else(|| failure(TeletextAuthoringStatus::InvalidInput))?,
+                &selection,
+                operation,
+            )
+            .await?
+        } else {
+            prepare_static_candidate(
+                application,
+                input.as_ref(),
+                policy,
+                &selection,
+                operation,
+                absent,
+            )
+            .await?
+        };
     if candidate.selection() != &selection || candidate.encoded().is_none() != absent {
         return Err(failure(TeletextAuthoringStatus::SelectionChanged));
     }
@@ -106,6 +104,7 @@ async fn prepare_static_candidate(
     let (locale, timezone, locales) = context_configuration(application, operation, absent).await?;
     let generation = uuid::Uuid::new_v4().to_string();
     let context = SuppliedTeletextGuideContext {
+        page_layout: None,
         generation: &generation,
         locale,
         supported_locales: &locales,
@@ -247,10 +246,10 @@ fn render_original(
     hold: ersatzrs_core::locking::TeletextWorkHold,
 ) -> Result<TeletextAuthoringPreview, TeletextAuthoringError> {
     check_deadline(deadline)?;
-    let (raster, navigation, pages) = match (restored.encoded(), request.owner) {
+    let (raster, navigation, pages, hits) = match (restored.encoded(), request.owner) {
         (Some(service), Some(owner)) => {
-            let (raster, navigation, pages) = render_service(service, owner, budget)?;
-            (Some(raster), navigation, pages)
+            let (raster, navigation, pages, hits) = render_service(service, owner, budget)?;
+            (Some(raster), navigation, pages, hits)
         }
         (None, None)
             if !restored
@@ -259,7 +258,12 @@ fn render_original(
                 .iter()
                 .any(TeletextEffectiveBindingSnapshot::enabled) =>
         {
-            (None, Vec::new(), Vec::new())
+            (
+                None,
+                Vec::new(),
+                Vec::new(),
+                crate::admin::server_fns::teletext_atlas::AtlasHitMap::default(),
+            )
         }
         _ => return Err(failure(TeletextAuthoringStatus::InvalidInput)),
     };
@@ -276,6 +280,7 @@ fn render_original(
         selection: AuthoringSelection::Effective(restored.selection().clone()),
         publication: None,
         raster,
+        hits,
         navigation,
         pages,
         resource_objects: restored

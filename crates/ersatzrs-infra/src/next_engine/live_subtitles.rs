@@ -2,9 +2,9 @@
 //! Official Next `channel_session::input_timing` uses zero for every live input,
 //! including a finite subtitle file. Never read the multiplexed live producer here.
 
-use chrono::{DateTime, Utc};
 use ersatzrs_core::repositories::{RepositoryError, Result};
 use ersatzrs_ffmpeg::SubtitleTextFormat;
+use ersatzrs_time::{DateTime, Utc};
 use sha2::{Digest as _, Sha256};
 use std::fmt::Write as _;
 use tokio::{io::AsyncReadExt as _, time::Instant};
@@ -228,7 +228,7 @@ async fn rebase_track(
             path: artifact.to_str().ok_or_else(unavailable)?.to_owned(),
             in_point_ms: Some(0),
             out_point_ms: None,
-            probe_hint: None,
+            probe_hint: super::probe_hint::text_subtitle(Some(extension)),
         }),
     }))
 }

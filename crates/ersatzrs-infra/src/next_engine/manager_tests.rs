@@ -162,16 +162,39 @@ fn managed_next_manifest_maps_six_exact_packages_and_retains_patch_identity() {
     }
     let value: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
     for patch in value["patches"].as_array().unwrap() {
+        let file = patch["file"].as_str().unwrap();
         let retirement = patch["retire_when"].as_str().unwrap();
-        assert!(retirement.contains("upstream") && retirement.contains("pass"));
-        assert!([
-            "Remove this patch, not the tests",
-            "Preserve the tests",
-            "Retain the tests",
-            "Preserve the regression",
-        ]
-        .iter()
-        .any(|condition| retirement.contains(condition)));
+        // This patch carries a regression fixture. Retire it when the upstream
+        // suite covers all three cases recorded for that fixture.
+        if file == "0013-preserve-xmltv-regression.patch" {
+            for requirement in [
+                "upstream XMLTV",
+                "entity decoding",
+                "international text",
+                "retention boundaries",
+            ] {
+                assert!(
+                    retirement.contains(requirement),
+                    "{file}: missing {requirement}"
+                );
+            }
+            continue;
+        }
+        assert!(
+            retirement.contains("upstream") && retirement.contains("pass"),
+            "{file}"
+        );
+        assert!(
+            [
+                "Remove this patch, not the tests",
+                "Preserve the tests",
+                "Retain the tests",
+                "Preserve the regression",
+            ]
+            .iter()
+            .any(|condition| retirement.contains(condition)),
+            "{file}"
+        );
     }
 }
 
@@ -947,4 +970,44 @@ async fn managed_next_indexed_cache_rechecks_identity_and_does_not_cache_failed_
         qualify_selected_indexed(&selected).await.unwrap_err(),
         NextRuntimeError::Identity
     );
+}
+
+// Actual descriptor probes verify the Health admission choice without global startup state.
+#[cfg(unix)]
+#[tokio::test]
+async fn row296_health_rejects_a_cached_legacy_index_for_modern_cache_sessions() {
+    use std::os::unix::fs::PermissionsExt;
+    for revision in [5, 6] {
+        let root = tempfile::tempdir().unwrap();
+        let binary = root.path().join("next");
+        let mut description = crate::next_engine::indexed_runtime::tests::description();
+        description["contract"]["channel_config_schema"] = serde_json::json!({
+            "uri":format!("https://ersatztv.org/channel/version/0.1.{revision}"),
+            "breaking":1,"compatible":revision
+        });
+        std::fs::write(&binary, format!("#!/bin/sh\nprintf '%s' '{description}'\n")).unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let reader = super::super::indexed_runtime::IndexedReaderPermit::qualify(&binary, None)
+            .await
+            .unwrap();
+        let mut selected = NextRuntimeAcquisition {
+            binary,
+            source: NextRuntimeSource::Override,
+            rid: ersatzrs_ffmpeg::runtime::current_ersatzrs_ffmpeg_rid()
+                .unwrap()
+                .into(),
+            version: "synthetic".into(),
+            published_pin_verified: false,
+            folder: root.path().into(),
+            split_bundle: false,
+            indexed_reader: Some(reader),
+        };
+        let validated = validate_selected_sessions(&selected).await;
+        assert_eq!(validated.is_ok(), revision == 6);
+        if let Ok(compatible) = validated {
+            assert_eq!(compatible, 6);
+        }
+        selected.indexed_reader = None;
+        assert_eq!(validate_selected_sessions(&selected).await, Ok(5));
+    }
 }

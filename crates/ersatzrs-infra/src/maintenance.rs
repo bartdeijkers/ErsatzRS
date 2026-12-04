@@ -1,6 +1,5 @@
 use std::{future::Future, sync::Arc};
 
-use chrono::{DateTime, Duration, NaiveTime, TimeZone, Utc};
 use ersatzrs_core::hls::HlsSessionRegistry;
 use ersatzrs_core::locking::{EntityLocker, PlayoutLockGuard};
 use ersatzrs_core::maintenance::{
@@ -18,6 +17,7 @@ use ersatzrs_core::scheduling::{
 use ersatzrs_domain::{
     ChannelPlayoutMode, EntityId, PlayoutBuildStatus, PlayoutScheduleKind, StreamingEngine,
 };
+use ersatzrs_time::{DateTime, Duration, NaiveTime, TimeZone, Utc};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use sqlx::{Pool, Row};
@@ -176,6 +176,13 @@ pub enum MaintenanceError {
     /// The owned scheduling worker failed before producing a result.
     #[error("playout build worker failed: {0}")]
     BuildWorker(#[from] tokio::task::JoinError),
+}
+
+impl MaintenanceError {
+    fn is_jukebox_cooldown_conflict(&self) -> bool {
+        matches!(self, Self::Repository(RepositoryError::Conflict(reason))
+            if reason == crate::repositories::jukebox::preservation::COOLDOWN_CHANGED)
+    }
 }
 
 /// Owner-supplied cancellation signal shared with the synchronous build worker.
@@ -591,7 +598,11 @@ pub async fn run_requested_playout_build_with_execution(
         None
     };
 
-    match build_playout(pool, request, now, execution, started, &mut guard).await {
+    match Box::pin(build_playout(
+        pool, request, now, execution, started, &mut guard,
+    ))
+    .await
+    {
         Ok(()) => {
             if let Some(generation) = refresh_generation {
                 crate::scan_refresh::complete_refresh(pool, request.playout_id, generation).await?;
@@ -601,57 +612,7 @@ pub async fn run_requested_playout_build_with_execution(
         Err(error) => {
             let message = error.to_string();
             if let Some(generation) = refresh_generation {
-                if matches!(
-                    &error,
-                    MaintenanceError::Repository(RepositoryError::Unavailable {
-                        operation: crate::scripted_dependencies::PUBLICATION_OPERATION,
-                        ..
-                    })
-                ) {
-                    crate::scan_refresh::defer_refresh(
-                        pool,
-                        request.playout_id,
-                        generation,
-                        Utc::now(),
-                    )
-                    .await?;
-                } else if matches!(
-                    &error,
-                    MaintenanceError::Repository(RepositoryError::Unavailable {
-                        operation: SqlitePlayoutRepository::PRESERVATION_PUBLICATION_OPERATION,
-                        ..
-                    })
-                ) {
-                    crate::scan_refresh::defer_boundary_refresh(
-                        pool,
-                        request.playout_id,
-                        generation,
-                        Utc::now(),
-                    )
-                    .await?;
-                } else if matches!(
-                    &error,
-                    MaintenanceError::Repository(RepositoryError::Unavailable {
-                        operation: PLAYOUT_PUBLICATION_OPERATION,
-                        ..
-                    }) | MaintenanceError::Scheduling(SchedulingError::Cancelled)
-                ) {
-                    crate::scan_refresh::defer_session_publication(
-                        pool,
-                        request.playout_id,
-                        generation,
-                        Utc::now(),
-                    )
-                    .await?;
-                } else {
-                    crate::scan_refresh::fail_refresh(
-                        pool,
-                        request.playout_id,
-                        generation,
-                        &message,
-                    )
-                    .await?;
-                }
+                settle_failed_refresh(pool, request.playout_id, generation, &error).await?;
             }
             let repository = SqlitePlayoutRepository(pool.clone());
             repository
@@ -665,6 +626,53 @@ pub async fn run_requested_playout_build_with_execution(
             Err(error)
         }
     }
+}
+
+async fn settle_failed_refresh(
+    pool: &Pool<Db>,
+    playout_id: i64,
+    generation: i64,
+    error: &MaintenanceError,
+) -> Result<()> {
+    if error.is_jukebox_cooldown_conflict() {
+        crate::scan_refresh::defer_refresh_with_diagnostic(
+            pool,
+            playout_id,
+            generation,
+            Utc::now(),
+            crate::repositories::jukebox::preservation::COOLDOWN_CHANGED,
+        )
+        .await?;
+    } else if matches!(
+        error,
+        MaintenanceError::Repository(RepositoryError::Unavailable {
+            operation: crate::scripted_dependencies::PUBLICATION_OPERATION,
+            ..
+        })
+    ) {
+        crate::scan_refresh::defer_refresh(pool, playout_id, generation, Utc::now()).await?;
+    } else if matches!(
+        error,
+        MaintenanceError::Repository(RepositoryError::Unavailable {
+            operation: SqlitePlayoutRepository::PRESERVATION_PUBLICATION_OPERATION,
+            ..
+        })
+    ) {
+        crate::scan_refresh::defer_boundary_refresh(pool, playout_id, generation, Utc::now())
+            .await?;
+    } else if matches!(
+        error,
+        MaintenanceError::Repository(RepositoryError::Unavailable {
+            operation: PLAYOUT_PUBLICATION_OPERATION,
+            ..
+        }) | MaintenanceError::Scheduling(SchedulingError::Cancelled)
+    ) {
+        crate::scan_refresh::defer_session_publication(pool, playout_id, generation, Utc::now())
+            .await?;
+    } else {
+        crate::scan_refresh::fail_refresh(pool, playout_id, generation, &error.to_string()).await?;
+    }
+    Ok(())
 }
 
 /// Repair Classic playouts whose persisted enumerator state cannot safely continue.
@@ -937,7 +945,7 @@ async fn load_scheduling_reference_data(
     max_playout_offset: Duration,
 ) -> Result<SchedulingReferenceData> {
     let scheduling = SqliteSchedulingContentRepository::new(pool.clone());
-    Ok(match playout.schedule_kind {
+    let mut reference = match playout.schedule_kind {
         PlayoutScheduleKind::Classic => {
             scheduling
                 .classic_reference_data(playout.id, now, max_playout_offset)
@@ -973,7 +981,64 @@ async fn load_scheduling_reference_data(
         }
         PlayoutScheduleKind::ExternalJson => scheduling.configured_playout_options().await?,
         PlayoutScheduleKind::None => SchedulingReferenceData::default(),
-    })
+    };
+    reference.jukebox = Box::pin(crate::repositories::jukebox::rotation::load(
+        pool,
+        playout.channel_id,
+        now,
+        &reference,
+    ))
+    .await?
+    .map(std::sync::Arc::new);
+    reference.max_playout_offset = max_playout_offset;
+    Ok(reference)
+}
+
+async fn build_candidate(
+    pool: &Pool<Db>,
+    request: SchedulingRequest,
+    execution: PlayoutExecution<'_>,
+    handover: Option<handover::Window>,
+    started: std::time::Instant,
+    publication_guard: ersatzrs_core::scheduling::PlayoutPublicationGuard,
+) -> Result<SchedulingResult> {
+    let now = request.start;
+    let mode = request.mode;
+    let waiting = request.reference_data.jukebox.clone();
+    let candidate = generate_playout(
+        pool,
+        request,
+        execution.cancelled,
+        execution.scripted_teletext,
+    )
+    .await
+    .and_then(|mut result| {
+        result.publication_deadline = handover::build_deadline(handover, &result, now, started)?;
+        Ok(result)
+    });
+    let mut result = match candidate {
+        Ok(result) => result,
+        Err(error) => {
+            if let Some(rotation) = waiting.filter(|_| {
+                mode == PlayoutBuildMode::Refresh
+                    && !matches!(
+                        error,
+                        MaintenanceError::Scheduling(SchedulingError::Cancelled)
+                    )
+            }) {
+                crate::repositories::jukebox::retry::after_scheduling_failure(
+                    pool,
+                    rotation.requests.iter().map(|request| request.id).collect(),
+                    Some(publication_guard),
+                    Utc::now(),
+                )
+                .await?;
+            }
+            return Err(error);
+        }
+    };
+    result.publication_guard = Some(publication_guard);
+    Ok(result)
 }
 
 async fn build_playout(
@@ -984,10 +1049,8 @@ async fn build_playout(
     started: std::time::Instant,
     guard: &mut PlayoutLockGuard,
 ) -> Result<()> {
-    let hls_sessions = execution.hls_sessions;
-    let cancelled = execution.cancelled;
     let playout_id = build_request.playout_id;
-    if cancelled.is_some_and(|check| check()) {
+    if execution.cancelled.is_some_and(|check| check()) {
         return Err(SchedulingError::Cancelled.into());
     }
     let repository = SqlitePlayoutRepository(pool.clone());
@@ -995,6 +1058,13 @@ async fn build_playout(
     // The write transaction rejects changes that arrive while Lua/engines run.
     let publication_guard = crate::scan_refresh::publication_guard(pool, playout_id).await?;
     let mut playout = repository.get_with_anchor(playout_id).await?;
+    let jukebox_floor = crate::repositories::jukebox::preservation::prepare_refresh(
+        pool,
+        playout.channel_id,
+        now,
+        &mut build_request,
+    )
+    .await?;
     build_request.validate_preservation(playout.schedule_kind)?;
     if playout.schedule_kind == PlayoutScheduleKind::None {
         return Ok(());
@@ -1008,8 +1078,8 @@ async fn build_playout(
                 now,
                 started,
             },
-            hls_sessions,
-            cancelled,
+            execution.hls_sessions,
+            execution.cancelled,
             guard,
         )
         .await?
@@ -1028,16 +1098,10 @@ async fn build_playout(
     let max_playout_offset = load_max_mirror_playout_offset(pool, playout.channel_id).await?;
     let mut reference_data =
         load_scheduling_reference_data(pool, &playout, now, max_playout_offset).await?;
-    reference_data.max_playout_offset = max_playout_offset;
     reference_data.preservation = build_request.preservation;
-    let handover = if (hls_sessions.is_some() || execution.next.is_some())
-        && handover::preserves_programmes(build_request, playout.schedule_kind)
-    {
-        Some(handover::Window::load(pool, playout.channel_id, now).await?)
-    } else {
-        None
-    };
-    reference_data.preservation_not_before = handover.map(|window| window.not_before);
+    let handover = handover::for_build(pool, build_request, &playout, execution, now).await?;
+    reference_data.preservation_not_before =
+        handover.map(|window| window.not_before).max(jukebox_floor);
     let channel_info = load_playout_channel_info(pool, playout.channel_id).await?;
     reference_data.channel_playout_mode = channel_info.playout_mode;
 
@@ -1058,14 +1122,15 @@ async fn build_playout(
         mode: build_request.mode,
         reference_data,
     };
-    let mut result =
-        generate_playout(pool, request, cancelled, execution.scripted_teletext).await?;
-    result.publication_guard = Some(publication_guard);
-    let publication_clock = match handover {
-        Some(window) => window.publication_clock(&result, now)?,
-        None => result.retain_through,
-    };
-    result.publication_deadline = publication_deadline(publication_clock, now, started)?;
+    let result = build_candidate(
+        pool,
+        request,
+        execution,
+        handover,
+        started,
+        publication_guard,
+    )
+    .await?;
     let published_next = Box::pin(publication::publish_build(
         &repository,
         &result,
@@ -1089,7 +1154,7 @@ async fn build_playout(
         &result,
         channel_info.playout_mode,
         publication::Notifications {
-            sessions: hls_sessions,
+            sessions: execution.hls_sessions,
             published_next: &published_next,
         },
     )
@@ -1642,13 +1707,9 @@ fn daily_rebuild_due(value: Option<&str>, now: DateTime<Utc>) -> bool {
     let Some(rebuild_time) = parse_daily_rebuild_time(value) else {
         return false;
     };
-    let local_now = chrono::Local::now();
+    let local_now = ersatzrs_time::Local::now();
     let target_naive = local_now.date_naive().and_time(rebuild_time);
-    let Some(target_local) = local_now
-        .timezone()
-        .from_local_datetime(&target_naive)
-        .single()
-    else {
+    let Some(target_local) = local_now.timezone().resolve_local(&target_naive).single() else {
         return false;
     };
     let target = target_local.with_timezone(&Utc);

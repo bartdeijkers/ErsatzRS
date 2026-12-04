@@ -11,7 +11,6 @@ use std::{
 };
 
 use axum::{routing::get, Router};
-use chrono::Utc;
 use ersatzrs_addon_contract::AddonManifest;
 use ersatzrs_app::teletext_guide::SuppliedTeletextGuideContext;
 use ersatzrs_core::repositories::{
@@ -26,6 +25,7 @@ use ersatzrs_infra::transcode_capacity::{
     active_transcode_snapshot, active_transcode_test_guard_for_tests, load_active_transcode_limit,
     reset_active_transcode_state_for_tests, DEFAULT_ACTIVE_TRANSCODE_LIMIT,
 };
+use ersatzrs_time::Utc;
 use futures_util::StreamExt as _;
 use serde_json::{json, Value};
 use sqlx::Executor as _;
@@ -34,7 +34,7 @@ use tower::ServiceExt as _;
 use super::super::teletext_retained_output::runtime_tests::{decode_text, exact_tool, probe};
 use crate::host::{
     router::{build_app, build_internal_app},
-    state::{AppState, IptvAccessTokenVerifier, SystemStartup},
+    state::{AppState, SystemStartup},
     teletext_channel_documents::prepare_channel_teletext_document_candidate,
     teletext_designs::{
         request_original_teletext_design_publication, save_original_teletext_design_candidate,
@@ -299,6 +299,7 @@ async fn application(root: &Path, provider: &Server) -> AppState {
             name: "Synthetic routed".into(),
             ffmpeg_profile_id: 1,
             is_enabled: true,
+            teletext_enabled: true,
             streaming_mode: StreamingMode::TransportStream,
             preferred_audio_language_code: Some("eng".into()),
             ..Default::default()
@@ -319,7 +320,7 @@ async fn application(root: &Path, provider: &Server) -> AppState {
         ersatzrs_ffmpeg::FfmpegRuntimeReport::for_tests(),
         uuid::Uuid::nil(),
         2,
-        IptvAccessTokenVerifier::disabled(),
+        false,
         sender,
         ersatzrs_core::locking::EntityLocker::default(),
     )
@@ -432,6 +433,7 @@ async fn install_and_accept(state: &AppState, root: &Path) -> i64 {
 async fn publish_original(state: &AppState) -> i64 {
     let policy = parse_native_teletext_runtime_policy(POLICY).unwrap();
     let guide = SuppliedTeletextGuideContext {
+        page_layout: None,
         generation: GENERATION,
         locale: "nl",
         supported_locales: &["nl"],

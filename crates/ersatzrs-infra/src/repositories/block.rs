@@ -482,6 +482,14 @@ impl BlockRepository for SqliteBlockRepository {
 
     async fn editor_options_admin(&self) -> Result<BlockEditorOptionsAdmin> {
         Ok(BlockEditorOptionsAdmin {
+            jukebox_collection_ids: sqlx::query_scalar::<_, i64>(
+                r#"SELECT "CollectionId" FROM "JukeboxEdition""#,
+            )
+            .fetch_all(&self.0)
+            .await
+            .repository()?
+            .into_iter()
+            .collect(),
             collections: list_named_options(
                 &self.0,
                 r#"SELECT "Id", "Name" FROM "Collection" ORDER BY "Name", "Id""#,
@@ -1069,7 +1077,7 @@ fn map_block(row: &DbRow) -> Result<Block> {
         block_group_id: row.try_get("BlockGroupId").repository()?,
         name: row.try_get("Name").repository()?,
         updated_ticks,
-        duration: chrono::Duration::minutes(minutes),
+        duration: ersatzrs_time::Duration::minutes(minutes),
         stop_scheduling: decode_enum_column("block stop_scheduling", row, "StopScheduling")?,
         item_ids: Vec::new(),
     })

@@ -66,6 +66,107 @@ References:
   short segmenter idle timeout, fetches a real HLS segment, waits for session
   cleanup, then repeats the cleanup proof through the `mode=ts` wrapper.
 
+Run the `teletext capacity recovery` cases in
+`tests/e2e/teletext-channel-profiles.spec.ts` through the isolated Playwright
+wrapper with `--grep 'teletext capacity recovery' --headed --workers=1`.
+They exercise the native readiness/capacity form in both JavaScript modes:
+global-scope consent, protected custom policies, explicit replacement and
+invalid-policy repair. The fixture restores global policies after each case. Locale setup also primes
+absent date/time defaults before safety snapshots, preserves saved choices and
+restores their original values and presence.
+This browser scope does not establish transport carriage or native Windows
+acceptance; those remain in `teletext-admin-recovery-flow`.
+
+Run the `published custom fields report` cases in
+`tests/e2e/teletext-restart-flow.spec.ts` through the isolated Playwright wrapper
+with qualified FFmpeg9 and `--grep 'published custom fields report' --headed --workers=1`.
+Select the qualified managed package explicitly with `ERSATZRS_FFMPEG_DIR`
+(the directory containing `bin/`), `FFMPEG_PATH` and `FFPROBE_PATH`; record
+their executable hashes. The wrapper's optional local FFmpeg override can be
+an older build without the accepted concat-clock fixes. Leave browser `TMPDIR`
+at its ordinary short system path; application fixtures stay under repo `tmp/`.
+They cover Chromium/Firefox, hydrated English and no-JS Dutch, actual page-local
+projection failure, retained Health/recovery, independently decoded pages and AV,
+and an actual host replacement after deleting the latest elements and crossing
+a real minute. Leave the polling page before deliberately stopping its host;
+keep the zero-console/page-error assertion. This Base live-policy-v2 synthetic
+producer proof does not substitute for the production guide-worker join,
+programme transitions, final transport gates or native Windows acceptance.
+
+The opt-in `ordinary bitrate bursts retain scanned captions` case in
+`teletext-guide-authoring-flow.spec.ts` also needs
+`RUST_LOG=info,ersatzrs_web::transport::iptv::teletext_provenance=debug` for its
+owner-bound expiry proof. Request log offsets assign the response; packet hashes,
+saved guide metadata, all raw PMT sections and actual sink ACKs qualify its
+handover. Pages 200/201 are decoded from the unmodified recovered suffix.
+The raw strict transport check remains independent; an expiry receipt cannot
+waive a subtitle timing failure. Source and 8 MiB/30-second capture bounds stay
+unchanged.
+
+Set `ERSATZRS_TELETEXT_CUSTOM_FIELDS_BOUNDARY=1` and select
+`--grep "immutable custom pages refresh"` to run the joined custom-page variant
+with two genuinely scanned movie identities and distinct programme
+titles. Pages150/151 remain published after their latest elements are deleted.
+Each output selects its own channel's real guide through the existing form.
+The fixture starts Reset during seconds14–16: the clear-cue direct capture
+must independently decode both sides of a real minute tick; the Legacy capture
+qualifies the actual programme transition with the existing guide-only oracle.
+This isolated fixture provides three transcode leases: the preceding direct
+capture may still be draining when the Legacy wrapper and encoder start. It
+restores the original setting afterward. Production admission limits, every
+strict oracle, and the original capture bounds remain unchanged.
+The boundary qualifier retains a shutdown withdrawal separately only after the
+window containing the final captured packet was flushed and no delivery event
+exists for that proposal. Repeated candidate reads must identify one exact
+immutable runtime. Packet hashes, expiry, signalling and complete-cycle ACKs
+remain mandatory; neither diagnostic case waives caption timing.
+
+For the custom subpage-cycle proof, set
+`ERSATZRS_TELETEXT_CUSTOM_CYCLE_BOUNDARY=1` and select
+`--grep "immutable custom subpage cycles"`. The same isolated scanned-caption
+case publishes two subpages on150 at1s and on151 at2s, edits the library cycle
+to20s, then deletes the elements. The checked original, independent FFprobe
+header/PTS measurements and libzvbi rows must retain the published cycles in
+cold, minute-field and recovered programme output beside the production guide.
+All existing capture, caption, AV, transport, scope and ACK gates remain required.
+Measure complete dwells separately from the initial partial observation. Use the
+existing bounded page-start/B.9 placement contract; an assumed200ms maximum
+placement delay is invalid under the qualified bitrate bursts. Retain raw
+measurements and negative trials. Source-caption timing still uses its8ms bound.
+
+For the effective custom-page guide-worker proof, set
+`ERSATZRS_TELETEXT_CUSTOM_EFFECTIVE_BOUNDARY=present`, then run a separate
+`absent` trial with `--grep "actual Lua interval with scanned captions"`.
+Use the same qualified runtime, scanner, caption sources and production package
+as the custom-field boundary case. Actual Lua Reset selects the production
+profile for the exact eight-programme interval. Effective Check/publication and
+its saved refresh role must retain the immutable original after last-element
+deletion or first-link addition. The existing ordinary captures, native guide
+regeneration, independent custom/guide decoding, source-bound 8 ms caption
+checks, raw cadence flags, AV, packet hashes and sink ACKs stay mandatory.
+The boundary oracle checks the exact saved original Lua cap separately from
+source-guide expiry; a runtime cannot extend or substitute it. Test discovery
+and the offline oracle controls do not establish a passing runtime trial.
+For actual Off/custom expiry, set `ERSATZRS_TVGUIDE_LUA_FLOW=1` and run
+`ERSATZRS_TELETEXT_CUSTOM_LUA_FLOW=present`, then a separate `absent` trial,
+with `--grep "production TV-guide Lua custom Off"`. Both require fresh captures
+and the matched candidate; direct-evidence reuse is refused. The opt-in variant
+uses bounded 300s synthetic AV and 120s On for field failure/recovery; the original
+60s Off, 8MiB/30s capture and 300s overall timeout remain unchanged. Publish Base
+with opposite custom membership, retain On6 and Off4 originals after link edits,
+and independently decode the same Legacy response across exact Off expiry.
+The `lua-off` boundary oracle checks saved identities/caps, request/epoch,
+packet hashes, PMT/source AV, installation and complete-cycle ACKs. ADR0124
+permits finishing the current logical cycle; starting another after expiry is
+refused. A confirmed Off absence does not require a redundant withdrawal.
+The absence variant also faults only a future output-channel projection after
+AV starts, checks page-local blanking and clock-page liveness, retained Health
+and acknowledged recovery. Its independent guide source stays unchanged.
+AV decoder output uses the demux timebase without timestamp repair; require
+strict raw DTS/decoded PTS monotonicity and exact video-frame count/PTS equality,
+exit0 and empty stderr. This synthetic AV proof does not replace scanned-caption
+qualification. Browser/restart and final playback/ready-CI gates remain required.
+
 ## Add-on list task workspace
 
 AMM-N-01B task routes render populated native forms through
@@ -247,7 +348,14 @@ stabilisation. Apply them every time you wire interactive UI:
 CPU or slowing I/O, then requires hydration within the existing 15-second
 bound and exercises real settings validation. It must run on Chromium and
 Firefox. A second scenario holds the WASM request behind a controllable barrier
-and verifies that document load is distinct from hydration readiness. The
+and verifies that document load is distinct from hydration readiness. A third
+follows a link while a local server stalls the real WASM request, once before
+its response headers and once after its first bytes, and requires no page
+error. Firefox reports the first cancellation as `TypeError: NetworkError` and
+the second as `AbortError`; the bootstrap records either as phase `aborted`
+instead of throwing, a `TypeError` only once `beforeunload` has fired. Do not
+stall that request inside `page.route`; Firefox then reports a `NetworkError`
+while the page stays, which remains a real startup failure. The
 affected add-on specs share `tests/e2e/hydration.ts`, which reports
 document readiness, visibility, bootstrap phase and package-resource timings
 on failure without cookies, request bodies or full resource URLs.
@@ -407,6 +515,20 @@ identity. It exercises Chromium and Firefox with JavaScript enabled and disabled
 Run `dependent-group-selections.spec.ts` for Deco and Playout Templates group
 changes. It verifies cleared child IDs, replacement save/reload persistence and
 retained date filters in Chromium and Firefox, using the wrapper's isolated database.
+
+Run `upstream-tail-health.spec.ts` for local date-added/Jellyfin index warnings
+and the actual selected Next executable's session/cache Health contract. It checks persisted
+Refresh results and recovery in English/Dutch, both themes and JS/no-JS. Set
+`ERSATZRS_E2E_NEXT_SESSION_CACHE=false` for the actual C5 session-refusal control;
+the default expects the application's qualified modern runtime candidate.
+Run the Next cases against both actual executables for that compatibility claim.
+Disabling the synthetic unsupported channel proves Health recovery, not a worker
+upgrade. Backend scan tests separately own actual creation-time backfill and
+provider routing repair; the browser fixtures reproduce their persisted effects.
+The wrapper exports `E2E_APP_DATA_DIR` alongside the state/database roots for
+the owned per-channel overlay fixture. Modern-runtime cases reject a future
+schema, show the localized validated range, then recover after a supported
+indexed overlay is written; the prior file is restored after the case.
 
 Scripted admin parity checks live under `tests/e2e/`. CI runs the full
 configured Playwright suite by default through:

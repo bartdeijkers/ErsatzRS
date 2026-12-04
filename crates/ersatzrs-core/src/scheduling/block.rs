@@ -4,14 +4,15 @@ mod preservation_tests;
 
 #[path = "block_preservation.rs"]
 mod preservation;
+pub use preservation::validate_block_history_through;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, TimeZone, Timelike, Utc};
 use ersatzrs_domain::{
     BlockStopScheduling, CollectionType, DecoBreakPlacement, EntityId, FillerKind, PlaybackOrder,
     PlayoutItem,
 };
+use ersatzrs_time::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, TimeZone, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -236,15 +237,15 @@ fn matches_integer_filter(values: &[i32], needle: i32) -> bool {
     values.is_empty() || values.contains(&needle)
 }
 
-fn csharp_day_of_week(weekday: chrono::Weekday) -> i32 {
+fn csharp_day_of_week(weekday: ersatzrs_time::Weekday) -> i32 {
     match weekday {
-        chrono::Weekday::Mon => 1,
-        chrono::Weekday::Tue => 2,
-        chrono::Weekday::Wed => 3,
-        chrono::Weekday::Thu => 4,
-        chrono::Weekday::Fri => 5,
-        chrono::Weekday::Sat => 6,
-        chrono::Weekday::Sun => 0,
+        ersatzrs_time::Weekday::Mon => 1,
+        ersatzrs_time::Weekday::Tue => 2,
+        ersatzrs_time::Weekday::Wed => 3,
+        ersatzrs_time::Weekday::Thu => 4,
+        ersatzrs_time::Weekday::Fri => 5,
+        ersatzrs_time::Weekday::Sat => 6,
+        ersatzrs_time::Weekday::Sun => 0,
     }
 }
 
@@ -482,15 +483,12 @@ fn schedule_updated_blocks(
     Ok(())
 }
 
-fn schedule_block_items(
+fn next_block_boundary(
     request: &SchedulingRequest,
     block: &EffectiveBlock,
-    collection_etags: &BTreeMap<String, String>,
-    smart_shuffle_state: &mut super::SchedulingSmartShuffleState,
-    result: &mut SchedulingResult,
-) -> Result<(), SchedulingError> {
-    let block_finish = block.start + block.duration;
-    let mut current_time = request
+    result: &SchedulingResult,
+) -> DateTime<Utc> {
+    request
         .reference_data
         .existing_items
         .iter()
@@ -499,8 +497,24 @@ fn schedule_block_items(
         .map(|item| item.finish)
         .max()
         .unwrap_or(block.start)
-        .max(block.start);
+        .max(block.start)
+}
 
+fn schedule_block_items(
+    request: &SchedulingRequest,
+    block: &EffectiveBlock,
+    collection_etags: &BTreeMap<String, String>,
+    smart_shuffle_state: &mut super::SchedulingSmartShuffleState,
+    result: &mut SchedulingResult,
+) -> Result<(), SchedulingError> {
+    let block_finish = block.start + block.duration;
+    let mut current_time = next_block_boundary(request, block, result);
+
+    if request.mode == super::PlayoutBuildMode::Refresh
+        && request.reference_data.preservation == super::PlayoutPreservation::KeepCurrent
+    {
+        current_time = current_time.max(request.start);
+    }
     for block_item in &block.items {
         if current_time >= block_finish {
             break;
@@ -535,7 +549,13 @@ fn schedule_block_items(
             current_time,
             tags_by_media_id,
         );
-        let Some(media_item) = source.enumerator.current().cloned() else {
+        let Some((claim, media_item)) = select_rotation_item(
+            request,
+            block_item,
+            &source,
+            current_time..block_finish,
+            result,
+        ) else {
             break;
         };
         let item_finish = current_time + media_item.duration;
@@ -545,7 +565,7 @@ fn schedule_block_items(
             break;
         }
 
-        let item = effective_block_playout_item(
+        let mut item = effective_block_playout_item(
             request,
             block,
             block_item,
@@ -554,6 +574,10 @@ fn schedule_block_items(
             collection_etags,
             &source,
         );
+        item.jukebox_request_id = claim;
+        if let Some(id) = claim {
+            result.jukebox_boundaries.insert(id, current_time);
+        }
         let selected_index = source.enumerator.current_index();
         current_time = item.finish;
         smart_shuffle_state.record_unit(
@@ -586,6 +610,35 @@ fn schedule_block_items(
         result.added_items.push(item);
     }
     Ok(())
+}
+
+fn select_rotation_item(
+    request: &SchedulingRequest,
+    item: &EffectiveBlockItem,
+    source: &super::block_sources::BlockSource,
+    window: std::ops::Range<DateTime<Utc>>,
+    result: &SchedulingResult,
+) -> Option<(Option<EntityId>, SchedulingMediaItem)> {
+    if let Some(rotation) = request.reference_data.jukebox.as_ref().filter(|_| {
+        item.include_in_program_guide
+            && item.collection_key.collection_type == CollectionType::Collection
+    }) {
+        if let Some((id, video)) = rotation.select(
+            item.collection_key.collection_id,
+            window.start,
+            window.end,
+            &source.enumerator.items,
+            &request.reference_data.existing_items,
+            result,
+        ) {
+            return Some((Some(id), video.clone()));
+        }
+    }
+    source
+        .enumerator
+        .current()
+        .cloned()
+        .map(|video| (None, video))
 }
 
 fn effective_block_playout_item(
@@ -1523,8 +1576,8 @@ fn history_key_for_default_filler(deco: &EffectiveDeco) -> String {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{DateTime, Duration, NaiveTime, Utc};
     use ersatzrs_domain::{Playout, PlayoutItem};
+    use ersatzrs_time::{DateTime, Duration, NaiveTime, Utc};
 
     use super::*;
     use crate::scheduling::{

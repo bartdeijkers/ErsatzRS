@@ -248,12 +248,12 @@ async fn dynamic(
 ) {
     let parts = binding.split('/').collect::<Vec<_>>();
     assert_eq!(parts.len(), 4);
-    let now = chrono::DateTime::parse_from_rfc3339(one(headers, "x-etv-now"))
+    let now = ersatzrs_time::DateTime::parse_from_rfc3339(one(headers, "x-etv-now"))
         .unwrap()
-        .with_timezone(&chrono::Utc);
-    let until = chrono::DateTime::parse_from_rfc3339(one(headers, "x-etv-until"))
+        .with_timezone(&ersatzrs_time::Utc);
+    let until = ersatzrs_time::DateTime::parse_from_rfc3339(one(headers, "x-etv-until"))
         .unwrap()
-        .with_timezone(&chrono::Utc);
+        .with_timezone(&ersatzrs_time::Utc);
     let item = host
         .resolve_dynamic(
             parts[0].parse().unwrap(),
@@ -339,6 +339,7 @@ async fn check_presentation_edit(
         .await
         .presentation_edit_keeps_grant
         .push(described && opened);
+    check_physical_map_edit(host, instance, source).await;
     let original: String = sqlx::query_scalar(r#"SELECT "Path" FROM "MediaFile" WHERE "Id"=1"#)
         .fetch_one(&host.pool)
         .await
@@ -372,4 +373,23 @@ async fn send(
         let _ = socket.write_all(body).await;
     }
     let _ = socket.shutdown().await;
+}
+
+async fn check_physical_map_edit(host: &host::NextHost, instance: uuid::Uuid, source: uuid::Uuid) {
+    let changed = sqlx::query(r#"UPDATE "ProviderStreamIndex" SET "SourceStreamIndex"="SourceStreamIndex"+10 WHERE "MediaVersionId"=100"#)
+        .execute(&host.pool).await.unwrap();
+    if changed.rows_affected() == 0 {
+        return;
+    }
+    let denied = host.retained_source_length(instance, source).await.is_err()
+        && host
+            .open_retained_source(instance, source, 0, 188)
+            .await
+            .is_err();
+    sqlx::query(r#"UPDATE "ProviderStreamIndex" SET "SourceStreamIndex"="SourceStreamIndex"-10 WHERE "MediaVersionId"=100"#)
+        .execute(&host.pool).await.unwrap();
+    assert!(
+        denied,
+        "changed physical map must revoke the exact retained-source grant"
+    );
 }

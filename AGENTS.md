@@ -181,8 +181,8 @@ implemented Level 2.5 remains experimental with enhanced-only acceptance deferre
 The three stable release deliveries are recorded in `docs/progress/`; unavailable
 native ARM hardware, macOS, optional QTeletextMaker and the explicitly deferred
 1.2.0 Docker image retain their recorded limitations. Do not infer six-platform,
-full enhanced or Docker acceptance. "The Box" video-jukebox work remains Phase 10
-and requires an applicable new maintainer task. Keep the health-check engine
+full enhanced or Docker acceptance. The five Phase 10 video-jukebox milestones are complete
+under ADR 0141. Milestone p10a-03 records the qualified Next worker and platform scope. Keep the health-check engine
 current whenever later work changes FFmpeg capabilities, hardware acceleration,
 schema readiness, media-item state, metadata, schedules or provider availability.
 Run `cargo xtask progress next` for the authoritative current focus and remaining
@@ -280,8 +280,8 @@ cargo run --bin ersatzrs-web
 # Verify the server is up.
 curl http://127.0.0.1:8409/healthz
 
-# Run the full mediaserver with IPTV JWT enforcement enabled.
-JWT__IssuerSigningKey=dev-secret cargo run --bin ersatzrs-web
+# IPTV streams are unauthenticated. Remove legacy JWT signing-key variables
+# and restart the server. Use a VPN or authenticated reverse proxy for remote access.
 
 # Run a one-shot media scan against the same database.
 # Defaults to ~/.ersatzrs/ErsatzRS.db when DATABASE_URL is unset.
@@ -405,7 +405,9 @@ Read the relevant contract before changing that area:
   **no maintainer-machine absolute paths** (`/home/<user>/...`, `/Users/<user>/...`,
   `C:\Users\...`, or other local mount paths) — use repo-relative paths and the
   `$ERSATZTV_SRC` env var; small reviewable changes; Conventional Commits; and
-  ErsatzTV behavior preserved unless an ADR records the deviation.
+  ErsatzTV behavior preserved unless an ADR records the deviation. Its
+  [Labels](CONTRIBUTING.md#labels) section lists the available labels and when
+  to apply them (for example `heavy-checks`).
 - [CHANGELOG.md](CHANGELOG.md) for the main release overview; keep
   `[Unreleased]` current for notable changes.
 - [BUILD.md](BUILD.md) before changing the build cycle, profile flags,

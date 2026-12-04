@@ -1,8 +1,8 @@
 //! Canvas publication separates stable occurrence identity from process credentials.
 
-use chrono::{DateTime, TimeDelta, Utc};
 use ersatzrs_core::repositories::{RepositoryError, Result};
 use ersatzrs_domain::{Channel, ChannelWatermarkMode, FFmpegProfileVideoFormat};
+use ersatzrs_time::{DateTime, TimeDelta, Utc};
 use serde::Serialize;
 
 use crate::{
@@ -108,14 +108,15 @@ pub(super) async fn project(
         return Ok(None);
     }
     let resolution = &profile.resolution;
-    if graphics.is_empty()
-        && !watermarks
-            .iter()
-            .any(|selected| selected.watermark.mode != ChannelWatermarkMode::None)
-    {
+    let ticker = ticker_enabled(pool, channel.id, media).await?;
+    let has_watermarks = watermarks
+        .iter()
+        .any(|selected| selected.watermark.mode != ChannelWatermarkMode::None);
+    if !ticker && graphics.is_empty() && !has_watermarks {
         return Ok(None);
     }
-    if graphics.is_empty()
+    if !ticker
+        && graphics.is_empty()
         && watermarks.iter().all(|selected| {
             matches!(
                 selected.watermark.mode,
@@ -164,7 +165,9 @@ pub(super) async fn project(
             .and_then(|video| video.square_pixel_frame_size(frame)),
         _ => Some(frame),
     };
-    let region = if graphics.is_empty() {
+    let region = if ticker && graphics.is_empty() && !has_watermarks {
+        Some(playback::jukebox_ticker::region(frame))
+    } else if !ticker && graphics.is_empty() {
         region::measure(watermarks, frame, content).await
     } else {
         None
@@ -188,6 +191,18 @@ pub(super) async fn project(
                 .map(ersatzrs_ffmpeg::FrameRate::r_frame_rate),
         ),
     })))
+}
+
+async fn ticker_enabled(pool: &DbPool, channel_id: i64, media: &ScheduledMedia) -> Result<bool> {
+    // A staged build owns its new schedule inside an uncommitted transaction.
+    if let Some(candidate) = &media.candidate_overlays {
+        return Ok(candidate.jukebox_ticker);
+    }
+    crate::jukebox_viewer::ticker_enabled_at(pool, channel_id, media.item.start)
+        .await
+        .map_err(|_| {
+            RepositoryError::unavailable("Next graphics projection", "jukebox edition unavailable")
+        })
 }
 
 fn canvas_hint(width: u32, height: u32, frame_rate: Option<String>) -> protocol::ProbeHint {

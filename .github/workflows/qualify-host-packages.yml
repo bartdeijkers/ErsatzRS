@@ -1,0 +1,172 @@
+name: Qualify complete host packages
+on:
+  workflow_call:
+    inputs:
+      expected_sha:
+        type: string
+        required: true
+      runner:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target
+  LEPTOS_HASH_FILES: "false"
+  LEPTOS_OUTPUT_NAME: ersatzrs-web
+
+jobs:
+  web-assets:
+    name: Verify candidate identity and build release web assets
+    runs-on: [self-hosted, ersatzrs-linux-release]
+    steps:
+      - name: Require the exact manually selected commit and release runners
+        shell: bash
+        env:
+          EXPECTED: ${{ inputs.expected_sha }}
+          RUNNER_POOL: ${{ inputs.runner }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF_TYPE" == branch ]]
+          [[ "$RUNNER_POOL" == self-hosted && "$EXPECTED" =~ ^[0-9a-f]{40}$ && "$GITHUB_SHA" == "$EXPECTED" ]]
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/release-web-assets
+
+  qualify:
+    name: Qualify complete package (${{ matrix.rid }})
+    needs: web-assets
+    runs-on: ${{ fromJSON(matrix.runner) }}
+    timeout-minutes: 720
+    env:
+      CARGO_BUILD_JOBS: "1"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      RID: ${{ matrix.rid }}
+      PLATFORM: ${{ matrix.platform }}
+      LOCAL_IMAGE: ersatzrs-candidate:${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.rid }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            runner: '["self-hosted","ersatzrs-windows-release"]'
+            target: x86_64-pc-windows-msvc
+            cross: false
+            archive: zip
+            platform: ""
+          - rid: linux-x64
+            runner: '["self-hosted","ersatzrs-linux-release"]'
+            target: x86_64-unknown-linux-gnu
+            cross: false
+            archive: tar.gz
+            platform: linux/amd64
+          - rid: linux-arm64
+            runner: '["self-hosted","ersatzrs-linux-release"]'
+            target: aarch64-unknown-linux-gnu
+            cross: true
+            archive: tar.gz
+            platform: linux/arm64
+          - rid: linux-arm
+            runner: '["self-hosted","ersatzrs-linux-release"]'
+            target: armv7-unknown-linux-gnueabihf
+            cross: true
+            archive: tar.gz
+            platform: linux/arm/v7
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/release-host-build
+        with:
+          rid: ${{ matrix.rid }}
+          target: ${{ matrix.target }}
+          cross: ${{ matrix.cross }}
+      - uses: ./.github/actions/release-docker-inputs
+        if: matrix.platform != ''
+        with:
+          candidate-rid: ${{ matrix.rid }}
+      - id: archive
+        uses: ./.github/actions/release-host-archive
+        with:
+          rid: ${{ matrix.rid }}
+          target: ${{ matrix.target }}
+          archive: ${{ matrix.archive }}
+          version: candidate-${{ github.sha }}
+          next-snapshot-dir: ${{ matrix.platform != '' && '.next-snapshot' || '' }}
+      - name: Keep host package outputs outside the Docker build context
+        if: matrix.platform != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/host-package-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$RID"
+          mkdir "$output"
+          mv "$ARCHIVE_PATH" "ersatzrs-candidate-$GITHUB_SHA-$RID" "$output/"
+          echo "ARCHIVE_PATH=$output/$ARCHIVE_PATH" >> "$GITHUB_ENV"
+      - name: Retain the exact complete archive for independent acceptance
+        uses: actions/upload-artifact@v7
+        with:
+          name: host-candidate-${{ github.sha }}-${{ matrix.rid }}
+          path: ${{ env.ARCHIVE_PATH }}
+          if-no-files-found: error
+          compression-level: 0
+
+      - uses: docker/setup-qemu-action@v4
+        if: matrix.cross
+        with:
+          platforms: arm64,arm
+      - uses: docker/setup-buildx-action@v4
+        if: matrix.platform != ''
+      - name: Load this platform's production image locally
+        id: image
+        if: matrix.platform != ''
+        shell: bash
+        env:
+          VERSION: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          docker buildx bake --file docker-bake.hcl ersatzrs-release \
+            --set "ersatzrs-release.platform=$PLATFORM" \
+            --set "ersatzrs-release.tags=$LOCAL_IMAGE" \
+            --set "ersatzrs-release.labels.org.opencontainers.image.revision=$GITHUB_SHA" \
+            --set "ersatzrs-release.output=type=docker"
+          test "$(docker image inspect "$LOCAL_IMAGE" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')" = "$GITHUB_SHA"
+      - name: Exercise the extracted host archive
+        if: ${{ !cancelled() && steps.archive.outcome == 'success' && (!matrix.cross || steps.image.outcome == 'success') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          probe=(python scripts/release/qualify-official-addon-host.py --rid "$RID" --sha "$GITHUB_SHA")
+          runtime=()
+          case "$RID" in
+            linux-arm|linux-arm64) runtime+=(--runtime-image "$LOCAL_IMAGE") ;;
+          esac
+          "${probe[@]}" --archive "$ARCHIVE_PATH" "${runtime[@]}" --evidence "evidence/$RID-archive.json"
+      - name: Exercise this platform's production runtime
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python scripts/release/qualify-official-addon-host.py --rid "$RID" --sha "$GITHUB_SHA" \
+            --image "$LOCAL_IMAGE" --evidence "evidence/$RID-image.json"
+      - name: Retain package runtime evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: host-evidence-${{ github.sha }}-${{ matrix.rid }}
+          path: evidence/
+          if-no-files-found: warn
+      - name: Remove this job's local candidate image
+        if: always() && matrix.platform != ''
+        shell: bash
+        run: |
+          if docker image inspect "$LOCAL_IMAGE" >/dev/null 2>&1; then
+            docker image rm "$LOCAL_IMAGE"
+          fi

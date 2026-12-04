@@ -293,8 +293,9 @@ struct PendingOutput {
 /// a new page does not start while the received output shows no room for the
 /// whole page, waiting at most `MAX_PAGE_START_DEFERRED_INTERVALS`; and nothing waits
 /// beyond the B.6 acquisition bound. Its PTS names the interval that actually
-/// carries it. Exhausted deferral fails the epoch explicitly: pages are never
-/// silently dropped.
+/// carries it. Strict delivery rejects exhausted deferral. Live display
+/// recovery can close an interrupted cycle and resume at a fresh header.
+/// Only a fully transmitted cycle produces a completion receipt.
 ///
 /// A prepared window is immutable and must be acknowledged after real sink
 /// delivery before another can be prepared. The epoch token prevents using a
@@ -339,8 +340,17 @@ pub struct TeletextOutputGate {
     // Whether this epoch has received any null packet at all. Deferral only
     // makes sense for a constant-rate source that has shown spare capacity.
     null_capacity_seen: bool,
+    recovery: LiveRecovery,
     // Unexposed source bytes and delivered PMT continuity after a failure.
     plain: Option<TeletextPlainContinuation>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LiveRecovery {
+    Strict,
+    Active,
+    // The closing FF permits a transition but cannot prove a full edition.
+    ClosingInterruptedCycle,
 }
 
 /// One planned batch whose own interval lacked null capacity.
@@ -352,6 +362,16 @@ struct DeferredBatch {
 }
 
 impl TeletextOutputGate {
+    /// Allow a live viewer to reacquire display pages after null-slot starvation.
+    /// Strict qualification, PCR validation and sink acknowledgement still apply.
+    pub fn enable_live_recovery(&mut self) {
+        if matches!(self.delivery_start, DeliveryStart::OnArrival)
+            && self.recovery == LiveRecovery::Strict
+        {
+            self.recovery = LiveRecovery::Active;
+        }
+    }
+
     /// Bind an immutable authored set and explicit policy to a new output epoch.
     /// # Errors
     /// Rejects invalid source identities, clocks, retention and timing budgets.
@@ -545,6 +565,7 @@ impl TeletextOutputGate {
             mot_retirement: None,
             deferred: None,
             null_capacity_seen: false,
+            recovery: LiveRecovery::Strict,
             plain: None,
         })
     }
@@ -629,16 +650,7 @@ impl TeletextOutputGate {
     /// # Errors
     /// Rejects failed/closed epochs or unrepresentable deadlines.
     pub fn next_deadline(&self) -> Result<Option<Duration>, TeletextOutputError> {
-        self.ensure_open()?;
-        let mut deadline = self
-            .buffer_ref()?
-            .first_arrival()?
-            .map(|arrival| {
-                arrival
-                    .checked_add(self.config.max_hold)
-                    .ok_or(TeletextOutputError::Arithmetic)
-            })
-            .transpose()?;
+        let mut deadline = self.holding_deadline()?;
         if let Some(pending) = &self.pending {
             let hold = pending
                 .first_arrival
@@ -665,13 +677,74 @@ impl TeletextOutputGate {
         Ok(deadline)
     }
 
+    /// While a live source is idle between acknowledged windows, the original
+    /// byte holding limit still bounds the wait. A sink write always uses the
+    /// normal delivery deadline, including when it prefetches more source data.
+    /// # Errors
+    /// Rejects closed or failed epochs and clock overflow.
+    pub fn source_read_deadline(&self) -> Result<Option<Duration>, TeletextOutputError> {
+        if self.recovery == LiveRecovery::Strict
+            || self.last_ack.is_none()
+            || self.pending.is_some()
+        {
+            return self.next_deadline();
+        }
+        self.holding_deadline()
+    }
+
+    fn holding_deadline(&self) -> Result<Option<Duration>, TeletextOutputError> {
+        self.ensure_open()?;
+        self.buffer_ref()?
+            .first_arrival()?
+            .map(|at| {
+                at.checked_add(self.config.max_hold)
+                    .ok_or(TeletextOutputError::Arithmetic)
+            })
+            .transpose()
+    }
+
+    /// A producer can pause its byte stream without jumping its encoded PCR.
+    /// Align only wall-clock delivery for the next unexposed window when a
+    /// demand read crossed its deadline. Original arrival ages, source clock,
+    /// physical packet positions, PMT/PES continuity and receipts are retained.
+    /// # Errors
+    /// Rejects expired holding limits, closed sources and unrepresentable times.
+    pub fn resume_after_source_read(
+        &mut self,
+        began: Duration,
+        now: Duration,
+    ) -> Result<(), TeletextOutputError> {
+        if self.recovery == LiveRecovery::Strict
+            || self.last_ack.is_none()
+            || self.pending.is_some()
+        {
+            return Ok(());
+        }
+        self.ensure_source_open()?;
+        let expires = self.delivery_expiry(self.source_start)?;
+        if now < expires || began >= expires {
+            return Ok(());
+        }
+        let holding = self.buffer_mut()?.check_deadline(now).map_err(Into::into);
+        self.fence(holding)?;
+        let due = self.due_at(self.source_start)?;
+        let shift = now.saturating_sub(due).min(now.saturating_sub(began));
+        let origin = self.origin.ok_or(TeletextOutputError::Boundary)?;
+        self.origin = Some(
+            origin
+                .checked_add(shift)
+                .ok_or(TeletextOutputError::Arithmetic)?,
+        );
+        Ok(())
+    }
+
     /// Prepare a complete retained prefix through a physical carousel boundary.
     ///
     /// False retains everything while PSI/clock evidence, source fragments or
     /// local PMT capacity require more bytes. The owner can extend the requested
     /// prefix to the next complete interval. Successful preparation inserts all
-    /// corresponding batches before exposing any bytes. Page/null capacity or
-    /// source failures are terminal; they cannot be rescued by overdue bursts.
+    /// corresponding batches before exposing any bytes. Live display recovery
+    /// can defer a page to a later cycle without emitting overdue bursts.
     /// # Errors
     /// Invalid prefixes, pending delivery, source faults and overdue output fail.
     pub fn prepare_window(
@@ -1130,6 +1203,14 @@ impl TeletextOutputGate {
             })
         };
         match placed {
+            Ok(_) if completes && self.recovery == LiveRecovery::ClosingInterruptedCycle => {
+                self.recovery = LiveRecovery::Active;
+                self.carousel
+                    .as_mut()
+                    .ok_or(TeletextOutputError::Configuration)?
+                    .reacquire_displays();
+                Ok(false)
+            }
             Ok(_) => Ok(completes),
             Err(TeletextMultiplexError::Capacity { needed, available }) => {
                 if !self.null_capacity_seen {
@@ -1139,6 +1220,31 @@ impl TeletextOutputGate {
                 // A source that has shown no spare capacity at all is rejected
                 // at once, before any output is committed, so an optional
                 // output can still fall back to ordinary playback.
+                if self.recovery != LiveRecovery::Strict
+                    && self.last_ack.is_some()
+                    && self.mot_retirement.is_none()
+                    && (!self.null_capacity_seen || intervals >= limit)
+                {
+                    if self.recovery == LiveRecovery::ClosingInterruptedCycle {
+                        // Only the closing FF is pending. Try once per physical
+                        // interval without accumulating a queue of missed pages.
+                        self.defer_carousel_interval()?;
+                        self.deferred = Some(DeferredBatch {
+                            batch,
+                            completes,
+                            intervals: limit,
+                        });
+                        return Ok(false);
+                    }
+                    if self
+                        .carousel
+                        .as_mut()
+                        .is_some_and(TeletextCarousel::interrupt_display_cycle)
+                    {
+                        self.recovery = LiveRecovery::ClosingInterruptedCycle;
+                        return Ok(false);
+                    }
+                }
                 if !self.null_capacity_seen {
                     return Err(TeletextMultiplexError::Capacity { needed, available }.into());
                 }

@@ -1,5 +1,4 @@
 use async_trait::async_trait;
-use chrono::{DateTime, NaiveDateTime, TimeZone, Timelike, Utc};
 use ersatzrs_app::{
     AdminTroubleshootingRuntime, AdminTroubleshootingRuntimeError, PlaybackPreviewLog,
     PlaybackPreviewRequest, PlaybackPreviewStatus,
@@ -38,6 +37,7 @@ use ersatzrs_infra::{
     repositories::Repositories,
     subtitles::rebase_burned_text_subtitle_input,
 };
+use ersatzrs_time::{DateTime, NaiveDateTime, TimeZone, Timelike, Utc};
 use std::path::{Path as FsPath, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, OnceLock};
@@ -862,7 +862,7 @@ fn programme_preview_time(
     let last_second = (finish - start).num_seconds().saturating_sub(1).max(0);
     let seconds = seek.clamp(0, last_second);
     start
-        .checked_add_signed(chrono::Duration::seconds(seconds))
+        .checked_add_signed(ersatzrs_time::Duration::seconds(seconds))
         .ok_or_else(|| "invalid preview programme seek".into())
 }
 
@@ -886,12 +886,12 @@ fn parse_preview_start(value: Option<&str>) -> Option<DateTime<Utc>> {
         .or_else(|| {
             NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M")
                 .ok()
-                .map(|parsed| Utc.from_utc_datetime(&parsed))
+                .map(|parsed| Utc.resolve_utc(&parsed))
         })
         .or_else(|| {
             NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S")
                 .ok()
-                .map(|parsed| Utc.from_utc_datetime(&parsed))
+                .map(|parsed| Utc.resolve_utc(&parsed))
         })
 }
 
@@ -904,7 +904,7 @@ fn active_program_duration(active: &stream::ActivePlayoutItem) -> Option<Duratio
 fn parse_sqlite_utc_timestamp(value: &str) -> Option<DateTime<Utc>> {
     for format in ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%d %H:%M:%S"] {
         if let Ok(parsed) = NaiveDateTime::parse_from_str(value, format) {
-            return Some(Utc.from_utc_datetime(&parsed));
+            return Some(Utc.resolve_utc(&parsed));
         }
     }
     None
@@ -1572,8 +1572,8 @@ async fn preview_graphics_overlays(
         .and_then(|stream| stream.square_pixel_frame_size(frame_size))
         .unwrap_or(frame_size);
     let now = Utc::now();
-    let Some(content_start) =
-        chrono::Duration::try_seconds(seek_seconds).and_then(|seek| now.checked_sub_signed(seek))
+    let Some(content_start) = ersatzrs_time::Duration::try_seconds(seek_seconds)
+        .and_then(|seek| now.checked_sub_signed(seek))
     else {
         return PlaybackGraphicsArtifacts::default();
     };
@@ -1596,7 +1596,7 @@ async fn preview_graphics_overlays(
             media_path: media_path.to_owned(),
             channel_start_time: now,
             content_start_time: content_start,
-            content_finish_time: chrono::Duration::from_std(program_duration)
+            content_finish_time: ersatzrs_time::Duration::from_std(program_duration)
                 .ok()
                 .and_then(|duration| now.checked_add_signed(duration)),
             stream_seek_seconds: seconds_i64_as_f64(seek_seconds),
@@ -2171,7 +2171,7 @@ async fn build_troubleshooting_archive_from(folder: &FsPath) -> ApiResult<Option
             directories.push(entry.path());
         }
     }
-    let mut has_ffmpeg_report = false;
+    let mut has_results = false;
     for directory in directories {
         let mut entries = tokio::fs::read_dir(directory).await?;
         while let Some(entry) = entries.next_entry().await? {
@@ -2182,9 +2182,8 @@ async fn build_troubleshooting_archive_from(folder: &FsPath) -> ApiResult<Option
             let Some(name) = name.to_str() else {
                 continue;
             };
-            if is_archive_member(name) {
-                let lower = name.to_ascii_lowercase();
-                has_ffmpeg_report |= lower.starts_with("ffmpeg-") || lower.contains("ffreport");
+            let lower = name.to_ascii_lowercase();
+            if is_archive_member(&lower) {
                 // Report names can repeat across Native/Next folders. Their
                 // relative paths preserve both contents and unique ZIP entries.
                 let path = entry.path();
@@ -2196,27 +2195,31 @@ async fn build_troubleshooting_archive_from(folder: &FsPath) -> ApiResult<Option
                 else {
                     continue;
                 };
+                has_results |= is_troubleshooting_result(&lower);
                 files.push((parts.join("/"), tokio::fs::read(path).await?));
             }
         }
     }
-    if !has_ffmpeg_report {
+    if !has_results {
         return Ok(None);
     }
     Ok(Some(build_store_zip(files)?))
 }
 
-fn is_archive_member(file_name: &str) -> bool {
-    let lower = file_name.to_ascii_lowercase();
+fn is_troubleshooting_result(lower: &str) -> bool {
     lower.starts_with("ffmpeg-")
-        || lower == "logs.txt"
-        || FsPath::new(&lower)
+        || lower.contains("ffreport")
+        || matches!(lower, "logs.txt" | "outcome.txt" | "ffmpeg_stderr.log")
+}
+
+fn is_archive_member(lower: &str) -> bool {
+    is_troubleshooting_result(lower)
+        || FsPath::new(lower)
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
         || lower.contains("capabilities")
         || lower.contains("stream-selector")
         || lower.contains("music-video-credits")
-        || lower.contains("ffreport")
         || lower.contains("outcome")
 }
 
@@ -2853,12 +2856,45 @@ mod tests {
         assert!(is_archive_member("media_info.json"));
         assert!(is_archive_member("capabilities_qsv.txt"));
         assert!(is_archive_member("stream-selector.yml"));
-        assert!(is_archive_member("FFREPORT.log"));
+        assert!(is_archive_member("ffreport.log"));
         assert!(is_archive_member("playback-outcome.txt"));
         assert!(is_archive_member("music-video-credits.ass"));
         assert!(is_archive_member("music-video-credits-template.sbntxt"));
         assert!(!is_archive_member("live.m3u8"));
         assert!(!is_archive_member("seg00001.ts"));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the invalid-item dossier emitted by the candidate worker"]
+    async fn troubleshooting_archive_includes_worker_fixture() {
+        use std::io::Read as _;
+
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "Explicit opt-in test fixture path, not host configuration."
+        )]
+        let root = PathBuf::from(std::env::var_os("ERSATZRS_TEST_INVALID_ITEM_DOSSIER").unwrap());
+        let bytes = build_troubleshooting_archive_from(&root)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let names: Vec<_> = archive
+            .file_names()
+            .map(|name| name.unwrap().into_owned())
+            .collect();
+        for suffix in ["/playout_item.json", "/outcome.txt"] {
+            let mut matches = names.iter().filter(|name| name.ends_with(suffix));
+            let name = matches.next().expect("dossier member");
+            assert!(matches.next().is_none());
+            let mut actual = Vec::new();
+            archive
+                .by_name(name)
+                .unwrap()
+                .read_to_end(&mut actual)
+                .unwrap();
+            assert_eq!(actual, tokio::fs::read(root.join(name)).await.unwrap());
+        }
     }
 
     #[tokio::test]
@@ -2904,6 +2940,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn troubleshooting_archive_retains_next_failure_before_ffmpeg_starts() {
+        let root = tempfile::tempdir().unwrap();
+        let dossier = root.path().join("next");
+        tokio::fs::create_dir(&dossier).await.unwrap();
+        tokio::fs::write(dossier.join("channel.json"), "{}")
+            .await
+            .unwrap();
+        assert!(build_troubleshooting_archive_from(root.path())
+            .await
+            .unwrap()
+            .is_none());
+
+        for member in ["logs.txt", "next/outcome.txt", "next/FFmpeg_stderr.log"] {
+            let path = root.path().join(member);
+            tokio::fs::write(&path, "Next failed before starting FFmpeg")
+                .await
+                .unwrap();
+            let bytes = build_troubleshooting_archive_from(root.path())
+                .await
+                .unwrap()
+                .unwrap();
+            let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+            assert!(archive.by_name(member).is_ok());
+            tokio::fs::remove_file(path).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
     async fn troubleshooting_archive_collects_next_reports_one_level_deep() {
         let root = tempfile::tempdir().unwrap();
         let report_dir = root.path().join("next-report");
@@ -2923,10 +2987,6 @@ mod tests {
         ] {
             tokio::fs::write(path, bytes).await.unwrap();
         }
-        assert!(build_troubleshooting_archive_from(root.path())
-            .await
-            .unwrap()
-            .is_none());
         tokio::fs::write(report_dir.join("FFREPORT.log"), "next-report")
             .await
             .unwrap();
@@ -3146,8 +3206,8 @@ mod tests {
     #[test]
     fn programme_preview_seek_stays_in_the_selected_row() {
         let start = parse_preview_start(Some("2026-10-02T12:00:00Z")).unwrap();
-        let finish = start + chrono::Duration::seconds(60);
-        let at = start + chrono::Duration::seconds(20);
+        let finish = start + ersatzrs_time::Duration::seconds(60);
+        let at = start + ersatzrs_time::Duration::seconds(20);
         let mut query: PlaybackPreviewQuery = PlaybackPreviewRequest::default().into();
         assert_eq!(
             programme_preview_time(&query, start, finish, at).unwrap(),

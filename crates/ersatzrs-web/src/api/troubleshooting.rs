@@ -277,7 +277,7 @@ pub async fn playback_archive(State(state): State<AppState>) -> Response {
             bytes,
             &format!(
                 "ersatzrs-troubleshooting-{}.zip",
-                chrono::Utc::now().timestamp()
+                ersatzrs_time::Utc::now().timestamp()
             ),
         ),
         Ok(None) => StatusCode::NOT_FOUND.into_response(),
@@ -301,7 +301,7 @@ pub async fn playback_sample(
             bytes,
             &format!(
                 "ersatzrs-media-sample-{}.zip",
-                chrono::Utc::now().timestamp()
+                ersatzrs_time::Utc::now().timestamp()
             ),
         ),
         Ok(None) | Err(AdminTroubleshootingRuntimeError::NotFound(_)) => {
@@ -397,7 +397,7 @@ mod tests {
     ) {
         use ersatzrs_core::repositories::{ChannelRepository, FfmpegProfileRepository};
         use sqlx::Executor;
-        let state = AppState::for_tests(crate::host::state::IptvAccessTokenVerifier::disabled());
+        let state = AppState::for_tests(false);
         sqlx::migrate!("../../migrations")
             .run(&state.pool)
             .await

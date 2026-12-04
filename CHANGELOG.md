@@ -13,8 +13,182 @@ release section when tagging a release.
 
 ## [Unreleased]
 
+### Added
+
+- Browse the official add-on catalog offline on first start, with Unknown sources
+  turned off. The bundled v0.13.2 catalog includes Internet Archive, TV Guide
+  Teletext, X-Ray Trivia and yt-dlp. Existing profiles can adopt the repository
+  from Sources. Automatic or manual checks refresh available offers. Installed
+  packages keep their reviewed version and settings until explicitly updated.
+  Use one file picker in Sources to review an individual add-on or a repository
+  bundle before confirming installation or import. Separate qualification of
+  packaged startup and upgrades was withdrawn for this milestone.
+
+- Add an opt-in video jukebox for Block channels. Adapters can search a music-video
+  collection, submit requests and follow their status. Operators can moderate requests
+  and inspect the queue. With the Video Jukebox add-on, publish a collection of
+  up to 999 coded videos, link it to several channels and share each channel’s
+  viewer page. Edit individual codes or renumber a selection into a reserved
+  range. Scheduled blocks can switch repertoires during the day. The on-air
+  ticker and optional Jukebox teletext add-on use the active codes. Saving a
+  teletext edition in Atlas picks up edited codes even when its layout is
+  unchanged. Set repeat intervals for videos and artists in the Video Jukebox
+  add-on, override either for a collection, or give one clip its own video
+  interval. Each channel keeps its own history across scheduled collections.
+  Approved requests take a fitting rotation slot and retain their reservation
+  across refreshes. [Jukebox API](docs/reference/video-jukebox-api.md)
+
+- Add a repeatable channel 1 playback test with a fresh SQLite database, two
+  AC-3 tones and timed DVB teletext page 888. It checks both the served
+  transport stream and ten minutes of libVLC video and audio output.
+  Frame-locked audio timecodes measure signed A/V offset when sound returns
+  after a track change and throughout playback. The VLC gate allows up
+  to two seconds of silence during a verified audio track change and still
+  checks for interruptions between changes. The test instance sets
+  `ERSATZRS_DISABLE_HDHR_DISCOVERY=1` to leave the
+  LAN discovery port available to the regular server.
+
+### Changed
+
+- Linux release-candidate checks reuse the same web assets and pinned Next
+  archive when assembling a host package and its production image.
+
+- Managed playback now uses the published Next 0.2.9 worker
+  (`0.2.9-e9c1a7be-ersatzrs.1`) on the four required targets, with exact
+  archive and payload checksums. It keeps all twelve ErsatzRS patches and adds
+  two upstream fixes: NVENC now requires the NVIDIA SDK 12.1 driver interface
+  it actually uses, and AMF falls back from VP9 hardware decoding when surface
+  copies fail. The video-jukebox worker candidate (`0.2.8-9d4635cf-ersatzrs.2`)
+  keeps its exact reviewed patches in its own folder. Native remains
+  selectable.
+
+- Let the release Docker recovery workflow rebuild the image for the current
+  latest stable release after its archives were already published, through an
+  explicit `published_release` input. Draft recovery is unchanged.
+
+### Fixed
+
+- In the offline Atlas teletext prototype, opening the read-only inspector shows the
+  latest publication from any tab or reports a storage failure. A corrected
+  legacy edition can be imported on reload. Restoring subpage settings preserves
+  the edition number. Guide headings follow the selected programme range, and
+  mobile playback controls stay in place as subpages advance.
+
+- Jukebox requests can take the next eligible clip change inside a running
+  Block. The viewer receipt shows the requested title, a known scheduling delay
+  and the local start time once the channel reserves the clip. Direct MPEG-TS
+  can display the jukebox ticker on clips with copy-compatible video.
+
+- Adding an artist to a prepared jukebox collection adds its current clips as
+  individually editable members, including before the first edition. Adding
+  the artist again picks up newly scanned clips and preserves existing settings.
+
+- Cancelling an ARM release build stops its compiler container on the runner.
+  If the runner loses its connection and exits during the build, its next ARM
+  build clears the old compiler before starting.
+
+- Fix an error screen during NVIDIA-accelerated playback of programmes with
+  vector graphics overlays.
+
+- Live MPEG-TS teletext retries temporary discovery failures on the same
+  connection. Display pages can resume after a video burst or a delayed source
+  read while retaining the programme clock and audiovisual packets. The closing
+  header uses the final page's magazine so receivers can decode guides in
+  another magazine than the home page. On tune-in, custom pages prepare while
+  the server waits for the source stream, reducing first-packet deadline
+  failures after a host restart.
+
+- Serialize the shared Cargo registry and git caches in the multi-arch release
+  Docker build. Parallel platform builds no longer collide while unpacking
+  crates (`File exists`), which blocked the v1.4.0 image publication.
+
+- Retain alternate audio tracks when native MPEG-TS HLS automatically selects
+  audio from a local programme. On native Hybrid channels with no explicit
+  source-caption delivery setting, carry selected embedded DVB teletext in
+  the segments so receivers can select subtitle pages such as 888.
+- Preserve the last programme audio samples and the AC-3 packet cadence
+  when a native MPEG-TS segment encoder hands off at an aligned boundary.
+  When a viewer tunes into a local programme mid-airing, align the initial
+  AC-3 encode to the scheduled handoff so the preroll packet does not
+  overlap the next programme's audio.
+- Preserve the original timing between H.264 video and copied DVB teletext
+  in native MPEG-TS HLS when using the software encoder or NVENC with
+  source frame timing. A subtitle erase can now coincide with the first
+  displayed frame even when audio priming precedes that frame.
+- Native HLS keeps timed graphics on the programme clock when tuning in or
+  restarting the encoder within a programme. Rating icons reappear at the
+  interval set by the script.
+
 ### Security
 
+- Update `curve25519-dalek` to 5.1.0 (via `ed25519-dalek`) to resolve
+  RUSTSEC-2026-0620, where the AVX-512 IFMA backend could return invalid
+  points for some valid inputs.
+
+## [1.4.0] - 2026-11-26
+
+### Security
+
+- Update bundled SQLite through sqlx 0.9.1 and `libsqlite3-sys` 0.40,
+  resolving RUSTSEC-2026-0459. `cargo deny` no longer ignores that advisory.
+
+### Changed
+
+- Upgrade the official add-on repository to v0.11.15 before upgrading the host
+  to 1.4.0. It includes TV-guide teletext 0.1.6 and yt-dlp 0.11.14 with host
+  ranges up to `<1.5.0`; earlier add-on versions are capped below 1.4 and are
+  rejected explicitly. Package installation and activation remain separate
+  operator actions.
+
+- Managed playback now uses the published Next 0.2.8 worker
+  (`0.2.8-9d4635cf-ersatzrs.1`) on the four required targets, with exact
+  archive and payload checksums. It keeps all twelve ErsatzRS patches and adds
+  two upstream fixes: video no longer freezes or falls back early after seeking
+  into a copied MKV or MP4 source, and MPEG-TS audio stays in sync where audio
+  overlaps at programme boundaries. The ErsatzTV parity baseline now points at
+  upstream release v26.14.0. Native remains selectable.
+
+- Update dependencies, including Jiff 1.0 (`Zoned` is now `ZonedDateTime`),
+  jsonschema 0.62, nix 0.32, gloo-net 0.8, win32job 2.1 and pest 2.9.6.
+  Programme times and time-zone handling are unchanged.
+
+### Added
+
+- Channel teletext has a page index, receiver preview and source assignments.
+  The 4:3 preview opens index and colour links, reveals concealed text in place,
+  and shows guide changes before the first publication. Duplicate numbers stay
+  marked until corrected. Page numbers and row actions align in columns, and
+  the receiver groups navigation, digits and colour keys. The broadcast index
+  includes library pages. Enable teletext in channel settings to open its editor
+  from the Channels list and carry the published pages in the broadcast.
+  Turning it off preserves the pages for later use.
+  Operators can edit subpages, colours and timing, then validate and publish
+  the channel with one save. Shared TV guide styling is available in Teletext elements.
+
+### Fixed
+
+- Release qualification and recovery accept verified CI artifacts from an
+  earlier run when the release source and full test coverage are confirmed.
+  Matching successful checks are carried forward so CI can run only the
+  remaining coverage.
+
+- Scanning a Remote Stream whose add-on is missing, disabled or incompatible
+  keeps its library registration out of Trash. The scan reports the add-on
+  error. A successful rescan restores streams flagged by earlier versions.
+
+## [1.3.0] - 2026-11-24
+
+### Security
+
+- Update `url` to 2.5.9 (RUSTSEC-2026-0592): `Url::origin()` on deeply
+  nested `blob:` URLs could overflow the stack and abort the process.
+
+- Update the local Next source candidate to quick-xml 0.41.0 and
+  webpki-root-certs 1.0.10, resolving its XML-parser and bundled-certificate
+  advisories before runtime qualification.
+
+- Update the release-notes HTML sanitizer to Ammonia 4.2.5 to address
+  RUSTSEC-2026-0533 (mutation XSS with embedded SVG and MathML).
 - rustix is updated to 1.1.6 (RUSTSEC-2026-0486): 1.1.5 could mark unwritten
   bytes as initialized when its xattr functions got a zero-length buffer.
 - `cargo deny` temporarily ignores RUSTSEC-2026-0459 (bundled SQLite before
@@ -24,6 +198,18 @@ release section when tagging a release.
   sqlx updates.
 
 ### Added
+
+- Set up or repair a channel’s teletext programme guide, preview its pages,
+  then publish it on that channel. Shared profiles and the full page editor
+  remain available under advanced settings.
+
+- A "Heavy checks" workflow runs the full CI scope (all suites, Chromium and
+  Firefox) on demand: by hand, with the `heavy-checks` pull request label, or
+  automatically for changes to the HDR/4K colour filters and hardware probing.
+
+- Modern Next sessions and finite previews use an application-owned shared
+  still-watermark cache, with schema checks before process startup. The indexed
+  extension requires its distinct schema; explicit older configurations remain available.
 
 - A new **Teletext elements** page (`/teletext-elements`) keeps a library of
   custom teletext pages. Upload a TTI, T42, EP1 or HTT file (for example from
@@ -45,8 +231,8 @@ release section when tagging a release.
   double-height line, or a page inside an enabled add-on's range. Editing an element or link never changes what is on
   air until you publish again; switching the first page on or the last page
   off changes the channel's sources like an add-on does. Automatic field
-  refresh after publishing, custom pages during published Lua/Scripted
-  intervals and the element's own subpage cycle time are not done yet. The add-on id
+  refresh after publishing and Lua/Scripted support are described below. New
+  publications also use the element's subpage cycle time. The add-on id
   `ersatzrs.host.custom-pages` is reserved.
 - Channel teletext pages show one ordered readiness checklist: add-on enabled,
   valid profile, teletext capacity, output route, published pages and
@@ -67,6 +253,90 @@ release section when tagging a release.
   requests and successful Release runs are kept.
 
 ### Changed
+
+- Upgrade the official add-on repository to v0.11.13 before upgrading the host
+  to 1.3.0. It includes TV-guide teletext 0.1.3 and yt-dlp 0.11.13 with host
+  ranges up to `<1.4.0`; earlier add-on versions are capped below 1.3 and are
+  rejected explicitly. Package installation and activation remain separate
+  operator actions.
+
+- Progress records keep only open parity debt: 453 resolved entries moved to
+  `docs/progress/parity-debt-archive.toml`, nine verified or duplicate items
+  were closed, the yt-dlp thumbnail item moved to the add-ons repository, and
+  ARCHITECTURE.md now names `ersatzrs-core` as owner of the scheduling engines.
+- Managed playback now uses the published Next 0.2.7 worker
+  (`0.2.7-aa0aedb5-ersatzrs.1`) on the four required targets, with exact
+  archive and payload checksums. It is built from upstream Next v0.2.7 with
+  the twelve ErsatzRS patches and adds the upstream libplacebo shader cache
+  and GPU driver cache folders, which shorten channel startup with tone
+  mapping and CUDA. The ErsatzTV parity baseline now points at upstream
+  release v26.13.0, so all upstream changes through that release are
+  reviewed. Native remains selectable.
+- CONTRIBUTING.md lists the available labels and when to apply them; only
+  `heavy-checks` starts CI.
+
+- A delivery can use GitHub-hosted runners for both its pull request and its merge to main by marking the PR title and merge commit with `[github-hosted]`.
+
+- Full CI can qualify the next playback worker on all four required targets and verify that troubleshooting downloads preserve an invalid scheduled item when playback fails before FFmpeg starts.
+
+- **BREAKING CHANGE** IPTV and HDHomeRun streams are unauthenticated. Remove the legacy JWT signing key and restart to enable streaming. Use a VPN or authenticated reverse proxy for remote access.
+
+- Pull request CI runs the Teletext 1.5 Rust job and the teletext browser suite
+  only when the change touches teletext; playback, Next, shared UI and build
+  changes no longer wait about 45 minutes for them. The suites themselves are
+  unchanged and still run weekly and on manual dispatch. Pull requests no
+  longer fall back to the slower GitHub-hosted runners while the self-hosted
+  runners are offline, and CONTRIBUTING.md now asks contributors not to merge
+  `main` into a PR without a conflict, to stop after two red runs, and to keep
+  CI changes in separate pull requests.
+
+- Replace chrono with Jiff for application clocks and elapsed time. Existing
+  database dates, schedules and add-on time formats remain readable.
+
+- Publish the qualified session/cache-capable Next runtime with exact source,
+  provenance and checksums; verify anonymous Linux/Windows acquisition and
+  managed restart while preserving the previous Latest release. Application
+  integration still requires its full CI and ordered catch-up acceptance.
+- Prepare the qualified session/cache-capable Next runtime for application
+  qualification, preserving indexed playout and existing caption/audio safeguards.
+
+- Classic and block builds reuse smart-collection results within each build,
+  including playlist children. Artist searches load video memberships together.
+  Source order, independent playback choices and fresh membership on the next
+  build are preserved.
+
+- Custom-page checks use the add-on page ranges selected by the active
+  Lua/Scripted interval. Published pages, their field bindings and their absence
+  remain stable during On/Off intervals when elements or links change. Guide and
+  field refresh retain that original source; new Check/Publish actions still
+  validate current settings. Interval expiry restores the independently accepted
+  base output. Field failures stay page-local, with Health warnings retained
+  until acknowledged recovery. Published output also remains valid at the
+  producer limit when later custom links would exceed it.
+- Custom-page drafts preserve their checked dynamic-field bindings with the
+  page revision, so later element edits cannot replace the saved refresh recipe.
+  The native output can refresh changed display pages without clearing unchanged
+  receiver pages. Automatic guide regeneration retains the original custom-page
+  source, including its rows, field bindings and element revisions; later edits
+  require explicit publication. Base output now derives current bound fields
+  through the response owner, sharing the existing bounded wait for occupied
+  teletext work slots; failed programme reads blank their logical page's
+  dynamic cells while independent clock pages continue. Output status separates
+  requested and confirmed field refreshes, with page-specific blank-field warnings
+  retained in Health after a stream ends until confirmed field recovery;
+  withdrawal or unrelated AV output cannot clear them. The guide worker retains
+  published custom-page membership when the latest links are deleted.
+- Teletext capacity-recovery browser proof now covers Chromium and Firefox with
+  and without JavaScript, including consent, custom-policy protection and repair.
+- Guide-boundary qualification distinguishes acknowledged expiry withdrawal from
+  unexpected teletext loss, preserves AV/caption descriptors and independently
+  decodes pages after recovery. The fixed-source boundary trial now qualifies
+  subtitle cues against their source timing within 8 ms, retaining raw timing
+  flags and every other strict transport check.
+- Parity tracking now records the shipped yt-dlp authenticated-availability fix,
+  verified against the published add-on package and its restriction safeguards.
+- The parity-debt queue distinguishes actionable fixes, external prerequisites and
+  maintainer-deferred work, preserving each item's acceptance requirements.
 
 - Contributor guidance assigns one integration owner for `main` and batches
   delivery into coherent checkpoints, allowing required CI to finish before
@@ -256,11 +526,117 @@ release section when tagging a release.
 
 ### Fixed
 
-- In the offline Atlas teletext prototype, opening the read-only inspector shows the
-  latest publication from any tab or reports a storage failure. A corrected
-  legacy edition can be imported on reload. Restoring subpage settings preserves
-  the edition number. Guide headings follow the selected programme range, and
-  mobile playback controls stay in place as subpages advance.
+- Health checks keep each status on one line and give long messages the full row
+  on narrow screens. Automatic updates can be paused. The health page serves
+  valid HTML5 with external stylesheets. Admin navigation has a skip link and
+  higher contrast.
+
+- Packaged builds started outside their build checkout listen on the documented
+  `0.0.0.0:8409` again instead of Leptos' `127.0.0.1:3000` default, so the
+  Windows tray package serves the admin UI and IPTV streams without extra
+  configuration. `LEPTOS_SITE_ADDR` still overrides the address.
+- The Windows `ErsatzRS.exe` launcher shows the release version (from the
+  release tag, otherwise the crate version) in its file properties instead of a
+  fixed `0.1.0.0`.
+- ErsatzRS creates the folders named by `XDG_CACHE_HOME` and `CUDA_CACHE_PATH`
+  at startup, as ErsatzTV 26.13.0 does. GPU drivers only create their own
+  subfolder there, so pointing these variables at an empty volume no longer
+  makes FFmpeg recompile CUDA kernels and shaders on every stream start.
+- Playback troubleshooting can download logs when Next fails before FFmpeg starts.
+- Native playback skips playout windows shorter than one video frame before starting the encoder. This protects VAAPI playback at clipped filler boundaries.
+- Keep active Next HLS streams playing on Windows by reliably refreshing their
+  session heartbeat.
+- Following a link while an admin page is still loading its interactive
+  code no longer reports an uncaught "The operation was aborted" or
+  "NetworkError when attempting to fetch resource" error in Firefox; the
+  cancelled download is recorded as an aborted start, and every other startup
+  failure is still reported.
+
+- Health checks accept Next overlay schemas supported by the selected plain or
+  indexed runtime, reject newer schemas, and translate the supported range in
+  all admin languages, including older saved diagnostics.
+
+- Preserve freshly probed framerate, aspect ratio and codec details when
+  mapping Jellyfin stream choices for Next playback; provider metadata must
+  not replace observations from the retained source.
+
+- Keep Next watermark-cache paths out of troubleshooting diagnostics, including
+  directory names containing spaces.
+
+- Jellyfin source-caption qualification compares physical file indexes while
+  retaining saved subtitle identities. Retained provider sources bind their
+  complete stream map, and interlace sampling probes the selected physical video
+  without replacing the primary stream's cached result with an alternate's.
+- Jellyfin embedded subtitle extraction reads physical stream indexes while
+  keeping saved track and cache identities. It uses the owning server's path
+  mapping and publishes staged text only while source and subtitle metadata
+  remain current. Failed extraction retains the previous cached text.
+- Native HLS, MPEG-TS and Direct playback route Jellyfin video, audio and
+  original-file subtitles through the physical stream map after selecting saved
+  tracks. Preparation, subtitle fallback and hardware retries validate that map;
+  prepared inputs preserve their independent indexes.
+- Mapped Jellyfin teletext source scans associate physical observations with
+  the correct saved provider stream, including shifted or colliding indexes.
+  Stored reports require a current complete stream map when read back.
+- Next uses the physical Jellyfin video, audio and embedded-subtitle indexes
+  when external streams precede or interrupt the native tracks. Saved choices
+  and provider subtitle download identities stay unchanged. Changed or missing
+  mappings invalidate prepared playback instead of selecting a different track.
+- Health reports Jellyfin media versions that need stream index repair. An ordinary
+  library scan repairs missing maps even when provider metadata is unchanged,
+  retaining saved track choices and disabled-library settings.
+- Jellyfin scan metadata preserves provider track identities separately from
+  physical stream indexes, keeping saved choices and subtitle download indexes
+  stable. Ordinary scans revisit legacy mappings even with unchanged ETags;
+  failed scans retain the previous metadata and cached-subtitle references.
+
+- Successful library and show scans refresh metadata in affected Next channels,
+  mirrors and browser previews without rebuilding their schedules. Standalone
+  text subtitles carry format and stream hints, including prepared caption files,
+  so Next can avoid probing them again before each item. Disappearing
+  automatically selected local sidecar subtitles no longer stop the programme's
+  video and audio. Ordinary Plex, Jellyfin and Emby text sidecars get the same
+  protection, while exact pins and source-owned caption paths keep their checks.
+- Next receives the channel’s Keep Running choice, idle timeout and initial HLS
+  segment count. Counts below three use three; Next caps larger requests at ten.
+  Larger buffers use the configured startup timeout. Keep Running channels stay
+  active; other channels stop after the configured viewer inactivity. Isolated
+  browser previews retain their own idle expiry.
+
+- The weekly full CI run no longer fails for environment reasons on the
+  GitHub-hosted runners it uses while the self-hosted runners are offline at
+  night. Firefox there now gets the system video libraries it needs to play the
+  H.264/AAC previews, and CI downloads the pinned FFmpeg runtime with the job
+  token instead of hitting the shared anonymous GitHub API rate limit.
+- Custom teletext pages rotate their subpages at the saved element cycle time.
+  Timing is frozen when Check creates the draft and stays unchanged during field
+  updates. Run Check and publish again to apply it to existing pages. Check
+  refuses unsustainable timed-update demand. Page placement keeps the existing
+  bounded wait for available transport capacity.
+- Local library rescans recover unset dates added from file creation times, so
+  existing media appears correctly in date-based searches. Existing dates and
+  metadata are retained; unavailable files are left unchanged. Health reports
+  local items that still need this repair.
+- Legacy MPEG-TS playback keeps a short read-ahead buffer across programme
+  changes, preventing source-subtitle preparation from interrupting delivery.
+- Removing the last linked custom teletext page preserves its published original.
+  Newly linked pages stay unpublished during automatic guide refresh; changes to
+  real add-ons and checks for a new publication retain their existing safeguards.
+- Custom-page clock refresh preserves the known programme transition during
+  clock-only work and refuses stale field values after processing or final
+  confirmation. Unbound clock categories and intentionally blank failed fields
+  do not invalidate unrelated pages.
+- Local and provider teletext source storage warnings are localized in all
+  supported admin languages, including warnings stored by older versions.
+- Source teletext captions can be prepared from complete files larger than the
+  discovery window, with DVB conversion checked against FFmpeg's native clock
+  rescaling. Preparation uses the existing storage quota and startup deadline;
+  partial or changed sources remain unavailable for caption selection. Complete
+  reads use bounded I/O batches. Owned finite legacy producers share the final
+  wrapper's pacing and continue from a completed programme after checking its
+  current schedule identity and times. Completion requires a terminal FFmpeg
+  report matching the forwarded bytes and nominal duration; successful early
+  EOF cannot advance the programme clock.
 
 - Invalid Classic chapter filler expressions now keep the whole programme
   without internal breaks and retain its clock-aligned padding. Unknown
@@ -6329,7 +6705,9 @@ separate changelog section.
 - Web startup tracing, listen address handling, UTF-8 FFmpeg output validation,
   and FFmpeg version test coverage were tightened.
 
-[Unreleased]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.3.0...v1.4.0
+[1.3.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.0.37-beta...v1.1.0
 [1.0.37-beta]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.0.35-beta...v1.0.37-beta

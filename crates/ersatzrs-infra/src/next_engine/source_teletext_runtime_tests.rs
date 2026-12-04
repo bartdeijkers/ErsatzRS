@@ -233,6 +233,21 @@ async fn run_selected_page(
     );
 }
 
+/// Real-time trials whose Next session joined too late to observe every
+/// selected caption, discarded without accepting their output.
+const MAX_JOIN_ATTEMPTS: u32 = 3;
+
+enum Attempt {
+    Delivered(PathBuf),
+    LateJoin,
+}
+
+/// Start each item 100 ms in the past, so the actual Next callback seek depends
+/// on how quickly the host publishes and Next starts on this machine. A stall
+/// there (a shared self-hosted runner, a durable publication write, a process
+/// launch) moves the join past the early cue, or past the whole item. Such a
+/// trial proves nothing about conversion, so it is recorded and repeated with a
+/// fresh host. An accepted trial still passes every assertion unchanged.
 async fn run_case(
     host: std::sync::Arc<host::NextHost>,
     pool: &crate::db::DbPool,
@@ -241,22 +256,65 @@ async fn run_case(
     clip: &Path,
     case: Case,
 ) -> PathBuf {
-    let proof = root.join(case.name);
+    let locker = host.locker.clone();
+    let mut host = host;
+    for attempt in 1..=MAX_JOIN_ATTEMPTS {
+        let name = if attempt == 1 {
+            case.name.to_owned()
+        } else {
+            format!("{}-attempt{attempt}", case.name)
+        };
+        match run_attempt(host, pool, tools, root, clip, &case, &name).await {
+            Attempt::Delivered(path) => return path,
+            Attempt::LateJoin => assert_eq!(locker.active_teletext_work(), 0),
+        }
+        host = std::sync::Arc::new(host::NextHost::new(
+            pool.clone(),
+            locker.clone(),
+            root.join("playout"),
+        ));
+    }
+    panic!(
+        "{}: Next joined too late in all {MAX_JOIN_ATTEMPTS} real-time trials; see late-join.json",
+        case.name
+    );
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "One actual Next trial keeps its startup, capture, cleanup and join evidence together"
+)]
+async fn run_attempt(
+    host: std::sync::Arc<host::NextHost>,
+    pool: &crate::db::DbPool,
+    tools: (&Path, &Path),
+    root: &Path,
+    clip: &Path,
+    case: &Case,
+    name: &str,
+) -> Attempt {
+    let proof = root.join(name);
     tokio::fs::create_dir(&proof).await.unwrap();
     let mut item = selection::tests::item();
     item.id = 1;
     item.playout_id = 1;
-    item.start = chrono::Utc::now() - chrono::Duration::milliseconds(100);
-    item.in_point = chrono::Duration::milliseconds(case.start_ms);
-    item.out_point = chrono::Duration::milliseconds(case.end_ms);
-    item.finish = item.start + chrono::Duration::milliseconds(case.end_ms - case.start_ms);
+    item.start = ersatzrs_time::Utc::now() - ersatzrs_time::Duration::milliseconds(100);
+    item.in_point = ersatzrs_time::Duration::milliseconds(case.start_ms);
+    item.out_point = ersatzrs_time::Duration::milliseconds(case.end_ms);
+    item.finish = item.start + ersatzrs_time::Duration::milliseconds(case.end_ms - case.start_ms);
     crate::repositories::make_repositories(pool.clone())
         .playout
         .upsert_item(&item)
         .await
         .unwrap();
     let callbacks = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::new()));
-    let mut callback = observed_callback_listener(host.clone(), callbacks.clone()).await;
+    let statuses = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::new()));
+    let mut callback = callback_listener_inner(
+        host.clone(),
+        Some(callbacks.clone()),
+        Some(statuses.clone()),
+    )
+    .await;
     let registry = std::sync::Arc::new(crate::hls::InMemoryHlsSessionRegistry::new());
     let output = proof.join("output");
     let task = host
@@ -278,10 +336,46 @@ async fn run_case(
         .await
         .unwrap();
     let observed = capture(&registry, &output, &proof, case.captions).await;
+    // Ordinary captions now use the authenticated relay. Read its complete
+    // response while the owning session is alive, before revoking its ticket.
+    let relayed = if observed.is_ok() && !case.callback_required && case.caption_track_required {
+        let first = static_published_item(root).await;
+        let caption = first.tracks.unwrap().subtitle.unwrap();
+        if let crate::next_engine::protocol::Source::Http { uri, .. } = caption.source.unwrap() {
+            let client = reqwest::Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(5))
+                .build()
+                .unwrap();
+            Some(
+                async {
+                    client
+                        .get(uri)
+                        .send()
+                        .await?
+                        .error_for_status()?
+                        .text()
+                        .await
+                }
+                .await,
+            )
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     registry.stop_channel("1").await;
     task.await.unwrap();
     callback.stop().await;
     assert!(!output.exists(), "actual Next output cleanup must complete");
+    if let Some(text) = relayed {
+        let text = text.expect("actual session-bound caption response");
+        assert!(text.len() <= 128 * 1024, "synthetic caption response bound");
+        tokio::fs::write(proof.join("relayed-caption.srt"), text)
+            .await
+            .unwrap();
+    }
     let callbacks = callbacks.lock().await;
     tokio::fs::write(
         proof.join("callbacks.json"),
@@ -289,6 +383,19 @@ async fn run_case(
     )
     .await
     .unwrap();
+    // Next requests a published item only while it covers the session clock.
+    // No request at all means the item ended before Next joined.
+    if case.callback_required && statuses.lock().await.is_empty() && callbacks.is_empty() {
+        record_late_join(
+            &proof,
+            &item,
+            case,
+            None,
+            "item ended before Next requested it",
+        )
+        .await;
+        return Attempt::LateJoin;
+    }
     let cues = observed.expect("bounded finite Next conversion must complete");
     let first = if case.callback_required {
         callbacks
@@ -303,7 +410,46 @@ async fn run_case(
         );
         static_published_item(root).await
     };
-    check_programme_output(tools, clip, &proof, &case, &first, &cues).await
+    if case.captions && case.caption_track_required {
+        let video = first.tracks.as_ref().unwrap().video.as_ref().unwrap();
+        let (seek, end) = clock::timing(video);
+        let independent =
+            tokio::fs::read_to_string(clip.parent().unwrap().join("independent-889.srt"))
+                .await
+                .unwrap();
+        if !clock::join_observes_every_caption(&independent, seek.unwrap(), end.unwrap()) {
+            record_late_join(
+                &proof,
+                &item,
+                case,
+                seek,
+                "joined after a selected caption ended",
+            )
+            .await;
+            return Attempt::LateJoin;
+        }
+    }
+    Attempt::Delivered(check_programme_output(tools, clip, &proof, case, &first, &cues).await)
+}
+
+async fn record_late_join(
+    proof: &Path,
+    item: &ersatzrs_domain::PlayoutItem,
+    case: &Case,
+    joined_seek_ms: Option<u64>,
+    reason: &str,
+) {
+    tokio::fs::write(
+        proof.join("late-join.json"),
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "reason":reason,"item_start":item.start,"item_finish":item.finish,
+            "requested_seek_ms":case.start_ms,"joined_seek_ms":joined_seek_ms,
+            "scope":"Discarded real-time trial; no conversion assertion was accepted from it.",
+        }))
+        .unwrap(),
+    )
+    .await
+    .unwrap();
 }
 
 async fn check_programme_output(
@@ -354,11 +500,23 @@ async fn check_programme_output(
     assert_eq!(clock::timing(caption), (seek, end));
     assert_eq!(end, Some(u64::try_from(case.end_ms).unwrap()));
     assert!(seek.unwrap() >= u64::try_from(case.start_ms).unwrap());
-    let crate::next_engine::protocol::Source::Local { path, .. } = caption.source.as_ref().unwrap()
-    else {
-        panic!("complete owned local sidecar required")
+    let path = match caption.source.as_ref().unwrap() {
+        crate::next_engine::protocol::Source::Local { path, .. } => PathBuf::from(path),
+        crate::next_engine::protocol::Source::Http {
+            uri,
+            is_live: Some(false),
+            reconnect: Some(false),
+            ..
+        } => {
+            let uri = reqwest::Url::parse(uri).unwrap();
+            assert_eq!(uri.scheme(), "http");
+            assert_eq!(uri.host_str(), Some("127.0.0.1"));
+            assert!(uri.path().starts_with("/ffmpeg/next-caption/"));
+            proof.join("relayed-caption.srt")
+        }
+        _ => panic!("complete owned local sidecar or session-bound caption relay required"),
     };
-    let text = tokio::fs::read_to_string(path).await.unwrap();
+    let text = tokio::fs::read_to_string(&path).await.unwrap();
     assert!(text.contains("NEDERLANDSE PAGINA 889 FINAL"));
     assert!(!text.contains("ENGLISH PAGE 888"));
     assert!(!cues.iter().any(|body| body.contains("ENGLISH PAGE 888")));
@@ -372,7 +530,7 @@ async fn check_programme_output(
         proof,
     )
     .await;
-    PathBuf::from(path)
+    path
 }
 
 async fn static_published_item(root: &Path) -> crate::next_engine::protocol::PlayoutItem {

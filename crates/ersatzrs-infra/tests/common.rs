@@ -1,6 +1,5 @@
 #![allow(dead_code)]
 
-use chrono::{DateTime, Duration, TimeZone, Utc};
 use ersatzrs_core::repositories::{ChannelRepository, FfmpegProfileRepository};
 use ersatzrs_domain::{
     Channel, CollectionEnumeratorState, CollectionType, FFmpegProfile, Library, LibraryMediaKind,
@@ -9,6 +8,7 @@ use ersatzrs_domain::{
     PlayoutScheduleItemFillGroupIndex, PlayoutTemplate, ProgramSchedule,
 };
 use ersatzrs_infra::repositories::Repositories;
+use ersatzrs_time::{DateTime, Duration, TimeZone, Utc};
 use sqlx::sqlite::SqlitePoolOptions;
 use sqlx::{Executor, SqlitePool};
 use uuid::Uuid;
@@ -87,6 +87,35 @@ pub async fn seed_profile_and_channel(repos: &Repositories, channel_id: i64) {
         .upsert(&channel(channel_id, &channel_id.to_string(), true))
         .await
         .unwrap();
+}
+
+/// Seed the channel row used by upgrade tests with the historical schema.
+///
+/// # Panics
+/// Panics if the fixture resolution, profile, or channel cannot be inserted.
+pub async fn seed_legacy_channel(pool: &SqlitePool) {
+    pool.execute(
+        r#"INSERT OR IGNORE INTO "Resolution" ("Id","Name","Width","Height")
+           VALUES (1,'fixture',1920,1080)"#,
+    )
+    .await
+    .unwrap();
+    ersatzrs_infra::repositories::make_repositories(pool.clone())
+        .ffmpeg_profile
+        .upsert(&profile(1, "default"))
+        .await
+        .unwrap();
+    pool.execute(
+        r#"INSERT INTO "Channel" (
+            "Id", "UniqueId", "Number", "Name", "SortNumber", "FFmpegProfileId",
+            "IdleBehavior", "MusicVideoCreditsMode", "PlayoutMode", "PlayoutSource",
+            "SongVideoMode", "StreamSelectorMode", "StreamingMode", "SubtitleMode",
+            "TranscodeMode", "IsEnabled", "ShowInEpg"
+           ) VALUES (1, '00000000-0000-0000-0000-000000000001', '1', 'Channel 1', 1, 1,
+                     0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 1)"#,
+    )
+    .await
+    .unwrap();
 }
 
 /// # Panics

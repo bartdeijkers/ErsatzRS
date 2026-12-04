@@ -234,7 +234,8 @@ pub trait CollectionRepository: Send + Sync {
     ) -> Result<(Vec<CollectionAdminRow>, u64)>;
     async fn get_admin(&self, id: EntityId) -> Result<Option<CollectionAdminRow>>;
     async fn admin_name_exists(&self, id: EntityId, name: &str) -> Result<bool>;
-    async fn save_admin(&self, id: EntityId, name: &str) -> Result<EntityId>;
+    async fn save_admin(&self, id: EntityId, name: &str, prepare_jukebox: bool)
+        -> Result<EntityId>;
     async fn create_with_default_item_admin(
         &self,
         name: &str,

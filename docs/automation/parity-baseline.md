@@ -11,9 +11,9 @@ prompt](gap-prompt-rules.md) MUST honor it.
 | Field | Value |
 | --- | --- |
 | **Upstream repo** | `https://github.com/ErsatzTV/legacy` |
-| **Pinned commit** | `c41969b3bba66f14bf1d0be9e041b52218f65871` |
-| **Commit subject** | `fix: classic filler expression and random count (#3139)` |
-| **Commit URL** | https://github.com/ErsatzTV/legacy/commit/c41969b3bba66f14bf1d0be9e041b52218f65871 |
+| **Pinned commit** | `1374aaf3dafd46c4dffaa77fef96f12c846d4f1b` |
+| **Commit subject** | `prep for release v26.14.0` |
+| **Commit URL** | https://github.com/ErsatzTV/legacy/commit/1374aaf3dafd46c4dffaa77fef96f12c846d4f1b |
 | **Status** | Active baseline ("for now" — advance deliberately, see below) |
 
 ## Rules
@@ -114,6 +114,41 @@ Rows290/291 come afterward by explicit maintainer instruction; this closure
 neither processes them nor authorizes a later-tip chase, release or installation.
 The shared upstream checkout remains untouched; ordinary gap discovery checks
 this authoritative Pin table before selecting source.
+
+The UCU-16 continuation accepts rows290–296 on 2026-11-18 through the fixed
+terminal in the Pin table. The ledger has **296 processed and zero pending
+in-scope rows**. The qualified source preserves Native and Next outputs,
+selected international tracks, persisted schedules and the
+four required private application packages. Source PR165 landed as24c1fe6e.
+Milestone `ucu-16-continuation` owns exact full CI, ordered review, runtime
+acquisition and original failures. Native ARM and other platform deferrals
+retain their approved scopes.
+
+The UCU-16 v26.13.0 window processes rows297–309 through upstream release
+v26.13.0 (tag target verified on 2026-11-21). The ledger has **309 processed and
+zero pending in-scope rows**. The maintainer approved advancing the Pin table on
+2026-11-21. The row305/307/308 Next worker (upstream Next v0.2.7, aa0aedb5,
+all twelve ErsatzRS patches) qualified on all four required targets in the PR189
+CI and is published unchanged as release next-0.2.7-aa0aedb5-ersatzrs.1.
+Managed playback adopts it under ADR 0135 in the same delivery as this pin.
+Row271's Windows advisory is closed as not applicable by maintainer decision
+(2026-11-21). Native ARM, macOS and unavailable hardware retain their approved
+deferrals.
+
+The v26.14.0 window processes rows310–314 through upstream release v26.14.0
+(tag target 1374aaf3 verified on 2026-11-26) plus the post-release tooling row314.
+The ledger has **314 processed and zero pending rows**. Rows310–312 move upstream
+Next to v0.2.8 (9d4635cf); the worker with all twelve ErsatzRS patches qualified on
+all four required targets in the PR210 CI and is published unchanged as release
+next-0.2.8-9d4635cf-ersatzrs.1. Managed playback adopts it under ADR 0135 in the
+same delivery as this pin, under the daily catch-up routine's release follow-through.
+Native ARM, macOS and unavailable hardware retain their approved deferrals.
+
+Row315 (575e83b5, after v26.14.0) moves upstream Next to v0.2.9 (e9c1a7be). The
+worker with all twelve ErsatzRS patches qualified on all four required targets in
+the PR224 CI, is published unchanged as release next-0.2.9-e9c1a7be-ersatzrs.1 and
+is adopted for managed playback on 2026-12-02. The pin stays at v26.14.0 until the
+next upstream release.
 
 At each start, print the pin, last processed ledger row (initial pin when no
 rows are processed), and upstream HEAD. Stop on disagreement; do not

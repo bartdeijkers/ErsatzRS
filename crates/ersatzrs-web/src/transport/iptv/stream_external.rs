@@ -67,7 +67,7 @@ pub(super) async fn load(
             let expires = media
                 .occurrence
                 .finish
-                .checked_add_signed(chrono::Duration::hours(2))
+                .checked_add_signed(ersatzrs_time::Duration::hours(2))
                 .ok_or_else(|| failure("external media lifetime overflow"))?;
             state
                 .next_engine
@@ -77,6 +77,7 @@ pub(super) async fn load(
     };
     Ok(Some(ActivePlayoutItem {
         playout_item_id: 0,
+        jukebox_request_id: None,
         media_item_id: 0,
         media_version_id: 0,
         media_file_id: None,

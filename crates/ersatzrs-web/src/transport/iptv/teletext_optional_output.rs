@@ -328,12 +328,25 @@ async fn finish_direct<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
                 }
                 state.take()
             };
+            log_raw_fallback("before-first-write", &error);
             Ok(OptionalTeletextOutput {
                 bytes: replay_direct_prefix(source, sink, prefix).await?,
                 rejection: Some(error),
             })
         }
     }
+}
+
+/// Optional output keeps playback by replaying the unchanged source. Record
+/// why teletext was dropped; the event carries no content.
+fn log_raw_fallback(stage: &'static str, error: &TeletextPumpError) {
+    tracing::debug!(
+        target: "ersatzrs_web::transport::iptv::teletext_provenance",
+        event = "optional_raw_fallback",
+        stage,
+        %error,
+        "optional teletext output falls back to the unchanged source"
+    );
 }
 
 pub(super) async fn replay_direct_prefix(
@@ -533,31 +546,97 @@ pub(super) async fn forward_optional_seeded_teletext_output<
     prefix: TeletextStartupPrefix,
     maximum_bytes: usize,
 ) -> Result<OptionalTeletextOutput, TeletextPumpError> {
-    let state = match Startup::seeded(maximum_bytes, binding, &prefix) {
-        Ok(state) => state,
-        Err(error) => {
-            return Ok(OptionalTeletextOutput {
-                bytes: replay_direct_prefix(source, sink, prefix.into_bytes()).await?,
+    match forward_live_seeded_attempt(source, sink, binding, prefix, maximum_bytes).await? {
+        LiveAttempt::Finished(result) => Ok(result),
+        LiveAttempt::Retry { raw, error } => {
+            log_raw_fallback("seeded-startup", &error);
+            Ok(OptionalTeletextOutput {
+                bytes: replay_direct_prefix(source, sink, raw).await?,
                 rejection: Some(error),
             })
         }
+    }
+}
+
+pub(super) enum LiveAttempt {
+    Finished(OptionalTeletextOutput),
+    Retry {
+        raw: Vec<u8>,
+        error: TeletextPumpError,
+    },
+}
+
+pub(super) async fn forward_live_seeded_attempt(
+    source: &mut (impl AsyncRead + Unpin),
+    sink: &mut (impl AsyncWrite + Unpin),
+    binding: &TeletextOutputBinding,
+    prefix: TeletextStartupPrefix,
+    maximum_bytes: usize,
+) -> Result<LiveAttempt, TeletextPumpError> {
+    use ersatzrs_ffmpeg::teletext::{
+        TeletextBufferError, TeletextMultiplexError, TeletextOutputError,
     };
-    let mut reader = match TeeReader::new(source, &state) {
-        Ok(reader) => reader,
+
+    let state = match Startup::seeded(maximum_bytes, binding, &prefix) {
+        Ok(state) => state,
         Err(error) => {
-            drop(prefix);
-            return finish_direct(source, sink, &state, Err(error)).await;
+            return Ok(LiveAttempt::Finished(OptionalTeletextOutput {
+                bytes: replay_direct_prefix(source, sink, prefix.into_bytes()).await?,
+                rejection: Some(error),
+            }))
         }
     };
-    let result = {
-        let mut writer = CommitWriter {
-            sink,
-            state: Arc::clone(&state),
-        };
-        forward_teletext_output_seeded(&mut reader, &mut writer, binding, prefix).await
+    let result = match TeeReader::new(source, &state) {
+        Ok(mut reader) => {
+            let mut writer = CommitWriter {
+                sink,
+                state: Arc::clone(&state),
+            };
+            forward_teletext_output_seeded(&mut reader, &mut writer, binding, prefix).await
+        }
+        Err(error) => Err(error),
     };
-    drop(reader);
-    finish_direct(source, sink, &state, result).await
+    let error = match result {
+        Ok(bytes) => {
+            return Ok(LiveAttempt::Finished(OptionalTeletextOutput {
+                bytes,
+                rejection: None,
+            }))
+        }
+        Err(error) => error,
+    };
+    let prefix = {
+        let mut journal = state.lock().unwrap();
+        if !can_fallback(&journal, &error) {
+            return Err(error);
+        }
+        if journal.capacity_reached
+            || matches!(
+                error,
+                TeletextPumpError::Gate(
+                    TeletextOutputError::Deadline
+                        | TeletextOutputError::Buffer(
+                            TeletextBufferError::Deadline | TeletextBufferError::Capacity
+                        )
+                        | TeletextOutputError::Multiplex(
+                            TeletextMultiplexError::Capacity { .. }
+                                | TeletextMultiplexError::SustainedCapacity { .. }
+                        )
+                )
+            )
+        {
+            return Ok(LiveAttempt::Retry {
+                raw: journal.take(),
+                error,
+            });
+        }
+        journal.take()
+    };
+    log_raw_fallback("seeded-startup", &error);
+    Ok(LiveAttempt::Finished(OptionalTeletextOutput {
+        bytes: replay_direct_prefix(source, sink, prefix).await?,
+        rejection: Some(error),
+    }))
 }
 
 pub(super) struct SeededOptionalTeletextStartup<'a> {

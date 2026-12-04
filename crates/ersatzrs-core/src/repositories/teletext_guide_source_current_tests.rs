@@ -3,7 +3,7 @@ use crate::{
     programme::ProgrammeSegment,
     xmltv::{XmltvProgramme, XmltvProgrammeContent},
 };
-use chrono::{Duration, TimeZone as _};
+use ersatzrs_time::{Duration, TimeZone as _};
 
 fn fence(at: DateTime<Utc>) -> TeletextGuideSourceFence {
     let (start, finish) = ProgrammeClock::named("Europe/Amsterdam")
@@ -12,6 +12,7 @@ fn fence(at: DateTime<Utc>) -> TeletextGuideSourceFence {
         .unwrap();
     TeletextGuideSourceFence {
         version: 1,
+        jukebox: None,
         context_digest_version: 2,
         context_digest: [7; 32],
         channel_ids: vec![1],

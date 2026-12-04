@@ -33,6 +33,20 @@ mod guide;
 #[path = "teletext_guide_refresh.rs"]
 mod refresh;
 
+impl SqliteTeletextGenerationRepository {
+    /// Health-only durable association; never native reconstruction, source
+    /// freshness, stream admission or sink acknowledgement authority.
+    pub(crate) async fn observe_effective_health_association(
+        &self,
+        generation: &TeletextAcceptedGeneration,
+        selection: &ersatzrs_domain::TeletextEffectiveChannelSelectionSnapshot,
+        maximum: usize,
+        deadline: std::time::Instant,
+    ) -> Result<M<()>> {
+        effective::observe_association(&self.0, generation, selection, maximum, deadline).await
+    }
+}
+
 #[async_trait]
 impl TeletextGenerationRepository for SqliteTeletextGenerationRepository {
     fn guide_refresh(
@@ -212,14 +226,14 @@ impl TeletextGenerationRepository for SqliteTeletextGenerationRepository {
         if !super::playout::teletext_intervals::active_in_transaction(
             &mut transaction,
             generation.request.channel_id,
-            chrono::Utc::now(),
+            ersatzrs_time::Utc::now(),
         )
         .await?
         .is_empty()
         {
             return Ok(M::Rejected(R::Publication(P::SelectionChanged)));
         }
-        if let Err(reason) = check_selection(&mut transaction, selection).await? {
+        if let Err(reason) = check_published_selection(&mut transaction, selection).await? {
             return Ok(M::Rejected(reason));
         }
         if let Err(reason) =
@@ -241,6 +255,32 @@ async fn check_selection(
                 Err(R::Publication(P::SelectionUnavailable(reason)))
             }
             TeletextProfileMutation::Saved(current) if current != *selection => {
+                Err(R::Publication(P::SelectionChanged))
+            }
+            TeletextProfileMutation::Saved(_) => Ok(()),
+        },
+    )
+}
+
+/// Output confirmation retains the manual original's host-only membership.
+/// Acceptance of a new generation deliberately continues to use `check_selection`.
+async fn check_published_selection(
+    transaction: &mut Transaction<'_, Db>,
+    selection: &TeletextChannelSelectionSnapshot,
+) -> Result<std::result::Result<(), R>> {
+    Ok(
+        match super::teletext_profiles::channel_published_dependencies_in_transaction(
+            transaction,
+            selection.channel_id,
+        )
+        .await?
+        {
+            TeletextProfileMutation::Rejected(reason) => {
+                Err(R::Publication(P::SelectionUnavailable(reason)))
+            }
+            TeletextProfileMutation::Saved(current)
+                if !ersatzrs_domain::teletext_published_selection_matches(&current, selection) =>
+            {
                 Err(R::Publication(P::SelectionChanged))
             }
             TeletextProfileMutation::Saved(_) => Ok(()),
@@ -315,6 +355,39 @@ async fn insert_generation_seeded(
     let id = crate::db::last_insert_id(result);
     sqlx::query(r#"INSERT INTO "TeletextAcceptedGenerationCurrent" ("ChannelId","GenerationId") VALUES (?,?) ON CONFLICT("ChannelId") DO UPDATE SET "GenerationId"=excluded."GenerationId""#)
         .bind(save.request.channel_id).bind(id).execute(&mut *transaction).await.repository()?;
+    // Atlas binds the selected generation and its idempotence key in this same
+    // transaction. Concurrent edits roll back both the pointer and history insert.
+    let atlas: Option<(i64, String)> = sqlx::query_as(
+        r#"SELECT "AtlasRevision","PublicationKey"
+        FROM "TeletextAtlasCandidate" WHERE "ChannelId"=? AND "DesignId"=? AND "DesignRevision"=?"#,
+    )
+    .bind(save.request.channel_id)
+    .bind(save.request.design_id)
+    .bind(save.request.revision)
+    .fetch_optional(&mut *transaction)
+    .await
+    .repository()?;
+    if let Some((revision, key)) = atlas {
+        let changed = sqlx::query(
+            r#"UPDATE "ChannelTeletextAtlas" SET "PublicationKey"=?,"Generation"=?
+            WHERE "ChannelId"=? AND "Revision"=?"#,
+        )
+        .bind(key)
+        .bind(id)
+        .bind(save.request.channel_id)
+        .bind(revision)
+        .execute(&mut *transaction)
+        .await
+        .repository()?;
+        if changed.rows_affected() != 1 {
+            return Ok(M::Rejected(R::Publication(P::SelectionChanged)));
+        }
+    }
+    if !super::teletext_elements::apply_atlas_binding(&mut transaction, save.request.channel_id)
+        .await?
+    {
+        return Ok(M::Rejected(R::Publication(P::SelectionChanged)));
+    }
     let generation = TeletextAcceptedGeneration {
         id,
         request: save.request.clone(),

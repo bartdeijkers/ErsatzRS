@@ -3,7 +3,6 @@
 
 use std::{fmt::Write as _, time::Instant};
 
-use chrono::Utc;
 use ersatzrs_addon_contract::TeletextPagesRequest;
 use ersatzrs_app::{
     teletext_design_documents::{TeletextDesignDocumentBudget, TeletextSavedGuideInputs},
@@ -22,6 +21,7 @@ use ersatzrs_infra::{
     db::DbPool,
     xmltv::{GuideExpansionLimits, GuideReadBudget, GuideReadLimits, GuideSnapshotDigestLimits},
 };
+use ersatzrs_time::Utc;
 use sha2::{Digest as _, Sha256};
 
 use super::{
@@ -114,7 +114,10 @@ pub(super) async fn capture(
     );
     let captured = capture_source_bound_teletext_guide_with_hold(
         operation.pool,
-        &source.channel_ids,
+        super::teletext_guide::GuideChannels {
+            ids: &source.channel_ids,
+            output: source.jukebox.as_ref().map(|j| j.channel_id),
+        },
         source.captured_at,
         &mut budget,
         operation.deadline,
@@ -150,12 +153,12 @@ pub(super) fn qualify(
     captured: &CapturedTeletextGuide,
     source: &TeletextGuideSourceFence,
     inputs: Option<&TeletextSavedGuideInputs>,
-    scope_expiry: Option<chrono::DateTime<Utc>>,
+    scope_expiry: Option<ersatzrs_time::DateTime<Utc>>,
     deadline: Instant,
 ) -> Result<TeletextGuideGenerationQualification, NativeTeletextGenerationError> {
     check_deadline(deadline)?;
     let inputs = inputs
-        .filter(|inputs| inputs.has_guide_channels())
+        .filter(|inputs| inputs.has_guide_channels() || source.jukebox.is_some())
         .ok_or(NativeTeletextGenerationError::GuideFreshnessRequired)?;
     let mut present = false;
     for (contract, schema) in [
@@ -169,10 +172,12 @@ pub(super) fn qualify(
             let expected_bytes = captured
                 .request_bytes(&saved.generation, schema)
                 .map_err(|error| capture_error(&error))?;
-            let expected = TeletextPagesRequest::from_json_for_schema(&expected_bytes, schema)
+            let mut expected = TeletextPagesRequest::from_json_for_schema(&expected_bytes, schema)
                 .map_err(|_| NativeTeletextGenerationError::GuideFreshnessRequired)?;
             // Wire validation alone cannot prove Current/Next/Continuing roles.
             // This comparison also covers every original programme/segment fact.
+            // Page assignments are editor input, separate from the independently captured guide.
+            expected.page_layout.clone_from(&saved.page_layout);
             if saved != expected {
                 return Err(NativeTeletextGenerationError::GuideFreshnessRequired);
             }
@@ -223,6 +228,17 @@ pub(super) fn fingerprint(
     hash.update(source.version.to_be_bytes());
     hash.update(source.context_digest_version.to_be_bytes());
     hash.update(source.context_digest);
+    if let Some(jukebox) = &source.jukebox {
+        hash.update(b"jukebox.teletext-catalog.v1");
+        hash.update(jukebox.channel_id.to_be_bytes());
+        if let Some(id) = jukebox.generation {
+            hash.update(id.as_bytes());
+        }
+        if let Some(boundary) = jukebox.next_boundary {
+            hash.update(boundary.timestamp().to_be_bytes());
+            hash.update(boundary.timestamp_subsec_nanos().to_be_bytes());
+        }
+    }
     hash.update(
         u64::try_from(source.channel_ids.len())
             .map_err(|_| NativeTeletextGenerationError::ArtifactMismatch)?

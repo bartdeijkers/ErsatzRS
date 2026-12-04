@@ -7,7 +7,6 @@ use crate::media_server::jellyfin_emby::{
 use crate::repositories::common::decode_enum_column;
 use crate::repositories::SqlxResultExt as _;
 use async_trait::async_trait;
-use chrono::{DateTime, Duration, Utc};
 use ersatzrs_core::repositories::{
     JellyfinActor, JellyfinCollectionItem, JellyfinCollectionMediaItem,
     JellyfinCollectionMediaKind, JellyfinCollectionMediaPage, JellyfinCollectionPage,
@@ -17,6 +16,7 @@ use ersatzrs_core::repositories::{
     Result,
 };
 use ersatzrs_domain::{LibraryMediaKind, MediaChapter, MediaStream, MediaStreamKind};
+use ersatzrs_time::{DateTime, Duration, Utc};
 use reqwest::Client;
 use serde::Deserialize;
 use sqlx::{Row, Transaction};
@@ -27,8 +27,10 @@ mod client;
 mod models;
 mod persistence;
 mod projection;
+mod stream_indexes;
 mod sync;
 
+pub(crate) use stream_indexes::INVALID_SOURCE_INDEX_MAP;
 pub(crate) use sync::load_active_jellyfin_connection_config;
 
 pub use client::{

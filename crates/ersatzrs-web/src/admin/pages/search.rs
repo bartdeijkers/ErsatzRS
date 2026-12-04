@@ -1068,19 +1068,19 @@ fn AddToCollectionModal(
             } else {
                 chosen
             };
-            let added = add_media_items_to_collection(target, flat.clone()).await?;
-            Ok::<(usize, u64, i64), ServerFnError>((flat.len(), added, target))
+            let added = add_media_items_to_collection(target, flat).await?;
+            Ok::<(u64, i64), ServerFnError>((added, target))
         }
     });
 
     Effect::new(move |_| {
         if let Some(res) = submit_action.value().get() {
             match res {
-                Ok((requested, _, target_id)) => {
+                Ok((added, target_id)) => {
                     // Stay on the search results; the toast offers the
                     // explicit navigation path instead.
                     toast.push_with_action(
-                        added_items_to_collection(requested),
+                        added_items_to_collection(added),
                         ToastSeverity::Success,
                         ToastAction {
                             label: tr(TextKey::ViewCollection).to_string(),

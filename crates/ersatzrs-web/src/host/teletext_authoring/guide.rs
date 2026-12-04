@@ -11,6 +11,7 @@ use crate::host::{
     teletext_channel_documents::EncodedChannelTeletextDocumentCandidate,
     teletext_effective_channel_documents::{
         prepare_effective_channel_teletext_document_candidate_checked_with_hold,
+        prepare_effective_channel_teletext_document_candidate_for_refresh,
         EncodedEffectiveChannelTeletextDocumentCandidate,
     },
     teletext_guide::{
@@ -18,6 +19,10 @@ use crate::host::{
         TeletextGuideCaptureError,
     },
     teletext_runtime_policy::{NativeTeletextAuthoringInput, NativeTeletextAuthoringPolicy},
+};
+use ersatzrs_app::{
+    teletext_channel_documents::TeletextCustomPageSource,
+    teletext_effective_channel_documents::TeletextEffectiveChannelDocumentRefresh,
 };
 use ersatzrs_core::{
     locking::TeletextWorkHold, repositories::TeletextGuideGenerationQualification,
@@ -36,6 +41,7 @@ pub(super) struct GuidePreparationContext<'a> {
     pub(super) policy: &'a NativeTeletextAuthoringPolicy,
     pub(super) deadline: Instant,
     pub(super) hold: TeletextWorkHold,
+    pub(super) custom_page_source: TeletextCustomPageSource<'a>,
 }
 
 impl<'a> GuidePreparationContext<'a> {
@@ -44,6 +50,7 @@ impl<'a> GuidePreparationContext<'a> {
             policy: &operation.policy,
             deadline: operation.deadline,
             hold: operation.guard.hold_work(),
+            custom_page_source: TeletextCustomPageSource::Current,
         }
     }
 }
@@ -77,9 +84,7 @@ async fn capture(
         .policy
         .guide_limits
         .ok_or_else(|| failure(TeletextAuthoringStatus::InvalidPolicy))?;
-    let ids = input
-        .guide_channel_ids()
-        .ok_or_else(|| failure(TeletextAuthoringStatus::InvalidInput))?;
+    let ids = input.guide_channel_ids().unwrap_or(&[]);
     let mut read = GuideReadBudget::new_with_expansion(
         GuideReadLimits {
             max_records: limits.max_records,
@@ -92,7 +97,10 @@ async fn capture(
     );
     let captured = capture_source_bound_teletext_guide_with_hold(
         pool,
-        ids,
+        crate::host::teletext_guide::GuideChannels {
+            ids,
+            output: Some(input.channel_id()),
+        },
         Utc::now(),
         &mut read,
         operation.deadline,
@@ -124,6 +132,93 @@ pub(super) async fn prepare_base(
     ))
     .await?;
     Ok(candidate)
+}
+
+pub(super) async fn preview_base(
+    application: &ApplicationServices,
+    pool: &DbPool,
+    input: &NativeTeletextAuthoringInput,
+    selected: &TeletextChannelSelectionSnapshot,
+    operation: &Operation,
+    elements: &[ersatzrs_domain::TeletextAtlasElement],
+) -> Result<EncodedChannelTeletextDocumentCandidate, TeletextAuthoringError> {
+    let plan = super::before(
+        operation.deadline,
+        application.preview_teletext_instances(
+            input.channel_id(),
+            elements,
+            input.page_layout.as_deref(),
+            Utc::now(),
+        ),
+    )
+    .await?
+    .map_err(|_| failure(TeletextAuthoringStatus::CustomPagesBlocked))?;
+    if !plan.is_ready() {
+        return Err(failure(TeletextAuthoringStatus::CustomPagesBlocked));
+    }
+    let wire = (!plan.pages.is_empty()).then(|| ersatzrs_domain::TeletextCustomPagesWire {
+        schema: ersatzrs_domain::TELETEXT_CUSTOM_PAGES_SCHEMA.into(),
+        generation: "preview".into(),
+        pages: plan.pages,
+    });
+    let mut selected = selected.clone();
+    selected
+        .bindings
+        .retain(|b| !ersatzrs_domain::is_teletext_custom_pages_producer(&b.addon_id));
+    if wire.is_some() {
+        selected
+            .bindings
+            .push(ersatzrs_domain::teletext_custom_pages_selection(
+                input.channel_id(),
+            ));
+        selected
+            .bindings
+            .sort_by(|a, b| a.addon_id.cmp(&b.addon_id));
+    }
+    let mut context = GuidePreparationContext::from_operation(operation);
+    context.custom_page_source = TeletextCustomPageSource::Published(wire.as_ref());
+    let (candidate, _) = Box::pin(prepare_base_inner(
+        application,
+        pool,
+        input,
+        &selected,
+        &context,
+    ))
+    .await?;
+    Ok(candidate)
+}
+
+/// Produce the same V3 document before the channel has an enabled binding.
+/// The bounded invocation returns only a draft. Its configuration cannot be published.
+pub(super) async fn preview_unbound_guide(
+    pool: &DbPool,
+    input: &NativeTeletextAuthoringInput,
+    operation: &Operation,
+) -> Result<(Vec<u8>, String), TeletextAuthoringError> {
+    let context = GuidePreparationContext::from_operation(operation);
+    let (captured, mut read) = capture(pool, input, &context).await?;
+    let channels = captured.borrow_channels();
+    let locales = super::super::teletext_guide::supported_locales();
+    let generation = uuid::Uuid::new_v4().to_string();
+    let mut source = captured.context(&generation, &channels, &locales);
+    source.page_layout = input.page_layout.as_deref();
+    let request = ersatzrs_app::teletext_guide::build_request_for_schema(&source, 3)
+        .map_err(|_| failure(TeletextAuthoringStatus::InvalidInput))?;
+    let bytes = ersatzrs_infra::addons::teletext_invocation::preview_atlas_guide(
+        pool.clone(),
+        input.channel_id(),
+        crate::host::addons::runtime_context(),
+        request,
+        operation.deadline,
+        context.hold,
+    )
+    .await
+    .map_err(|_| failure(TeletextAuthoringStatus::ProducerFailed))?;
+    captured
+        .recheck_context(&mut read)
+        .await
+        .map_err(capture_error)?;
+    Ok((bytes, generation))
 }
 
 pub(super) async fn prepare_base_current(
@@ -178,7 +273,8 @@ async fn prepare_base_inner(
     let channels = captured.borrow_channels();
     let locales = super::super::teletext_guide::supported_locales();
     let generation = uuid::Uuid::new_v4().to_string();
-    let context = captured.context(&generation, &channels, &locales);
+    let mut context = captured.context(&generation, &channels, &locales);
+    context.page_layout = input.page_layout.as_deref();
     let policy = operation
         .policy
         .encoding_policy(input)
@@ -190,6 +286,7 @@ async fn prepare_base_inner(
         TeletextChannelDocumentPreparation {
             context: &context,
             expected_selection: Some(selection),
+            custom_page_source: operation.custom_page_source,
             deadline: operation.deadline,
         },
         policy,
@@ -280,22 +377,44 @@ async fn prepare_effective_inner(
     let channels = captured.borrow_channels();
     let locales = super::super::teletext_guide::supported_locales();
     let generation = uuid::Uuid::new_v4().to_string();
-    let context = captured.context(&generation, &channels, &locales);
+    let mut context = captured.context(&generation, &channels, &locales);
+    context.page_layout = input.page_layout.as_deref();
     let policy = operation
         .policy
         .encoding_policy(input)
         .map_err(|_| failure(TeletextAuthoringStatus::InvalidInput))?;
-    let candidate = prepare_effective_channel_teletext_document_candidate_checked_with_hold(
-        application,
-        input.channel_id(),
-        Some(input.entry_addon_id()),
-        &context,
-        policy,
-        selection,
-        (operation.deadline, operation.hold.clone()),
-    )
-    .await
-    .map_err(channel_error)?;
+    let candidate = match operation.custom_page_source {
+        TeletextCustomPageSource::Current => {
+            prepare_effective_channel_teletext_document_candidate_checked_with_hold(
+                application,
+                input.channel_id(),
+                Some(input.entry_addon_id()),
+                &context,
+                policy,
+                selection,
+                (operation.deadline, operation.hold.clone()),
+            )
+            .await
+            .map_err(channel_error)?
+        }
+        TeletextCustomPageSource::Published(custom_pages) => {
+            prepare_effective_channel_teletext_document_candidate_for_refresh(
+                application,
+                input.channel_id(),
+                Some(input.entry_addon_id()),
+                &context,
+                policy,
+                TeletextEffectiveChannelDocumentRefresh {
+                    selection,
+                    custom_pages,
+                    deadline: operation.deadline,
+                    hold: operation.hold.clone(),
+                },
+            )
+            .await
+            .map_err(channel_error)?
+        }
+    };
     captured
         .recheck_context(&mut read)
         .await
@@ -309,7 +428,7 @@ async fn prepare_effective_inner(
 
 fn current_qualification(
     captured: &CapturedTeletextGuide,
-    scope_expiry: Option<chrono::DateTime<Utc>>,
+    scope_expiry: Option<ersatzrs_time::DateTime<Utc>>,
     deadline: Instant,
 ) -> Result<TeletextGuideGenerationQualification, TeletextAuthoringError> {
     super::check_deadline(deadline)?;

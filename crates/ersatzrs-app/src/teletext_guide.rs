@@ -6,11 +6,11 @@
 
 use std::{collections::BTreeSet, num::NonZeroU8};
 
-use chrono::{DateTime, Duration, Utc};
 use ersatzrs_addon_contract as wire;
 use ersatzrs_core::programme::{
     select_programmes, ProgrammeClock, ProgrammeOccurrence, ProgrammeSegment,
 };
+use ersatzrs_time::{DateTime, Duration, Utc};
 
 /// Read-only channel metadata and complete, already grouped guide occurrences.
 pub struct TeletextGuideChannel<'a> {
@@ -21,8 +21,10 @@ pub struct TeletextGuideChannel<'a> {
 }
 
 /// Explicit host context; locale membership never normalizes or falls back.
+#[derive(Clone, Copy)]
 pub struct SuppliedTeletextGuideContext<'a> {
     pub generation: &'a str,
+    pub page_layout: Option<&'a str>,
     pub locale: &'a str,
     /// Canonical values supplied by the host's authoritative locale boundary.
     pub supported_locales: &'a [&'a str],
@@ -126,7 +128,12 @@ pub fn build_request_for_schema(
         })
         .collect::<Result<_, _>>()?;
     Ok(wire::TeletextPagesRequest {
+        jukebox_catalog: None,
         schema_version: expected_schema,
+        page_layout: context
+            .page_layout
+            .filter(|_| expected_schema == 3)
+            .map(str::to_owned),
         generation: context.generation.to_owned(),
         locale: context.locale.to_owned(),
         timezone: context.timezone.to_owned(),
@@ -277,7 +284,7 @@ fn convert_segment(
 
 fn exact_milliseconds(value: Duration) -> Result<i64, TeletextGuideRequestError> {
     let milliseconds = value.num_milliseconds();
-    // Chrono's supported duration range excludes i64::MIN milliseconds.
+    // The signed duration range excludes i64::MIN milliseconds.
     if Duration::milliseconds(milliseconds) != value {
         return Err(TeletextGuideRequestError::SourceOffsetPrecision);
     }

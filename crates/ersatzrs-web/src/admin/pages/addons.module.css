@@ -57,7 +57,7 @@
 .detail-tabs {
     display: flex;
     gap: 0.25rem;
-    overflow-x: auto;
+    flex-wrap: wrap;
     border-bottom: 1px solid var(--color-border);
 }
 
@@ -65,15 +65,15 @@
 .tab-active,
 .detail-tabs a {
     padding: 0.7rem 0.9rem;
-    color: var(--color-muted);
+    color: var(--color-text-secondary);
     text-decoration: none;
-    white-space: nowrap;
+    white-space: normal;
     border-bottom: 2px solid transparent;
 }
 
 .tab-active,
 .detail-tabs a:hover {
-    color: var(--color-primary);
+    color: var(--color-text-primary);
     border-bottom-color: var(--color-primary);
 }
 
@@ -163,8 +163,7 @@
 
 .btn-primary,
 .btn-secondary,
-.btn-danger,
-.file-button {
+.btn-danger {
     display: inline-flex;
     align-items: center;
     min-height: 2.25rem;
@@ -250,47 +249,8 @@
     font-size: 0.85rem;
 }
 
-.repo-table { width: 100%; border-collapse: collapse; }
-
-.repo-table th {
-    padding: 0.5rem;
-    color: var(--color-muted);
-    font-size: 0.72rem;
-    font-weight: 650;
-    letter-spacing: 0.04em;
-    text-align: left;
-    text-transform: uppercase;
-    border-bottom: 1px solid var(--color-border);
-}
-
-.repo-table td {
-    padding: 0.65rem 0.5rem;
-    font-size: 0.85rem;
-    vertical-align: top;
-    border-bottom: 1px solid var(--color-table-line);
-}
-
-.repo-name { display: grid; gap: 0.2rem; min-width: 0; }
-.repo-name span { font-size: 0.78rem; }
-.repo-status { display: grid; gap: 0.3rem; justify-items: start; }
-.file-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
-.file-row-label { min-width: 11rem; color: var(--color-gray-300); font-size: 0.85rem; }
-.file-name { color: var(--color-muted); font-size: 0.8rem; overflow-wrap: anywhere; }
 .action-feedback { margin: 0; overflow-wrap: anywhere; }
 .empty-setup { margin: 0 0 1.5rem; text-align: center; }
-.file-button { border-color: var(--color-border); color: var(--color-on-surface); }
-.file-button[aria-disabled="true"] { opacity: 0.5; }
-
-/* Kept in the layout (not `display: none`) so it stays keyboard reachable;
-   the label around it is the visible control. */
-.file-input {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    opacity: 0;
-    pointer-events: none;
-}
-
 .detail { max-width: 70rem; margin: 0 auto; }
 .back { color: var(--color-primary); text-decoration: none; }
 .detail-hero { padding: 1.25rem; background: linear-gradient(135deg, var(--color-surface), var(--color-primary-20)); border: 1px solid var(--color-border); }
@@ -319,7 +279,6 @@
 
 @media (max-width: 760px) {
     .page-header, .detail-hero { flex-direction: column; }
-    .file-row-label { min-width: 0; }
     .hero-actions { justify-content: flex-start; }
     .setting { grid-template-columns: 1fr; }
     .detail-wait-fields { grid-template-columns: 1fr; }
@@ -330,4 +289,65 @@
     .card { grid-template-columns: 3.25rem minmax(0, 1fr); }
     .icon, .icon-placeholder { width: 3.25rem; height: 3.25rem; }
     .filters > * { width: 100%; }
+}
+
+/* Native Sources tasks use the same landmarks and form controls with and without hydration. */
+.sources {
+    min-width: 0;
+    gap: 1rem;
+    color: var(--color-text-primary);
+    --color-muted: var(--color-text-secondary);
+    --color-error-90: #a32124;
+    --color-error: #ac2528;
+}
+/* The shared dark action green needs a darker fill behind its white text. */
+:global([data-theme="dark"]) .sources { --color-primary: #21692a; --color-primary-h: #174e20; }
+.source-panel {
+    display: grid;
+    gap: .85rem;
+    min-inline-size: 0;
+    padding: clamp(.85rem, 3vw, 1.4rem);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    background-color: var(--color-surface);
+    overflow-wrap: anywhere;
+}
+.source-panel:first-child { border-inline-start: .25rem solid var(--color-success); }
+.source-panel :where(p, h3, dd) { margin: 0; }
+.source-panel :where(button, a, input, summary) { max-inline-size: 100%; }
+.source-panel :where(button, a, summary) { min-block-size: 2.5rem; }
+.source-panel a { text-underline-offset: .15em; }
+.source-panel a:not([class]), .source-panel .error { color: var(--color-text-primary); }
+.sources .source-panel :where(button, a, input, summary):focus-visible, .tabs a:focus-visible {
+    outline: .17rem solid var(--color-text-primary);
+    outline-offset: .15rem;
+}
+.source-panel :where([tabindex="-1"]), .source-panel { scroll-margin-block-start: 4.5rem; }
+.source-panel [hidden] { display: none; }
+.source-panel .badge { color: var(--color-text-primary); }
+.source-panel .badge-good { background: var(--color-success-20); }
+.source-panel .badge-warn { background: var(--color-warning-20); }
+.source-panel .badge-neutral { background: var(--color-table-hover); }
+.source-panel .section-actions a:not([class]) { display: inline-flex; align-items: center; }
+.source-panel summary { cursor: pointer; font-weight: 600; padding-block: .45rem; }
+.source-form, .source-record, .source-decision { display: grid; gap: .65rem; }
+.source-form { align-items: start; justify-items: start; min-width: 0; }
+.source-form > input { min-inline-size: 0; max-width: 100%; }
+.source-panel input[type="file"] { width: 100%; }
+.source-panel .checkout-path { width: 100%; font-family: monospace; }
+.source-panel .source-notice, .source-decision {
+    padding: .8rem;
+    border-inline-start: .2rem solid var(--color-warning);
+    background-color: var(--color-table-hover);
+}
+.source-record + .source-record { padding-block-start: .85rem; border-block-start: 1px solid var(--color-border); }
+.source-facts { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); gap: .25rem 1rem; margin-block: .6rem; }
+.source-facts dt { color: var(--color-text-secondary); }
+.policy-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem 1rem; padding-block: .65rem; border-block: 1px solid var(--color-border); }
+.policy-bar label { font-weight: 600; }
+.policy-bar input[type="checkbox"] { accent-color: var(--color-primary); width: 1.15rem; height: 1.15rem; vertical-align: middle; }
+@media (max-width: 440px) {
+    .source-facts { grid-template-columns: minmax(0, 1fr); }
+    .source-facts dd + dt { margin-block-start: .35rem; }
+    .tabs a { flex: 1 1 45%; }
 }

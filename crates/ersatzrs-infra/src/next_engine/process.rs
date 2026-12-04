@@ -3,7 +3,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
@@ -12,6 +12,27 @@ use tokio::time::{timeout, timeout_at, Instant};
 use crate::addons::{spawn_managed_addon_process, ManagedAddonChild};
 
 use super::protocol::ChannelConfig;
+
+async fn authorize_configuration(
+    executable: &Path,
+    config: &ChannelConfig,
+    deadline: Instant,
+) -> Result<(), ProcessError> {
+    if config.session.is_none() && config.cache.is_none() {
+        return Ok(());
+    }
+    let check = async {
+        if config.playout.layout.is_some() {
+            super::indexed_runtime::validate_worker_indexed_session(executable).await
+        } else {
+            super::indexed_runtime::validate_worker_session(executable).await
+        }
+    };
+    timeout_at(deadline, check)
+        .await
+        .map_err(|_| ProcessError::StartupTimeout)?
+        .map_err(|_| ProcessError::Preparation("worker session contract"))
+}
 
 const MAX_CONFIG_BYTES: usize = 256 * 1024;
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -95,6 +116,7 @@ impl NextProcess {
         instance: Option<uuid::Uuid>,
         deadline: Instant,
     ) -> Result<Self, ProcessError> {
+        authorize_configuration(executable, config, deadline).await?;
         let mut command = troubleshooting_command(
             executable,
             number,
@@ -178,6 +200,7 @@ impl NextProcess {
         instance: Option<uuid::Uuid>,
         deadline: Instant,
     ) -> Result<Self, ProcessError> {
+        authorize_configuration(executable, config, deadline).await?;
         let mut command = channel_command(
             executable,
             number,
@@ -278,9 +301,18 @@ impl NextProcess {
     /// Refresh Next's heartbeat while the host's session/idle policy permits it.
     ///
     /// # Errors
-    /// Returns a redacted error if the heartbeat cannot be written.
+    /// Returns a redacted error if the heartbeat timestamp cannot be refreshed.
     pub async fn touch(&self) -> Result<(), ProcessError> {
-        tokio::fs::write(self.output_folder.join(".heartbeat"), b"")
+        let heartbeat = tokio::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.output_folder.join(".heartbeat"))
+            .await
+            .map_err(|error| io_error("heartbeat", &error))?;
+        // Next reads the modification time. Rewriting an empty file can leave it unchanged.
+        heartbeat
+            .set_modified(SystemTime::now())
             .await
             .map_err(|error| io_error("heartbeat", &error))
     }

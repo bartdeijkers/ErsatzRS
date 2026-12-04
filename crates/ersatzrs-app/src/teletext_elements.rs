@@ -11,17 +11,20 @@ pub mod fields;
 pub mod import;
 pub mod level1;
 pub mod model;
+pub mod refresh;
 
-use chrono::{DateTime, Local, Utc};
 use ersatzrs_core::repositories::{RepositoryError, TeletextElementRepository};
 use ersatzrs_domain::{
     validate_teletext_element_bindings, ChannelTeletextElement, EntityId, TeletextElement,
     TeletextElementBinding, TeletextElementSummary, TeletextElementUsage,
     MAX_TELETEXT_ELEMENT_NAME_BYTES, TELETEXT_ELEMENT_CYCLE_SECONDS,
 };
+use ersatzrs_time::{DateTime, Local, Utc};
 
 use crate::ApplicationServices;
-use fields::{apply_field_values, bindings_for_markers, find_field_markers, FieldValues};
+use fields::{
+    apply_field_values, bindings_for_markers, find_field_markers, FieldSnapshot, FieldValues,
+};
 use import::{import_teletext_element_file, ElementImportError, ElementImportWarning};
 use model::ElementPage;
 
@@ -350,6 +353,60 @@ impl ApplicationServices {
     /// A channel's custom pages, for the channel teletext page and page set.
     /// # Errors
     /// Storage failures.
+    pub async fn teletext_atlas_state(
+        &self,
+        channel: EntityId,
+    ) -> Result<Option<ersatzrs_domain::TeletextAtlasState>, TeletextElementError> {
+        self.teletext_element_store()?
+            .atlas_state(channel)
+            .await
+            .map_err(storage)
+    }
+
+    pub async fn register_teletext_atlas_candidate(
+        &self,
+        channel: EntityId,
+        revision: i64,
+        key: &str,
+        design: i64,
+        design_revision: i64,
+    ) -> Result<bool, TeletextElementError> {
+        self.teletext_element_store()?
+            .register_atlas_candidate(channel, revision, key, design, design_revision)
+            .await
+            .map_err(storage)
+    }
+
+    pub async fn finish_teletext_atlas_off(
+        &self,
+        channel: EntityId,
+        revision: i64,
+        generation: Option<i64>,
+        pending: Option<i64>,
+    ) -> Result<bool, TeletextElementError> {
+        self.teletext_element_store()?
+            .finish_atlas_off(channel, revision, generation, pending)
+            .await
+            .map_err(storage)
+    }
+
+    pub async fn save_teletext_atlas(
+        &self,
+        channel: EntityId,
+        expected: i64,
+        guide_pages: &str,
+        pages: &[ersatzrs_domain::TeletextAtlasElement],
+        binding: Option<&ersatzrs_core::repositories::ChannelTeletextBindingSave>,
+    ) -> Result<i64, TeletextElementError> {
+        if expected < 0 || pages.len() > 800 || guide_pages.len() > 16384 {
+            return Err(TeletextElementError::InvalidBindings);
+        }
+        self.teletext_element_store()?
+            .save_atlas(channel, expected, guide_pages, pages, binding)
+            .await
+            .map_err(storage)
+    }
+
     pub async fn channel_teletext_elements(
         &self,
         channel_id: EntityId,
@@ -372,6 +429,21 @@ impl ApplicationServices {
         page_number: Option<u16>,
         enabled: bool,
     ) -> Result<EntityId, TeletextElementError> {
+        self.save_channel_instance(channel_id, element_id, None, page_number, enabled)
+            .await
+    }
+
+    /// Save a specific channel instance or the default library link.
+    /// # Errors
+    /// Rejects stale link identities and occupied page numbers.
+    pub async fn save_channel_instance(
+        &self,
+        channel_id: EntityId,
+        element_id: EntityId,
+        link_id: Option<EntityId>,
+        page_number: Option<u16>,
+        enabled: bool,
+    ) -> Result<EntityId, TeletextElementError> {
         let store = self.teletext_element_store()?;
         if page_number.is_some_and(|page| !(0x100..=0x8ff).contains(&page)) {
             return Err(TeletextElementError::InvalidPageNumber);
@@ -386,11 +458,19 @@ impl ApplicationServices {
             .list_channel_elements(channel_id)
             .await
             .map_err(storage)?;
-        if existing
-            .iter()
-            .any(|link| link.element_id != element_id && link.effective_page_number == effective)
-        {
+        if existing.iter().any(|link| {
+            link_id.map_or(link.element_id != element_id, |id| link.id != id)
+                && link.effective_page_number == effective
+        }) {
             return Err(TeletextElementError::PageInUse);
+        }
+        if let Some(id) = link_id {
+            return store
+                .update_channel_instance(channel_id, id, element_id, page_number, enabled)
+                .await
+                .map_err(storage)?
+                .then_some(id)
+                .ok_or(TeletextElementError::NotFound);
         }
         store
             .save_channel_element(channel_id, element_id, page_number, enabled)
@@ -422,21 +502,35 @@ impl ApplicationServices {
         channel_id: EntityId,
         now: DateTime<Utc>,
     ) -> Result<Option<FieldValues>, TeletextElementError> {
+        Ok(self
+            .teletext_element_field_snapshot(channel_id, now)
+            .await?
+            .map(|snapshot| snapshot.values))
+    }
+
+    /// Capture values and the next programme/gap boundary from the same read.
+    /// # Errors
+    /// Storage failures; a missing channel yields no snapshot.
+    pub async fn teletext_element_field_snapshot(
+        &self,
+        channel_id: EntityId,
+        now: DateTime<Utc>,
+    ) -> Result<Option<FieldSnapshot>, TeletextElementError> {
         let state = self
             .ports()
             .channels()
             .get_watch_state(
                 channel_id,
                 now,
-                now - chrono::Duration::hours(6),
-                now + chrono::Duration::hours(24),
+                now - ersatzrs_time::Duration::hours(6),
+                now + ersatzrs_time::Duration::hours(24),
             )
             .await
             .map_err(storage)?;
         let Some(state) = state else {
             return Ok(None);
         };
-        let local = now.with_timezone(&Local);
+        let next_programme_transition = fields::next_programme_transition(&state.programmes, now);
         let mut programmes: Vec<_> = state
             .programmes
             .iter()
@@ -462,15 +556,17 @@ impl ApplicationServices {
         let title = |programme: Option<&&ersatzrs_core::repositories::ChannelWatchProgramme>| {
             programme.map_or_else(String::new, |programme| programme.title.clone())
         };
-        Ok(Some(FieldValues {
-            channel_name: state.name,
-            channel_number: state.number,
-            date: local.format("%d-%m-%Y").to_string(),
-            time: local.format("%H:%M").to_string(),
-            now_title: title(now_programme),
-            now_start: start(now_programme),
-            next_title: title(next_programme),
-            next_start: start(next_programme),
+        Ok(Some(FieldSnapshot {
+            values: FieldValues {
+                channel_name: state.name,
+                channel_number: state.number,
+                now_title: title(now_programme),
+                now_start: start(now_programme),
+                next_title: title(next_programme),
+                next_start: start(next_programme),
+                ..FieldValues::clock(now)
+            },
+            next_programme_transition,
         }))
     }
 

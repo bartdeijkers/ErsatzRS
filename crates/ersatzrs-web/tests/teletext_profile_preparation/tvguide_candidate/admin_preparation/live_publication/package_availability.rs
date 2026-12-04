@@ -46,8 +46,8 @@ async fn playback(fixture: &Fixture) -> Playback {
                 .playout
                 .items_in_range(
                     id,
-                    now - chrono::Duration::days(1),
-                    now + chrono::Duration::days(1),
+                    now - ersatzrs_time::Duration::days(1),
+                    now + ersatzrs_time::Duration::days(1),
                 )
                 .await
                 .unwrap(),
@@ -286,7 +286,12 @@ async fn restore_package(
     let application = &fixture.state.application;
     if uninstall {
         application
-            .install_addon(source.to_owned(), TVGUIDE.to_owned(), false)
+            .install_addon(
+                source.to_owned(),
+                TVGUIDE.to_owned(),
+                false,
+                reviewed_offer(fixture, source, TVGUIDE).await,
+            )
             .await
             .unwrap();
         availability(fixture, TeletextProfileAvailability::DisabledInstallation).await;

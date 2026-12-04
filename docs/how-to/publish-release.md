@@ -36,6 +36,16 @@ one-shot: it builds Leptos assets and starts `ersatzrs-web`. It does not create 
 
 ## Prepare the release commit
 
+For v1.4.0, publish the official add-on repository v0.11.15 first (TV-guide
+teletext 0.1.6 and yt-dlp 0.11.14, host ranges `<1.5.0`); v0.11.13 caps both
+add-ons below 1.4. Keep the adopted Next 0.2.8 worker
+(`next-0.2.8-9d4635cf-ersatzrs.1`) unchanged.
+
+For v1.3.0, publish the official add-on repository v0.11.13 first (TV-guide
+teletext 0.1.3 and yt-dlp 0.11.13, host ranges `<1.4.0`); v0.11.12 caps both
+add-ons below 1.3. Keep the adopted Next 0.2.7 worker
+(`next-0.2.7-aa0aedb5-ersatzrs.1`) unchanged.
+
 For v1.2.0, prepare and verify the combined official add-on repository v0.11.12
 (TV-guide 0.1.2 and yt-dlp 0.11.12). Both older manifests cap host compatibility
 below 1.2. Preserve their lower bounds and verify the new `<1.3.0` upper bounds.
@@ -180,6 +190,26 @@ GitHub-hosted minutes.
 A local Windows fallback can restore only the Windows archive; it does not
 produce the Linux archives.
 
+### Verify or rotate the bundled official add-ons
+
+Every native package and runtime image carries the same published repository ZIP
+under `assets/official-addons/` beside the server executable. Run
+`python3 scripts/release/verify-official-addons.py --package-root PATH` against
+the extracted native directory or a copy of the image's `/usr/local/bin`.
+This compares the ZIP, license and provenance with the pins in the application
+source used for that release.
+
+When rotating the snapshot, download `ErsatzRS-addons.zip` from the official
+repository's published stable GitHub release. Compare its size and SHA-256 with
+the release asset metadata. Copy the complete ZIP unchanged, copy the license
+from the exact release commit and update `assets/official-addons/pin.json` in
+the same change. A release-asset digest verifies the downloaded bytes but is
+not an independent publisher signature. Run
+`python3 scripts/release/verify-official-addons.py --manifests` to validate the
+contained manifests and the four target entrypoints per add-on. Verify host
+compatibility through an offline first run on the intended host version before
+accepting the new snapshot.
+
 ### Recover a Docker build recipe failure
 
 If the archive source has passed CI but the Docker build recipe fails, preserve
@@ -196,6 +226,12 @@ and labels the image with both source and recipe revisions. It publishes and
 verifies the three-platform image and matching `latest` manifest. Include the
 recovery run and recipe revision in release acceptance evidence; the failed
 original Docker job is not a successful build.
+
+When the maintainer has already published the verified archives without the
+image, dispatch the same workflow with `published_release` enabled. It then
+requires that the tag is the current latest stable release, because recovery
+also moves the `latest` image manifest. All other source, CI and web-asset
+checks stay unchanged.
 
 ### Recover a Windows Python setup failure
 

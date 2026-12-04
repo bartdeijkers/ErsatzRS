@@ -10,6 +10,8 @@ pub struct ChannelListRow {
     pub preferred_audio_language_code: String,
     pub preferred_audio_language: String,
     pub is_enabled: bool,
+    #[serde(default)]
+    pub teletext_enabled: bool,
     pub show_in_epg: bool,
     pub streaming_mode: i32,
     pub streaming_mode_label: String,
@@ -86,7 +88,7 @@ pub struct EpgPreviewData {
 impl ChannelWatchData {
     fn from_core(
         state: ersatzrs_core::repositories::ChannelWatchState,
-        now: chrono::DateTime<chrono::Utc>,
+        now: ersatzrs_time::DateTime<ersatzrs_time::Utc>,
     ) -> Self {
         let has_current = state
             .programmes
@@ -110,8 +112,8 @@ impl ChannelWatchData {
             ffmpeg_profile_name: state.ffmpeg_profile_name,
             streaming_mode: state.streaming_mode,
             generated_at: now.to_rfc3339(),
-            window_start: (now - chrono::Duration::hours(2)).to_rfc3339(),
-            window_finish: (now + chrono::Duration::hours(24)).to_rfc3339(),
+            window_start: (now - ersatzrs_time::Duration::hours(2)).to_rfc3339(),
+            window_finish: (now + ersatzrs_time::Duration::hours(24)).to_rfc3339(),
             availability,
             programmes: state
                 .programmes
@@ -131,12 +133,12 @@ impl ChannelWatchData {
         }
     }
 
-    fn not_found(id: i64, now: chrono::DateTime<chrono::Utc>) -> Self {
+    fn not_found(id: i64, now: ersatzrs_time::DateTime<ersatzrs_time::Utc>) -> Self {
         Self {
             id,
             generated_at: now.to_rfc3339(),
-            window_start: (now - chrono::Duration::hours(2)).to_rfc3339(),
-            window_finish: (now + chrono::Duration::hours(24)).to_rfc3339(),
+            window_start: (now - ersatzrs_time::Duration::hours(2)).to_rfc3339(),
+            window_finish: (now + ersatzrs_time::Duration::hours(24)).to_rfc3339(),
             availability: ChannelWatchAvailability::NotFound,
             ..Self::default()
         }
@@ -188,6 +190,7 @@ pub struct ChannelForm {
     pub streaming_mode: i32,
     pub watermark_id: i64,
     pub is_enabled: bool,
+    pub teletext_enabled: Option<bool>,
     pub show_in_epg: bool,
     /// 0 = no fallback filler.
     pub fallback_filler_id: i64,
@@ -233,6 +236,8 @@ struct ChannelFormInput {
     streaming_mode: i32,
     watermark_id: i64,
     is_enabled: bool,
+    #[serde(default)]
+    teletext_enabled: Option<bool>,
     show_in_epg: bool,
     /// 0 = no fallback filler.
     fallback_filler_id: i64,
@@ -281,6 +286,7 @@ impl From<ChannelFormInput> for ChannelForm {
             streaming_mode: input.streaming_mode,
             watermark_id: input.watermark_id,
             is_enabled: input.is_enabled,
+            teletext_enabled: input.teletext_enabled,
             show_in_epg: input.show_in_epg,
             fallback_filler_id: input.fallback_filler_id,
             preferred_subtitle_language_code: input.preferred_subtitle_language_code,
@@ -367,6 +373,7 @@ impl ChannelForm {
             streaming_mode: form.streaming_mode,
             watermark_id: form.watermark_id.unwrap_or_default(),
             is_enabled: form.is_enabled,
+            teletext_enabled: form.teletext_enabled,
             show_in_epg: form.show_in_epg,
             fallback_filler_id: form.fallback_filler_id.unwrap_or_default(),
             preferred_subtitle_language_code: form
@@ -417,7 +424,7 @@ impl ChannelForm {
             playout_offset: if self.playout_offset_hours == 0 {
                 None
             } else {
-                Some(chrono::Duration::hours(i64::from(
+                Some(ersatzrs_time::Duration::hours(i64::from(
                     self.playout_offset_hours,
                 )))
             },
@@ -437,6 +444,7 @@ impl ChannelForm {
             transcode_mode: self.transcode_mode,
             idle_behavior: self.idle_behavior,
             is_enabled: self.is_enabled,
+            teletext_enabled: self.teletext_enabled,
             show_in_epg: self.show_in_epg,
         }
     }
@@ -519,6 +527,7 @@ pub async fn list_channel_rows(
                         )),
                         preferred_audio_language_code,
                         is_enabled: row.is_enabled,
+                        teletext_enabled: row.teletext_enabled,
                         show_in_epg: row.show_in_epg,
                         streaming_mode: mode,
                         streaming_mode_label: streaming_mode_label(mode),
@@ -594,7 +603,7 @@ pub async fn get_channel_watch_data(id: i64) -> Result<ChannelWatchData, ServerF
     use ersatzrs_app::queries::GetChannelWatch;
 
     let state = expect_context::<AppState>();
-    let now = chrono::Utc::now();
+    let now = ersatzrs_time::Utc::now();
     let data = state
         .application
         .get_channel_watch(GetChannelWatch {
@@ -649,7 +658,7 @@ pub async fn get_epg_preview_data() -> Result<EpgPreviewData, ServerFnError> {
     let data = state
         .application
         .get_epg_preview(GetEpgPreview {
-            now: chrono::Utc::now(),
+            now: ersatzrs_time::Utc::now(),
         })
         .await
         .map_err(ServerFnError::new)?;
@@ -694,24 +703,14 @@ pub async fn get_epg_preview_data() -> Result<EpgPreviewData, ServerFnError> {
 /// Returns an on-demand segmenter URL for a streamable channel.
 #[server(prefix = "/admin-api")]
 pub async fn get_channel_preview_url(id: i64) -> Result<String, ServerFnError> {
-    use crate::host::state::AppState;
-    use crate::transport::iptv::access_token::AccessToken;
-
     let watch = get_channel_watch_data(id).await?;
     if !watch.availability.can_play() {
         return Err(ServerFnError::new("Channel is not currently streamable"));
     }
 
-    let state = expect_context::<AppState>();
-    let token = state
-        .iptv_access_token_verifier
-        .issue_preview_token(&watch.number)
-        .map_err(|_| ServerFnError::new("Unable to authorize channel preview"))?;
-    let access_token = AccessToken::new(token);
     Ok(format!(
-        "/iptv/preview/{}/master.m3u8{}",
-        urlencoding::encode(&watch.number),
-        access_token.query()
+        "/iptv/preview/{}/master.m3u8",
+        urlencoding::encode(&watch.number)
     ))
 }
 
@@ -992,7 +991,7 @@ mod tests {
             ersatzrs_ffmpeg::FfmpegRuntimeReport::for_tests(),
             uuid::Uuid::nil(),
             1,
-            crate::host::state::IptvAccessTokenVerifier::disabled(),
+            false,
             playout_build_tx,
             ersatzrs_core::locking::EntityLocker::default(),
         );

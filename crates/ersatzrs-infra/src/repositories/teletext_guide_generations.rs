@@ -7,7 +7,6 @@ use super::{
 };
 use crate::db::{Db, DbPool};
 use crate::repositories::SqlxResultExt as _;
-use chrono::{DateTime, Utc};
 use ersatzrs_core::repositories::{
     Result, TeletextEffectiveGuideGenerationSave, TeletextGenerationMutation as M,
     TeletextGenerationRejection as R, TeletextGuideGenerationCheck,
@@ -20,6 +19,7 @@ use ersatzrs_domain::{
     TeletextEffectiveChannelSelectionSnapshot, TeletextPublicationRequest,
     TELETEXT_EFFECTIVE_DESIGN_DOCUMENT_VERSION,
 };
+use ersatzrs_time::{DateTime, Utc};
 use sqlx::Transaction;
 use std::time::Instant;
 
@@ -68,6 +68,18 @@ impl Scope<'_> {
         match self {
             Self::Base(selection) => check_selection(tx, selection).await,
             Self::Effective(selection) => publication::check_scope(tx, selection)
+                .await
+                .map(|result| result.map_err(R::Publication)),
+        }
+    }
+
+    async fn check_published(
+        self,
+        tx: &mut Transaction<'_, Db>,
+    ) -> Result<std::result::Result<(), R>> {
+        match self {
+            Self::Base(selection) => super::check_published_selection(tx, selection).await,
+            Self::Effective(selection) => publication::check_published_scope(tx, selection)
                 .await
                 .map(|result| result.map_err(R::Publication)),
         }
@@ -466,7 +478,7 @@ async fn confirm_before(
     {
         return Ok(M::Rejected(R::Publication(P::SelectionChanged)));
     }
-    if let Err(reason) = scope.check(&mut tx).await? {
+    if let Err(reason) = scope.check_published(&mut tx).await? {
         return Ok(M::Rejected(reason));
     }
     if let Err(reason) = check_revision(

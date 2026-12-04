@@ -6,7 +6,7 @@ use ersatzrs_app::{
     teletext_channel_documents::{
         BoundChannelTeletextDocumentInput, ChannelTeletextDocumentError,
         PreparedChannelTeletextDocumentParts, TeletextChannelDocumentInputBudget,
-        TeletextChannelRequestTemplates,
+        TeletextChannelDocumentRefresh, TeletextChannelRequestTemplates, TeletextCustomPageSource,
     },
     teletext_guide::SuppliedTeletextGuideContext,
     teletext_profile_documents::{
@@ -226,6 +226,8 @@ pub enum ChannelTeletextDocumentEncodingError {
     Composition(Box<TeletextProducerCompositionError>),
     #[error("native teletext channel encoding: {0}")]
     Encoding(Box<TeletextAuthoredServiceEncodingError>),
+    #[error("native teletext channel timing: {0}")]
+    Timing(Box<ersatzrs_ffmpeg::teletext::TeletextTransportError>),
     #[error("teletext channel preparation exceeded its original deadline")]
     TimedOut,
     #[error("teletext channel validation/encoding worker failed")]
@@ -262,6 +264,7 @@ pub async fn prepare_channel_teletext_document_candidate(
         TeletextChannelDocumentPreparation {
             context,
             expected_selection: None,
+            custom_page_source: TeletextCustomPageSource::Current,
             deadline,
         },
         policy,
@@ -274,6 +277,8 @@ pub async fn prepare_channel_teletext_document_candidate(
 pub(super) struct TeletextChannelDocumentPreparation<'context, 'guide> {
     pub(super) context: &'context SuppliedTeletextGuideContext<'guide>,
     pub(super) expected_selection: Option<&'context TeletextChannelSelectionSnapshot>,
+    /// `Published(None)` retains the absence of a host producer despite new links.
+    pub(super) custom_page_source: TeletextCustomPageSource<'context>,
     pub(super) deadline: Instant,
 }
 
@@ -295,8 +300,27 @@ pub(super) async fn prepare_channel_teletext_document_candidate_with_hold(
     check_deadline(deadline)?;
     let mut input_budget = policy.input;
     input_budget.max_producers = maximum_producers(&policy);
-    let input = match preparation.expected_selection {
-        Some(expected_selection) => {
+    let input = match (
+        preparation.expected_selection,
+        preparation.custom_page_source,
+    ) {
+        (Some(selection), TeletextCustomPageSource::Published(custom_pages)) => {
+            application
+                .invoke_channel_teletext_documents_for_refresh(
+                    channel_id,
+                    entry_addon_id,
+                    preparation.context,
+                    input_budget,
+                    TeletextChannelDocumentRefresh {
+                        selection,
+                        custom_pages,
+                        deadline,
+                        hold: hold.clone(),
+                    },
+                )
+                .await?
+        }
+        (Some(expected_selection), TeletextCustomPageSource::Current) => {
             application
                 .invoke_channel_teletext_documents_with_selection_and_hold(
                     channel_id,
@@ -308,7 +332,7 @@ pub(super) async fn prepare_channel_teletext_document_candidate_with_hold(
                 )
                 .await?
         }
-        None => {
+        (None, TeletextCustomPageSource::Current) => {
             application
                 .invoke_channel_teletext_documents_with_hold(
                     channel_id,
@@ -320,15 +344,33 @@ pub(super) async fn prepare_channel_teletext_document_candidate_with_hold(
                 )
                 .await?
         }
+        (None, TeletextCustomPageSource::Published(_)) => {
+            return Err(ChannelTeletextDocumentEncodingError::Association)
+        }
     };
     let candidate =
         super::teletext_work::spawn_blocking(hold.clone(), move || encode_channel(input, policy))
             .await
             .map_err(|_| ChannelTeletextDocumentEncodingError::WorkerFailed)??;
     let candidate = candidate.restrict_deadline(deadline);
-    application
-        .recheck_channel_teletext_document_selection(candidate.selection(), candidate.deadline())
-        .await?;
+    if matches!(
+        preparation.custom_page_source,
+        TeletextCustomPageSource::Published(_)
+    ) {
+        application
+            .recheck_published_channel_teletext_document_selection(
+                candidate.selection(),
+                candidate.deadline(),
+            )
+            .await?;
+    } else {
+        application
+            .recheck_channel_teletext_document_selection(
+                candidate.selection(),
+                candidate.deadline(),
+            )
+            .await?;
+    }
     check_deadline(candidate.deadline())?;
     Ok(candidate)
 }
@@ -725,6 +767,16 @@ pub(super) fn encode_original_producer_documents_with_editorial_resources(
     // join any editorial rows as one physical overlay set; an editorial row
     // on a custom page is rejected by the composition as a repeated owner.
     let mut physical_rows = std::mem::take(&mut editorial.programs.0);
+    let channel_links = documents
+        .iter()
+        .flat_map(|d| match d {
+            TeletextProfileDocument::CustomPages(p) => p.channel_links(),
+            TeletextProfileDocument::Authored(p) => p.channel_links(),
+            TeletextProfileDocument::Base(_) => &[],
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    let subpage_cycles = custom_subpage_cycles(&documents, policy.composition.service.max_records)?;
     for document in &documents {
         if let TeletextProfileDocument::CustomPages(custom) = document {
             physical_rows.extend(custom.overlays().iter().cloned());
@@ -747,7 +799,12 @@ pub(super) fn encode_original_producer_documents_with_editorial_resources(
             .with_physical_base_overlays(physical_rows, policy.composition)
             .map_err(|error| ChannelTeletextDocumentEncodingError::Composition(Box::new(error)))?;
     }
-    let (producers, provenance, metadata, declared) = composition.into_parts();
+    let (producers, provenance, metadata, mut declared) = composition.into_parts();
+    if !channel_links.is_empty() {
+        declared
+            .resolve_channel_links(channel_links, policy.composition.service)
+            .map_err(|_| ChannelTeletextDocumentEncodingError::Association)?;
+    }
     let declared =
         apply_editorial_operands(declared, &editorial, &object_resources, policy.composition)?;
     check_deadline(deadline)?;
@@ -768,6 +825,14 @@ pub(super) fn encode_original_producer_documents_with_editorial_resources(
         }
     })?;
     check_deadline(deadline)?;
+    let encoded = encoded
+        .with_subpage_cycles(subpage_cycles)
+        .map_err(|_| ChannelTeletextDocumentEncodingError::Association)?;
+    if !encoded.subpage_cycles().is_empty() {
+        ersatzrs_ffmpeg::teletext::TeletextCarousel::validate_authored_timing(&encoded)
+            .map_err(|error| ChannelTeletextDocumentEncodingError::Timing(Box::new(error)))?;
+    }
+    check_deadline(deadline)?;
     let descriptor = TeletextServiceDescriptor::from_authored_service(&encoded);
     check_deadline(deadline)?;
     Ok(EncodedChannelTeletextOriginals {
@@ -779,6 +844,48 @@ pub(super) fn encode_original_producer_documents_with_editorial_resources(
         descriptor: Some(descriptor),
         transmissions: policy.transmissions,
     })
+}
+
+// A timed logical page must belong entirely to its authenticated host source;
+// another producer's distinct subcode must never join its rotation implicitly.
+fn custom_subpage_cycles(
+    documents: &[TeletextProfileDocument],
+    maximum: usize,
+) -> Result<Vec<ersatzrs_domain::TeletextSubpageCycle>, ChannelTeletextDocumentEncodingError> {
+    fn cycles(document: &TeletextProfileDocument) -> &[ersatzrs_domain::TeletextSubpageCycle] {
+        match document {
+            TeletextProfileDocument::Authored(service) => service.subpage_cycles(),
+            TeletextProfileDocument::CustomPages(custom) => custom.subpage_cycles(),
+            TeletextProfileDocument::Base(_) => &[],
+        }
+    }
+    if documents.iter().all(|document| cycles(document).is_empty()) {
+        return Ok(Vec::new());
+    }
+    let mut records = 0_usize;
+    for document in documents {
+        records = records
+            .checked_add(document.pages_draft().pages.len())
+            .filter(|count| *count <= maximum)
+            .ok_or(ChannelTeletextDocumentEncodingError::Association)?;
+    }
+    let mut result = Vec::new();
+    for (owner, document) in documents.iter().enumerate() {
+        for cycle in cycles(document) {
+            if documents.iter().enumerate().any(|(index, other)| {
+                index != owner
+                    && other
+                        .pages_draft()
+                        .pages
+                        .iter()
+                        .any(|page| page.address.page == cycle.page())
+            }) {
+                return Err(ChannelTeletextDocumentEncodingError::Association);
+            }
+            result.push(*cycle);
+        }
+    }
+    Ok(result)
 }
 
 fn check_original_editorial_input(
@@ -1590,3 +1697,7 @@ fn check_deadline(deadline: Instant) -> Result<(), ChannelTeletextDocumentEncodi
 
 #[path = "teletext_channel_documents/object_page_selections.rs"]
 mod object_page_selections;
+
+#[cfg(test)]
+#[path = "teletext_channel_cycle_tests.rs"]
+mod cycle_tests;

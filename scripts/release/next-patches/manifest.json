@@ -1,112 +1,99 @@
 {
   "upstream_repository": "ErsatzTV/next",
-  "upstream_revision": "c5cb065f9f35dbbcb7c05845f0f92c70f576a480",
-  "source_archive_sha256": "1eed86eac083766f53003d0f56bc329aa7d03ef96f910e67981b057ec43dcbd4",
-  "source_lock_sha256": "519da3f562660e08cf2dda1bd84c5d243631bcb88c0fe6309b51073fe8875b45",
-  "patched_lock_sha256": "061ba2cff6e7bb0cab8d074798e3d73a1ff7d55c36d35a25b571e856090a5794",
-  "distribution_version": "0.2.5-c5cb065-ersatzrs.1",
+  "upstream_revision": "e9c1a7be50ce6e12e3d5fd2847f7b21484274367",
+  "source_archive_sha256": "dae378a53c91620aba29b6030eedaa208b2f21986d2e43ebfedcf5ace4b1e061",
+  "source_lock_sha256": "814a5c0a377fc92aa845a5c70d755286353a735824caf3243b8202b9bd5019a4",
+  "patched_lock_sha256": "81ab3db7db00758c16484358988514f6a8c18e0e6a39cad83fc34f9e0d699902",
+  "distribution_version": "0.2.9-e9c1a7be-ersatzrs.1",
   "rust_toolchain": "1.99.0",
-  "adr": "0130;0131",
-  "status": "published qualified four-target runtime; retained deferred-platform identity remains explicit",
+  "adr": "0130;0131;0135",
+  "status": "Qualified Next 0.2.9 runtime for publication and managed adoption (ADR 0135); four required packages qualified in PR224 CI (run 46820498494)",
   "patches": [
     {
       "file": "0001-bound-live-rtsp-shortest-buffer.patch",
-      "sha256": "591244c915ca42ff09b332be731751454c88edd3f84bed304c6a231c0aab2aee",
+      "sha256": "8f3230364c95fcd010bce350224506238f555b3b87db540790d511324807ef98",
+      "upstream_review_revision": "e9c1a7be50ce6e12e3d5fd2847f7b21484274367",
       "retire_when": "Unpatched upstream passes the existing live RTSP startup and EOF/handoff regressions plus compatibility acceptance. Remove this patch, not the tests.",
-      "upstream_review_revision": "c5cb065f9f35dbbcb7c05845f0f92c70f576a480",
-      "unpatched_regression": "The unchanged RTSP shortest-buffer test fails on the exact025 production source; the audio-copy control passes (unpatched-regressions.log).",
-      "evidence": "docs/progress/milestones.toml ucu-14/ucu-15; tmp/ucu14/next025/"
+      "unpatched_regression": "Prior qualification on 6c9e0cf7: Exact6c with unchanged accepted cfg(test) functions: corresponding functional regressions fail; two independent controls pass. Production remains byte-identical. See row296-unpatched-regressions.log and row296-unpatched-retirement-inputs.json. Rebased onto Next v0.2.9 (e9c1a7be); successor runtime qualification is pending."
     },
     {
       "file": "0002-repeat-programme-images.patch",
-      "sha256": "0c4e9cafa2436d2846ae3d306560b29e6c59b85d2d759fc977a3e7c78d873176",
+      "sha256": "add34101de45da30b564e2d0436ecb3687d3a7c5c5e9a8754d26271abc572bd2",
+      "upstream_review_revision": "e9c1a7be50ce6e12e3d5fd2847f7b21484274367",
       "retire_when": "Unpatched upstream passes static WebP and complete finite/infinite GIF/WebP seek, repeat, cancellation and schedule-boundary handoff regressions plus compatibility acceptance. Remove this patch, not the tests.",
-      "upstream_review_revision": "c5cb065f9f35dbbcb7c05845f0f92c70f576a480",
-      "unpatched_regression": "The unchanged static-WebP and animation-loop tests fail on exact025 production source (unpatched-regressions.log).",
-      "evidence": "docs/progress/milestones.toml ucu-14/ucu-15; tmp/ucu14/next025/"
-    },
-    {
-      "file": "0003-update-worker-security-lock.patch",
-      "sha256": "50807a9d63a226b9366546e5f6288a18acced7d3ddc52291f38e212430679e13",
-      "retire_when": "Remove when the adopted unpatched upstream worker passes the same six-target advisory/yanked-crate gate and affected source/runtime acceptance without this patch. Preserve the tests and exact source/lock verification.",
-      "upstream_review_revision": "c5cb065f9f35dbbcb7c05845f0f92c70f576a480",
-      "unpatched_regression": "Exact025 worker graph fails retained advisory/yanked policy for all four required targets; candidate passes full policy without dependency-resolution changes from the reviewed security lock (unpatched-worker-advisories-online-metadata.log).",
-      "evidence": "docs/progress/milestones.toml ucu-14/ucu-15; tmp/ucu14/next025/"
+      "unpatched_regression": "Prior qualification on 6c9e0cf7: Exact6c with unchanged accepted cfg(test) functions: corresponding functional regressions fail; two independent controls pass. Production remains byte-identical. See row296-unpatched-regressions.log and row296-unpatched-retirement-inputs.json. Rebased onto Next v0.2.9 (e9c1a7be); successor runtime qualification is pending."
     },
     {
       "file": "0004-private-mpp-driver-readiness.patch",
-      "sha256": "a8ad711c4ac17283bb027fecf974e8419ad6f6e459a08d695b811bc0224b5712",
+      "sha256": "89af9d36c4d2b278252ca6ac8c8ce8b082b22d95137698a2cf4eb486b19c5f1a",
+      "upstream_review_revision": "e9c1a7be50ce6e12e3d5fd2847f7b21484274367",
       "retire_when": "Remove when the adopted upstream privately loads its verified ARM64 MPP companion and passes actual bundled-library/no-device fallback, positive native capability and complete ownership/provenance acceptance without this patch. Retain the tests.",
-      "upstream_review_revision": "c5cb065f9f35dbbcb7c05845f0f92c70f576a480",
-      "unpatched_regression": "Actual stock025 ARM64 describe/probe falsely advertises H264/HEVC/VP8/VP9 decoding and H264/HEVC encoding as available with the exact bundled MPP library but no Rockchip drivers. Corrected candidate reports empty initialized sets and fails the hardware probe; source gate is not native hardware acceptance (arm64-unpatched-no-driver-describe.json and arm64-bundled-no-driver-current-describe.json).",
-      "evidence": "docs/progress/milestones.toml ucu-14/ucu-15; tmp/ucu14/next025/"
+      "unpatched_regression": "Prior qualification on 6c9e0cf7: Exact6c MPP binding/capability source is byte-identical to the retained025 negative. Keep private companion initialization and whole-channel software fallback corrections. Actual consolidated ARM64 companion/no-device and full required-platform proof remain pending; native hardware is not inferred. Rebased onto Next v0.2.9 (e9c1a7be); successor runtime qualification is pending."
     },
     {
       "file": "0005-reject-empty-mpp-capabilities.patch",
-      "sha256": "9d5603607ca211889efd0ecdf2884eee303b0985323c100fb290179afcfe80b9",
+      "sha256": "f7e16a300929df3241ede560c2c040b7366db090b1c4e9961bf1c231649380f2",
+      "upstream_review_revision": "e9c1a7be50ce6e12e3d5fd2847f7b21484274367",
       "retire_when": "Remove when unpatched upstream returns whole-channel software fallback for bundled MPP without initialized hardware codecs and passes the same actual scaled Dutch-audio/subtitle playback regression. Preserve the regression.",
-      "upstream_review_revision": "c5cb065f9f35dbbcb7c05845f0f92c70f576a480",
-      "unpatched_regression": "Exact025 candidate minus only0005 still selects RKMPP/RGA with empty initialized hardware sets and produces no valid output. The final candidate selects whole-channel software fallback and independently decodes all200 scaled frames, selected880Hz Dutch audio and the retained subtitle-reference mask under ARM64 emulation (arm64-channel-fallback/qualification.json); native Rockchip remains unverified.",
-      "evidence": "docs/progress/milestones.toml ucu-14/ucu-15; tmp/ucu14/next025/"
+      "unpatched_regression": "Prior qualification on 6c9e0cf7: Exact6c MPP binding/capability source is byte-identical to the retained025 negative. Keep private companion initialization and whole-channel software fallback corrections. Actual consolidated ARM64 companion/no-device and full required-platform proof remain pending; native hardware is not inferred. Rebased onto Next v0.2.9 (e9c1a7be); successor runtime qualification is pending."
     },
     {
       "file": "0006-preserve-caption-source-outpoint.patch",
-      "sha256": "72aff2ec4f91eb6c97572c56508114d119b02309806f33830ba37f184ed1002a",
+      "sha256": "2833f36d088077d79efc37e72cec03897bae203f12f5b252d411af374250403d",
+      "upstream_review_revision": "e9c1a7be50ce6e12e3d5fd2847f7b21484274367",
       "retire_when": "Remove when adopted unpatched upstream preserves the immutable exclusive caption source outpoint through both copy-seek landing directions, full and partial passes and independent sidecar origins, and passes the same focused and unchanged Teletext 1.5 playback regressions. Preserve the tests.",
-      "upstream_review_revision": "c5cb065f9f35dbbcb7c05845f0f92c70f576a480",
-      "unpatched_regression": "Actual exact025 worker fails unchanged copied-caption output: final cue634501 instead of597691 ticks, with the original verified209 runtime (unpatched-copy-caption.log).",
-      "evidence": "docs/progress/milestones.toml ucu-14/ucu-15; tmp/ucu14/next025/"
+      "unpatched_regression": "Prior qualification on 6c9e0cf7: Exact6c retains the same copy timing code which shifts the original subtitle source outpoint. The retained025 actual copied-caption negative remains scoped evidence; exact consolidated runtime and unchanged actual caption acceptance remain pending. Rebased onto Next v0.2.9 (e9c1a7be); successor runtime qualification is pending."
     },
     {
       "file": "0007-preserve-selected-audio-metadata.patch",
-      "sha256": "0374d2bd4da4ea112f5b56b2dd3afc1ebe851f6b238160bb6fb040e4636faee4",
+      "sha256": "8b663eed47c8f3ae14f859eb4867896ad4f38dec5379fdeaf24643b1d91f82fb",
+      "upstream_review_revision": "e9c1a7be50ce6e12e3d5fd2847f7b21484274367",
       "retire_when": "Remove when adopted unpatched upstream preserves metadata from the actual selected audio input and absolute stream index for copied and filtered output, including alternate and separate audio, and passes the unchanged real active-viewer language/cleanup regression. Preserve the tests.",
-      "upstream_review_revision": "c5cb065f9f35dbbcb7c05845f0f92c70f576a480",
-      "unpatched_regression": "Unchanged selected-audio metadata regression fails exact025 source (unpatched-regressions.log).",
-      "evidence": "docs/progress/milestones.toml ucu-14/ucu-15; tmp/ucu14/next025/"
+      "unpatched_regression": "Prior qualification on 6c9e0cf7: Exact6c with unchanged accepted cfg(test) functions: corresponding functional regressions fail; two independent controls pass. Production remains byte-identical. See row296-unpatched-regressions.log and row296-unpatched-retirement-inputs.json. Rebased onto Next v0.2.9 (e9c1a7be); successor runtime qualification is pending."
     },
     {
       "file": "0008-preserve-subtitle-burn-input-clock.patch",
-      "sha256": "d5b8532dd6c456ebe40200adda0cd3eef196230860c9d9f2f2e986181e66cf0f",
+      "sha256": "281430af8f035f31930292bdf9bb7bb86b7678f2449385cce0268a662010ca51",
+      "upstream_review_revision": "e9c1a7be50ce6e12e3d5fd2847f7b21484274367",
       "retire_when": "Unpatched upstream passes the unchanged text-subtitle Burn regressions while preserving the incoming post-seek AV clock, including late decoded video start, the original selected source outpoint, exact caption transitions/clear, selected alternate audio and source ownership/cleanup, plus relevant compatibility/platform acceptance. Remove this patch, not the tests.",
-      "upstream_review_revision": "c5cb065f9f35dbbcb7c05845f0f92c70f576a480",
-      "unpatched_regression": "Two unchanged caption-clock regressions fail exact025 source; absent-subtitle control passes (unpatched-regressions.log).",
-      "evidence": "docs/progress/milestones.toml ucu-14/ucu-15; tmp/ucu14/next025/"
+      "unpatched_regression": "Prior qualification on 6c9e0cf7: Exact6c with unchanged accepted cfg(test) functions: corresponding functional regressions fail; two independent controls pass. Production remains byte-identical. See row296-unpatched-regressions.log and row296-unpatched-retirement-inputs.json. Rebased onto Next v0.2.9 (e9c1a7be); successor runtime qualification is pending."
     },
     {
       "file": "0009-qualify-source-frame-cutoff.patch",
-      "sha256": "cdc091a5e87f5381b10d385566fbcc57fd0e295ae3043d3f07fc71679d522abf",
+      "sha256": "7044c4ba6e5c0b438f37410554b6377cf353f9126be7dd9bfa62a3f516743ed1",
+      "upstream_review_revision": "e9c1a7be50ce6e12e3d5fd2847f7b21484274367",
       "retire_when": "Unpatched upstream passes exact source-complete seek2164/out9200 and seek2143/out9200 Burn regressions with unchanged encoder/profile, exact caption transitions and clear, selected alternate audio, strict transport, callback negotiation, bounded ownership and cleanup, plus compatibility/platform acceptance. Remove this patch, not the tests.",
-      "upstream_review_revision": "c5cb065f9f35dbbcb7c05845f0f92c70f576a480",
-      "unpatched_regression": "Actual exact025 stock worker fails the unchanged seek2164 ordinary retained-M2TS Burn regression at its required source-bound-cut assertion: the callback has no finite-video-cut-v1 capability. This current control stops before physical frame-coverage assessment; retained original physical negatives remain separately scoped. Final candidate passes both unchanged2164/2143 frame/caption/Dutch-audio/transport/cleanup oracles (app-route-stock-control and app-route-candidate).",
-      "evidence": "docs/progress/milestones.toml ucu-14/ucu-15; tmp/ucu14/next025/"
+      "unpatched_regression": "Prior qualification on 6c9e0cf7: Exact6c dynamic.rs and playout/input contract sources preserve the stock025 absence of the negotiated finite-video-cut/single-use hint contract. Retained original actual stock controls stop at that missing capability. Keep the corrections and unchanged physical/frame/caption/ownership acceptance; current consolidated runtime proof remains pending. Rebased onto Next v0.2.9 (e9c1a7be); successor runtime qualification is pending."
     },
     {
       "file": "0010-preserve-single-use-copy-input.patch",
-      "sha256": "f744c2c76efc898993d929bf938cbaf3a734f259a4b3460abdbfbe393c5bb2ac",
+      "sha256": "9820c62fba1734ef689aaa21974331606ff263473363ba3c038ce9c3808d5daa",
+      "upstream_review_revision": "e9c1a7be50ce6e12e3d5fd2847f7b21484274367",
       "retire_when": "Unpatched upstream passes ordinary single-use Copy Off/Convert and selected independent Burn caption delivery without consuming probes, provider reopening or weakened source/AV/audio/caption clocks, and preserves unknown-start fallback, truthful finite timing, long-interval ownership and joined cleanup. Remove this patch, not the tests.",
-      "upstream_review_revision": "c5cb065f9f35dbbcb7c05845f0f92c70f576a480",
-      "unpatched_regression": "Actual exact025 stock worker fails the unchanged ordinary single-use Copy/Convert/Burn delivery test because its callback lacks the required single-use input hint. This is a missing negotiated input-contract control, not a new physical timing claim. Final candidate passes the complete grouped delivery/AV/caption/cleanup regression unchanged (app-route-stock-control and app-route-candidate/runtime-copy).",
-      "evidence": "docs/progress/milestones.toml ucu-14/ucu-15; tmp/ucu14/next025/"
+      "unpatched_regression": "Prior qualification on 6c9e0cf7: Exact6c dynamic.rs and playout/input contract sources preserve the stock025 absence of the negotiated finite-video-cut/single-use hint contract. Retained original actual stock controls stop at that missing capability. Keep the corrections and unchanged physical/frame/caption/ownership acceptance; current consolidated runtime proof remains pending. Rebased onto Next v0.2.9 (e9c1a7be); successor runtime qualification is pending. Rebased onto v0.2.7 for the libplacebo shader-cache output settings in channel_session.rs; behavior unchanged."
     },
     {
       "file": "0011-atomic-index-reader.patch",
-      "sha256": "2e013e87aae6016e815f54d56ee0dfc33953f2b8e7322d02a4419b609192fff3",
+      "sha256": "2de80983af773a6ca641b0c92174b6a3d77825a47925194ed032ee754d041988",
+      "upstream_review_revision": "e9c1a7be50ce6e12e3d5fd2847f7b21484274367",
       "retire_when": "Retire only when adopted unpatched upstream provides the accepted ADR0131 indexed snapshot/lease/capability contract and passes unchanged acceptance. Preserve the tests.",
-      "upstream_review_revision": "c5cb065f9f35dbbcb7c05845f0f92c70f576a480",
-      "unpatched_regression": "Accepted local reader extension; exact292-file replay, existing52 reader/contract cases within455-case composed pass, and strict lint. Not an upstream fix. The retained prior indexed recipe permits an overlay to downgrade indexed ownership to folder scanning; the corrected reader rejects layout/folder replacement while preserving ordinary and normalization overlays (indexed-integration/).",
-      "evidence": "docs/progress/milestones.toml ucu-14/ucu-15; tmp/ucu14/next025/"
+      "unpatched_regression": "Prior qualification on 6c9e0cf7: Exact6c has no accepted ADR0131 atomic-index/lease reader or advertised playout layouts. Keep the existing extension, advance only its additive channel schema to0.1.6, preserve session/cache fields and all existing ownership/reader regressions. Consolidated qualification remains pending. Rebased onto Next v0.2.9 (e9c1a7be); successor runtime qualification is pending. Rebased onto v0.2.7: the CHANGELOG hunk moved below the new 0.2.7 release heading; source and lock additions unchanged."
     },
     {
       "file": "0012-qualify-worker-package-metadata.patch",
-      "sha256": "925ce512c96fd8dbcc8062d63e94e986d8d11b6833e1103fb9831d8f08869435",
+      "sha256": "59921daad4b110ce9d6ea9512d6190ba76fca131b0ee9d7ca44c78d24b2b2fb1",
+      "upstream_review_revision": "e9c1a7be50ce6e12e3d5fd2847f7b21484274367",
       "retire_when": "Retire when upstream declares the same existing repository MIT license and pins internal workspace path versions so unmodified worker metadata passes the retained complete dependency policy. Preserve the tests.",
-      "upstream_review_revision": "c5cb065f9f35dbbcb7c05845f0f92c70f576a480",
-      "unpatched_regression": "The initial full policy rejects missing private-package license metadata and unversioned path dependencies. Exact upstream root MIT license is preserved, path versions match existing025 and lock unchanged; final full policy passes.",
-      "evidence": "docs/progress/milestones.toml ucu-14/ucu-15; tmp/ucu14/next025/"
+      "unpatched_regression": "Prior qualification on 6c9e0cf7: Every upstream Cargo manifest affected by this patch is byte-identical to025 and retains missing MIT/path-version metadata. Keep the correction; current full policy and package acceptance remain pending. Rebased onto Next v0.2.9 (e9c1a7be); successor runtime qualification is pending. Rebased onto v0.2.7: internal workspace dependency pins follow the upstream 0.2.7 workspace version."
+    },
+    {
+      "file": "0013-preserve-xmltv-regression.patch",
+      "sha256": "7f28fd8414e28ebdc74d70225bb4bf4f34ca103c1a4ac689b4af2c38f30e0223",
+      "upstream_review_revision": "e9c1a7be50ce6e12e3d5fd2847f7b21484274367",
+      "retire_when": "The upstream XMLTV suite covers entity decoding, international text and the retention boundaries in the carried fixture.",
+      "unpatched_regression": "Upstream already pins quick-xml 0.42.0 and webpki-root-certs 1.0.12. Its XMLTV test covers entity decoding but omits the existing multilingual retention-boundary fixture. Carry that regression alone."
     }
   ],
-  "source_archive_url": "https://codeload.github.com/ErsatzTV/next/tar.gz/c5cb065f9f35dbbcb7c05845f0f92c70f576a480",
   "windows_companions_sha256": {
     "libvpl.dll": "d08c89d30705315a783ae59dbb21bf66a045f3a968d101190ac577baaa5b1b6b",
     "libvpl-LICENSE.txt": "bf1cfac2e2792b6e1e995ce103d70796aecaf2ec7e4c5fe5474f7acec7b4a677"
@@ -119,37 +106,37 @@
     "librockchip_mpp-rk_mpi.h": "96dbae7d90e91baaac38821fc06c74a327cac888007841fe5937798259193646"
   },
   "distribution_repository": "bartdeijkers/ErsatzRS-next",
-  "distribution_tag": "next-0.2.5-c5cb065-ersatzrs.1",
-  "artifact_sha256": {
-    "LICENSE": "63e3fc4abdd9da3cb50217660ef8331984ac034330ef48ae6f1cf768dd210a55",
-    "ersatzrs-next-0.2.5-c5cb065-ersatzrs.1-linux-x64.tar.gz": "244933ffd4120156f5882519d0d1b75e6fb92d8bef803cb22735ac71647dcf6a",
-    "ersatzrs-next-0.2.5-c5cb065-ersatzrs.1-linux-arm64.tar.gz": "ffd82ae49e76884212e6b9ead257013ac13c71a3d09a1c59ef0a5851055b9092",
-    "ersatzrs-next-0.2.5-c5cb065-ersatzrs.1-linux-arm.tar.gz": "f0716a629a88b302133ad3c7d486efc2a0433010362116e4eace22253a320f00",
-    "ersatzrs-next-0.2.5-c5cb065-ersatzrs.1-win-x64.zip": "49d11b212ece9f520b40daf55f324cfd9e5a3566cd8eef69690ac07db0e7e475",
-    "ersatzrs-next-0.2.3-54c6cb9-ersatzrs.4-osx-x64.tar.gz": "6c1e5b321f7a04d9ce4b34b211024e8be344e7470c4a5e1f81c0d8958fc32c57",
-    "ersatzrs-next-0.2.3-54c6cb9-ersatzrs.4-osx-arm64.tar.gz": "97c343f4d4013cd1de275f8d337e8f5cd94b09d40ab36f5623ebb707609c5ac7"
+  "private_mpp_source": {
+    "revision": "a9380ef333102ac318628f83b5f7a460d377749e",
+    "archive_asset": "rockchip-mpp-source-a9380ef.tar.gz",
+    "archive_sha256": "68da788139ea4187c249001fa523a98d567e2caa6cfcdd3a5171e0c998c8202b",
+    "recipe_asset": "rockchip-mpp-build-recipe.tar.gz",
+    "recipe_sha256": "dd14d5a64ee64f5055bd9684435e1d5215df0f472da7f0a065c013b5761bdebd"
   },
+  "source_archive_url": "https://codeload.github.com/ErsatzTV/next/tar.gz/e9c1a7be50ce6e12e3d5fd2847f7b21484274367",
+  "distribution_tag": "next-0.2.9-e9c1a7be-ersatzrs.1",
+  "qualified_source_recipe_sha256": "78d337a0b589215e4d63558469d5fea5f3eb8eb278f18063c06b92f8cf369abc",
   "runtime_packages": {
     "linux-x64": {
       "target": "x86_64-unknown-linux-gnu",
       "platform": "linux-x64",
-      "asset": "ersatzrs-next-0.2.5-c5cb065-ersatzrs.1-linux-x64.tar.gz",
+      "asset": "ersatzrs-next-0.2.9-e9c1a7be-ersatzrs.1-linux-x64.tar.gz",
       "payload_sha256": {
-        "ersatztv-channel": "e5e5a160f980b33b7b57b2b3f539ef2323a25cffbc5ed6c1e7b5f789554e2823",
-        "LICENSE": "63e3fc4abdd9da3cb50217660ef8331984ac034330ef48ae6f1cf768dd210a55"
+        "LICENSE": "63e3fc4abdd9da3cb50217660ef8331984ac034330ef48ae6f1cf768dd210a55",
+        "ersatztv-channel": "133720f82147b108dde5910f3be7f36ba04672a6872771219489644fd3192037"
       },
       "payload_bytes": {
-        "ersatztv-channel": 14322504,
-        "LICENSE": 1067
+        "LICENSE": 1067,
+        "ersatztv-channel": 11425264
       }
     },
     "linux-arm64": {
       "target": "aarch64-unknown-linux-gnu",
       "platform": "linux-arm64",
-      "asset": "ersatzrs-next-0.2.5-c5cb065-ersatzrs.1-linux-arm64.tar.gz",
+      "asset": "ersatzrs-next-0.2.9-e9c1a7be-ersatzrs.1-linux-arm64.tar.gz",
       "payload_sha256": {
-        "ersatztv-channel": "04e09e4b60869f794a4cdbce31f2241496443fe38c6f95561d9af7e00159c96a",
         "LICENSE": "63e3fc4abdd9da3cb50217660ef8331984ac034330ef48ae6f1cf768dd210a55",
+        "ersatztv-channel": "d5a7a51143d5d091036f3334ac4853954ec588f6ac8b75144ea39410428696f5",
         "librockchip_mpp-LICENSE-Apache-2.0.txt": "ed57d96d27be775b22f9571d3724ef84e0d0b8f24b805ec7f87a32189de19a9c",
         "librockchip_mpp-LICENSE-MIT.txt": "323c587d0ccf10e376f8bf9a7f31fb4ca6078105194b42e0b1e0ee2bc9bde71f",
         "librockchip_mpp-README.txt": "d2abb2750659d7336d54a522e613bdfe407a54ead4bcf8a3143527654add51a2",
@@ -157,8 +144,8 @@
         "librockchip_mpp.so.1": "9a7bf791e3c3206a21c79d3c4121d590e297abce98a8c8c19f9012ba83483412"
       },
       "payload_bytes": {
-        "ersatztv-channel": 13499816,
         "LICENSE": 1067,
+        "ersatztv-channel": 9510752,
         "librockchip_mpp-LICENSE-Apache-2.0.txt": 9805,
         "librockchip_mpp-LICENSE-MIT.txt": 1372,
         "librockchip_mpp-README.txt": 18011,
@@ -169,31 +156,31 @@
     "linux-arm": {
       "target": "armv7-unknown-linux-gnueabihf",
       "platform": "linux-arm",
-      "asset": "ersatzrs-next-0.2.5-c5cb065-ersatzrs.1-linux-arm.tar.gz",
+      "asset": "ersatzrs-next-0.2.9-e9c1a7be-ersatzrs.1-linux-arm.tar.gz",
       "payload_sha256": {
-        "ersatztv-channel": "b692b14d2c5d40cd4e8773e67a72746169b88ee63da8e15bf87d89de79b3df9a",
-        "LICENSE": "63e3fc4abdd9da3cb50217660ef8331984ac034330ef48ae6f1cf768dd210a55"
+        "LICENSE": "63e3fc4abdd9da3cb50217660ef8331984ac034330ef48ae6f1cf768dd210a55",
+        "ersatztv-channel": "4850686bd11524f22e1ecf907a5f8338674ebe8b4ee6091e8b6bd54a283a00b2"
       },
       "payload_bytes": {
-        "ersatztv-channel": 11635960,
-        "LICENSE": 1067
+        "LICENSE": 1067,
+        "ersatztv-channel": 7754520
       }
     },
     "win-x64": {
       "target": "x86_64-pc-windows-msvc",
       "platform": "win-x64",
-      "asset": "ersatzrs-next-0.2.5-c5cb065-ersatzrs.1-win-x64.zip",
+      "asset": "ersatzrs-next-0.2.9-e9c1a7be-ersatzrs.1-win-x64.zip",
       "payload_sha256": {
-        "ersatztv-channel.exe": "b4c91b342b8885bcd979a100eb11109a566a2c067fe965cb2705760edbc920fd",
         "LICENSE": "63e3fc4abdd9da3cb50217660ef8331984ac034330ef48ae6f1cf768dd210a55",
-        "libvpl.dll": "d08c89d30705315a783ae59dbb21bf66a045f3a968d101190ac577baaa5b1b6b",
-        "libvpl-LICENSE.txt": "bf1cfac2e2792b6e1e995ce103d70796aecaf2ec7e4c5fe5474f7acec7b4a677"
+        "ersatztv-channel.exe": "fe4ddaea940ecfb5e371703b4990e3743c217c42e2405c40862505bfdc183d40",
+        "libvpl-LICENSE.txt": "bf1cfac2e2792b6e1e995ce103d70796aecaf2ec7e4c5fe5474f7acec7b4a677",
+        "libvpl.dll": "d08c89d30705315a783ae59dbb21bf66a045f3a968d101190ac577baaa5b1b6b"
       },
       "payload_bytes": {
-        "ersatztv-channel.exe": 10392064,
         "LICENSE": 1067,
-        "libvpl.dll": 558352,
-        "libvpl-LICENSE.txt": 1074
+        "ersatztv-channel.exe": 10744832,
+        "libvpl-LICENSE.txt": 1074,
+        "libvpl.dll": 558352
       }
     },
     "osx-x64": {
@@ -323,11 +310,13 @@
       }
     }
   },
-  "private_mpp_source": {
-    "revision": "a9380ef333102ac318628f83b5f7a460d377749e",
-    "archive_asset": "rockchip-mpp-source-a9380ef.tar.gz",
-    "archive_sha256": "68da788139ea4187c249001fa523a98d567e2caa6cfcdd3a5171e0c998c8202b",
-    "recipe_asset": "rockchip-mpp-build-recipe.tar.gz",
-    "recipe_sha256": "dd14d5a64ee64f5055bd9684435e1d5215df0f472da7f0a065c013b5761bdebd"
+  "artifact_sha256": {
+    "ersatzrs-next-0.2.9-e9c1a7be-ersatzrs.1-linux-x64.tar.gz": "394343e819ae5c006e39d6939a3bd7475979897a47b9774cf32d9d45e36ae50b",
+    "ersatzrs-next-0.2.9-e9c1a7be-ersatzrs.1-linux-arm64.tar.gz": "9955ea711cd9cc1bbf8f6817608aa100c2fdd42391120b0abe6963b18908af4a",
+    "ersatzrs-next-0.2.9-e9c1a7be-ersatzrs.1-linux-arm.tar.gz": "8fbf758930db88b5f027522a4abf8f8ea22750856bca016f2eb502339e7d5bb8",
+    "ersatzrs-next-0.2.9-e9c1a7be-ersatzrs.1-win-x64.zip": "23a044df70ed2f1748322c33b7386a01c9072d2d72e4b397973898544601740d",
+    "ersatzrs-next-0.2.3-54c6cb9-ersatzrs.4-osx-x64.tar.gz": "6c1e5b321f7a04d9ce4b34b211024e8be344e7470c4a5e1f81c0d8958fc32c57",
+    "ersatzrs-next-0.2.3-54c6cb9-ersatzrs.4-osx-arm64.tar.gz": "97c343f4d4013cd1de275f8d337e8f5cd94b09d40ab36f5623ebb707609c5ac7",
+    "LICENSE": "63e3fc4abdd9da3cb50217660ef8331984ac034330ef48ae6f1cf768dd210a55"
   }
 }

@@ -27,18 +27,26 @@ use tokio::{
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_REFRESH_BACKOFF: Duration = Duration::from_secs(30);
 
+#[derive(Clone, Copy)]
+pub(super) enum IdlePolicy {
+    Host(Option<Duration>),
+    Worker,
+}
+
 pub struct NextSession {
-    pub(super) started_at: chrono::DateTime<chrono::Utc>,
+    pub(super) jukebox: Option<std::sync::Arc<super::jukebox::Tracker>>,
+    pub(super) started_at: ersatzrs_time::DateTime<ersatzrs_time::Utc>,
     number: String,
     output: PathBuf,
     deadline: Instant,
     last_access: Mutex<Instant>,
     last_access_utc_ms: AtomicI64,
-    last_playback_touch: Mutex<Option<chrono::DateTime<chrono::Utc>>>,
+    last_playback_touch: Mutex<Option<ersatzrs_time::DateTime<ersatzrs_time::Utc>>>,
     state: AtomicU8,
     admission: AtomicI32,
     started: AtomicBool,
     cancel: Notify,
+    demand: Notify,
     refresh: Notify,
     refresh_request: Mutex<PendingRefresh>,
     publication: watch::Sender<PublicationProgress>,
@@ -91,8 +99,9 @@ impl NextSession {
     /// completes, including failures. The output directory must be exclusive.
     #[must_use]
     pub fn new(number: String, output: PathBuf, deadline: Instant) -> Self {
-        let started_at = chrono::Utc::now();
+        let started_at = ersatzrs_time::Utc::now();
         Self {
+            jukebox: None,
             started_at,
             number,
             output,
@@ -104,6 +113,7 @@ impl NextSession {
             admission: AtomicI32::new(0),
             started: AtomicBool::new(false),
             cancel: Notify::new(),
+            demand: Notify::new(),
             refresh: Notify::new(),
             refresh_request: Mutex::new(PendingRefresh::default()),
             publication: watch::channel(PublicationProgress::default()).0,
@@ -126,6 +136,21 @@ impl NextSession {
         &self,
         startup: S,
         idle_timeout: Option<Duration>,
+        refresh: F,
+    ) -> Result<SessionExit, SessionError>
+    where
+        S: Future<Output = Result<NextProcess, ProcessError>>,
+        F: FnMut(std::time::Instant) -> R,
+        R: Future<Output = Result<(), RefreshError>>,
+    {
+        self.run_with_policy(startup, IdlePolicy::Host(idle_timeout), refresh)
+            .await
+    }
+
+    pub(super) async fn run_with_policy<S, F, R>(
+        &self,
+        startup: S,
+        idle_policy: IdlePolicy,
         mut refresh: F,
     ) -> Result<SessionExit, SessionError>
     where
@@ -150,7 +175,7 @@ impl NextSession {
             self.state.store(1, Ordering::Release);
             self.touch();
             let outcome = tokio::select! {
-                result = self.monitor(&mut process, idle_timeout) => result,
+                result = self.monitor(&mut process, idle_policy) => result,
                 result = self.run_refreshes(&mut refresh) => result,
             };
             // Block playlist access before stopping the process that owns it.
@@ -293,8 +318,12 @@ impl NextSession {
     async fn monitor(
         &self,
         process: &mut NextProcess,
-        idle: Option<Duration>,
+        policy: IdlePolicy,
     ) -> Result<SessionExit, SessionError> {
+        let idle = match policy {
+            IdlePolicy::Host(timeout) => timeout,
+            IdlePolicy::Worker => None,
+        };
         let mut heartbeat = tokio::time::interval(Duration::from_secs(5));
         heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -320,12 +349,16 @@ impl NextSession {
                     let last_access = *self.last_access.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     if idle.is_some_and(|timeout| last_access.elapsed() >= timeout) { return Ok(SessionExit::Idle); }
                 }
-                _ = heartbeat.tick() => process.touch().await?,
+                _ = heartbeat.tick(), if self.jukebox.is_some() || matches!(policy, IdlePolicy::Host(_)) => {
+                    if matches!(policy, IdlePolicy::Host(_)) { process.touch().await?; }
+                    if let Some(tracker) = &self.jukebox { tracker.reconcile().await; }
+                }
+                () = self.demand.notified(), if matches!(policy, IdlePolicy::Worker) => process.touch().await?,
             }
         }
     }
 
-    pub(super) fn checkpoint_time(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+    pub(super) fn checkpoint_time(&self) -> Option<ersatzrs_time::DateTime<ersatzrs_time::Utc>> {
         *self
             .last_playback_touch
             .lock()
@@ -344,6 +377,13 @@ impl Drop for TerminalState<'_> {
 
 #[async_trait]
 impl HlsSessionHandle for NextSession {
+    async fn jukebox_receipt(
+        &self,
+        name: &str,
+    ) -> Option<std::sync::Arc<dyn ersatzrs_core::hls::HlsJukeboxReceipt>> {
+        self.jukebox.as_ref()?.receipt(name).await
+    }
+
     fn channel_number(&self) -> &str {
         &self.number
     }
@@ -353,23 +393,27 @@ impl HlsSessionHandle for NextSession {
             channel_number: self.number.clone(),
             state: "next".to_owned(),
             transcoded_until: None,
-            last_access: chrono::DateTime::from_timestamp_millis(
+            last_access: ersatzrs_time::DateTime::from_timestamp_millis(
                 self.last_access_utc_ms.load(Ordering::Relaxed),
             )?,
         })
     }
     fn touch(&self) {
-        self.last_access_utc_ms
-            .store(chrono::Utc::now().timestamp_millis(), Ordering::Relaxed);
+        self.last_access_utc_ms.store(
+            ersatzrs_time::Utc::now().timestamp_millis(),
+            Ordering::Relaxed,
+        );
         *self
             .last_access
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Instant::now();
+        self.demand.notify_one();
         if self.state.load(Ordering::Acquire) == 1 {
             *self
                 .last_playback_touch
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(chrono::Utc::now());
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                Some(ersatzrs_time::Utc::now());
         }
     }
     fn startup_readiness(&self) -> HlsStartupReadiness {

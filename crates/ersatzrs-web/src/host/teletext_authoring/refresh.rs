@@ -5,7 +5,8 @@ use std::time::Instant;
 use ersatzrs_app::{
     teletext_design_documents::{
         decode_teletext_design_documents, decode_teletext_effective_design_documents,
-        TeletextDesignDocumentBudget, TeletextSavedResourceTransmission, TeletextSavedV1Region,
+        TeletextDesignDocumentBudget, TeletextSavedDocumentSource, TeletextSavedGuideInputs,
+        TeletextSavedResourceTransmission, TeletextSavedV1Region,
     },
     ApplicationServices,
 };
@@ -92,12 +93,29 @@ impl GuideRefreshPreparationContext {
 }
 
 struct Recipe {
+    page_layout: Option<String>,
     entry_addon_id: String,
     entry: TeletextPageAddress,
     region: Option<TeletextSavedV1Region>,
     transmissions: Vec<TeletextSavedResourceTransmission>,
     original_selection: TeletextGuideRefreshSelection,
+    custom_pages: Option<ersatzrs_domain::TeletextCustomPagesWire>,
     document_bytes: usize,
+}
+
+/// Decoded originals already validate unique producers and source association.
+/// Effective callers map through producer bindings so Off members never shift bytes.
+fn original_custom_pages<'a>(
+    mut sources: impl Iterator<Item = (&'a str, &'a [u8])>,
+) -> Result<Option<ersatzrs_domain::TeletextCustomPagesWire>, Error> {
+    sources
+        .find(|(addon, _)| ersatzrs_domain::is_teletext_custom_pages_producer(addon))
+        .map(|(_, bytes)| serde_json::from_slice(bytes).map_err(|_| Error::NeedsReview))
+        .transpose()
+}
+
+fn guide_page_layout(inputs: Option<&TeletextSavedGuideInputs>) -> Option<String> {
+    inputs.and_then(TeletextSavedGuideInputs::page_layout)
 }
 
 async fn recipe(
@@ -149,6 +167,15 @@ async fn recipe(
                     return Err(Error::NeedsReview);
                 }
                 Ok(Recipe {
+                    page_layout: guide_page_layout(parts.guide_inputs.as_ref()),
+                    custom_pages: original_custom_pages(
+                        parts
+                            .selection
+                            .bindings
+                            .iter()
+                            .map(|binding| binding.addon_id.as_str())
+                            .zip(parts.sources.iter().map(TeletextSavedDocumentSource::bytes)),
+                    )?,
                     entry_addon_id: parts.entry_addon_id.ok_or(Error::NeedsReview)?,
                     entry: parts.entry.ok_or(Error::NeedsReview)?,
                     region: parts.v1_region,
@@ -171,12 +198,21 @@ async fn recipe(
                 {
                     return Err(Error::NeedsReview);
                 }
+                let custom_pages = original_custom_pages(
+                    parts
+                        .producer_bindings
+                        .iter()
+                        .map(|index| parts.selection.bindings[*index].addon_id())
+                        .zip(parts.sources.iter().map(TeletextSavedDocumentSource::bytes)),
+                )?;
                 Ok(Recipe {
+                    page_layout: guide_page_layout(parts.guide_inputs.as_ref()),
                     entry_addon_id: parts.entry_addon_id.ok_or(Error::NeedsReview)?,
                     entry: parts.entry.ok_or(Error::NeedsReview)?,
                     region: parts.v1_region,
                     transmissions: parts.resource_transmissions,
                     original_selection: TeletextGuideRefreshSelection::Effective(parts.selection),
+                    custom_pages,
                     document_bytes,
                 })
             }
@@ -201,6 +237,83 @@ pub(crate) async fn observe_guide_refresh_seed_configuration_with_charge(
     Ok((recipe.original_selection, recipe.document_bytes))
 }
 
+/// Keep fresh installed-profile preparation, with only host membership frozen
+/// by the manual original. Adding/removing a real producer still needs review.
+fn retain_published_host_membership(
+    original: &ersatzrs_domain::TeletextChannelSelectionSnapshot,
+    mut current: ersatzrs_domain::TeletextChannelSelectionSnapshot,
+) -> Result<ersatzrs_domain::TeletextChannelSelectionSnapshot, Error> {
+    let installed = |binding: &&ersatzrs_domain::TeletextSelectionSnapshot| {
+        !ersatzrs_domain::is_teletext_custom_pages_producer(&binding.addon_id)
+    };
+    if original.channel_id != current.channel_id
+        || !original
+            .bindings
+            .iter()
+            .filter(installed)
+            .map(|binding| &binding.addon_id)
+            .eq(current
+                .bindings
+                .iter()
+                .filter(installed)
+                .map(|binding| &binding.addon_id))
+    {
+        return Err(Error::NeedsReview);
+    }
+    current
+        .bindings
+        .retain(|binding| !ersatzrs_domain::is_teletext_custom_pages_producer(&binding.addon_id));
+    if let Some(host) = original
+        .bindings
+        .iter()
+        .find(|binding| ersatzrs_domain::is_teletext_custom_pages_producer(&binding.addon_id))
+    {
+        let index = current
+            .bindings
+            .partition_point(|binding| binding.addon_id < host.addon_id);
+        current.bindings.insert(index, host.clone());
+    }
+    Ok(current)
+}
+
+/// Keep fresh real Base profiles, exact Lua origins and the manual host member.
+fn retain_published_effective_host_membership(
+    original: &ersatzrs_domain::TeletextEffectiveChannelSelectionSnapshot,
+    mut current: ersatzrs_domain::TeletextEffectiveChannelSelectionSnapshot,
+) -> Result<ersatzrs_domain::TeletextEffectiveChannelSelectionSnapshot, Error> {
+    let installed = |binding: &&TeletextEffectiveBindingSnapshot| {
+        !ersatzrs_domain::is_teletext_custom_pages_producer(binding.addon_id())
+    };
+    if !same_original_scope(original, &current)
+        || !original
+            .bindings
+            .iter()
+            .filter(installed)
+            .map(TeletextEffectiveBindingSnapshot::addon_id)
+            .eq(current
+                .bindings
+                .iter()
+                .filter(installed)
+                .map(TeletextEffectiveBindingSnapshot::addon_id))
+    {
+        return Err(Error::NeedsReview);
+    }
+    current
+        .bindings
+        .retain(|binding| !ersatzrs_domain::is_teletext_custom_pages_producer(binding.addon_id()));
+    if let Some(host) = original
+        .bindings
+        .iter()
+        .find(|binding| ersatzrs_domain::is_teletext_custom_pages_producer(binding.addon_id()))
+    {
+        let index = current
+            .bindings
+            .partition_point(|binding| binding.addon_id() < host.addon_id());
+        current.bindings.insert(index, host.clone());
+    }
+    Ok(current)
+}
+
 fn request_channel(seed: &ersatzrs_core::repositories::TeletextGuideRefreshSeed) -> i64 {
     seed.generation.request.channel_id
 }
@@ -219,7 +332,7 @@ pub(in crate::host) async fn prepare_baseline(
         context.hold.clone(),
     )
     .await?;
-    let input = serde_json::json!({
+    let mut input = serde_json::json!({
         "input_version": 2,
         "channel_id": request_channel(&claim.seed),
         "entry_addon_id": recipe.entry_addon_id,
@@ -230,16 +343,24 @@ pub(in crate::host) async fn prepare_baseline(
         "resource_transmissions": recipe.transmissions,
         "guide_channel_ids": claim.seed.qualification.source.channel_ids,
     });
+    if let Some(layout) = recipe.page_layout.as_deref() {
+        input["input_version"] = 3.into();
+        input["page_layout"] = layout.into();
+    }
     let input = parse_native_teletext_authoring_input(&input.to_string(), &context.policy)
         .map_err(|_| Error::NeedsReview)?;
     let preparation = super::guide::GuidePreparationContext {
         policy: &context.policy,
         deadline: context.deadline,
         hold: context.hold.clone(),
+        custom_page_source:
+            ersatzrs_app::teletext_channel_documents::TeletextCustomPageSource::Published(
+                recipe.custom_pages.as_ref(),
+            ),
     };
     match claim.seed.role {
         TeletextGuideRefreshRole::Base => {
-            let selection = super::observed_selection(
+            let selection = super::observed_published_selection(
                 application,
                 request_channel(&claim.seed),
                 context.deadline,
@@ -249,14 +370,7 @@ pub(in crate::host) async fn prepare_baseline(
             let TeletextGuideRefreshSelection::Base(original) = &recipe.original_selection else {
                 return Err(Error::NeedsReview);
             };
-            if !original
-                .bindings
-                .iter()
-                .map(|binding| &binding.addon_id)
-                .eq(selection.bindings.iter().map(|binding| &binding.addon_id))
-            {
-                return Err(Error::NeedsReview);
-            }
+            let selection = retain_published_host_membership(original, selection)?;
             let (candidate, qualification) = super::guide::prepare_base_current(
                 application,
                 pool,
@@ -308,25 +422,23 @@ async fn prepare_effective_baseline(
     context: &GuideRefreshPreparationContext,
     preparation: &super::guide::GuidePreparationContext<'_>,
 ) -> Result<FreshGuideBaseline, Error> {
-    let selection =
-        super::scope::observed(application, request_channel(&claim.seed), context.deadline)
-            .await
-            .map_err(|error| Error::from_authoring(&error))?;
+    let ersatzrs_core::repositories::TeletextProfileMutation::Saved(selection) = super::before(
+        context.deadline,
+        application.observe_published_effective_teletext_dependencies(
+            request_channel(&claim.seed),
+            ersatzrs_time::Utc::now(),
+        ),
+    )
+    .await
+    .map_err(|error| Error::from_authoring(&error))?
+    .map_err(|_| Error::Unavailable)?
+    else {
+        return Err(Error::NeedsReview);
+    };
     let TeletextGuideRefreshSelection::Effective(original) = &recipe.original_selection else {
         return Err(Error::NeedsReview);
     };
-    if !original
-        .bindings
-        .iter()
-        .map(TeletextEffectiveBindingSnapshot::addon_id)
-        .eq(selection
-            .bindings
-            .iter()
-            .map(TeletextEffectiveBindingSnapshot::addon_id))
-        || !same_original_scope(original, &selection)
-    {
-        return Err(Error::NeedsReview);
-    }
+    let selection = retain_published_effective_host_membership(original, selection)?;
     let (candidate, qualification) =
         super::guide::prepare_effective_current(application, pool, input, &selection, preparation)
             .await
@@ -358,7 +470,7 @@ fn same_original_scope(
         && original.valid_until == current.valid_until
         && original
             .valid_until
-            .is_some_and(|until| chrono::Utc::now() < until)
+            .is_some_and(|until| ersatzrs_time::Utc::now() < until)
         && original
             .bindings
             .iter()
@@ -370,4 +482,122 @@ fn same_original_scope(
                 TeletextEffectiveBindingSnapshot::Scripted(value) => Some(value),
                 TeletextEffectiveBindingSnapshot::Base(_) => None,
             }))
+}
+
+#[cfg(test)]
+mod published_host_tests {
+    use super::*;
+    use ersatzrs_domain::{teletext_custom_pages_selection, TeletextChannelSelectionSnapshot};
+    use ersatzrs_time::Utc;
+
+    #[test]
+    fn base_guide_keeps_published_host_membership_and_current_installed_profiles() {
+        let host = teletext_custom_pages_selection(1);
+        let mut addon = host.clone();
+        addon.addon_id = "org.example.guide".to_owned();
+        addon.installation.addon_id.clone_from(&addon.addon_id);
+        let original = TeletextChannelSelectionSnapshot {
+            channel_id: 1,
+            bindings: vec![host.clone(), addon.clone()],
+        };
+        addon.profile_revision += 1;
+        let current = TeletextChannelSelectionSnapshot {
+            channel_id: 1,
+            bindings: vec![addon.clone()],
+        };
+        let retained = retain_published_host_membership(&original, current.clone()).unwrap();
+        assert_eq!(retained.bindings, [host, addon]);
+        let absent = retain_published_host_membership(&current, retained).unwrap();
+        assert_eq!(absent, current);
+        let mut removed = current.clone();
+        removed.bindings.clear();
+        assert!(matches!(
+            retain_published_host_membership(&original, removed),
+            Err(Error::NeedsReview)
+        ));
+        let mut wrong_channel = current;
+        wrong_channel.channel_id = 2;
+        assert!(matches!(
+            retain_published_host_membership(&original, wrong_channel),
+            Err(Error::NeedsReview)
+        ));
+    }
+
+    #[test]
+    fn effective_guide_retains_host_recipe_but_never_rewrites_lua_scope() {
+        use ersatzrs_domain::{
+            TeletextEffectiveChannelSelectionSnapshot, TeletextOverrideInterval,
+            TeletextOverrideState, TeletextPublishedOverride,
+        };
+        let until = Utc::now() + ersatzrs_time::Duration::minutes(10);
+        let host = teletext_custom_pages_selection(1);
+        let mut addon = host.clone();
+        addon.addon_id = "org.example.guide".to_owned();
+        addon.installation.addon_id.clone_from(&addon.addon_id);
+        let original = TeletextEffectiveChannelSelectionSnapshot {
+            channel_id: 1,
+            bindings: vec![
+                TeletextEffectiveBindingSnapshot::Base(host.clone()),
+                TeletextEffectiveBindingSnapshot::Base(addon.clone()),
+                TeletextEffectiveBindingSnapshot::Scripted(TeletextPublishedOverride {
+                    playout_id: 10,
+                    interval: TeletextOverrideInterval {
+                        start: Utc::now() - ersatzrs_time::Duration::minutes(1),
+                        finish: until,
+                        state: TeletextOverrideState::Off {
+                            channel_id: 1,
+                            addon_id: "org.example.off".to_owned(),
+                        },
+                    },
+                }),
+            ],
+            valid_until: Some(until),
+        };
+        let mut current = original.clone();
+        current.bindings.remove(0);
+        let TeletextEffectiveBindingSnapshot::Base(base) = &mut current.bindings[0] else {
+            unreachable!()
+        };
+        base.profile_revision += 1;
+        let retained =
+            retain_published_effective_host_membership(&original, current.clone()).unwrap();
+        assert_eq!(
+            retained.bindings[0],
+            TeletextEffectiveBindingSnapshot::Base(host)
+        );
+        assert_eq!(retained.bindings[1..], current.bindings);
+        assert_eq!(
+            retain_published_effective_host_membership(&current, retained).unwrap(),
+            current
+        );
+        for change in ["owner", "boundary", "member", "channel", "expired"] {
+            let mut invalid = current.clone();
+            match change {
+                "owner" => {
+                    let TeletextEffectiveBindingSnapshot::Scripted(scope) =
+                        &mut invalid.bindings[1]
+                    else {
+                        unreachable!()
+                    };
+                    scope.playout_id += 1;
+                }
+                "boundary" => invalid.valid_until = None,
+                "member" => {
+                    invalid.bindings.remove(0);
+                }
+                "channel" => invalid.channel_id += 1,
+                "expired" => {
+                    invalid.valid_until = Some(Utc::now() - ersatzrs_time::Duration::seconds(1));
+                }
+                _ => unreachable!(),
+            }
+            assert!(
+                matches!(
+                    retain_published_effective_host_membership(&original, invalid),
+                    Err(Error::NeedsReview)
+                ),
+                "{change}"
+            );
+        }
+    }
 }

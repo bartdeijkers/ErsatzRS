@@ -196,6 +196,25 @@ async fn scan_caption_owner(
     ffprobe: &str,
     owner: MediaSourceKind,
 ) -> (i64, i64, Option<mapped_provider_fixture::Provider>) {
+    scan_caption_owner_with_declaration(
+        state,
+        library,
+        source,
+        ffprobe,
+        owner,
+        mapped_provider_fixture::Declaration::Exact,
+    )
+    .await
+}
+
+async fn scan_caption_owner_with_declaration(
+    state: &AppState,
+    library: &Path,
+    source: &Path,
+    ffprobe: &str,
+    owner: MediaSourceKind,
+    declaration: mapped_provider_fixture::Declaration,
+) -> (i64, i64, Option<mapped_provider_fixture::Provider>) {
     if owner == MediaSourceKind::Local {
         let (item, version) = scan_source(state, library, ffprobe).await;
         return (item, version, None);
@@ -206,7 +225,7 @@ async fn scan_caption_owner(
         .await
         .unwrap();
     let provider = if owner == MediaSourceKind::Jellyfin {
-        mapped_provider_fixture::Provider::start(&probe).await
+        mapped_provider_fixture::Provider::with_declaration(&probe, declaration).await
     } else {
         mapped_provider_fixture::Provider::for_action(
             &probe,
@@ -392,7 +411,7 @@ async fn start_item(
     sqlx::query(r#"INSERT INTO "PlayoutItem" ("PlayoutId","MediaItemId","Start","Finish","InPoint","OutPoint",
         "DisableWatermarks","FillerKind","GuideGroup") VALUES (1,?,?,?,'00:00:00','00:00:12',0,0,0)"#)
         .bind(item).bind(super::super::encode_sql_datetime(now))
-        .bind(super::super::encode_sql_datetime(now+chrono::Duration::seconds(12)))
+        .bind(super::super::encode_sql_datetime(now+ersatzrs_time::Duration::seconds(12)))
         .execute(&state.pool).await.unwrap();
 }
 

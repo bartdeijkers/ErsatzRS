@@ -4,12 +4,12 @@
 //! provider-owned. This module contains only the normalized persistence and
 //! pagination contracts that are identical for both adapters.
 
-use chrono::{DateTime, Duration, Utc};
 use ersatzrs_core::repositories::{ProviderMediaSourceDeclaration, RepositoryError, Result};
 use ersatzrs_domain::{
     DolbyVisionMetadataState, MediaChapter, MediaStream, MediaStreamKind, ScanProgressSink,
     VideoScanKind,
 };
+use ersatzrs_time::{DateTime, Duration, Utc};
 use sqlx::{Row, Transaction};
 
 use crate::db::DbPool;
@@ -553,9 +553,25 @@ pub(crate) async fn item_etag_matches(
 ) -> Result<bool> {
     let table = item_table.table_name();
     let (metadata_select, metadata_join) = item_table.metadata_projection();
+    let source_indexes_ready = match item_table {
+        ProviderItemTable::JellyfinMovie | ProviderItemTable::JellyfinEpisode => {
+            let owner_column = if matches!(item_table, ProviderItemTable::JellyfinMovie) {
+                "MovieId"
+            } else {
+                "EpisodeId"
+            };
+            let invalid_map = crate::jellyfin::INVALID_SOURCE_INDEX_MAP;
+            format!(
+                r#"EXISTS (SELECT 1 FROM "MediaVersion" v WHERE v."{owner_column}"="{table}"."Id")
+                AND NOT EXISTS (SELECT 1 FROM "MediaVersion" v
+                    WHERE v."{owner_column}"="{table}"."Id" AND ({invalid_map}))"#
+            )
+        }
+        ProviderItemTable::EmbyMovie | ProviderItemTable::EmbyEpisode => "1".to_owned(),
+    };
     let sql = format!(
         r#"SELECT "{table}"."Etag" AS "Etag", "MediaItem"."State" AS "State",
-                  {metadata_select}
+                  {metadata_select}, ({source_indexes_ready}) AS "SourceIndexesReady"
            FROM "{table}"
            INNER JOIN "MediaItem" ON "MediaItem"."Id" = "{table}"."Id"
            INNER JOIN "LibraryPath" ON "LibraryPath"."Id" = "MediaItem"."LibraryPathId"
@@ -579,6 +595,7 @@ pub(crate) async fn item_etag_matches(
         .repository()?
         .is_some();
     Ok(super::provider_item_state_allows_etag_skip(state)
+        && row.try_get::<bool, _>("SourceIndexesReady").repository()?
         && has_metadata
         && existing_etag.as_deref() == etag)
 }

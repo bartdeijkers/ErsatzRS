@@ -72,6 +72,7 @@ pub async fn save_collection_with_state(
     state
         .application
         .save_collection(ersatzrs_app::commands::SaveCollection {
+            prepare_jukebox: false,
             id: form.id,
             name: form.name,
         })

@@ -218,10 +218,6 @@ pub enum TextKey {
     AddonsNoneInstalled,
     AddonsNoneAvailable,
     AddonsSetupHelp,
-    AddonPackageHelp,
-    AddonRepositoryPackageHelp,
-    AddonPackageUploadHelp,
-    AddonRepositoryUploadHelp,
     AddonConfigurationSavedRecheck,
     AddonCheckRequired,
     AddonCheckPending,
@@ -311,6 +307,52 @@ pub enum TextKey {
     AddonOptionsConflict,
     AddonOptionsNone,
     Addon,
+    JukeboxWorker,
+    JukeboxEncoding,
+    JukeboxIslands,
+    JukeboxIslandHint,
+    JukeboxFirst,
+    JukeboxLast,
+    JukeboxSwap,
+    JukeboxStart,
+    JukeboxAssign,
+    JukeboxBulk,
+    JukeboxOccupied,
+    JukeboxRange,
+    JukeboxCooldowns,
+    JukeboxVideoMinutes,
+    JukeboxArtistMinutes,
+    JukeboxCooldownHint,
+    JukeboxCooldownEffective,
+    JukeboxBuiltinDefault,
+    JukeboxCooldownInvalid,
+    JukeboxInvalid,
+    JukeboxChanged,
+    JukeboxSelectAll,
+    JukeboxCollections,
+    JukeboxPrepareCollection,
+    JukeboxChannel,
+    JukeboxPublish,
+    JukeboxAutoApproval,
+    JukeboxOpenViewer,
+    JukeboxRequests,
+    JukeboxApprove,
+    JukeboxReject,
+    JukeboxPending,
+    JukeboxAccepted,
+    JukeboxRejected,
+    JukeboxQueued,
+    JukeboxPlayed,
+    JukeboxCancelled,
+    JukeboxPublishHint,
+    JukeboxNoAddon,
+    JukeboxCodes,
+    JukeboxAttach,
+    JukeboxEnableHint,
+    JukeboxNoEligible,
+    JukeboxFull,
+    JukeboxStale,
+    JukeboxUnavailable,
     PrimaryFeature,
     MovieExtra,
     NeedReview,
@@ -608,8 +650,52 @@ pub enum TextKey {
     Unverified,
     Sideloaded,
     GitCheckout,
+    FileZipLabel,
+    FileInstallHelp,
+    FileReview,
+    FileTrustDecision,
+    FileRepoReviewHelp,
+    FileRepoImported,
+    FilePackageInstalled,
+    FileAdvancedGit,
+    FileGitHelp,
+    FileCheckoutFolder,
+    FileRescan,
+    FileScanned,
+    FileRemoveSource,
+    FileRemoveHelp,
+    FileSourceRemoved,
+    FileInvalid,
+    FileMissing,
+    FileTooLarge,
+    FileReviewExpired,
+    FileReviewConflict,
+    FileUnavailable,
+    FileReviewBusy,
+    OfficialSource,
+    AdoptOfficialSource,
+    OfficialSourceAdoptHelp,
+    OfficialLastDownloaded,
+    OfficialSourceOwnedHelp,
+    OfficialSourceRemovalHelp,
+    OfficialSourcePending,
+    OfficialSourceChanged,
+    OfficialSourceConflict,
+    OfficialSourceFailed,
+    OfficialCatalogBundled,
+    OfficialCatalogDownloaded,
+    OfficialAutoLabel,
+    OfficialAutoHelp,
+    OfficialLastAttempt,
+    OfficialLastSuccess,
+    OfficialNextCheck,
+    OfficialChecking,
+    OfficialCheckQueued,
+    OfficialCheckRequested,
+    OfficialCheckFailed,
     OfflineBundle,
     LegacyUnmanaged,
+    AdoptAddonSource,
     LegacyAdoptionHelp,
     Enabled,
     Disabled,
@@ -1533,6 +1619,13 @@ pub enum TextKey {
     TeletextSourceEnable,
     TeletextSourceEnableHelp,
     TeletextSourceSettings,
+    TeletextGuideSetup,
+    TeletextGuideRepair,
+    TeletextGuideRepairHelp,
+    TeletextGuidePreviewAction,
+    TeletextGuidePublish,
+    TeletextGuidePublished,
+    TeletextGuideAdvanced,
     TeletextSourceAdvanced,
     TeletextSettingSource,
     TeletextSettingDefault,
@@ -1717,6 +1810,14 @@ pub enum TextKey {
     TeletextDeliveryUnconfirmed,
     TeletextDeliveryAbsent,
     TeletextDeliveryGeneration,
+    TeletextFieldRevision,
+    TeletextFieldReady,
+    TeletextFieldFailed,
+    TeletextFieldLastFailure,
+    TeletextFieldHealthTitle,
+    TeletextFieldHealthBrief,
+    TeletextFieldHealthHelp,
+
     TeletextGuideRuntimeSnapshot,
     TeletextGuideInitialSeed,
     TeletextGuideFresh,
@@ -1744,6 +1845,41 @@ pub enum TextKey {
     TeletextPublicationReplacePending,
     TeletextPreviewTitle,
     TeletextPreviewHelp,
+    AtlasIndex,
+    AtlasSave,
+    AtlasSettings,
+    AtlasColours,
+    AtlasWhite,
+    AtlasMagenta,
+    AtlasBlue,
+    AtlasNoLink,
+    AtlasReveal,
+    AtlasHide,
+    AtlasCycle,
+    AtlasPause,
+    AtlasAddPages,
+    AtlasTemplate,
+    AtlasSection,
+    AtlasDraft,
+    AtlasPeriod,
+    AtlasPlay,
+    AtlasPublished,
+    AtlasAdvanced,
+    AtlasGuideIndex,
+    AtlasGuidePage,
+    AtlasBanner,
+    AtlasBannerColour,
+    AtlasHeadingColour,
+    AtlasTheme,
+    AtlasSubpages,
+    AtlasNone,
+    AtlasNoPreview,
+    AtlasUnsaved,
+    AtlasText,
+    AtlasChannelSource,
+    AtlasFrom,
+    AtlasClear,
+    AtlasAuto,
     TeletextPreviewPage,
     TeletextPreviewSubpage,
     TeletextPreviewLoad,
@@ -1861,9 +1997,16 @@ pub enum TextKey {
     NextOverlayInvalid,
     NextOverlaySchema,
     NextOverlayIncomplete,
+    NextSessionContract,
+    NextSessionContractBrief,
     JavascriptAudioSelectionTitle,
     JavascriptAudioSelectionHealthy,
     JavascriptAudioSelectionFailures,
+    JellyfinStreamIndexesTitle,
+    JellyfinStreamIndexesRepairBrief,
+    JellyfinStreamIndexesRepair,
+    LocalDateAddedRepair,
+    LocalDateAddedRepairBrief,
     AddonListDiskUsageTitle,
     AddonListDiskUsageBrief,
     AddonListDiskUsageUnavailable,
@@ -2207,6 +2350,10 @@ pub enum TextKey {
     FfmpegRuntimeUpdated,
     FfmpegRuntimeVersion,
     HealthNoPersistedRun,
+    MainNavigation,
+    SkipToMainContent,
+    HealthAutoRefresh,
+    HealthCheckResults,
     HealthPersistedRunHelp,
     HistoryDetails,
     HlsDirect,
@@ -2333,6 +2480,7 @@ pub enum TextKey {
     SeekSeconds,
     Schema,
     ShowDisabled,
+    TeletextEnabled,
     ShowInEpg,
     SlugSeconds,
     SlugSecondsHelp,
@@ -2929,10 +3077,6 @@ pub const ALL_TEXT_KEYS: &[TextKey] = &[
     TextKey::AddonsNoneInstalled,
     TextKey::AddonsNoneAvailable,
     TextKey::AddonsSetupHelp,
-    TextKey::AddonPackageHelp,
-    TextKey::AddonRepositoryPackageHelp,
-    TextKey::AddonPackageUploadHelp,
-    TextKey::AddonRepositoryUploadHelp,
     TextKey::AddonConfigurationSavedRecheck,
     TextKey::AddonCheckRequired,
     TextKey::AddonCheckPending,
@@ -3017,6 +3161,52 @@ pub const ALL_TEXT_KEYS: &[TextKey] = &[
     TextKey::AddonOptionsAfter,
     TextKey::AddonOptionsConflict,
     TextKey::AddonOptionsNone,
+    TextKey::JukeboxWorker,
+    TextKey::JukeboxEncoding,
+    TextKey::JukeboxIslands,
+    TextKey::JukeboxIslandHint,
+    TextKey::JukeboxFirst,
+    TextKey::JukeboxLast,
+    TextKey::JukeboxSwap,
+    TextKey::JukeboxStart,
+    TextKey::JukeboxAssign,
+    TextKey::JukeboxBulk,
+    TextKey::JukeboxOccupied,
+    TextKey::JukeboxRange,
+    TextKey::JukeboxCooldowns,
+    TextKey::JukeboxVideoMinutes,
+    TextKey::JukeboxArtistMinutes,
+    TextKey::JukeboxCooldownHint,
+    TextKey::JukeboxCooldownEffective,
+    TextKey::JukeboxBuiltinDefault,
+    TextKey::JukeboxCooldownInvalid,
+    TextKey::JukeboxInvalid,
+    TextKey::JukeboxChanged,
+    TextKey::JukeboxSelectAll,
+    TextKey::JukeboxCollections,
+    TextKey::JukeboxPrepareCollection,
+    TextKey::JukeboxChannel,
+    TextKey::JukeboxPublish,
+    TextKey::JukeboxAutoApproval,
+    TextKey::JukeboxOpenViewer,
+    TextKey::JukeboxRequests,
+    TextKey::JukeboxApprove,
+    TextKey::JukeboxReject,
+    TextKey::JukeboxPending,
+    TextKey::JukeboxAccepted,
+    TextKey::JukeboxRejected,
+    TextKey::JukeboxQueued,
+    TextKey::JukeboxPlayed,
+    TextKey::JukeboxCancelled,
+    TextKey::JukeboxPublishHint,
+    TextKey::JukeboxNoAddon,
+    TextKey::JukeboxCodes,
+    TextKey::JukeboxAttach,
+    TextKey::JukeboxEnableHint,
+    TextKey::JukeboxNoEligible,
+    TextKey::JukeboxFull,
+    TextKey::JukeboxStale,
+    TextKey::JukeboxUnavailable,
     TextKey::Addon,
     TextKey::PrimaryFeature,
     TextKey::MovieExtra,
@@ -3315,8 +3505,52 @@ pub const ALL_TEXT_KEYS: &[TextKey] = &[
     TextKey::Unverified,
     TextKey::Sideloaded,
     TextKey::GitCheckout,
+    TextKey::FileZipLabel,
+    TextKey::FileInstallHelp,
+    TextKey::FileReview,
+    TextKey::FileTrustDecision,
+    TextKey::FileRepoReviewHelp,
+    TextKey::FileRepoImported,
+    TextKey::FilePackageInstalled,
+    TextKey::FileAdvancedGit,
+    TextKey::FileGitHelp,
+    TextKey::FileCheckoutFolder,
+    TextKey::FileRescan,
+    TextKey::FileScanned,
+    TextKey::FileRemoveSource,
+    TextKey::FileRemoveHelp,
+    TextKey::FileSourceRemoved,
+    TextKey::FileInvalid,
+    TextKey::FileMissing,
+    TextKey::FileTooLarge,
+    TextKey::FileReviewExpired,
+    TextKey::FileReviewConflict,
+    TextKey::FileUnavailable,
+    TextKey::FileReviewBusy,
+    TextKey::OfficialSource,
+    TextKey::AdoptOfficialSource,
+    TextKey::OfficialSourceAdoptHelp,
+    TextKey::OfficialLastDownloaded,
+    TextKey::OfficialSourceOwnedHelp,
+    TextKey::OfficialSourceRemovalHelp,
+    TextKey::OfficialSourcePending,
+    TextKey::OfficialSourceChanged,
+    TextKey::OfficialSourceConflict,
+    TextKey::OfficialSourceFailed,
+    TextKey::OfficialCatalogBundled,
+    TextKey::OfficialCatalogDownloaded,
+    TextKey::OfficialAutoLabel,
+    TextKey::OfficialAutoHelp,
+    TextKey::OfficialLastAttempt,
+    TextKey::OfficialLastSuccess,
+    TextKey::OfficialNextCheck,
+    TextKey::OfficialChecking,
+    TextKey::OfficialCheckQueued,
+    TextKey::OfficialCheckRequested,
+    TextKey::OfficialCheckFailed,
     TextKey::OfflineBundle,
     TextKey::LegacyUnmanaged,
+    TextKey::AdoptAddonSource,
     TextKey::LegacyAdoptionHelp,
     TextKey::Enabled,
     TextKey::Disabled,
@@ -4232,6 +4466,13 @@ pub const ALL_TEXT_KEYS: &[TextKey] = &[
     TextKey::TeletextSourceEnable,
     TextKey::TeletextSourceEnableHelp,
     TextKey::TeletextSourceSettings,
+    TextKey::TeletextGuideSetup,
+    TextKey::TeletextGuideRepair,
+    TextKey::TeletextGuideRepairHelp,
+    TextKey::TeletextGuidePreviewAction,
+    TextKey::TeletextGuidePublish,
+    TextKey::TeletextGuidePublished,
+    TextKey::TeletextGuideAdvanced,
     TextKey::TeletextSourceAdvanced,
     TextKey::TeletextSettingSource,
     TextKey::TeletextSettingDefault,
@@ -4415,6 +4656,13 @@ pub const ALL_TEXT_KEYS: &[TextKey] = &[
     TextKey::TeletextDeliveryUnconfirmed,
     TextKey::TeletextDeliveryAbsent,
     TextKey::TeletextDeliveryGeneration,
+    TextKey::TeletextFieldRevision,
+    TextKey::TeletextFieldReady,
+    TextKey::TeletextFieldFailed,
+    TextKey::TeletextFieldLastFailure,
+    TextKey::TeletextFieldHealthTitle,
+    TextKey::TeletextFieldHealthBrief,
+    TextKey::TeletextFieldHealthHelp,
     TextKey::TeletextGuideRuntimeSnapshot,
     TextKey::TeletextGuideInitialSeed,
     TextKey::TeletextGuideFresh,
@@ -4442,6 +4690,38 @@ pub const ALL_TEXT_KEYS: &[TextKey] = &[
     TextKey::TeletextPublicationReplacePending,
     TextKey::TeletextPreviewTitle,
     TextKey::TeletextPreviewHelp,
+    TextKey::AtlasIndex,
+    TextKey::AtlasSave,
+    TextKey::AtlasSettings,
+    TextKey::AtlasColours,
+    TextKey::AtlasWhite,
+    TextKey::AtlasMagenta,
+    TextKey::AtlasBlue,
+    TextKey::AtlasNoLink,
+    TextKey::AtlasReveal,
+    TextKey::AtlasHide,
+    TextKey::AtlasCycle,
+    TextKey::AtlasPause,
+    TextKey::AtlasAddPages,
+    TextKey::AtlasTemplate,
+    TextKey::AtlasSection,
+    TextKey::AtlasDraft,
+    TextKey::AtlasPeriod,
+    TextKey::AtlasPlay,
+    TextKey::AtlasPublished,
+    TextKey::AtlasAdvanced,
+    TextKey::AtlasGuideIndex,
+    TextKey::AtlasGuidePage,
+    TextKey::AtlasTheme,
+    TextKey::AtlasSubpages,
+    TextKey::AtlasNone,
+    TextKey::AtlasNoPreview,
+    TextKey::AtlasUnsaved,
+    TextKey::AtlasText,
+    TextKey::AtlasChannelSource,
+    TextKey::AtlasFrom,
+    TextKey::AtlasClear,
+    TextKey::AtlasAuto,
     TextKey::TeletextPreviewPage,
     TextKey::TeletextPreviewSubpage,
     TextKey::TeletextPreviewLoad,
@@ -4559,9 +4839,16 @@ pub const ALL_TEXT_KEYS: &[TextKey] = &[
     TextKey::NextOverlayInvalid,
     TextKey::NextOverlaySchema,
     TextKey::NextOverlayIncomplete,
+    TextKey::NextSessionContract,
+    TextKey::NextSessionContractBrief,
     TextKey::JavascriptAudioSelectionTitle,
     TextKey::JavascriptAudioSelectionHealthy,
     TextKey::JavascriptAudioSelectionFailures,
+    TextKey::JellyfinStreamIndexesTitle,
+    TextKey::JellyfinStreamIndexesRepairBrief,
+    TextKey::JellyfinStreamIndexesRepair,
+    TextKey::LocalDateAddedRepair,
+    TextKey::LocalDateAddedRepairBrief,
     TextKey::AddonListDiskUsageTitle,
     TextKey::AddonListDiskUsageBrief,
     TextKey::AddonListDiskUsageUnavailable,
@@ -4905,6 +5192,10 @@ pub const ALL_TEXT_KEYS: &[TextKey] = &[
     TextKey::FfmpegRuntimeUpdated,
     TextKey::FfmpegRuntimeVersion,
     TextKey::HealthNoPersistedRun,
+    TextKey::MainNavigation,
+    TextKey::SkipToMainContent,
+    TextKey::HealthAutoRefresh,
+    TextKey::HealthCheckResults,
     TextKey::HealthPersistedRunHelp,
     TextKey::HistoryDetails,
     TextKey::HlsDirect,
@@ -5022,6 +5313,7 @@ pub const ALL_TEXT_KEYS: &[TextKey] = &[
     TextKey::SeekSeconds,
     TextKey::Schema,
     TextKey::ShowDisabled,
+    TextKey::TeletextEnabled,
     TextKey::ShowInEpg,
     TextKey::SlugSeconds,
     TextKey::SlugSecondsHelp,
@@ -5884,7 +6176,7 @@ pub fn select_playlist_to_add_selected_items(count: usize) -> String {
     languages_for(use_i18n()).select_playlist_to_add_selected_items(count)
 }
 
-pub fn added_items_to_collection(count: usize) -> String {
+pub fn added_items_to_collection(count: u64) -> String {
     languages_for(use_i18n()).added_items_to_collection(count)
 }
 
@@ -6004,6 +6296,7 @@ pub fn health_check_title_text(language: UiLanguage, title: &str) -> String {
             text(language, TextKey::ExternalJsonPlayoutState).to_owned()
         }
         SCAN_REFRESH_STATE_TITLE => text(language, TextKey::ScanRefreshState).to_owned(),
+        "Jellyfin stream indexes" => text(language, TextKey::JellyfinStreamIndexesTitle).to_owned(),
         "Subtitle Encoding" => text(language, TextKey::SubtitleEncoding).to_owned(),
         "Subtitle Cleanup" => text(language, TextKey::SubtitleCleanup).to_owned(),
         "Artwork Orphans" => text(language, TextKey::ArtworkOrphans).to_owned(),
@@ -6013,6 +6306,7 @@ pub fn health_check_title_text(language: UiLanguage, title: &str) -> String {
         "Playback Data Access" => text(language, TextKey::PlaybackDataAccessTitle).to_owned(),
         "Scanner worker" => text(language, TextKey::ScanWorkerTitle).to_owned(),
         "Teletext decoding" => text(language, TextKey::TeletextDecoderTitle).to_owned(),
+        "Custom teletext fields" => text(language, TextKey::TeletextFieldHealthTitle).to_owned(),
         "Teletext work configuration" => text(language, TextKey::TeletextWorkTitle).to_owned(),
         "Teletext guide maintenance" => {
             text(language, TextKey::TeletextGuideMaintenanceTitle).to_owned()
@@ -6215,6 +6509,8 @@ fn runtime_health_message(
         ("Next Runtime Availability", "Next configuration overlay validation is incomplete", _) => {
             TextKey::NextOverlayIncomplete
         }
+        ("Next Runtime Availability", "Next runtime session controls could not be verified; enabled Next channels require a qualified runtime with idle timeout and startup buffering support", _) => TextKey::NextSessionContract,
+        ("Next Runtime Availability", "Next runtime session controls are unavailable", _) => TextKey::NextSessionContractBrief,
         _ => return None,
     };
     Some(text(language, key))
@@ -6414,7 +6710,9 @@ fn scan_and_playback_health_message(
 
 fn teletext_work_health_message(language: UiLanguage, message: &str) -> Option<String> {
     match message {
-        value if value == text(UiLanguage::English, TextKey::TeletextSourceStorageInvalid) => {
+        // Older persisted Health snapshots retain the provider-only spelling.
+        value if value == text(UiLanguage::English, TextKey::TeletextSourceStorageInvalid)
+            || value == "Provider source storage configuration is invalid or unavailable. Optional provider teletext captions are unavailable; ordinary audio/video playback remains available." => {
             Some(text(language, TextKey::TeletextSourceStorageInvalid).to_owned())
         }
         "Native teletext work is serialized by default. This is not a memory limit or proof that authored pages are ready." => {
@@ -6581,6 +6879,20 @@ fn localize_guide_maintenance_counts(language: UiLanguage, message: &str) -> Opt
     Some(result)
 }
 
+fn teletext_field_health_message(language: UiLanguage, message: &str) -> String {
+    const SUFFIX: &str = ". The last confirmed delivery has blank dynamic fields because programme data was unavailable. Open the channel's teletext page and check programme data. Other pages and audio/video continue. The warning remains until a later confirmed delivery recovers the fields.";
+    if message == "Published custom pages have blank dynamic fields" {
+        return text(language, TextKey::TeletextFieldHealthBrief).to_owned();
+    }
+    let Some(pages) = message
+        .strip_prefix("Channel/page(s): ")
+        .and_then(|rest| rest.strip_suffix(SUFFIX))
+    else {
+        return message.to_owned();
+    };
+    text(language, TextKey::TeletextFieldHealthHelp).replace("{pages}", pages)
+}
+
 fn teletext_configuration_health_message(
     language: UiLanguage,
     title: &str,
@@ -6588,6 +6900,7 @@ fn teletext_configuration_health_message(
 ) -> Option<String> {
     match title {
         "Teletext guide maintenance" => Some(teletext_guide_maintenance_message(language, message)),
+        "Custom teletext fields" => Some(teletext_field_health_message(language, message)),
         "Teletext decoding" => Some(
             teletext_decoder_health_message(language, message)
                 .unwrap_or(message)
@@ -6610,6 +6923,63 @@ fn teletext_configuration_health_message(
     }
 }
 
+fn jellyfin_stream_indexes_health_message(
+    language: UiLanguage,
+    title: &str,
+    message: &str,
+) -> Option<String> {
+    if title != "Jellyfin stream indexes" {
+        return None;
+    }
+    if message == "Jellyfin stream index repair needed" {
+        return Some(text(language, TextKey::JellyfinStreamIndexesRepairBrief).to_owned());
+    }
+    let count = message.strip_suffix(" Jellyfin media versions need stream index repair. Rescan their libraries to repair audio, video and embedded subtitle routing. Saved track choices are retained. Disabled libraries remain disabled; enable scanning only if wanted.")?.parse::<usize>().ok()?;
+    Some(
+        text(language, TextKey::JellyfinStreamIndexesRepair).replace("{count}", &count.to_string()),
+    )
+}
+
+fn local_date_added_health_message(
+    language: UiLanguage,
+    title: &str,
+    message: &str,
+) -> Option<String> {
+    if title != "Search Projection" {
+        return None;
+    }
+    if message == "Local date-added repair needed" {
+        return Some(text(language, TextKey::LocalDateAddedRepairBrief).to_owned());
+    }
+    let count = message
+        .strip_suffix(" local media items have an unset date added. Rescan their libraries to recover file creation dates; unavailable files remain unchanged. Recent-date searches can miss these items until repaired.")?
+        .parse::<usize>().ok()?;
+    Some(text(language, TextKey::LocalDateAddedRepair).replace("{count}", &count.to_string()))
+}
+
+fn next_overlay_schema_health_message(
+    language: UiLanguage,
+    title: &str,
+    message: &str,
+) -> Option<String> {
+    if title != "Next Runtime Availability" {
+        return None;
+    }
+    let versions = message
+        .strip_prefix("Next configuration overlay needs a supported version URI (")?
+        .strip_suffix("); review copy settings before upgrading an older overlay")?;
+    // Retain the actual range in older persisted snapshots as well as the
+    // selected plain/indexed runtime's current diagnostic.
+    let range = match versions {
+        "0.1.0 or 0.1.1" => "0.1.0–0.1.1",
+        "0.1.0 through 0.1.4" => "0.1.0–0.1.4",
+        "0.1.0 through 0.1.5" => "0.1.0–0.1.5",
+        "0.1.0 through 0.1.6" => "0.1.0–0.1.6",
+        _ => return None,
+    };
+    Some(text(language, TextKey::NextOverlaySchema).replace("{versions}", range))
+}
+
 pub fn health_check_message_text(
     language: UiLanguage,
     title: &str,
@@ -6624,6 +6994,18 @@ pub fn health_check_message_text(
     } else {
         message
     };
+    if let Some(localized) =
+        jellyfin_stream_indexes_health_message(language, title, displayed_message)
+    {
+        return localized;
+    }
+    if let Some(localized) = local_date_added_health_message(language, title, displayed_message) {
+        return localized;
+    }
+    if let Some(localized) = next_overlay_schema_health_message(language, title, displayed_message)
+    {
+        return localized;
+    }
     if let Some(localized) =
         runtime_health_message(language, title, displayed_message, brief_message)
     {
@@ -7010,7 +7392,7 @@ pub trait LanguageStrings: Sync {
     fn emptied_trash_count(&self, count: u64) -> String;
     fn select_collection_to_add_selected_items(&self, count: usize) -> String;
     fn select_playlist_to_add_selected_items(&self, count: usize) -> String;
-    fn added_items_to_collection(&self, count: usize) -> String;
+    fn added_items_to_collection(&self, count: u64) -> String;
     fn added_items_to_playlist(&self, count: usize) -> String;
     fn add_to_collection_failed(&self, error: &dyn std::fmt::Display) -> String;
     fn add_to_playlist_failed(&self, error: &dyn std::fmt::Display) -> String;
@@ -7696,6 +8078,40 @@ mod tests {
     }
 
     #[test]
+    fn current_and_retained_source_storage_health_messages_use_every_locale() {
+        // Use the actual backend literals: generating the input from the UI's
+        // English catalog cannot detect a backend/catalog contract mismatch.
+        let messages = [
+            "Source storage configuration is invalid or unavailable. Optional local and provider teletext captions are unavailable; ordinary audio/video playback remains available.",
+            "Provider source storage configuration is invalid or unavailable. Optional provider teletext captions are unavailable; ordinary audio/video playback remains available.",
+        ];
+        for definition in crate::admin::languages::LANGUAGES {
+            let language = UiLanguage::from_config(definition.code);
+            let expected = text(language, TextKey::TeletextSourceStorageInvalid);
+            for message in messages {
+                assert_eq!(
+                    health_check_message_text(
+                        language,
+                        "Teletext work configuration",
+                        message,
+                        message
+                    ),
+                    expected,
+                    "{} must recognize the backend or retained warning",
+                    definition.code,
+                );
+                assert_eq!(
+                    health_check_message_text(language, "Teletext work configuration", "", message),
+                    expected,
+                );
+            }
+            if language != UiLanguage::English {
+                assert_ne!(expected, messages[0]);
+            }
+        }
+    }
+
+    #[test]
     fn teletext_work_configuration_health_is_localized_for_every_language() {
         let title = "Teletext work configuration";
         for definition in crate::admin::languages::LANGUAGES {
@@ -7908,6 +8324,14 @@ mod tests {
             );
             for (message, key) in [
                 (
+                    "Next runtime session controls could not be verified; enabled Next channels require a qualified runtime with idle timeout and startup buffering support",
+                    TextKey::NextSessionContract,
+                ),
+                (
+                    "Next runtime session controls are unavailable",
+                    TextKey::NextSessionContractBrief,
+                ),
+                (
                     "Next configuration overlay is unavailable or invalid",
                     TextKey::NextOverlayInvalid,
                 ),
@@ -7920,13 +8344,14 @@ mod tests {
                     TextKey::NextOverlayIncomplete,
                 ),
             ] {
+                let expected = text(language, key).replace("{versions}", "0.1.0–0.1.1");
                 assert_eq!(
                     health_check_message_text(language, title, message, message),
-                    text(language, key)
+                    expected
                 );
                 assert_eq!(
                     health_check_message_text(language, title, "", message),
-                    text(language, key)
+                    expected
                 );
             }
             for key in [
@@ -7934,12 +8359,49 @@ mod tests {
                 TextKey::NextOverlayInvalid,
                 TextKey::NextOverlaySchema,
                 TextKey::NextOverlayIncomplete,
+                TextKey::NextSessionContract,
+                TextKey::NextSessionContractBrief,
             ] {
                 assert!(!text(language, key).is_empty());
                 if language != UiLanguage::English {
                     assert_ne!(text(language, key), text(UiLanguage::English, key));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn next_overlay_schema_ranges_keep_current_and_historical_diagnostics_localized() {
+        for definition in crate::admin::languages::LANGUAGES {
+            let language = UiLanguage::from_config(definition.code);
+            for (wire_range, display_range) in [
+                ("0.1.0 or 0.1.1", "0.1.0–0.1.1"),
+                ("0.1.0 through 0.1.4", "0.1.0–0.1.4"),
+                ("0.1.0 through 0.1.5", "0.1.0–0.1.5"),
+                ("0.1.0 through 0.1.6", "0.1.0–0.1.6"),
+            ] {
+                let message = format!("Next configuration overlay needs a supported version URI ({wire_range}); review copy settings before upgrading an older overlay");
+                let expected =
+                    text(language, TextKey::NextOverlaySchema).replace("{versions}", display_range);
+                for (full, brief) in [(&*message, ""), ("", &*message)] {
+                    let localized = health_check_message_text(
+                        language,
+                        "Next Runtime Availability",
+                        full,
+                        brief,
+                    );
+                    assert_eq!(localized, expected);
+                    assert!(!localized.contains('{'));
+                    if language != UiLanguage::English {
+                        assert_ne!(localized, message);
+                    }
+                }
+            }
+            let future = "Next configuration overlay needs a supported version URI (0.1.0 through 0.1.99); review copy settings before upgrading an older overlay";
+            assert_eq!(
+                health_check_message_text(language, "Next Runtime Availability", future, ""),
+                future
+            );
         }
     }
 
@@ -8003,6 +8465,76 @@ mod tests {
                 }
             }
             assert!(text(language, TextKey::PreviewStartHelp).contains("UTC"));
+        }
+    }
+
+    #[test]
+    fn row295_jellyfin_index_health_is_localized_for_every_language() {
+        let message = "17 Jellyfin media versions need stream index repair. Rescan their libraries to repair audio, video and embedded subtitle routing. Saved track choices are retained. Disabled libraries remain disabled; enable scanning only if wanted.";
+        for definition in crate::admin::languages::LANGUAGES {
+            let language = UiLanguage::from_config(definition.code);
+            let title = "Jellyfin stream indexes";
+            assert_eq!(
+                health_check_title_text(language, title),
+                text(language, TextKey::JellyfinStreamIndexesTitle)
+            );
+            let localized = health_check_message_text(language, title, message, "");
+            assert_eq!(
+                localized,
+                text(language, TextKey::JellyfinStreamIndexesRepair).replace("{count}", "17")
+            );
+            assert!(!localized.contains('{'));
+            assert_eq!(
+                health_check_message_text(
+                    language,
+                    title,
+                    "",
+                    "Jellyfin stream index repair needed"
+                ),
+                text(language, TextKey::JellyfinStreamIndexesRepairBrief)
+            );
+            if language != UiLanguage::English {
+                assert_ne!(localized, message);
+                assert_ne!(health_check_title_text(language, title), title);
+            }
+            assert_eq!(
+                health_check_message_text(language, title, "future diagnostic", ""),
+                "future diagnostic"
+            );
+            assert_eq!(
+                health_check_message_text(language, "Other check", message, ""),
+                message
+            );
+        }
+    }
+
+    #[test]
+    fn row290_date_added_health_is_localized_for_every_language() {
+        let message = "17 local media items have an unset date added. Rescan their libraries to recover file creation dates; unavailable files remain unchanged. Recent-date searches can miss these items until repaired.";
+        for definition in crate::admin::languages::LANGUAGES {
+            let language = UiLanguage::from_config(definition.code);
+            let localized = health_check_message_text(language, "Search Projection", message, "");
+            assert_eq!(
+                localized,
+                text(language, TextKey::LocalDateAddedRepair).replace("{count}", "17")
+            );
+            assert!(!localized.contains('{'));
+            assert_eq!(
+                health_check_message_text(
+                    language,
+                    "Search Projection",
+                    "",
+                    "Local date-added repair needed"
+                ),
+                text(language, TextKey::LocalDateAddedRepairBrief)
+            );
+            if language != UiLanguage::English {
+                assert_ne!(localized, message);
+            }
+            assert_eq!(
+                health_check_message_text(language, "Search Projection", "future diagnostic", ""),
+                "future diagnostic"
+            );
         }
     }
 

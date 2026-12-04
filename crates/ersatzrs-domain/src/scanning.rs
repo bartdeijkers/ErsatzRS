@@ -38,6 +38,8 @@ pub enum ScanPlayoutRefreshReason {
     ProviderNetworkChanged,
     /// A successful scan changed an actual Scripted library/tag selection.
     ScriptedSourceChanged,
+    /// An opted-in channel gained or cancelled an approved music-video request.
+    JukeboxQueueChanged,
     /// Coalesced native provider and remote-stream dependency changes.
     ContentMembershipMixed,
 }
@@ -56,6 +58,7 @@ impl ScanPlayoutRefreshReason {
             Self::ProviderCollectionChanged => "provider-collection-changed",
             Self::ProviderNetworkChanged => "provider-network-changed",
             Self::ScriptedSourceChanged => "scripted-source-changed",
+            Self::JukeboxQueueChanged => "jukebox-queue-changed",
             Self::ContentMembershipMixed => "content-membership-mixed",
         }
     }
@@ -75,6 +78,7 @@ impl ScanPlayoutRefreshReason {
             "provider-collection-changed" => Some(Self::ProviderCollectionChanged),
             "provider-network-changed" => Some(Self::ProviderNetworkChanged),
             "scripted-source-changed" => Some(Self::ScriptedSourceChanged),
+            "jukebox-queue-changed" => Some(Self::JukeboxQueueChanged),
             "content-membership-mixed" => Some(Self::ContentMembershipMixed),
             _ => None,
         }
@@ -90,12 +94,14 @@ impl ScanPlayoutRefreshReason {
             self,
             Self::ProviderCollectionChanged
                 | Self::ProviderNetworkChanged
+                | Self::JukeboxQueueChanged
                 | Self::ScriptedSourceChanged
                 | Self::ContentMembershipMixed
         ) || matches!(
             other,
             Self::ProviderCollectionChanged
                 | Self::ProviderNetworkChanged
+                | Self::JukeboxQueueChanged
                 | Self::ScriptedSourceChanged
                 | Self::ContentMembershipMixed
         ) {

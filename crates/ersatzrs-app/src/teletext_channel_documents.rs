@@ -34,6 +34,28 @@ use std::{
 pub const PREPARATION_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_BINDINGS: usize = 1024;
 
+/// Host planner input for a new Check, or the custom source of a published
+/// original. `Published(None)` explicitly retains the absence of a host member.
+#[derive(Clone, Copy)]
+pub enum TeletextCustomPageSource<'a> {
+    /// Read the current element/link library for an unpublished Check.
+    Current,
+    /// Retain the host source, or its explicit absence, from a manual original.
+    Published(Option<&'a ersatzrs_domain::TeletextCustomPagesWire>),
+}
+
+/// Reuse an immutable published custom-page source during automatic guide work.
+/// The host must obtain it from the checked original revision. This data grants
+/// no selection or publication authority; all normal fences still apply.
+pub struct TeletextChannelDocumentRefresh<'a> {
+    pub selection: &'a TeletextChannelSelectionSnapshot,
+    /// None retains a published original without a host producer, even if one
+    /// has since been linked. It never invokes the latest mutable host planner.
+    pub custom_pages: Option<&'a ersatzrs_domain::TeletextCustomPagesWire>,
+    pub deadline: Instant,
+    pub hold: TeletextWorkHold,
+}
+
 /// Exact preflight request bytes for the contracts selected by one channel.
 /// At most three independently capped 4 MiB templates are retained, separately
 /// from the response budget. These bytes convey no durable guide authority.
@@ -44,6 +66,29 @@ pub struct TeletextChannelRequestTemplates {
 }
 
 impl TeletextChannelRequestTemplates {
+    pub(super) fn producer_input(
+        &self,
+        context: &SuppliedTeletextGuideContext<'_>,
+        contract: TeletextPageContract,
+        addon: &str,
+    ) -> Result<Vec<u8>, ChannelTeletextDocumentError> {
+        if context.page_layout.is_some()
+            && contract == TeletextPageContract::V3
+            && addon != "org.ersatzrs.addon.tvguide-teletext"
+        {
+            return Ok(build_request_for_schema(
+                &SuppliedTeletextGuideContext {
+                    page_layout: None,
+                    ..*context
+                },
+                3,
+            )?);
+        }
+        Ok(self
+            .request(contract)
+            .ok_or(ChannelTeletextDocumentError::SelectionShape)?
+            .to_vec())
+    }
     /// Borrow the exact template; unselected contracts and Off return `None`.
     #[must_use]
     pub fn request(&self, contract: TeletextPageContract) -> Option<&[u8]> {
@@ -344,6 +389,7 @@ impl ApplicationServices {
             context,
             budget,
             (None, None, None),
+            TeletextCustomPageSource::Current,
         )
         .await
     }
@@ -367,6 +413,7 @@ impl ApplicationServices {
             context,
             budget,
             (Some(deadline), Some(hold), None),
+            TeletextCustomPageSource::Current,
         )
         .await
     }
@@ -379,7 +426,18 @@ impl ApplicationServices {
         &self,
         channel_id: EntityId,
     ) -> Result<TeletextChannelSelectionSnapshot, ChannelTeletextDocumentError> {
-        snapshot(self.ports().teletext_profiles(), channel_id).await
+        snapshot(self.ports().teletext_profiles(), channel_id, false).await
+    }
+
+    /// Real Base dependencies for an existing published original. The latest
+    /// host is omitted; this observation grants no Check/publication authority.
+    /// # Errors
+    /// Preserves bounded storage and dependency-observation failures.
+    pub async fn observe_published_channel_teletext_dependencies(
+        &self,
+        channel_id: EntityId,
+    ) -> Result<TeletextChannelSelectionSnapshot, ChannelTeletextDocumentError> {
+        snapshot(self.ports().teletext_profiles(), channel_id, true).await
     }
 
     /// Prepare exactly a previously checked host-side selection under one hold.
@@ -405,6 +463,34 @@ impl ApplicationServices {
                 Some(admission.1),
                 Some(expected_selection),
             ),
+            TeletextCustomPageSource::Current,
+        )
+        .await
+    }
+
+    /// Refresh installed guide producers while retaining published custom rows,
+    /// field recipes and element revisions. Never reads mutable custom elements.
+    /// # Errors
+    /// Preserves producer, budget, selection, receipt and deadline checks.
+    pub async fn invoke_channel_teletext_documents_for_refresh(
+        &self,
+        channel_id: EntityId,
+        entry_addon_id: Option<&str>,
+        context: &SuppliedTeletextGuideContext<'_>,
+        budget: TeletextChannelDocumentInputBudget,
+        refresh: TeletextChannelDocumentRefresh<'_>,
+    ) -> Result<BoundChannelTeletextDocumentInput, ChannelTeletextDocumentError> {
+        self.invoke_channel_teletext_documents_with_optional_hold(
+            channel_id,
+            entry_addon_id,
+            context,
+            budget,
+            (
+                Some(refresh.deadline),
+                Some(refresh.hold),
+                Some(refresh.selection),
+            ),
+            TeletextCustomPageSource::Published(refresh.custom_pages),
         )
         .await
     }
@@ -420,6 +506,7 @@ impl ApplicationServices {
             Option<TeletextWorkHold>,
             Option<&TeletextChannelSelectionSnapshot>,
         ),
+        custom_page_source: TeletextCustomPageSource<'_>,
     ) -> Result<BoundChannelTeletextDocumentInput, ChannelTeletextDocumentError> {
         let (deadline, hold, expected_selection) = admission;
         let invoke = |selected: TeletextSelectionSnapshot, input: Vec<u8>, deadline| {
@@ -427,9 +514,20 @@ impl ApplicationServices {
             async move {
                 // The host-owned custom pages source runs in process.
                 if ersatzrs_domain::is_teletext_custom_pages_producer(&selected.addon_id) {
-                    return Box::pin(
-                        self.produce_teletext_custom_pages(selected, &input, deadline),
-                    )
+                    if let TeletextCustomPageSource::Published(published) = custom_page_source {
+                        let published =
+                            published.ok_or(TeletextProfileRuntimeError::InvalidRequest)?;
+                        return super::teletext_elements::broadcast::reproduce_published_custom_pages(
+                            selected, &input, deadline, published,
+                        );
+                    }
+                    return Box::pin(self.produce_teletext_custom_pages(
+                        selected,
+                        &input,
+                        deadline,
+                        None,
+                        context.page_layout,
+                    ))
                     .await;
                 }
                 match hold {
@@ -457,7 +555,12 @@ impl ApplicationServices {
             context,
             budget,
             invoke,
-            (Instant::now, deadline, expected_selection),
+            (
+                Instant::now,
+                deadline,
+                expected_selection,
+                matches!(custom_page_source, TeletextCustomPageSource::Published(_)),
+            ),
         )
         .await
     }
@@ -476,6 +579,26 @@ impl ApplicationServices {
             selection,
             deadline,
             Instant::now,
+            false,
+        )
+        .await
+    }
+
+    /// Recheck installed dependencies after derived work on immutable originals.
+    /// Only host custom-page membership may differ; this grants no publication.
+    /// # Errors
+    /// Rejects expiry, unavailable configuration and changed real add-ons.
+    pub async fn recheck_published_channel_teletext_document_selection(
+        &self,
+        selection: &TeletextChannelSelectionSnapshot,
+        deadline: Instant,
+    ) -> Result<(), ChannelTeletextDocumentError> {
+        recheck_with_ports(
+            self.ports().teletext_profiles(),
+            selection,
+            deadline,
+            Instant::now,
+            true,
         )
         .await
     }
@@ -530,7 +653,7 @@ where
         context,
         budget,
         invoke,
-        (timing.0, timing.1, None),
+        (timing.0, timing.1, None, false),
     )
     .await
 }
@@ -546,6 +669,7 @@ async fn prepare_with_ports_before_selection<F, Fut, Clock>(
         Clock,
         Option<Instant>,
         Option<&TeletextChannelSelectionSnapshot>,
+        bool,
     ),
 ) -> Result<BoundChannelTeletextDocumentInput, ChannelTeletextDocumentError>
 where
@@ -553,7 +677,7 @@ where
     Fut: Future<Output = Result<TeletextProfileRuntimeReceipt, TeletextProfileRuntimeError>>,
     Clock: FnMut() -> Instant,
 {
-    let (mut now, supplied_deadline, expected_selection) = timing;
+    let (mut now, supplied_deadline, expected_selection, published) = timing;
     let started = now();
     let maximum = started
         .checked_add(PREPARATION_TIMEOUT)
@@ -562,12 +686,30 @@ where
     if supplied_deadline.is_some() {
         check_deadline(started, deadline)?;
     }
-    let selection = snapshot(repository, channel_id).await?;
+    let observed = snapshot(repository, channel_id, published).await?;
     check_deadline(now(), deadline)?;
-    validate_selection(&selection, channel_id, budget.max_producers)?;
-    if expected_selection.is_some_and(|expected| *expected != selection) {
-        return Err(ChannelTeletextDocumentError::SelectionChanged);
-    }
+    validate_selection(
+        &observed,
+        channel_id,
+        if published {
+            MAX_BINDINGS
+        } else {
+            budget.max_producers
+        },
+    )?;
+    let selection = if published {
+        let expected = expected_selection.ok_or(ChannelTeletextDocumentError::SelectionShape)?;
+        validate_selection(expected, channel_id, budget.max_producers)?;
+        if !ersatzrs_domain::teletext_published_selection_matches(&observed, expected) {
+            return Err(ChannelTeletextDocumentError::SelectionChanged);
+        }
+        expected.clone()
+    } else {
+        if expected_selection.is_some_and(|expected| *expected != observed) {
+            return Err(ChannelTeletextDocumentError::SelectionChanged);
+        }
+        observed
+    };
     let entry = select_entry(&selection, entry_addon_id)?;
     let requests = preflight_requests(&selection, context)?;
     check_deadline(now(), deadline)?;
@@ -575,10 +717,7 @@ where
     let mut remaining = budget.max_response_bytes;
     for (binding, selected) in selection.bindings.iter().enumerate() {
         check_deadline(now(), deadline)?;
-        let input = requests
-            .request(selected.contract)
-            .ok_or(ChannelTeletextDocumentError::SelectionShape)?
-            .to_vec();
+        let input = requests.producer_input(context, selected.contract, &selected.addon_id)?;
         let receipt = invoke(selected.clone(), input, deadline)
             .await
             .map_err(|error| ChannelTeletextDocumentError::Runtime { binding, error })?;
@@ -597,7 +736,7 @@ where
         )?;
         receipts.push(receipt);
     }
-    recheck_with_ports(repository, &selection, deadline, &mut now).await?;
+    recheck_with_ports(repository, &selection, deadline, &mut now, published).await?;
     Ok(BoundChannelTeletextDocumentInput {
         selection,
         generation: context.generation.to_owned(),
@@ -611,12 +750,14 @@ where
 async fn snapshot(
     repository: &dyn TeletextProfileRepository,
     channel_id: EntityId,
+    published: bool,
 ) -> Result<TeletextChannelSelectionSnapshot, ChannelTeletextDocumentError> {
-    match repository
-        .channel_invocation_snapshot(channel_id)
-        .await
-        .map_err(|_| ChannelTeletextDocumentError::StorageUnavailable)?
-    {
+    let current = if published {
+        repository.published_channel_dependencies(channel_id).await
+    } else {
+        repository.channel_invocation_snapshot(channel_id).await
+    };
+    match current.map_err(|_| ChannelTeletextDocumentError::StorageUnavailable)? {
         Mutation::Saved(selection) => Ok(selection),
         Mutation::Rejected(reason) => Err(ChannelTeletextDocumentError::SelectionRejected(reason)),
     }
@@ -721,14 +862,28 @@ async fn recheck_with_ports<Clock: FnMut() -> Instant>(
     selection: &TeletextChannelSelectionSnapshot,
     deadline: Instant,
     mut now: Clock,
+    published: bool,
 ) -> Result<(), ChannelTeletextDocumentError> {
     check_deadline(now(), deadline)?;
-    let current = repository
-        .channel_invocation_snapshot(selection.channel_id)
-        .await
-        .map_err(|_| ChannelTeletextDocumentError::StorageUnavailable)?;
+    let current = if published {
+        repository
+            .published_channel_dependencies(selection.channel_id)
+            .await
+    } else {
+        repository
+            .channel_invocation_snapshot(selection.channel_id)
+            .await
+    }
+    .map_err(|_| ChannelTeletextDocumentError::StorageUnavailable)?;
     check_deadline(now(), deadline)?;
-    if current != Mutation::Saved(selection.clone()) {
+    let matches = match current {
+        Mutation::Saved(current) if published => {
+            ersatzrs_domain::teletext_published_selection_matches(&current, selection)
+        }
+        Mutation::Saved(current) => current == *selection,
+        Mutation::Rejected(_) => false,
+    };
+    if !matches {
         return Err(ChannelTeletextDocumentError::SelectionChanged);
     }
     Ok(())

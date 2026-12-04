@@ -1,4 +1,4 @@
-use chrono::{DateTime, Duration, Utc};
+use ersatzrs_time::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -70,6 +70,9 @@ pub struct PlayoutGap {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlayoutItem {
+    /// Server-owned ledger identity, assigned only by jukebox scheduling.
+    #[serde(skip)]
+    pub jukebox_request_id: Option<EntityId>,
     pub id: EntityId,
     pub media_item_id: EntityId,
     pub start: DateTime<Utc>,
@@ -130,6 +133,7 @@ impl Default for PlayoutItem {
     fn default() -> Self {
         let now = Utc::now();
         Self {
+            jukebox_request_id: None,
             id: 0,
             media_item_id: 0,
             start: now,

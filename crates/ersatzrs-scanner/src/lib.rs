@@ -5,7 +5,6 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::time::Duration as StdDuration;
 
-use chrono::{DateTime, Duration, Utc};
 use ersatzrs_core::metadata_facets::{
     normalize_content_ratings, normalize_facet_values, normalize_language_codes,
     preferred_facet_values, split_embedded_values, union_facet_values,
@@ -27,6 +26,7 @@ use ersatzrs_infra::metadata::{
 use ersatzrs_infra::remote_stream::{
     parse_remote_stream_definition, resolve_remote_stream_for_scan_with_addons, RemoteStreamError,
 };
+use ersatzrs_time::{DateTime, Duration, Utc};
 use sha2::{Digest, Sha256};
 use sqlx::{Row, Transaction};
 use thiserror::Error;
@@ -34,8 +34,12 @@ use tracing::{debug, warn};
 
 use local_teletext::LocalScanProbe;
 
+#[cfg(test)]
+mod date_added_tests;
 mod folder_etag;
 mod library_folder;
+mod local_date_added;
+mod local_scan_claim;
 mod local_teletext;
 pub mod local_television;
 pub mod nfo;
@@ -342,6 +346,7 @@ async fn scan_local_library_with_progress_once(
     let mut processed: usize = 0;
     for bucket in buckets {
         let library_path = bucket.library_path;
+        local_date_added::backfill(pool, &library_path, config.managed_claim.as_ref()).await?;
         match bucket.kind {
             LocalScanBucketKind::Items(items) => {
                 let mut removed_playlist_definitions = std::collections::BTreeSet::new();
@@ -478,10 +483,17 @@ async fn scan_local_library_with_progress_once(
                                 Err(error) => Err(error),
                             };
                             if let Err(error) = result {
-                                retry_sqlite_busy(|| async {
-                                    flag_invalid_remote_stream(pool, &path).await
-                                })
-                                .await?;
+                                // Keep the last scanned registration on add-on or database
+                                // failures. Only a rejected definition needs quarantining here.
+                                if matches!(
+                                    error,
+                                    ScannerError::RemoteStream(RemoteStreamError::Definition(_))
+                                ) {
+                                    retry_sqlite_busy(|| async {
+                                        flag_invalid_remote_stream(pool, &path).await
+                                    })
+                                    .await?;
+                                }
                                 report.failed_files += 1;
                                 let display_path = path
                                     .strip_prefix(&library_path.path)
@@ -5916,7 +5928,7 @@ broadcasters: [Current Network]
             field_orders: std::collections::BTreeMap::new(),
             version: ersatzrs_domain::MediaVersion {
                 name: "Main".to_owned(),
-                duration: chrono::Duration::seconds(180),
+                duration: ersatzrs_time::Duration::seconds(180),
                 video_scan_kind: ersatzrs_domain::VideoScanKind::Progressive,
                 width: 1920,
                 height: 1080,
@@ -6037,7 +6049,7 @@ create_playlist: true
         let content_sha256 = ersatzrs_infra::addons::calculate_addon_content_sha256(package_root)
             .await
             .expect("fixture add-on hash");
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = ersatzrs_time::Utc::now().to_rfc3339();
         sqlx::query(
             r#"INSERT INTO "AddonInstallation" (
                    "AddonId", "RepositoryId", "Version", "Enabled", "PackageSha256",
@@ -6096,6 +6108,72 @@ create_playlist: true
         )
         .await
         .expect("published add-on list item");
+    }
+
+    #[tokio::test]
+    async fn remote_stream_incompatible_addon_preserves_items_and_rescan_recovers_trash() {
+        let temp = tempfile::tempdir().expect("fixture");
+        let root = temp.path().join("library");
+        let pool = test_db().await;
+        seed_managed_remote_stream_playlist(&pool, &root, &temp.path().join("addon")).await;
+        let config = super::LocalScanConfig {
+            library_id: 1,
+            ffprobe_path: "unused-ffprobe".to_owned(),
+            deep_scan: false,
+            managed_claim: None,
+        };
+        let first = super::scan_local_library(&pool, &config).await.unwrap();
+        assert_eq!(first.failed_files, 0, "{:?}", first.issues);
+
+        let registration = || {
+            sqlx::query_as::<_, (i64, i64)>(
+                r#"SELECT mi."Id", mi."State" FROM "MediaItem" mi
+                   JOIN "RemoteStream" rs ON rs."Id" = mi."Id""#,
+            )
+            .fetch_all(&pool)
+        };
+        let initial = registration().await.unwrap();
+        assert_eq!(initial.len(), 1);
+        assert_eq!(initial[0].1, 0);
+
+        let set_host_range = |range| {
+            sqlx::query(
+                r#"UPDATE "AddonInstallation"
+                   SET "ManifestJson" = json_set("ManifestJson", '$.host_version', ?)"#,
+            )
+            .bind(range)
+            .execute(&pool)
+        };
+        set_host_range("<0.1.0").await.unwrap();
+        let failed = super::scan_local_library(&pool, &config).await.unwrap();
+        assert!(
+            failed
+                .issues
+                .iter()
+                .any(|issue| issue.contains("OldMatch-one.yml") && issue.contains("incompatible")),
+            "{:?}",
+            failed.issues
+        );
+        assert_eq!(registration().await.unwrap(), initial);
+
+        // An absent definition still belongs in Trash. Restoring it exercises
+        // the same state transition as a rescan of a false legacy Trash entry.
+        // Take the list manifest offline too so it cannot regenerate the file.
+        let manifest = root.join("Fixture.playlist.yml");
+        let saved_manifest = temp.path().join("saved.playlist.yml");
+        std::fs::rename(&manifest, &saved_manifest).unwrap();
+        let definition = root.join("Fixture/OldMatch-one.yml");
+        let saved = temp.path().join("saved.yml");
+        std::fs::rename(&definition, &saved).unwrap();
+        super::scan_local_library(&pool, &config).await.unwrap();
+        assert_eq!(registration().await.unwrap(), [(initial[0].0, 1)]);
+
+        std::fs::rename(saved, definition).unwrap();
+        std::fs::rename(saved_manifest, manifest).unwrap();
+        set_host_range("*").await.unwrap();
+        let recovered = super::scan_local_library(&pool, &config).await.unwrap();
+        assert_eq!(recovered.failed_files, 0, "{:?}", recovered.issues);
+        assert_eq!(registration().await.unwrap(), initial);
     }
 
     #[tokio::test]
@@ -7452,7 +7530,7 @@ defaults:
             "settings": [],
             "panels": []
         });
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = ersatzrs_time::Utc::now().to_rfc3339();
         let content_sha256 = ersatzrs_infra::addons::calculate_addon_content_sha256(&package_root)
             .await
             .expect("hash fixture package");
@@ -7931,7 +8009,7 @@ defaults:
                 field_orders: std::collections::BTreeMap::new(),
                 version: ersatzrs_domain::MediaVersion {
                     name: "Main".to_owned(),
-                    duration: chrono::Duration::seconds(180),
+                    duration: ersatzrs_time::Duration::seconds(180),
                     video_scan_kind: ersatzrs_domain::VideoScanKind::Progressive,
                     width: 1920,
                     height: 1080,
@@ -8234,10 +8312,10 @@ defaults:
             LocalLibraryPath, METADATA_KIND_EMBEDDED, METADATA_KIND_FALLBACK,
             METADATA_KIND_SIDECAR,
         };
-        use chrono::Duration;
         use ersatzrs_domain::{LibraryMediaKind, MediaVersion, VideoScanKind};
         use ersatzrs_infra::db::assert_sql_safe;
         use ersatzrs_infra::ffprobe::FfprobeMediaVersion;
+        use ersatzrs_time::Duration;
         use sqlx::sqlite::SqlitePoolOptions;
         use sqlx::{Executor, Row, SqlitePool};
         use std::path::Path;

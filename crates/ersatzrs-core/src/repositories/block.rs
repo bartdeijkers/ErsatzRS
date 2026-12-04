@@ -31,6 +31,7 @@ pub struct BlockEditorOptionAdmin {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BlockEditorOptionsAdmin {
+    pub jukebox_collection_ids: std::collections::BTreeSet<EntityId>,
     pub collections: Vec<BlockEditorOptionAdmin>,
     pub shows: Vec<BlockEditorOptionAdmin>,
     pub seasons: Vec<BlockEditorOptionAdmin>,

@@ -1,7 +1,6 @@
 //! Bound preserving publication before any producer can select its new future.
 
 use super::{MaintenanceError, Result};
-use chrono::{DateTime, Duration, Utc};
 use ersatzrs_core::{
     hls::HLS_WORK_AHEAD_BUFFER_SECONDS,
     scheduling::{
@@ -10,6 +9,7 @@ use ersatzrs_core::{
     },
 };
 use ersatzrs_domain::{EntityId, PlayoutScheduleKind};
+use ersatzrs_time::{DateTime, Duration, Utc};
 
 // Native buffer admission uses whole seconds, so 60.999 seconds is admitted.
 // Next selects at at most 60 seconds ahead; an unknown-duration fallback can
@@ -27,6 +27,34 @@ pub(super) const SQL_DECISION_MARGIN_SECONDS: u32 = 2;
 pub(super) struct Window {
     pub(super) not_before: DateTime<Utc>,
     lead: Duration,
+}
+
+pub(super) async fn for_build(
+    pool: &crate::db::DbPool,
+    request: PlayoutBuildRequest,
+    playout: &ersatzrs_domain::Playout,
+    execution: super::PlayoutExecution<'_>,
+    now: DateTime<Utc>,
+) -> Result<Option<Window>> {
+    if (execution.hls_sessions.is_some() || execution.next.is_some())
+        && preserves_programmes(request, playout.schedule_kind)
+    {
+        return Window::load(pool, playout.channel_id, now).await.map(Some);
+    }
+    Ok(None)
+}
+
+pub(super) fn build_deadline(
+    handover: Option<Window>,
+    result: &SchedulingResult,
+    now: DateTime<Utc>,
+    started: std::time::Instant,
+) -> Result<Option<std::time::Instant>> {
+    let boundary = match handover {
+        Some(window) => window.publication_clock(result, now)?,
+        None => result.retain_through,
+    };
+    Ok(super::publication_deadline(boundary, now, started)?)
 }
 
 pub(super) fn preserves_programmes(
@@ -138,7 +166,7 @@ fn invalid_window() -> MaintenanceError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
+    use ersatzrs_time::TimeZone;
 
     #[tokio::test]
     async fn configured_idle_next_mirror_extends_the_recovery_reserve() {

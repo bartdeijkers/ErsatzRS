@@ -260,6 +260,7 @@ pub(in crate::admin::server_fns::media_browser) async fn create_collection_impl(
     let id = state
         .application
         .save_collection(ersatzrs_app::commands::SaveCollection {
+            prepare_jukebox: false,
             id: 0,
             name: trimmed.clone(),
         })

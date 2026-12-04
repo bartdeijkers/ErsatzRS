@@ -7,15 +7,16 @@ boundaries explicit.
 
 ```text
 crates/
+  ersatzrs-time/      Jiff-backed time values and compatibility codecs
   ersatzrs-addon-contract/ versioned package, runtime, and NDJSON wire DTOs
   ersatzrs-domain/    entities, enums, value objects
-  ersatzrs-core/      business logic, scheduling traits, repository traits
+  ersatzrs-core/      business logic, playout scheduling engines, repository traits
   ersatzrs-hwprobe/   native OS/GPU capability probes behind a safe API
   ersatzrs-platform/  dependency-light operating-system integrations
   ersatzrs-ffmpeg/    FFmpeg argument and filter-graph builders
   ersatzrs-infra/     sqlx repositories, migrations, provider clients
   ersatzrs-app/       use-case handlers
-  ersatzrs-scheduler/ playout scheduling engines and background scheduling work
+  ersatzrs-scheduler/ background scheduling worker (queue, ticks, retries)
   ersatzrs-web/       axum + Leptos host, IPTV, HLS, HDHR, API routes
   ersatzrs-scanner/   scanner binary
   ersatzrs-healthcheck/ readiness-probe binary
@@ -31,23 +32,26 @@ Direct workspace dependencies are:
 
 | Crate | Direct ErsatzRS dependencies |
 |---|---|
-| `ersatzrs-addon-contract` | none |
-| `ersatzrs-domain` | none |
-| `ersatzrs-core` | `ersatzrs-domain` |
+| `ersatzrs-time` | none |
+| `ersatzrs-addon-contract` | `ersatzrs-time` |
+| `ersatzrs-domain` | `ersatzrs-time` |
+| `ersatzrs-core` | `ersatzrs-domain`, `ersatzrs-time` |
 | `ersatzrs-hwprobe` | none |
 | `ersatzrs-platform` | none |
 | `ersatzrs-ffmpeg` | `ersatzrs-domain`, `ersatzrs-hwprobe` |
-| `ersatzrs-infra` | `ersatzrs-addon-contract`, `ersatzrs-core`, `ersatzrs-domain`, `ersatzrs-ffmpeg` |
-| `ersatzrs-app` | `ersatzrs-addon-contract`, `ersatzrs-core`, `ersatzrs-domain` |
-| `ersatzrs-scanner` | `ersatzrs-addon-contract`, `ersatzrs-core`, `ersatzrs-domain`, `ersatzrs-ffmpeg`, `ersatzrs-infra` |
-| `ersatzrs-scheduler` | `ersatzrs-app`, `ersatzrs-core`, `ersatzrs-ffmpeg`, `ersatzrs-infra` |
-| `ersatzrs-web` | `ersatzrs-addon-contract`, `ersatzrs-app`, `ersatzrs-core`, `ersatzrs-domain`, `ersatzrs-ffmpeg`, `ersatzrs-infra`, `ersatzrs-platform`, `ersatzrs-scanner`, `ersatzrs-scheduler` |
+| `ersatzrs-infra` | `ersatzrs-addon-contract`, `ersatzrs-core`, `ersatzrs-domain`, `ersatzrs-ffmpeg`, `ersatzrs-time` |
+| `ersatzrs-app` | `ersatzrs-addon-contract`, `ersatzrs-core`, `ersatzrs-domain`, `ersatzrs-time` |
+| `ersatzrs-scanner` | `ersatzrs-addon-contract`, `ersatzrs-core`, `ersatzrs-domain`, `ersatzrs-ffmpeg`, `ersatzrs-infra`, `ersatzrs-time` |
+| `ersatzrs-scheduler` | `ersatzrs-app`, `ersatzrs-core`, `ersatzrs-ffmpeg`, `ersatzrs-infra`, `ersatzrs-time` |
+| `ersatzrs-web` | `ersatzrs-addon-contract`, `ersatzrs-app`, `ersatzrs-core`, `ersatzrs-domain`, `ersatzrs-ffmpeg`, `ersatzrs-infra`, `ersatzrs-platform`, `ersatzrs-scanner`, `ersatzrs-scheduler`, `ersatzrs-time` |
 | `ersatzrs-healthcheck`, `ersatzrs-launcher` | none |
 | `xtask` | `ersatzrs-addon-contract` |
 
 Rules:
 
-- `ersatzrs-domain` depends on no other ErsatzRS crate.
+- `ersatzrs-time` supplies Jiff-backed time values and existing wire encodings
+  without application, storage or add-on dependencies (ADR 0138).
+- `ersatzrs-domain` depends only on the shared time values.
 - `ersatzrs-addon-contract` is dependency-light and owns only versioned public
   add-on data contracts. It does not load packages or depend on application,
   storage, web, scanner, or FFmpeg crates.
@@ -71,9 +75,13 @@ Rules:
   `host` for runtime, `transport` for IPTV/HDHomeRun-style protocols, `api` for
   plain axum admin APIs, and `admin` for the Leptos UI.
 - `ersatzrs-scanner` owns scanner CLI concerns.
-- `ersatzrs-scheduler` owns the playout scheduling engines and background
-  scheduling work. Its current runtime integration depends on application,
-  FFmpeg, infrastructure, and SQLx types as shown in the table above.
+- `ersatzrs-core` owns the storage-neutral playout scheduling traits,
+  policies, engines (Block, Classic, Scripted, YAML, External JSON) and their
+  dispatch in `playout_builder.rs` (ADR 0051).
+- `ersatzrs-scheduler` is the native background worker: it consumes durable
+  work and owns ticking, queue consumption, maintenance, retries, locking and
+  shutdown. Its runtime integration depends on application, FFmpeg,
+  infrastructure, and SQLx types as shown in the table above.
 - `ersatzrs-ffmpeg` owns FFmpeg argv and filter-graph construction, and consumes
   safe hardware capability rows from `ersatzrs-hwprobe`.
 - `ersatzrs-launcher` is the Windows-only system-tray launcher. Its real logic
@@ -135,8 +143,10 @@ acquisition/default acceptance and platform limitations are tracked in the
 
 The current [System Context and Container views](docs/explanation/runtime-architecture.md)
 model runnable applications and data stores rather than crates. They include
-the implemented add-on child-process boundary and exclude future teletext and
-video-jukebox components.
+the add-on child-process boundary. Video-jukebox adapters use the host's HTTP
+API and event stream. The scheduler and existing playout workers share the
+durable request ledger through the host, as described in
+[ADR 0141](docs/adr/0141-video-jukebox-request-contract.md).
 
 ## Teletext authoring boundary
 

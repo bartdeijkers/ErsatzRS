@@ -947,20 +947,19 @@ pub(crate) fn AddToCollectionModal(
                 chosen_id
             };
             let added =
-                add_media_items_to_collection_with_playback(target_id, ids.clone(), playback)
-                    .await?;
-            Ok::<(usize, u64, i64), ServerFnError>((ids.len(), added, target_id))
+                add_media_items_to_collection_with_playback(target_id, ids, playback).await?;
+            Ok::<(u64, i64), ServerFnError>((added, target_id))
         }
     });
 
     Effect::new(move |_| {
         if let Some(res) = submit_action.value().get() {
             match res {
-                Ok((requested, _added, target_id)) => {
+                Ok((added, target_id)) => {
                     // Stay in the current browsing/detail context; the toast
                     // offers the explicit navigation path instead.
                     toast.push_with_action(
-                        added_items_to_collection(requested),
+                        added_items_to_collection(added),
                         ToastSeverity::Success,
                         ToastAction {
                             label: tr(TextKey::ViewCollection).to_string(),

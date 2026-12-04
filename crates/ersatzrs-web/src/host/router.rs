@@ -26,6 +26,7 @@ use leptos_axum::{generate_route_list, LeptosRoutes};
 #[allow(clippy::too_many_lines)]
 pub fn build_app(app_state: AppState) -> Router {
     let api_key = app_state.api_key.clone();
+    let jukebox = app_state.repositories.jukebox.clone();
     let conf = super::config::leptos_configuration();
     let leptos_options = conf.leptos_options;
     let routes = web_routes(super::config::development_routes_enabled());
@@ -43,6 +44,11 @@ pub fn build_app(app_state: AppState) -> Router {
             move || provide_context(app_state_for_leptos.clone()),
             move || shell(leptos_options_clone.clone(), app_state_for_shell.clone()),
         )
+        .route(
+            "/channels/",
+            get(|| async { axum::response::Redirect::permanent("/channels") }),
+        )
+        .route_layer(middleware::from_fn(super::health_document::normalize))
         .with_state(leptos_options);
 
     if let Some(public_dir) = public_dir.clone() {
@@ -149,9 +155,40 @@ pub fn build_app(app_state: AppState) -> Router {
                 get(api::addon_media_lists::uploaded_artwork),
             )
             .route(
+                "/admin-api/addons/file-review",
+                post(api::addons::file_review::prepare).layer(DefaultBodyLimit::max(
+                    api::addons::file_review::MAX_REPOSITORY_UPLOAD_BYTES + 1024 * 1024,
+                )),
+            )
+            .route(
+                "/admin-api/addons/file-review/confirm",
+                post(api::addons::file_review::confirm),
+            )
+            .route(
+                "/admin-api/addons/file-review/cancel",
+                post(api::addons::file_review::cancel),
+            )
+            .route(
+                "/admin-api/addons/unknown-sources",
+                post(api::addons::file_review::set_unknown_sources),
+            )
+            .route(
+                "/admin-api/addons/rescan",
+                post(api::addons::file_review::rescan),
+            )
+            .route(
+                "/admin-api/addons/official-source/automatic",
+                post(api::addons::save_official_source_policy),
+            )
+            .route(
+                "/admin-api/addons/official-source",
+                post(api::addons::change_official_source),
+            )
+            .route(
                 "/admin-api/addons/repository-bundle",
-                post(api::addons::upload_repository_bundle)
-                    .layer(DefaultBodyLimit::max(512 * 1024 * 1024 + 1024 * 1024)),
+                post(api::addons::upload_repository_bundle).layer(DefaultBodyLimit::max(
+                    api::addons::file_review::MAX_REPOSITORY_UPLOAD_BYTES + 1024 * 1024,
+                )),
             )
             .route(
                 "/admin-api/addons/repository-bundle/remove",
@@ -200,6 +237,30 @@ pub fn build_app(app_state: AppState) -> Router {
             .route(
                 "/admin-api/teletext/profile/save",
                 post(api::teletext::save_profile).layer(DefaultBodyLimit::max(
+                    api::teletext::MAX_TELETEXT_FORM_BYTES,
+                )),
+            )
+            .route(
+                "/admin-api/teletext/atlas/theme",
+                post(api::teletext::atlas::save_theme).layer(DefaultBodyLimit::max(4096)),
+            )
+            .route(
+                "/admin-api/teletext/atlas/save",
+                post(api::teletext::atlas::save).layer(DefaultBodyLimit::max(96 * 1024)),
+            )
+            .route(
+                "/admin-api/teletext/atlas/picture",
+                post(api::teletext::atlas::picture).layer(DefaultBodyLimit::max(96 * 1024)),
+            )
+            .route(
+                "/admin-api/teletext/guide/setup",
+                post(api::teletext::setup_guide).layer(DefaultBodyLimit::max(
+                    api::teletext::MAX_TELETEXT_FORM_BYTES,
+                )),
+            )
+            .route(
+                "/admin-api/teletext/guide/publish",
+                post(api::teletext::publish_guide).layer(DefaultBodyLimit::max(
                     api::teletext::MAX_TELETEXT_FORM_BYTES,
                 )),
             )
@@ -747,6 +808,8 @@ pub fn build_app(app_state: AppState) -> Router {
                 "/artwork/thumbnails/{*path}",
                 get(api::artwork::serve_thumbnail),
             )
+            .merge(super::jukebox::routes())
+            .merge(super::jukebox::viewer::routes())
             .merge(build_iptv_router(&app_state))
             .merge(build_hdhr_router(&app_state))
             .with_state(app_state);
@@ -773,6 +836,10 @@ pub fn build_app(app_state: AppState) -> Router {
 
     // Run before tracing and routing, including unknown API paths and methods.
     root.layer(middleware::from_fn(reject_private_callback_namespace))
+        .layer(middleware::from_fn_with_state(
+            jukebox,
+            super::jukebox::authenticate,
+        ))
         .layer(middleware::from_fn_with_state(
             api_key,
             super::api_security::authenticate,
@@ -815,20 +882,22 @@ fn web_routes(development_routes_enabled: bool) -> Vec<leptos_axum::AxumRouteLis
 /// Public transport routes only; management and private callbacks are absent.
 pub(crate) fn build_streaming_app(app_state: AppState) -> Router {
     build_iptv_router(&app_state)
+        .merge(super::jukebox::viewer::routes())
         .merge(build_hdhr_router(&app_state))
         .with_state(app_state)
         .layer(TraceLayer::new_for_http())
 }
 
 fn build_hdhr_router(app_state: &AppState) -> Router<AppState> {
-    if app_state.iptv_access_token_verifier.is_enabled() {
-        return Router::new();
-    }
     Router::new()
         .route("/discover.json", get(hdhr::get_discover_json))
         .route("/device.xml", get(hdhr::get_device_xml))
         .route("/lineup_status.json", get(hdhr::get_lineup_status_json))
         .route("/lineup.json", get(hdhr::get_lineup_json))
+        .route_layer(middleware::from_fn_with_state(
+            app_state.clone(),
+            iptv::require_streaming_available,
+        ))
 }
 
 fn build_iptv_router(app_state: &AppState) -> Router<AppState> {
@@ -883,7 +952,7 @@ fn build_iptv_router(app_state: &AppState) -> Router<AppState> {
         )
         .route_layer(middleware::from_fn_with_state(
             app_state.clone(),
-            iptv::access_token::require_iptv_access,
+            iptv::require_streaming_available,
         ))
 }
 
@@ -905,6 +974,10 @@ pub(crate) fn build_internal_app(app_state: AppState) -> Router {
         .route(
             "/ffmpeg/next-prepared/{instance}/{transfer}",
             get(iptv::next_media::get_prepared),
+        )
+        .route(
+            "/ffmpeg/next-caption/{grant}/{signature}",
+            get(iptv::next_media::get_caption),
         )
         .route(
             "/ffmpeg/next-source/{instance}/{source}",

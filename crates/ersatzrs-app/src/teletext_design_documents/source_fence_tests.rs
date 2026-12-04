@@ -26,6 +26,7 @@ fn context() -> SuppliedTeletextGuideContext<'static> {
         },
     ];
     SuppliedTeletextGuideContext {
+        page_layout: None,
         generation: GENERATION,
         locale: "nl",
         supported_locales: &["nl"],
@@ -46,6 +47,7 @@ fn fence(requests: &TeletextChannelRequestTemplates) -> TeletextGuideSourceFence
     .unwrap();
     TeletextGuideSourceFence {
         version: TELETEXT_GUIDE_SOURCE_FENCE_VERSION,
+        jukebox: None,
         context_digest_version: TELETEXT_GUIDE_CONTEXT_DIGEST_VERSION,
         context_digest: [0x5a; 32],
         channel_ids: parsed.channels.iter().map(|channel| channel.id).collect(),
@@ -70,6 +72,93 @@ fn encoded(fixture: &Fixture) -> EncodedTeletextDesignDocuments {
 
 fn value(fixture: &Fixture) -> Value {
     serde_json::from_slice(encoded(fixture).bytes()).unwrap()
+}
+
+#[test]
+fn jukebox_only_receipt_roundtrips_with_empty_guide_and_rejects_foreign_channel_and_catalog() {
+    let fixture = Fixture::with_authoring();
+    let requests = preflight_requests(
+        &fixture.selection,
+        &SuppliedTeletextGuideContext {
+            channels: &[],
+            ..context()
+        },
+    )
+    .unwrap();
+    let mut stamp = fence(&requests);
+    let ordinary_bytes = super::super::source_fence::admit(&stamp, 0, budget()).unwrap();
+    let boundary = stamp.captured_at + ersatzrs_time::Duration::minutes(1);
+    stamp.jukebox = Some(ersatzrs_core::repositories::JukeboxTeletextSource {
+        channel_id: fixture.selection.channel_id,
+        generation: Some(uuid::Uuid::new_v4()),
+        next_boundary: Some(boundary),
+    });
+    let count = ordinary_bytes
+        + uuid::fmt::Hyphenated::LENGTH
+        + serde_json::to_string(&boundary).unwrap().len()
+        - 2;
+    let exact = TeletextDesignDocumentBudget {
+        max_context_bytes: count,
+        ..budget()
+    };
+    assert_eq!(
+        super::super::source_fence::admit(&stamp, 0, exact).unwrap(),
+        count
+    );
+    assert!(super::super::source_fence::admit(
+        &stamp,
+        0,
+        TeletextDesignDocumentBudget {
+            max_context_bytes: count - 1,
+            ..exact
+        }
+    )
+    .is_err());
+
+    let saved =
+        encode_teletext_design_documents_with_source(fixture.input(), &requests, &stamp, budget())
+            .unwrap();
+    let restored = decode_teletext_design_documents(saved.bytes(), budget()).unwrap();
+    assert_eq!(restored.guide_source(), Some(&stamp));
+    assert!(!restored.guide_inputs().unwrap().has_guide_channels());
+
+    // A standalone V3 producer has no other schema against which to compare the template.
+    let mut v3: Value =
+        serde_json::from_slice(requests.request(TeletextPageContract::V3).unwrap()).unwrap();
+    v3["jukebox_catalog"] = json!({"title":"Injected","entries":[]});
+    let forged: super::super::guide_inputs::StoredGuideInputs = serde_json::from_value(json!({
+        "input_version":1,"v1":null,"v2":null,"v3":v3.to_string()
+    }))
+    .unwrap();
+    assert_eq!(
+        forged
+            .restore_for_contracts(
+                [false, false, true],
+                fixture.selection.channel_id,
+                GENERATION,
+                budget(),
+                None
+            )
+            .unwrap_err()
+            .reason,
+        TeletextDesignDocumentFailure::GuideInputs
+    );
+
+    let foreign = fixture.selection.channel_id + 1;
+    let mut wrong_channel: Value = serde_json::from_slice(saved.bytes()).unwrap();
+    wrong_channel["guide_source"]["jukebox"]["channel_id"] = json!(foreign);
+    assert_eq!(
+        decode(&wrong_channel).unwrap_err().reason,
+        TeletextDesignDocumentFailure::GuideSource
+    );
+    stamp.jukebox.as_mut().unwrap().channel_id = foreign;
+    assert!(encode_teletext_design_documents_with_source(
+        fixture.input(),
+        &requests,
+        &stamp,
+        budget()
+    )
+    .is_err());
 }
 
 #[test]
@@ -272,7 +361,7 @@ fn ordered_source_metadata_must_match_the_same_parsed_common_requests() {
     changed.channel_ids[1] = 19;
     cases.push(changed);
     let mut changed = original.clone();
-    changed.captured_at += chrono::Duration::seconds(1);
+    changed.captured_at += ersatzrs_time::Duration::seconds(1);
     cases.push(changed);
     let mut changed = original.clone();
     changed.locale = "en".into();

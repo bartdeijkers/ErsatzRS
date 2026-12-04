@@ -628,7 +628,7 @@ fn block_editor_fallback_html(
         playback = escape_html(tr(TextKey::Playback)),
         flags = escape_html(tr(TextKey::Flags)),
         rows = rows,
-        new_collection = option_select_html("new_collection_id", None, &options.collections),
+        new_collection = collection_select_html("new_collection_id", None, options),
     )
 }
 
@@ -727,11 +727,7 @@ fn block_item_fallback_row_html(
                 (collection_type::SEARCH_QUERY, tr(TextKey::SearchQuery)),
             ],
         ),
-        collection = option_select_html(
-            "item_collection_id",
-            item.collection_id,
-            &options.collections
-        ),
+        collection = collection_select_html("item_collection_id", item.collection_id, options),
         multi_collection = option_select_html(
             "item_multi_collection_id",
             item.multi_collection_id,
@@ -897,6 +893,61 @@ fn select_html(name: &str, selected: i32, options: &[(i32, &'static str)]) -> St
     )
 }
 
+fn collection_select_html(
+    name: &str,
+    selected: Option<i64>,
+    options: &BlockEditorOptions,
+) -> String {
+    format!(
+        r#"<select class="{}" name="{}" aria-label="{}">{}</select>"#,
+        style::select,
+        escape_html(name),
+        escape_html(tr(TextKey::Collection)),
+        collection_options_html(selected, options)
+    )
+}
+
+fn collection_options_html(selected: Option<i64>, options: &BlockEditorOptions) -> String {
+    let mut html = r#"<option value=""></option>"#.to_string();
+    for (published, label) in [
+        (true, TextKey::JukeboxCollections),
+        (false, TextKey::Collections),
+    ] {
+        let mut group = options
+            .collections
+            .iter()
+            .filter(|option| options.jukebox_collection_ids.contains(&option.id) == published)
+            .peekable();
+        if group.peek().is_some() {
+            let _ = write!(html, r#"<optgroup label="{}">"#, escape_html(tr(label)));
+            for option in group {
+                append_editor_option(&mut html, selected, option);
+            }
+            html.push_str("</optgroup>");
+        }
+    }
+    html
+}
+
+fn append_editor_option(
+    html: &mut String,
+    selected: Option<i64>,
+    option: &crate::admin::server_fns::blocks::BlockEditorOption,
+) {
+    let selected_attr = if Some(option.id) == selected {
+        " selected"
+    } else {
+        ""
+    };
+    let _ = write!(
+        html,
+        r#"<option value="{}"{}>{}</option>"#,
+        option.id,
+        selected_attr,
+        escape_html(&option.name)
+    );
+}
+
 fn option_select_html(
     name: &str,
     selected: Option<i64>,
@@ -904,18 +955,7 @@ fn option_select_html(
 ) -> String {
     let mut option_html = r#"<option value=""></option>"#.to_string();
     for option in options {
-        let selected_attr = if Some(option.id) == selected {
-            " selected"
-        } else {
-            ""
-        };
-        let _ = write!(
-            option_html,
-            r#"<option value="{}"{}>{}</option>"#,
-            option.id,
-            selected_attr,
-            escape_html(&option.name)
-        );
+        append_editor_option(&mut option_html, selected, option);
     }
     format!(
         r#"<select class="{}" name="{}">{}</select>"#,
@@ -957,6 +997,11 @@ fn ItemEditor(
         search_smart_collections_for_block,
     };
 
+    // The group in the picker stores the same regular Collection reference as other block sources.
+    let published = item.collection_id.filter(|id| {
+        item.collection_type == collection_type::COLLECTION
+            && options.jukebox_collection_ids.contains(id)
+    });
     let col_type = RwSignal::new(item.collection_type);
     let col_query = RwSignal::new(item.collection_name.clone());
     let suggestions: RwSignal<Vec<(i64, String)>> = RwSignal::new(Vec::new());
@@ -1027,7 +1072,7 @@ fn ItemEditor(
         let q = col_query.get();
         let ct = col_type.get_untracked();
         let trimmed = q.trim().to_string();
-        if trimmed.is_empty() {
+        if trimmed.is_empty() || published.is_some() {
             suggestions.set(Vec::new());
             show_suggest.set(false);
             return;
@@ -1121,9 +1166,21 @@ fn ItemEditor(
         }
     };
 
+    let choices: Vec<_> = options
+        .collections
+        .iter()
+        .filter(|option| options.jukebox_collection_ids.contains(&option.id))
+        .cloned()
+        .collect();
+    let has_jukebox_collections = !choices.is_empty();
+    let collection_choices = choices.iter().map(|option| {
+        let id = option.id;
+        let selected = Some(id) == published;
+        view! { <option value=format!("jukebox:{id}") selected=selected>{option.name.clone()}</option> }
+    }).collect_view();
     let needs_autocomplete = move || {
         let ct = col_type.get();
-        ct == collection_type::COLLECTION
+        (ct == collection_type::COLLECTION && published.is_none())
             || ct == collection_type::SMART_COLLECTION
             || ct == collection_type::MULTI_COLLECTION
             || ct == collection_type::TELEVISION_SHOW
@@ -1137,17 +1194,36 @@ fn ItemEditor(
             </h3>
 
             <div class=style::field>
-                <label class=style::label>{tr(TextKey::CollectionType)}</label>
+                <label class=style::label for=format!("block-source-kind-{idx}")>{tr(TextKey::CollectionType)}</label>
                 <select
+                    id=format!("block-source-kind-{idx}")
                     class=style::select
-                    prop:value=move || col_type.get().to_string()
+                    prop:value=move || published.map_or_else(|| col_type.get().to_string(), |id| format!("jukebox:{id}"))
                     on:change=move |e| {
-                        if let Ok(v) = event_target_value(&e).parse::<i32>() {
-                            col_type.set(v);
+                        let value = event_target_value(&e);
+                        if let Some(id) = value.strip_prefix("jukebox:").and_then(|id| id.parse::<i64>().ok()) {
+                            if let Some(option) = choices.iter().find(|option| option.id == id) {
+                                items.update(|rows| {
+                                    if let Some(row) = rows.get_mut(idx) {
+                                        row.collection_type = collection_type::COLLECTION;
+                                        row.collection_id = Some(id);
+                                        row.multi_collection_id = None;
+                                        row.smart_collection_id = None;
+                                        row.playlist_id = None;
+                                        row.media_item_id = None;
+                                        row.collection_name.clone_from(&option.name);
+                                    }
+                                });
+                            }
+                        } else if let Ok(kind) = value.parse::<i32>() {
+                            col_type.set(kind);
                         }
                     }
                 >
                     <option value=collection_type::COLLECTION.to_string()>{tr(TextKey::Collection)}</option>
+                    {has_jukebox_collections.then(|| view! {
+                        <optgroup label=tr(TextKey::JukeboxCollections)>{collection_choices}</optgroup>
+                    })}
                     <option value=collection_type::TELEVISION_SHOW.to_string()>{tr(TextKey::TelevisionShow)}</option>
                     <option value=collection_type::TELEVISION_SEASON.to_string()>{tr(TextKey::TelevisionSeason)}</option>
                     <option value=collection_type::MULTI_COLLECTION.to_string()>{tr(TextKey::MultiCollection)}</option>

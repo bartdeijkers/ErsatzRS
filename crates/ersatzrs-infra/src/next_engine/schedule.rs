@@ -1,9 +1,9 @@
 //! Read the persisted channel timeline without multiplying items by media files.
 
-use chrono::{DateTime, Utc};
 use ersatzrs_core::locking::{EntityLocker, PlayoutReadGuard};
 use ersatzrs_core::repositories::{PlayoutRepository, RepositoryError, Result};
 use ersatzrs_domain::{Channel, PlayoutItem};
+use ersatzrs_time::{DateTime, Utc};
 use sqlx::Row;
 
 use crate::channel_playout::ChannelPlayoutContext;
@@ -133,13 +133,16 @@ async fn read_with_candidate(
             }
         };
         for mut item in source_items {
+            let target_start = context.target_time(item.start)?;
             let candidate_overlays = match pending.as_mut() {
-                Some(build) if build.playout_id() == *id => {
-                    Some(build.overlay_context(item.id, item.start).await?)
-                }
+                Some(build) if build.playout_id() == *id => Some(
+                    build
+                        .overlay_context(item.id, item.start, channel.id, target_start)
+                        .await?,
+                ),
                 _ => None,
             };
-            item.start = context.target_time(item.start)?;
+            item.start = target_start;
             item.finish = context.target_time(item.finish)?;
             item.guide_start = item
                 .guide_start

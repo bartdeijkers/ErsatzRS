@@ -3,7 +3,6 @@
 //! when the requesting browser disconnects. No preview playout is persisted.
 
 use super::*;
-use chrono::Duration as TimeDelta;
 use ersatzrs_core::repositories::ChannelRepository as _;
 use ersatzrs_domain::{PlayoutItem, StreamingEngine};
 use ersatzrs_infra::next_engine::{
@@ -20,6 +19,7 @@ use ersatzrs_infra::transcode_capacity::{
     load_active_transcode_limit, try_reserve_active_transcode, ActiveTranscodeSlot,
     DEFAULT_ACTIVE_TRANSCODE_LIMIT,
 };
+use ersatzrs_time::Duration as TimeDelta;
 use tokio::{
     sync::oneshot,
     time::{timeout_at, Instant},
@@ -303,6 +303,10 @@ async fn prepare_inner(
         manifest.path(),
         FsPath::new(&runtime.ffmpeg.path),
         FsPath::new(&runtime.ffprobe.path),
+    )?;
+    config::configure_shared_cache(
+        &mut configuration,
+        &ersatzrs_infra::file_system_layout::next_cache_folder(),
     )?;
     configuration.playout.virtual_start = Some(selected.playback_start);
     configuration.ffmpeg.reports_folder = Some(
@@ -604,6 +608,10 @@ async fn prepare_channel_window(
         manifest.path(),
         FsPath::new(&runtime.ffmpeg.path),
         FsPath::new(&runtime.ffprobe.path),
+    )?;
+    config::configure_shared_cache(
+        &mut configuration,
+        &ersatzrs_infra::file_system_layout::next_cache_folder(),
     )?;
     configuration.normalization.video.frame_rate = config::troubleshooting_channel_frame_rate(
         &state.pool,

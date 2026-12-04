@@ -45,7 +45,7 @@ async fn qualification(fixture: &Fixture) -> TeletextGuideGenerationQualificatio
 
 async fn qualification_at(
     fixture: &Fixture,
-    at: chrono::DateTime<Utc>,
+    at: ersatzrs_time::DateTime<Utc>,
 ) -> TeletextGuideGenerationQualification {
     let check = check();
     let clock = ProgrammeClock::system().unwrap();
@@ -69,6 +69,7 @@ async fn qualification_at(
         .unwrap();
     let source = TeletextGuideSourceFence {
         version: 1,
+        jukebox: None,
         context_digest_version: 2,
         context_digest: snapshot
             .context_digest(GuideSnapshotDigestLimits {
@@ -236,7 +237,7 @@ async fn source_guide_rejects_forged_expiry_source_limits_deadline_and_cas_witho
     let save = base_save(&fixture).await;
     let mut forged = save.clone();
     forged.qualification.valid_until =
-        save.qualification.source.captured_at + chrono::Duration::nanoseconds(1);
+        save.qualification.source.captured_at + ersatzrs_time::Duration::nanoseconds(1);
     assert_eq!(
         repository
             .accept_guide(&forged, &check(), MAXIMUM)
@@ -351,6 +352,23 @@ async fn source_guide_effective_keeps_base_and_exact_original_scope_expiry() {
     assert_eq!(
         repository.current(1).await.unwrap(),
         Some(fixture.base_generation)
+    );
+    // A later unpublished custom link must not invalidate a guide original
+    // that explicitly contains no host member. Native/source fences stay exact.
+    scoped::link_custom_page(&fixture.base).await;
+    let profiles =
+        crate::repositories::SqliteTeletextProfileRepository(fixture.base.repo.0.clone());
+    assert_eq!(
+        ersatzrs_core::repositories::TeletextProfileRepository::recheck_effective_channel_snapshot(
+            &profiles,
+            &save.original.selection,
+            Utc::now(),
+        )
+        .await
+        .unwrap(),
+        ersatzrs_core::repositories::TeletextProfileMutation::Rejected(
+            ersatzrs_core::repositories::TeletextProfileRejection::Conflict,
+        ),
     );
     assert_eq!(
         repository

@@ -7,8 +7,8 @@ use std::{
 };
 
 use async_trait::async_trait;
-use chrono::{TimeZone as _, Utc};
 use ersatzrs_domain::{TeletextInstallationSnapshot, TeletextProfileSetting, TeletextProfileValue};
+use ersatzrs_time::{TimeZone as _, Utc};
 use serde_json::json;
 
 use super::*;
@@ -144,6 +144,7 @@ impl TeletextProfileRepository for Repository {
 
 fn context<'a>(channels: &'a [TeletextGuideChannel<'a>]) -> SuppliedTeletextGuideContext<'a> {
     SuppliedTeletextGuideContext {
+        page_layout: None,
         generation: GENERATION,
         locale: "nl",
         supported_locales: &["nl", "en-us"],

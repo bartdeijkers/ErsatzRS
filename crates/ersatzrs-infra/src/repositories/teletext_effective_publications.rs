@@ -1,7 +1,6 @@
 //! Separate pending pointers for exact published Scripted scopes, not output.
 
 use super::*;
-use chrono::Utc;
 use ersatzrs_core::repositories::{
     TeletextEffectivePublicationRequestSave, TeletextProfileRejection,
 };
@@ -10,6 +9,7 @@ use ersatzrs_domain::{
     TeletextEffectiveChannelSelectionSnapshot as Selection, MAX_TELETEXT_OVERRIDE_COMMANDS,
     TELETEXT_EFFECTIVE_DESIGN_DOCUMENT_VERSION,
 };
+use ersatzrs_time::Utc;
 
 pub(in crate::repositories) fn valid_scope(selection: &Selection) -> bool {
     selection.channel_id > 0
@@ -62,6 +62,32 @@ pub(in crate::repositories) async fn check_scope(
     }
     Ok(
         match super::super::teletext_profiles::recheck_effective_in_transaction(
+            tx,
+            selection,
+            Utc::now(),
+        )
+        .await?
+        {
+            TeletextProfileMutation::Saved(_) => Ok(()),
+            TeletextProfileMutation::Rejected(TeletextProfileRejection::Conflict) => {
+                Err(R::SelectionChanged)
+            }
+            TeletextProfileMutation::Rejected(reason) => Err(R::SelectionUnavailable(reason)),
+        },
+    )
+}
+
+/// Confirm dependencies of accepted output while retaining manual host membership.
+/// Every new request and acceptance continues to call the exact `check_scope`.
+pub(in crate::repositories) async fn check_published_scope(
+    tx: &mut Transaction<'_, Db>,
+    selection: &Selection,
+) -> Result<std::result::Result<(), R>> {
+    if expired(selection) {
+        return Ok(Err(R::SelectionChanged));
+    }
+    Ok(
+        match super::super::teletext_profiles::recheck_published_effective_in_transaction(
             tx,
             selection,
             Utc::now(),

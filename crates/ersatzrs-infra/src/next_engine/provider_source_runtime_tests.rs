@@ -52,6 +52,7 @@ async fn real_next_remote_only_provider_teletext_shares_source_clock_audio_and_b
             (&ffmpeg, &ffprobe),
             kind,
             Mode::Convert,
+            None,
         )
         .await;
     }
@@ -63,9 +64,66 @@ async fn real_next_remote_only_provider_teletext_shares_source_clock_audio_and_b
             (&ffmpeg, &ffprobe),
             RemoteMediaSourceKind::Jellyfin,
             mode,
+            None,
         )
         .await;
     }
+}
+
+#[tokio::test]
+#[ignore = "requires exact Next/FFmpeg9; row295 retained authenticated source qualification and grant fencing"]
+async fn row295_real_next_retained_jellyfin_maps_layouts_and_source_grants() {
+    let root = fixture::proof_root();
+    let ffmpeg = runtime_path("ERSATZRS_NEXT_TEST_FFMPEG");
+    let ffprobe = runtime_path("ERSATZRS_NEXT_TEST_FFPROBE");
+    let clip = fixture::source(&ffmpeg, &root).await;
+    fixture::independent_pages(&ffmpeg, &clip, &root).await;
+    let bytes = Arc::new(tokio::fs::read(&clip).await.unwrap());
+    for logical in [[2, 3, 4, 5], [0, 1, 2, 3], [0, 2, 3, 5]] {
+        run_provider(
+            &root,
+            &clip,
+            &bytes,
+            (&ffmpeg, &ffprobe),
+            RemoteMediaSourceKind::Jellyfin,
+            Mode::Convert,
+            Some(logical),
+        )
+        .await;
+    }
+}
+
+async fn map_provider_layout(pool: &crate::db::DbPool, logical: [i32; 4]) {
+    sqlx::query(r#"DELETE FROM "ProviderStreamIndex" WHERE "MediaVersionId"=100"#)
+        .execute(pool)
+        .await
+        .unwrap();
+    for (physical, raw) in logical.into_iter().enumerate() {
+        // The acquired fixture stores native rows by physical index + 1.
+        let physical = i32::try_from(physical).unwrap();
+        let changed = sqlx::query(
+            r#"UPDATE "MediaStream" SET "Index"=? WHERE "Id"=? AND "MediaVersionId"=100"#,
+        )
+        .bind(raw)
+        .bind(physical + 1)
+        .execute(pool)
+        .await
+        .unwrap();
+        assert_eq!(changed.rows_affected(), 1);
+        sqlx::query(r#"INSERT INTO "ProviderStreamIndex" VALUES (100,?,?)"#)
+            .bind(raw)
+            .bind(physical)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    sqlx::query(
+        r#"UPDATE "Subtitle" SET "StreamIndex"=? WHERE "MovieMetadataId"=20 AND "SubtitleKind"=0"#,
+    )
+    .bind(logical[2])
+    .execute(pool)
+    .await
+    .unwrap();
 }
 
 async fn prepare_provider(
@@ -103,10 +161,10 @@ async fn prepare_provider(
     let mut item = selection::tests::item();
     item.id = 1;
     item.playout_id = 1;
-    item.start = chrono::Utc::now() - chrono::Duration::milliseconds(100);
-    item.in_point = chrono::Duration::milliseconds(2000);
-    item.out_point = chrono::Duration::milliseconds(9200);
-    item.finish = item.start + chrono::Duration::milliseconds(7200);
+    item.start = ersatzrs_time::Utc::now() - ersatzrs_time::Duration::milliseconds(100);
+    item.in_point = ersatzrs_time::Duration::milliseconds(2000);
+    item.out_point = ersatzrs_time::Duration::milliseconds(9200);
+    item.finish = item.start + ersatzrs_time::Duration::milliseconds(7200);
     if mode == Mode::Off {
         item.pinned_stream_selection = Some(ersatzrs_domain::PinnedStreamSelection {
             media_version_id: 100,
@@ -150,10 +208,49 @@ async fn run_provider(
     tools: (&Path, &Path),
     kind: RemoteMediaSourceKind,
     mode: Mode,
+    logical: Option<[i32; 4]>,
 ) {
-    let proof = root.join(format!("{}-{}", kind.provider_name(), mode.name()));
-    tokio::fs::create_dir(&proof).await.unwrap();
-    let (pool, locker) = prepare_provider(clip, tools.1, &proof, kind, mode).await;
+    let suffix = logical.map_or_else(String::new, |indexes| format!("-{indexes:?}"));
+    let name = format!("{}-{}{suffix}", kind.provider_name(), mode.name());
+    for attempt in 1..=MAX_JOIN_ATTEMPTS {
+        let proof = if attempt == 1 {
+            root.join(&name)
+        } else {
+            root.join(format!("{name}-attempt{attempt}"))
+        };
+        tokio::fs::create_dir(&proof).await.unwrap();
+        let Some(seek) = provider_trial(&proof, clip, bytes, tools, kind, mode, logical).await
+        else {
+            return;
+        };
+        tokio::fs::write(
+            proof.join("late-join.json"),
+            serde_json::json!({
+                "source_seek_ms": seek,
+                "reason": "joined after a selected caption ended",
+            })
+            .to_string(),
+        )
+        .await
+        .unwrap();
+    }
+    panic!("{name}: Next joined too late in all {MAX_JOIN_ATTEMPTS} provider trials");
+}
+
+/// Returns the actual seek only when the independent cue timeline rules out a full trial.
+async fn provider_trial(
+    proof: &Path,
+    clip: &Path,
+    bytes: &Arc<Vec<u8>>,
+    tools: (&Path, &Path),
+    kind: RemoteMediaSourceKind,
+    mode: Mode,
+    logical: Option<[i32; 4]>,
+) -> Option<u64> {
+    let (pool, locker) = prepare_provider(clip, tools.1, proof, kind, mode).await;
+    if let Some(logical) = logical {
+        map_provider_layout(&pool, logical).await;
+    }
     let server = fixture_media_server().await;
     let (media, full_reads) = mock_media(&server, kind, bytes).await;
     let _wrong_plex = fixture_provider_connection(&pool, kind, &server).await;
@@ -185,7 +282,7 @@ async fn run_provider(
         )
         .await
         .unwrap();
-    let captured = capture(&registry, &output, &proof, mode == Mode::Convert).await;
+    let captured = capture(&registry, &output, proof, mode == Mode::Convert).await;
     assert!(registry.stop_channel("1").await);
     timeout(Duration::from_secs(15), task)
         .await
@@ -204,7 +301,7 @@ async fn run_provider(
     let events = events.lock().await;
     assert_counts(
         &pool,
-        &proof,
+        proof,
         &events,
         (media.calls_async().await, full_reads.load(Ordering::SeqCst)),
         mode,
@@ -214,10 +311,10 @@ async fn run_provider(
     let cues = captured.expect("bounded remote provider playback must deliver programme");
     let item = match events.items.iter().find(|item| item.id == "1") {
         Some(item) => item.clone(),
-        None if mode != Mode::Convert => static_published_item(&proof).await,
+        None if mode != Mode::Convert => static_published_item(proof).await,
         None => panic!("actual authenticated provider item callback required"),
     };
-    assert_output(tools, clip, &proof, mode, &item, &cues).await;
+    assert_output(tools, clip, proof, mode, &item, &cues).await
 }
 
 async fn mock_media<'a>(
@@ -304,7 +401,7 @@ async fn assert_output(
     mode: Mode,
     item: &crate::next_engine::protocol::PlayoutItem,
     cues: &[String],
-) {
+) -> Option<u64> {
     use crate::next_engine::protocol::Source;
     let tracks = item.tracks.as_ref().unwrap();
     let video = tracks.video.as_ref().unwrap();
@@ -339,7 +436,7 @@ async fn assert_output(
             .any(|body| body.contains("889") || body.contains("ENGLISH PAGE 888")));
         clock::copied_video(tools.0, clip, &captured).await;
         clock::copied_audio(tools.1, clip, &captured).await;
-        return;
+        return None;
     }
     assert!(uri.contains("/ffmpeg/next-source/"));
     let caption = tracks.subtitle.as_ref().unwrap();
@@ -352,16 +449,25 @@ async fn assert_output(
     };
     let text = tokio::fs::read_to_string(path).await.unwrap();
     assert!(!text.contains("ENGLISH PAGE 888"));
+    let seek = in_point_ms.unwrap();
+    let end = out_point_ms.unwrap();
+    let independent = tokio::fs::read_to_string(clip.with_file_name("independent-889.srt"))
+        .await
+        .unwrap();
+    if !clock::join_observes_every_caption(&independent, seek, end) {
+        return Some(seek);
+    }
     clock::check(
         tools,
         clip,
         &captured,
         cues,
         &text,
-        (in_point_ms.unwrap(), out_point_ms.unwrap(), true),
+        (seek, end, true),
         proof,
     )
     .await;
+    None
 }
 
 async fn assert_counts(

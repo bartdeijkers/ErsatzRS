@@ -1,23 +1,23 @@
 use super::super::{
-    build_stream_command, serve_channel_stream_admitted_inner, Channel, ChannelSubtitleMode,
+    build_stream_command, serve_channel_stream_admitted, Channel, ChannelSubtitleMode,
     FFmpegProfileAudioFormat, FFmpegProfileVideoFormat, FfmpegCapabilityReport,
     FfmpegRuntimeReport, OutputMetadata, PlaybackProfile, StatusCode,
 };
 use super::*;
 use crate::transport::iptv::teletext_binding::{TeletextOutputAdmission, TeletextOutputRole};
-use chrono::Timelike as _;
 use ersatzrs_core::repositories::ChannelRepository as _;
 use ersatzrs_core::repositories::FfmpegProfileRepository as _;
 use ersatzrs_domain::StreamingMode;
 use ersatzrs_ffmpeg::OutputFormat;
 use ersatzrs_infra::db::DbPool;
+use ersatzrs_time::Timelike as _;
 use sqlx::Executor as _;
 
 #[path = "stream_external_http_tests.rs"]
 mod http;
 
 async fn fixture(root: &std::path::Path) -> (AppState, Channel) {
-    use crate::host::state::{IptvAccessTokenVerifier, SystemStartup};
+    use crate::host::state::SystemStartup;
     use ersatzrs_infra::db::{DatabaseBackend, DatabaseSchemaStatus};
     let pool = ersatzrs_infra::db::init(&format!("sqlite:{}", root.join("fixture.db").display()))
         .await
@@ -75,7 +75,7 @@ async fn fixture(root: &std::path::Path) -> (AppState, Channel) {
         FfmpegRuntimeReport::for_tests(),
         uuid::Uuid::nil(),
         1,
-        IptvAccessTokenVerifier::disabled(),
+        false,
         tx,
         ersatzrs_core::locking::EntityLocker::default(),
     );
@@ -142,7 +142,7 @@ async fn external_native_missing_plex_preconditions_return_unavailable() {
         schedule(&state.pool, root.path(), Utc::now(), serde_json::json!([{
             "serverKey": server, "duration": 60000, "plexFile": "/library/parts/1/file.mkv", "ratingKey": "1"
         }])).await;
-        let response = Box::pin(serve_channel_stream_admitted_inner(
+        let response = serve_channel_stream_admitted(
             &state,
             channel.clone(),
             OutputFormat::MpegTs,
@@ -150,7 +150,7 @@ async fn external_native_missing_plex_preconditions_return_unavailable() {
             tokio::time::Instant::now() + Duration::from_secs(5),
             None,
             TeletextOutputAdmission::plain(TeletextOutputRole::FinalDirectMpegTs),
-        ))
+        )
         .await;
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
         if server == "Fixture" {
@@ -170,7 +170,7 @@ async fn external_native_stream_plays_without_library_rows() {
     schedule(&state.pool, root.path(), now, serde_json::json!([{
         "title": "Fixture", "serverKey": "Fixture", "file": clip.to_str().unwrap(), "duration": 8000
     }])).await;
-    let position = now + chrono::Duration::seconds(1);
+    let position = now + ersatzrs_time::Duration::seconds(1);
     let active = load(
         &state,
         1,
@@ -189,7 +189,7 @@ async fn external_native_stream_plays_without_library_rows() {
         active.remaining_duration(position),
         Some(Duration::from_secs(7))
     );
-    let response = Box::pin(serve_channel_stream_admitted_inner(
+    let response = serve_channel_stream_admitted(
         &state,
         channel,
         OutputFormat::MpegTs,
@@ -197,7 +197,7 @@ async fn external_native_stream_plays_without_library_rows() {
         tokio::time::Instant::now() + Duration::from_secs(20),
         None,
         TeletextOutputAdmission::plain(TeletextOutputRole::FinalDirectMpegTs),
-    ))
+    )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     let bytes = tokio::time::timeout(

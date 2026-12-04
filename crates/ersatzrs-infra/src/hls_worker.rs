@@ -1,3 +1,4 @@
+mod jukebox;
 mod output_status;
 mod producer_playlist;
 
@@ -24,7 +25,6 @@ use crate::repositories::common::{
     encode_datetime, map_data_access_error, try_decode_duration_text,
 };
 use async_trait::async_trait;
-use chrono::{DateTime, NaiveDateTime, Timelike, Utc};
 use ersatzrs_core::hls::{
     HlsAdmissionStatus, HlsSessionHandle, HlsSessionRegistry, HlsStartupReadiness,
 };
@@ -42,6 +42,7 @@ use ersatzrs_ffmpeg::{
     PipelineRequest, RealtimeMode, SourceAudioCodec, SourceAudioStream, SourceVideoCodec,
     SourceVideoStream, SubtitleMethod, WatermarkOpacityClock,
 };
+use ersatzrs_time::{DateTime, NaiveDateTime, Timelike, Utc};
 
 use crate::dynamic_text::shutdown_dynamic_text_controllers;
 use crate::ffmpeg_capabilities::learned_hardware_decode_denial;
@@ -331,6 +332,7 @@ impl HlsDeliveryTracker {
 }
 
 struct HlsProcessCapacity<'a> {
+    jukebox: Option<jukebox::Claim<'a>>,
     completed_media_duration: Option<&'a std::sync::Mutex<Option<Duration>>>,
     producer_playlist: Option<&'a producer_playlist::MpegTsProducerPlaylist>,
     song: Option<&'a crate::song_background::NativeSongBackground>,
@@ -482,6 +484,7 @@ pub struct HlsSessionWorker {
     media_relay: std::sync::OnceLock<Arc<crate::next_engine::media::MediaRelay>>,
     source_teletext_locker: std::sync::OnceLock<ersatzrs_core::locking::EntityLocker>,
     output_status: std::sync::Mutex<output_status::SegmentOutputs>,
+    jukebox: std::sync::Mutex<jukebox::SegmentClaims>,
     output_error: std::sync::Mutex<Option<String>>,
     startup: std::sync::Mutex<HlsStartupReadiness>,
     startup_minimum_segments: std::sync::atomic::AtomicUsize,
@@ -545,6 +548,7 @@ impl HlsSessionWorker {
             media_relay: std::sync::OnceLock::new(),
             source_teletext_locker: std::sync::OnceLock::new(),
             output_status: std::sync::Mutex::default(),
+            jukebox: std::sync::Mutex::default(),
             output_error: std::sync::Mutex::default(),
             startup: std::sync::Mutex::new(HlsStartupReadiness::Legacy),
             startup_minimum_segments: std::sync::atomic::AtomicUsize::new(3),
@@ -580,6 +584,21 @@ impl HlsSessionWorker {
         self.startup_minimum_segments
             .store(minimum_segments.max(3), Ordering::Relaxed);
         self.set_startup_readiness(HlsStartupReadiness::Pending { deadline });
+    }
+
+    fn classify_startup(&self, classified: &mut bool, retained: Option<bool>) {
+        if *classified || retained.is_none() {
+            return;
+        }
+        *classified = true;
+        if retained == Some(false)
+            && matches!(
+                self.startup_readiness(),
+                HlsStartupReadiness::Pending { .. }
+            )
+        {
+            self.set_startup_readiness(HlsStartupReadiness::Legacy);
+        }
     }
 
     fn set_startup_readiness(&self, next: HlsStartupReadiness) {
@@ -857,7 +876,7 @@ impl HlsSessionWorker {
         let mut cleanup_interval = tokio::time::interval(SEGMENT_CLEANUP_INTERVAL);
         cleanup_interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
         self.set_admission_status(HlsAdmissionStatus::Waiting);
-        loop {
+        'playout: loop {
             if let Some(timeout) = idle_timeout {
                 if self.idle_for_duration() >= timeout {
                     break;
@@ -878,31 +897,6 @@ impl HlsSessionWorker {
                 hls_transcode_request_time(transcode_state, transcoded_until, now);
             if matches!(self.startup_readiness(), HlsStartupReadiness::Failed) {
                 break;
-            }
-            if !startup_classified
-                && matches!(
-                    self.startup_readiness(),
-                    HlsStartupReadiness::Pending { .. }
-                )
-            {
-                match self
-                    .startup_read(external::retained(
-                        &pool,
-                        self.channel_id,
-                        &self.path_replacements,
-                        transcode_cursor,
-                    ))
-                    .await
-                {
-                    Ok(Some(retained)) => {
-                        startup_classified = true;
-                        if !retained {
-                            self.set_startup_readiness(HlsStartupReadiness::Legacy);
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(_) => break,
-                }
             }
             let live_remote_stream = match self
                 .startup_read(current_remote_stream_is_live(
@@ -1003,7 +997,7 @@ impl HlsSessionWorker {
             let Some(active_transcode_reservation) = active_transcode_reservation else {
                 // Frozen interval startup includes admission wait, but never
                 // starts a resolver or capacity-slate encoder without capacity.
-                let retained_wait = self
+                let retained = match self
                     .startup_read(external::retained(
                         &pool,
                         self.channel_id,
@@ -1011,9 +1005,13 @@ impl HlsSessionWorker {
                         transcode_cursor,
                     ))
                     .await
-                    .ok()
-                    .flatten()
-                    .unwrap_or(false);
+                {
+                    Ok(retained) => retained,
+                    Err(error) => {
+                        tracing::warn!(%error, channel_id = self.channel_id, "HLS admission lookup failed");
+                        break;
+                    }
+                };
                 if let Some(reclaim) = request_active_transcode_reclaim(
                     &self.channel_number,
                     HLS_ACTIVE_WATCH_WINDOW,
@@ -1029,7 +1027,13 @@ impl HlsSessionWorker {
                     );
                     reclaim.notify.notify_one();
                 }
-                if retained_wait {
+                if retained == Some(true)
+                    || (retained.is_none()
+                        && matches!(
+                            self.startup_readiness(),
+                            HlsStartupReadiness::Pending { .. }
+                        ))
+                {
                     self.set_admission_status(HlsAdmissionStatus::AtCapacity);
                     let deadline = startup_started_at + Duration::from_secs(20);
                     if tokio::time::Instant::now() >= deadline {
@@ -1043,6 +1047,7 @@ impl HlsSessionWorker {
                         () = tokio::time::sleep(HLS_ADMISSION_RETRY_INTERVAL) => continue,
                     }
                 }
+                self.classify_startup(&mut startup_classified, retained);
                 self.set_admission_status(HlsAdmissionStatus::AtCapacity);
                 self.set_session_state(self.session_state().throttle());
                 let _ = self.trim_playlist_inner().await;
@@ -1231,6 +1236,46 @@ impl HlsSessionWorker {
                     continue;
                 }
             };
+            let mut playback_profile =
+                match self.startup_read(self.load_playback_profile(&pool)).await {
+                    Ok(Some(profile)) => profile,
+                    Ok(None) => {
+                        tracing::warn!(
+                            channel_number = %self.channel_number,
+                            "channel has no playback ffmpeg profile; delaying hls worker"
+                        );
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        continue;
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            %error,
+                            channel_number = %self.channel_number,
+                            "failed to load playback ffmpeg profile; delaying hls worker"
+                        );
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        continue;
+                    }
+                };
+            // A new local viewer can join a finite programme between AC-3
+            // frames. Include up to one extra packet of real content at tune-in
+            // so the first scheduled handoff ends on the audio packet grid.
+            let mut decision = decision;
+            if is_first
+                && !decision.start_at_zero
+                && self.output_format == OutputFormat::Hls
+                && active.external.is_none()
+                && active.remote_stream.is_none()
+                && playback_profile.profile.transcode_audio
+                && playback_profile.profile.audio_format == FFmpegProfileAudioFormat::Ac3
+                && playback_profile.profile.transcode_video
+            {
+                decision.request_time = ac3_tune_in_time(
+                    &active,
+                    decision.request_time,
+                    playback_profile.profile.audio_sample_rate,
+                );
+            }
             let elapsed = if decision.start_at_zero {
                 Duration::ZERO
             } else {
@@ -1280,6 +1325,24 @@ impl HlsSessionWorker {
                 {
                     Ok(command) => command,
                     Err(_) => break,
+                }
+            } else {
+                None
+            };
+            let native_indexes = if active.external.is_none() && active.remote_stream.is_none() {
+                match self
+                    .startup_read(crate::playback::source_indexes::load(
+                        &pool,
+                        active.media_version_id,
+                    ))
+                    .await
+                {
+                    Ok(indexes) => indexes,
+                    Err(error) => {
+                        tracing::warn!(%error, channel_id=self.channel_id, "HLS source mapping unavailable");
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        continue;
+                    }
                 }
             } else {
                 None
@@ -1353,27 +1416,13 @@ impl HlsSessionWorker {
                     continue;
                 }
             }
-            let mut playback_profile =
-                match self.startup_read(self.load_playback_profile(&pool)).await {
-                    Ok(Some(profile)) => profile,
-                    Ok(None) => {
-                        tracing::warn!(
-                            channel_number = %self.channel_number,
-                            "channel has no playback ffmpeg profile; delaying hls worker"
-                        );
-                        tokio::time::sleep(Duration::from_secs(1)).await;
-                        continue;
-                    }
-                    Err(error) => {
-                        tracing::warn!(
-                            %error,
-                            channel_number = %self.channel_number,
-                            "failed to load playback ffmpeg profile; delaying hls worker"
-                        );
-                        tokio::time::sleep(Duration::from_secs(1)).await;
-                        continue;
-                    }
-                };
+            let Ok(target_frame_rate) = self
+                .startup_read(self.load_target_frame_rate(&pool, "hls worker"))
+                .await
+            else {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                continue;
+            };
             let mut interval_playback =
                 if let Some(crate::remote_stream::RemoteStreamSource::RetainedIntervals(source)) =
                     active.remote_stream.as_ref().map(|stream| &stream.source)
@@ -1551,16 +1600,6 @@ impl HlsSessionWorker {
                     ) => enriched,
                 }
             };
-            let Ok(target_frame_rate) = self
-                .startup_read(self.load_target_frame_rate(&pool, "hls worker"))
-                .await
-            else {
-                if let Some(playback) = interval_playback.take() {
-                    let _ = playback.prepared.cancel().await;
-                }
-                tokio::time::sleep(Duration::from_secs(1)).await;
-                continue;
-            };
             let language_preferences = match self
                 .startup_read(playback_language_preferences(&pool))
                 .await
@@ -1651,6 +1690,40 @@ impl HlsSessionWorker {
                 .as_ref()
                 .and_then(|playback| playback.source_video.clone())
                 .or(source_stream);
+            let output_rate = target_frame_rate
+                .filter(|_| playback_profile.profile.normalize_framerate)
+                .or_else(|| source_stream.as_ref().and_then(|stream| stream.frame_rate));
+            if let Some(finish) = sub_frame_finish(
+                &active,
+                decision.request_time,
+                decision.start_at_zero,
+                output_rate,
+            ) {
+                for producer in [
+                    interval_playback.take().map(|playback| playback.prepared),
+                    live_playback.take().map(|playback| playback.prepared),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    if producer.cancel().await.is_err() {
+                        active_transcode_reservation.retain_until_restart();
+                        break 'playout;
+                    }
+                }
+                transcoded_until = finish;
+                self.report_transcoded_until(finish);
+                self.set_session_state(next_hls_session_state(
+                    decision.state,
+                    true,
+                    has_slug
+                        && last_playout_item_id
+                            == Some((active.playout_item_id, active.playout_start)),
+                ));
+                interval_startup = None;
+                continue;
+            }
+            self.classify_startup(&mut startup_classified, Some(interval_playback.is_some()));
             let source_audio_streams = live_playback
                 .as_ref()
                 .filter(|playback| playback.probe.is_some())
@@ -1847,6 +1920,14 @@ impl HlsSessionWorker {
             {
                 audio_selection = audio_selection.with_complete_source_audio(&source_audio_streams);
             }
+            let include_alternate_audio = self.output_format == OutputFormat::Hls
+                && active.external.is_none()
+                && active.remote_stream.is_none()
+                && !active.has_pinned_stream_selection
+                && script_audio.is_none()
+                && custom_selection
+                    .as_ref()
+                    .is_none_or(|selection| selection.audio_stream_index.is_none());
             let mut source_caption = None;
             let subtitle = if active.has_pinned_stream_selection {
                 if let Some(stream_index) = active.subtitle_stream_index {
@@ -2015,7 +2096,49 @@ impl HlsSessionWorker {
                 } else {
                     None
                 };
-            let subtitle_input = live_subtitle_input.or_else(|| {
+            let copy_teletext = if active.external.is_none()
+                && active.remote_stream.is_none()
+                && subtitle.as_ref().is_some_and(|s| {
+                    s.subtitle_kind == crate::metadata::subtitle_kind::EMBEDDED
+                        && s.codec.as_deref() == Some("dvb_teletext")
+                        && s.stream_index >= 0
+                }) {
+                match self.startup_read(self.copy_embedded_teletext(&pool)).await {
+                    Ok(copy) => copy,
+                    Err(error) => {
+                        tracing::warn!(%error,"cannot resolve embedded HLS teletext delivery");
+                        break;
+                    }
+                }
+            } else {
+                false
+            };
+            let embedded_input = if copy_teletext {
+                // This PID belongs to the original demuxer, not an independently decoded page.
+                source_caption = None;
+                subtitle
+                    .as_ref()
+                    .and_then(|s| usize::try_from(s.stream_index).ok())
+                    .map(|index| {
+                        let input = InputFile::image_subtitle(
+                            active.media_path.clone(),
+                            ersatzrs_ffmpeg::SubtitleMethod::Copy,
+                        )
+                        .with_stream_index(index)
+                        .with_subtitle_codec("dvb_teletext");
+                        if live_runtime_capabilities
+                            .teletext_decoder
+                            .preserves_original_pts()
+                        {
+                            input.with_original_teletext_pts()
+                        } else {
+                            input
+                        }
+                    })
+            } else {
+                None
+            };
+            let subtitle_input = embedded_input.or(live_subtitle_input).or_else(|| {
                 source_caption
                     .as_ref()
                     .map(|source| source.input())
@@ -2427,6 +2550,7 @@ impl HlsSessionWorker {
                 subtitle_input,
                 watermark_inputs,
                 graphics_overlays,
+                Some(elapsed),
                 HlsDiscontinuity::from(discontinuity),
                 Some(opacity_clock),
                 if interval_playback.is_some() {
@@ -2436,6 +2560,26 @@ impl HlsSessionWorker {
                 },
                 song.as_ref(),
             );
+            let native_mapping = if active.external.is_none() && active.remote_stream.is_none() {
+                crate::playback::source_indexes::ensure_current(
+                    &pool,
+                    active.media_version_id,
+                    native_indexes.as_ref(),
+                )
+                .await
+                .and_then(|()| {
+                    crate::playback::source_indexes::apply_native_request(
+                        native_indexes.as_ref(),
+                        &active.media_path,
+                        &mut request,
+                    )
+                })
+            } else {
+                Ok(())
+            };
+            if include_alternate_audio {
+                request.include_alternate_audio(&active.media_path);
+            }
             crate::playback::apply_live_input_eof_policy(&mut request, is_live_remote);
             apply_hls_bootstrap_readburst(
                 &mut request,
@@ -2447,7 +2591,7 @@ impl HlsSessionWorker {
                 source.delivery() == ersatzrs_domain::SourceTeletextCaptionDelivery::DvbSubtitles
             });
             let mut producer_failed = false;
-            let producer_playlist = if bitmap_source.is_some() {
+            let producer_playlist = if bitmap_source.is_some() || copy_teletext {
                 let _ = self.trim_playlist_for_append(discontinuity).await;
                 if let Ok(playlist) = producer_playlist::MpegTsProducerPlaylist::prepare(
                     &self.working_dir,
@@ -2489,7 +2633,11 @@ impl HlsSessionWorker {
                     request,
                 )
             };
-            let command = if let Some(error) = subtitle_preparation_error {
+            let command = if native_mapping.is_err() {
+                Err(ersatzrs_ffmpeg::UnsupportedSource {
+                    reason: "Jellyfin source mapping changed or is unavailable".into(),
+                })
+            } else if let Some(error) = subtitle_preparation_error {
                 Err(ersatzrs_ffmpeg::UnsupportedSource {
                     reason: error.to_string(),
                 })
@@ -2556,6 +2704,19 @@ impl HlsSessionWorker {
                                 ),
                             }),
                             HlsProcessCapacity {
+                                jukebox: duration.and_then(|duration| {
+                                    self.tracks_jukebox_item(&active).then(|| jukebox::Claim {
+                                        pool: &pool,
+                                        output_rate,
+                                        item: active.playout_item_id,
+                                        duration,
+                                        terminal: remaining_item_duration(
+                                            &active,
+                                            decision.request_time,
+                                            decision.start_at_zero,
+                                        ) == Some(duration),
+                                    })
+                                }),
                                 completed_media_duration: is_live_remote
                                     .then_some(&live_completed_media_duration),
                                 producer_playlist: producer_playlist.as_ref(),
@@ -2782,6 +2943,9 @@ impl HlsSessionWorker {
                     let Some(duration) = duration else {
                         break;
                     };
+                    if self.tracks_jukebox_item(&active) {
+                        jukebox::record_terminal_failure(&pool, active.playout_item_id).await;
+                    }
                     let fallback_runtime_capabilities = self.runtime_capabilities().await;
                     let Some(error_command) = build_hls_error_command(HlsErrorProcessRequest {
                         working_dir: &self.working_dir,
@@ -3014,6 +3178,12 @@ impl HlsSessionWorker {
         .await
     }
 
+    fn tracks_jukebox_item(&self, active: &ActiveHlsItem) -> bool {
+        active.jukebox_request_id.is_some()
+            && self.playback_profile_override.is_none()
+            && self.registry_key == self.channel_number
+    }
+
     async fn run_hls_process(
         &self,
         command: FfmpegCommand,
@@ -3030,6 +3200,7 @@ impl HlsSessionWorker {
             None,
             None,
             HlsProcessCapacity {
+                jukebox: None,
                 completed_media_duration: None,
                 producer_playlist: None,
                 song: None,
@@ -3150,6 +3321,13 @@ impl HlsSessionWorker {
             .lock()
             .ok()
             .and_then(|mut error| error.take());
+        let attempt = self.jukebox.lock().ok().and_then(|mut claims| {
+            claims.begin(
+                &self.working_dir,
+                baseline.as_ref(),
+                capacity.jukebox.filter(|_| error.is_none()),
+            )
+        });
         if let Ok(mut outputs) = self.output_status.lock() {
             outputs.begin(baseline.clone(), error);
         }
@@ -3167,6 +3345,15 @@ impl HlsSessionWorker {
         let segments = playlist_segment_uris(&self.working_dir).await.ok();
         if let Ok(mut outputs) = self.output_status.lock() {
             outputs.finish(segments.as_ref());
+        }
+        if let (Some(attempt), Some(baseline)) = (attempt, baseline.as_ref()) {
+            attempt
+                .finish(
+                    &self.jukebox,
+                    baseline,
+                    outcome == HlsProcessOutcome::Success,
+                )
+                .await;
         }
         if outcome == HlsProcessOutcome::Success {
             if let Some(completed) = completed_media_duration {
@@ -3943,7 +4130,8 @@ impl HlsSessionWorker {
     ) -> Option<TrimmedPlaylist> {
         let playlist_path = self.working_dir.join("live.m3u8");
         let playlist = tokio::fs::read_to_string(playlist_path).await.ok()?;
-        let filter_before = Utc::now() - chrono::Duration::seconds(PLAYLIST_FILTER_BEFORE_SECONDS);
+        let filter_before =
+            Utc::now() - ersatzrs_time::Duration::seconds(PLAYLIST_FILTER_BEFORE_SECONDS);
         let playlist_start = *self.playlist_start.lock().await;
         let trimmed = if self.output_format == OutputFormat::HlsMp4 {
             let mut init_cache = self.init_segment_cache.lock().await;
@@ -3985,8 +4173,13 @@ impl HlsSessionWorker {
 
         if self.output_format == OutputFormat::Hls {
             let mut continuity = self.ts_continuity.lock().await;
-            if let Err(error) =
-                normalize_hls_ts_continuity(&self.working_dir, &trimmed, &mut continuity).await
+            if let Err(error) = normalize_hls_ts_continuity(
+                &self.working_dir,
+                &trimmed,
+                &mut continuity,
+                Some(&self.jukebox),
+            )
+            .await
             {
                 tracing::warn!(
                     %error,
@@ -4192,6 +4385,13 @@ fn apply_hls_software_video_fallback(playback_profile: &mut PlaybackProfile) {
 
 #[async_trait]
 impl HlsSessionHandle for HlsSessionWorker {
+    async fn jukebox_receipt(
+        &self,
+        name: &str,
+    ) -> Option<Arc<dyn ersatzrs_core::hls::HlsJukeboxReceipt>> {
+        self.jukebox.lock().ok()?.receipt(name)
+    }
+
     async fn segment_output(
         &self,
         segment: &str,
@@ -4603,6 +4803,7 @@ fn build_hls_command_with_input_explicit_discontinuity(
         subtitle_input,
         watermark_inputs,
         graphics_overlays,
+        None,
         hls_discontinuity,
         opacity_clock,
         input_timeline,
@@ -4631,6 +4832,7 @@ fn build_hls_request_with_input_explicit_discontinuity(
     subtitle_input: Option<InputFile>,
     watermark_inputs: Vec<(InputFile, ersatzrs_ffmpeg::WatermarkOverlay)>,
     graphics_overlays: Vec<GraphicsPipelineOverlay>,
+    graphics_programme_elapsed: Option<Duration>,
     hls_discontinuity: HlsDiscontinuity,
     opacity_clock: Option<WatermarkOpacityClock>,
     input_timeline: HlsInputTimeline,
@@ -4726,6 +4928,14 @@ fn build_hls_request_with_input_explicit_discontinuity(
             request.state.song_progress_start = Some(start_position);
         }
         song.apply(&mut request);
+    }
+    if let Some(elapsed) = graphics_programme_elapsed {
+        // Output-side seeks discard frames after filtering. At the first
+        // presented frame those filters have already advanced by output_start.
+        let filter_position = request.state.output_start.unwrap_or_default();
+        for overlay in &mut request.graphics_overlays {
+            overlay.align_programme_clock(elapsed, filter_position);
+        }
     }
     (playback_profile.profile.hardware_acceleration, request)
 }
@@ -5348,8 +5558,11 @@ fn live_source_admission_delay(
         .filter(|delay| !delay.is_zero())
 }
 
-fn transcoded_buffer(transcoded_until: DateTime<Utc>, now: DateTime<Utc>) -> chrono::Duration {
-    (transcoded_until - now).max(chrono::Duration::zero())
+fn transcoded_buffer(
+    transcoded_until: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> ersatzrs_time::Duration {
+    (transcoded_until - now).max(ersatzrs_time::Duration::zero())
 }
 
 fn hls_transcode_decision(
@@ -5389,6 +5602,28 @@ fn hls_transcode_request_time(
     }
 }
 
+fn ac3_tune_in_time(
+    active: &ActiveHlsItem,
+    request: DateTime<Utc>,
+    sample_rate_khz: i32,
+) -> DateTime<Utc> {
+    let packet_ns: u32 = match sample_rate_khz {
+        48 => 32_000_000,
+        32 => 48_000_000,
+        _ => return request,
+    };
+    let Some(remaining) = remaining_item_duration(active, request, false) else {
+        return request;
+    };
+    if request <= active.playout_start || remaining.is_zero() {
+        return request;
+    }
+    let remainder = u32::try_from(remaining.as_nanos() % u128::from(packet_ns))
+        .expect("remainder is smaller than the u32 packet duration");
+    let preroll = (packet_ns - remainder) % packet_ns;
+    (request - ersatzrs_time::Duration::nanoseconds(i64::from(preroll))).max(active.playout_start)
+}
+
 fn remaining_item_duration(
     active: &ActiveHlsItem,
     request_time: DateTime<Utc>,
@@ -5401,6 +5636,20 @@ fn remaining_item_duration(
         request_time.max(active.playout_start)
     };
     (finish - effective_start).to_std().ok()
+}
+
+fn sub_frame_finish(
+    active: &ActiveHlsItem,
+    cursor: DateTime<Utc>,
+    start_at_zero: bool,
+    output_rate: Option<FrameRate>,
+) -> Option<DateTime<Utc>> {
+    let window = remaining_item_duration(active, cursor, start_at_zero)?;
+    if output_rate?.is_sub_frame(window) {
+        active.playout_finish.filter(|finish| *finish > cursor)
+    } else {
+        None
+    }
 }
 
 fn hls_playout_item_duration(
@@ -5418,7 +5667,9 @@ fn hls_playout_item_duration(
 }
 
 fn add_std_duration(timestamp: DateTime<Utc>, duration: Duration) -> DateTime<Utc> {
-    timestamp + chrono::Duration::from_std(duration).unwrap_or_else(|_| chrono::Duration::zero())
+    timestamp
+        + ersatzrs_time::Duration::from_std(duration)
+            .unwrap_or_else(|_| ersatzrs_time::Duration::zero())
 }
 
 fn item_complete(active: &ActiveHlsItem, transcoded_until: DateTime<Utc>) -> bool {
@@ -5681,7 +5932,7 @@ async fn update_on_demand_checkpoint(
 async fn shift_playout_items(
     tx: &mut sqlx::Transaction<'_, crate::db::Db>,
     playout_id: i64,
-    offset: chrono::Duration,
+    offset: ersatzrs_time::Duration,
 ) -> Result<(), sqlx::Error> {
     let rows = sqlx::query(
         r#"SELECT "Id", "Start", "Finish", "GuideStart", "GuideFinish"
@@ -5729,7 +5980,7 @@ async fn shift_playout_gaps(
     tx: &mut sqlx::Transaction<'_, crate::db::Db>,
     playout_id: i64,
     checkpoint: DateTime<Utc>,
-    offset: chrono::Duration,
+    offset: ersatzrs_time::Duration,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(r#"DELETE FROM "PlayoutGap" WHERE "PlayoutId" = ? AND "Finish" < ?"#)
         .bind(playout_id)
@@ -5763,7 +6014,7 @@ async fn shift_playout_gaps(
 async fn shift_playout_history(
     tx: &mut sqlx::Transaction<'_, crate::db::Db>,
     playout_id: i64,
-    offset: chrono::Duration,
+    offset: ersatzrs_time::Duration,
 ) -> Result<(), sqlx::Error> {
     let rows = sqlx::query(
         r#"SELECT "Id", "When", "Finish"
@@ -5800,7 +6051,7 @@ async fn shift_playout_history(
 async fn shift_playout_program_schedule_anchors(
     tx: &mut sqlx::Transaction<'_, crate::db::Db>,
     playout_id: i64,
-    offset: chrono::Duration,
+    offset: ersatzrs_time::Duration,
 ) -> Result<(), sqlx::Error> {
     let rows = sqlx::query(
         r#"SELECT "Id", "AnchorDate"
@@ -5832,7 +6083,7 @@ async fn shift_playout_program_schedule_anchors(
 async fn shift_playout_anchor(
     tx: &mut sqlx::Transaction<'_, crate::db::Db>,
     playout_id: i64,
-    offset: chrono::Duration,
+    offset: ersatzrs_time::Duration,
 ) -> Result<(), sqlx::Error> {
     let Some(row) = sqlx::query(
         r#"SELECT "NextStart", "DurationFinish"
@@ -5870,7 +6121,7 @@ async fn shift_playout_anchor(
 fn shift_required_datetime(
     kind: &'static str,
     value: &str,
-    offset: chrono::Duration,
+    offset: ersatzrs_time::Duration,
 ) -> Result<String, sqlx::Error> {
     Ok(encode_datetime(
         parse_required_timestamp(kind, value)? + offset,
@@ -5880,7 +6131,7 @@ fn shift_required_datetime(
 fn shift_optional_datetime(
     kind: &'static str,
     value: Option<String>,
-    offset: chrono::Duration,
+    offset: ersatzrs_time::Duration,
 ) -> Result<Option<String>, sqlx::Error> {
     value
         .filter(|value| !value.trim().is_empty())
@@ -6003,7 +6254,7 @@ async fn playlist_duration(working_dir: &Path) -> io::Result<Option<Duration>> {
         Err(error) => return Err(error),
     };
 
-    let mut duration = chrono::Duration::zero();
+    let mut duration = ersatzrs_time::Duration::zero();
     for line in playlist.lines().map(str::trim) {
         if line.starts_with("#EXTINF:") {
             if let Some(extinf_duration) = parse_extinf_duration(line) {
@@ -6413,6 +6664,7 @@ async fn load_active_hls_item_with_artifact_root(
         r#"SELECT mf."Path" AS "MediaPath",
                   mf."Id" AS "MediaFileId",
                   pi."Id" AS "PlayoutItemId",
+                  pi."JukeboxRequestId",
                   pi."MediaItemId" AS "MediaItemId",
                   mv."Id" AS "MediaVersionId",
                   mv."Duration" AS "ContentDuration",
@@ -6617,6 +6869,11 @@ async fn load_active_hls_item_with_artifact_root(
         original_media_path: media_path,
         media_path: resolved,
         playout_item_id: decode_hls_column(&row, "PlayoutItemId")?,
+        jukebox_request_id: if channel_id == playout_context.source_channel_id {
+            decode_hls_column(&row, "JukeboxRequestId")?
+        } else {
+            None
+        },
         media_item_id: decode_hls_column(&row, "MediaItemId")?,
         media_version_id: decode_hls_column(&row, "MediaVersionId")?,
         media_file_id: Some(decode_hls_column(&row, "MediaFileId")?),
@@ -6722,6 +6979,7 @@ struct ActiveHlsItem {
     original_media_path: String,
     media_path: String,
     playout_item_id: i64,
+    jukebox_request_id: Option<i64>,
     media_item_id: i64,
     media_version_id: i64,
     media_file_id: Option<i64>,
@@ -7205,7 +7463,7 @@ fn parse_playlist(
     })
 }
 
-fn parse_extinf_duration(line: &str) -> Option<chrono::Duration> {
+fn parse_extinf_duration(line: &str) -> Option<ersatzrs_time::Duration> {
     let seconds = line
         .trim_end_matches(',')
         .split_once(':')?
@@ -7214,7 +7472,7 @@ fn parse_extinf_duration(line: &str) -> Option<chrono::Duration> {
         .ok()?;
     Duration::try_from_secs_f64(seconds)
         .ok()
-        .and_then(|duration| chrono::Duration::from_std(duration).ok())
+        .and_then(|duration| ersatzrs_time::Duration::from_std(duration).ok())
 }
 
 fn parse_segment_sequence(uri: &str) -> Option<u64> {
@@ -7238,6 +7496,7 @@ async fn normalize_hls_ts_continuity(
     working_dir: &Path,
     trim_result: &TrimmedPlaylist,
     state: &mut TsContinuityState,
+    claims: Option<&std::sync::Mutex<jukebox::SegmentClaims>>,
 ) -> io::Result<()> {
     let mut segments: Vec<(u64, String)> = trim_result
         .referenced_files
@@ -7263,7 +7522,12 @@ async fn normalize_hls_ts_continuity(
             Ok(false) => continue,
             Err(error) => return Err(error),
         }
-        normalize_ts_file_continuity(&path, state).await?;
+        let attempt = claims.and_then(|claims| claims.lock().ok()?.attempt(&file_name));
+        if let Some(attempt) = attempt {
+            attempt.normalize(&path, &file_name, state).await?;
+        } else {
+            normalize_ts_file_continuity(&path, state, false).await?;
+        }
         state.normalized_sequences.insert(sequence);
     }
 
@@ -7273,16 +7537,18 @@ async fn normalize_hls_ts_continuity(
 async fn normalize_ts_file_continuity(
     path: &Path,
     state: &mut TsContinuityState,
-) -> io::Result<()> {
+    track_digest: bool,
+) -> io::Result<Option<([u8; 32], [u8; 32])>> {
     let mut body = tokio::fs::read(path).await?;
     if body.len() % TS_PACKET_SIZE != 0 {
-        return Ok(());
+        return Ok(None);
     }
 
+    let before = track_digest.then(|| Sha256::digest(&body).into());
     let mut changed = false;
     for packet in body.chunks_exact_mut(TS_PACKET_SIZE) {
         if packet[0] != TS_SYNC_BYTE {
-            return Ok(());
+            return Ok(None);
         }
 
         let pid = (u16::from(packet[1] & 0x1f) << 8) | u16::from(packet[2]);
@@ -7316,10 +7582,11 @@ async fn normalize_ts_file_continuity(
     }
 
     if changed {
-        tokio::fs::write(path, body).await?;
+        tokio::fs::write(path, &body).await?;
+        return Ok(before.map(|original| (original, Sha256::digest(&body).into())));
     }
 
-    Ok(())
+    Ok(None)
 }
 
 fn packet_pcr(packet: &[u8], has_adaptation: bool) -> Option<u64> {
@@ -7487,6 +7754,8 @@ async fn cleanup_working_dir(working_dir: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    mod graphics_clock;
+
     use std::process::Stdio;
 
     use super::*;
@@ -7548,6 +7817,7 @@ mod tests {
             }),
             Vec::new(),
             Vec::new(),
+            None,
             HlsDiscontinuity::Absent,
             None,
             HlsInputTimeline::Original,
@@ -8189,7 +8459,7 @@ mod tests {
             .observe(
                 Duration::from_mins(2),
                 &delivery_segments(8, 22),
-                now + chrono::Duration::seconds(60),
+                now + ersatzrs_time::Duration::seconds(60),
             )
             .expect("a healthy window should transition to recovered");
         assert_eq!(recovered.state, HlsDeliveryState::Recovered);
@@ -8235,7 +8505,7 @@ mod tests {
             .observe(
                 HLS_DELIVERY_WINDOW,
                 &delivery_segments(1, 15),
-                detected_at + chrono::Duration::minutes(1),
+                detected_at + ersatzrs_time::Duration::minutes(1),
             )
             .expect("a verified fallback should transition to recovered");
 
@@ -8322,7 +8592,7 @@ mod tests {
 
     #[test]
     fn verified_720p_fallback_can_escalate_to_software_encoding() {
-        let detected_at = Utc::now() - chrono::Duration::minutes(2);
+        let detected_at = Utc::now() - ersatzrs_time::Duration::minutes(2);
         let recovery = HlsDeliveryRecovery {
             media_item_id: 42,
             max_video_height: REMOTE_STREAM_FALLBACK_MAX_VIDEO_HEIGHT,
@@ -8384,7 +8654,7 @@ mod tests {
         let detected_at = Utc::now();
         let recovered = HlsDeliveryObservation {
             transitioned: true,
-            observed_at: detected_at + chrono::Duration::minutes(1),
+            observed_at: detected_at + ersatzrs_time::Duration::minutes(1),
             state: HlsDeliveryState::Recovered,
             last_under_run_at: detected_at,
             wall_seconds: 60.0,
@@ -8417,7 +8687,7 @@ mod tests {
         let detected_at = Utc::now();
         let recovered = HlsDeliveryObservation {
             transitioned: true,
-            observed_at: detected_at + chrono::Duration::minutes(1),
+            observed_at: detected_at + ersatzrs_time::Duration::minutes(1),
             state: HlsDeliveryState::Recovered,
             last_under_run_at: detected_at,
             wall_seconds: 60.0,
@@ -8474,7 +8744,7 @@ mod tests {
             .expect("initial under-run");
         assert!(initial.transitioned);
 
-        let heartbeat_at = now + chrono::Duration::minutes(1);
+        let heartbeat_at = now + ersatzrs_time::Duration::minutes(1);
         let heartbeat = tracker
             .observe(Duration::from_mins(2), &[], heartbeat_at)
             .expect("active under-run heartbeat");
@@ -8621,11 +8891,11 @@ mod tests {
         let header = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:4.004,\n";
         let time = DateTime::from_timestamp_millis(1_634_389_200_142).unwrap();
         *worker.playlist_start.lock().await = time;
-        let producer_time = time + chrono::Duration::hours(1);
+        let producer_time = time + ersatzrs_time::Duration::hours(1);
         let original = format!(
             "{header}#EXT-X-PROGRAM-DATE-TIME:{}\nlive000000.ts\n#EXTINF:4.004,\n#EXT-X-PROGRAM-DATE-TIME:{}\nlive000001.ts\n",
             producer_time.to_rfc3339(),
-            (producer_time + chrono::Duration::milliseconds(4_004)).to_rfc3339()
+            (producer_time + ersatzrs_time::Duration::milliseconds(4_004)).to_rfc3339()
         );
         tokio::fs::write(root.path().join("live.m3u8"), &original)
             .await
@@ -8700,7 +8970,7 @@ mod tests {
         assert_eq!(worker.last_access_ms.load(Ordering::Relaxed), 1_000);
         worker.touch();
         assert!(worker.session_model().unwrap().last_access > report.last_access);
-        worker.report_transcoded_until(until + chrono::TimeDelta::seconds(30));
+        worker.report_transcoded_until(until + ersatzrs_time::TimeDelta::seconds(30));
         assert_eq!(
             worker.session_model().unwrap().started_at,
             report.started_at
@@ -9046,7 +9316,7 @@ mod tests {
         let now = DateTime::parse_from_rfc3339("2026-06-08T12:00:00Z")
             .expect("timestamp")
             .with_timezone(&Utc);
-        let transcoded_until = now + chrono::Duration::seconds(20);
+        let transcoded_until = now + ersatzrs_time::Duration::seconds(20);
         let decision = hls_transcode_decision(
             HlsSessionState::SeekAndWorkAhead,
             transcoded_until,
@@ -9081,12 +9351,12 @@ mod tests {
     fn live_source_waits_for_its_wall_clock_boundary() {
         let now = Utc::now();
         assert_eq!(
-            live_source_admission_delay(true, now + chrono::Duration::seconds(9), now),
+            live_source_admission_delay(true, now + ersatzrs_time::Duration::seconds(9), now),
             Some(Duration::from_secs(9))
         );
         assert_eq!(live_source_admission_delay(true, now, now), None);
         assert_eq!(
-            live_source_admission_delay(false, now + chrono::Duration::seconds(9), now),
+            live_source_admission_delay(false, now + ersatzrs_time::Duration::seconds(9), now),
             None
         );
     }
@@ -9096,7 +9366,7 @@ mod tests {
         let now = DateTime::parse_from_rfc3339("2026-06-08T12:00:00Z")
             .expect("timestamp")
             .with_timezone(&Utc);
-        let stale_buffered_until = now + chrono::Duration::minutes(10);
+        let stale_buffered_until = now + ersatzrs_time::Duration::minutes(10);
 
         let working_ahead = hls_transcode_decision(
             HlsSessionState::PlayoutUpdated,
@@ -9130,19 +9400,19 @@ mod tests {
             .with_timezone(&Utc);
 
         assert!(should_transcode_for_buffer(
-            now + chrono::Duration::seconds(60),
+            now + ersatzrs_time::Duration::seconds(60),
             now
         ));
         assert!(!should_transcode_for_buffer(
-            now + chrono::Duration::seconds(61),
+            now + ersatzrs_time::Duration::seconds(61),
             now
         ));
         assert!(!should_use_realtime(
-            now + chrono::Duration::seconds(29),
+            now + ersatzrs_time::Duration::seconds(29),
             now
         ));
         assert!(should_use_realtime(
-            now + chrono::Duration::seconds(30),
+            now + ersatzrs_time::Duration::seconds(30),
             now
         ));
     }
@@ -9424,18 +9694,96 @@ mod tests {
     }
 
     #[test]
+    fn sub_frame_startup_classifies_the_first_confirmed_successor() {
+        for retained in [true, false] {
+            let worker = HlsSessionWorker::new_with_options(
+                "42".into(),
+                1,
+                HlsSessionOptions::standard("42", std::env::temp_dir().join("synthetic-hls")),
+                OutputFormat::Hls,
+                Vec::new(),
+                test_ffmpeg_runtime(FfmpegCapabilityReport::default()),
+            );
+            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            worker.initialize_startup(deadline, 3);
+            let pending = HlsStartupReadiness::Pending { deadline };
+            let mut classified = false;
+            worker.classify_startup(&mut classified, None);
+            assert!(!classified);
+            assert_eq!(worker.startup_readiness(), pending);
+            worker.classify_startup(&mut classified, Some(retained));
+            worker.classify_startup(&mut classified, Some(!retained));
+            assert!(classified);
+            assert_eq!(
+                worker.startup_readiness(),
+                if retained {
+                    pending
+                } else {
+                    HlsStartupReadiness::Legacy
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn sub_frame_finish_advances_to_the_next_item_only_for_short_windows() {
+        let start = Utc::now();
+        let finish = start + ersatzrs_time::Duration::milliseconds(100);
+        let active = active_hls_item_for_window(start, finish);
+        for (rate, short, complete) in [
+            (FrameRate::DEFAULT, 33, 34),
+            (FrameRate::new(25, 1), 39, 40),
+        ] {
+            let cursor = finish - ersatzrs_time::Duration::milliseconds(short);
+            assert_eq!(
+                sub_frame_finish(&active, cursor, false, Some(rate)),
+                Some(finish)
+            );
+            assert_eq!(sub_frame_finish(&active, cursor, true, Some(rate)), None);
+            assert_eq!(sub_frame_finish(&active, cursor, false, None), None);
+            assert_eq!(
+                sub_frame_finish(
+                    &active,
+                    finish - ersatzrs_time::Duration::milliseconds(complete),
+                    false,
+                    Some(rate)
+                ),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn first_ac3_seek_preserves_the_scheduled_finish_on_a_packet_boundary() {
+        let start = DateTime::UNIX_EPOCH;
+        let finish = start + ersatzrs_time::Duration::seconds(300);
+        let active = active_hls_item_for_window(start, finish);
+        let join = finish - ersatzrs_time::Duration::microseconds(17_926_144);
+        let aligned = ac3_tune_in_time(&active, join, 48);
+
+        assert_eq!(
+            aligned,
+            finish - ersatzrs_time::Duration::milliseconds(17_952)
+        );
+        assert_eq!(ac3_tune_in_time(&active, aligned, 48), aligned);
+        assert_eq!(ac3_tune_in_time(&active, start, 48), start);
+        assert_eq!(ac3_tune_in_time(&active, join, 0), join);
+    }
+
+    #[test]
     fn remaining_item_duration_uses_start_at_zero_or_request_time() {
         let start = DateTime::parse_from_rfc3339("2026-06-08T12:00:00Z")
             .expect("timestamp")
             .with_timezone(&Utc);
-        let active = active_hls_item_for_window(start, start + chrono::Duration::seconds(48));
+        let active =
+            active_hls_item_for_window(start, start + ersatzrs_time::Duration::seconds(48));
 
         assert_eq!(
-            remaining_item_duration(&active, start + chrono::Duration::seconds(20), false),
+            remaining_item_duration(&active, start + ersatzrs_time::Duration::seconds(20), false),
             Some(Duration::from_secs(28))
         );
         assert_eq!(
-            remaining_item_duration(&active, start + chrono::Duration::seconds(20), true),
+            remaining_item_duration(&active, start + ersatzrs_time::Duration::seconds(20), true),
             Some(Duration::from_secs(48))
         );
     }
@@ -9445,9 +9793,11 @@ mod tests {
         let start = DateTime::parse_from_rfc3339("2026-06-08T12:00:00Z")
             .expect("timestamp")
             .with_timezone(&Utc);
-        let request_time = start + chrono::Duration::milliseconds(517);
-        let mut active =
-            active_hls_item_for_window(start, start + chrono::Duration::milliseconds(44_000));
+        let request_time = start + ersatzrs_time::Duration::milliseconds(517);
+        let mut active = active_hls_item_for_window(
+            start,
+            start + ersatzrs_time::Duration::milliseconds(44_000),
+        );
         active.in_point = Duration::from_millis(250);
 
         let elapsed = playout_start_duration(request_time, active.playout_start);
@@ -9468,7 +9818,8 @@ mod tests {
         let start = DateTime::parse_from_rfc3339("2026-06-08T12:00:00Z")
             .expect("timestamp")
             .with_timezone(&Utc);
-        let active = active_hls_item_for_window(start, start + chrono::Duration::minutes(45));
+        let active =
+            active_hls_item_for_window(start, start + ersatzrs_time::Duration::minutes(45));
 
         assert_eq!(
             hls_playout_item_duration(&active, start, false, false),
@@ -9878,6 +10229,7 @@ mod tests {
             )"#,
             r#"CREATE TABLE "PlayoutItem" (
                 "Id" INTEGER PRIMARY KEY,
+                "JukeboxRequestId" INTEGER,
                 "MediaItemId" INTEGER NOT NULL,
                 "PlayoutId" INTEGER NOT NULL,
                 "InPoint" TEXT NOT NULL,
@@ -10091,7 +10443,7 @@ mod tests {
         .await
         .unwrap();
         assert!(
-            time_shift_on_demand_playout(&pool, 7, now + chrono::Duration::hours(1))
+            time_shift_on_demand_playout(&pool, 7, now + ersatzrs_time::Duration::hours(1))
                 .await
                 .is_err()
         );
@@ -10608,6 +10960,7 @@ mod tests {
                 None,
                 Vec::new(),
                 Vec::new(),
+                None,
                 HlsDiscontinuity::Absent,
                 None,
                 HlsInputTimeline::Original,
@@ -11585,7 +11938,7 @@ mod tests {
             OutputFormat::Hls,
             playlist,
             start,
-            start + chrono::Duration::seconds(60),
+            start + ersatzrs_time::Duration::seconds(60),
             None,
             true,
             None,
@@ -11633,7 +11986,7 @@ mod tests {
             OutputFormat::HlsMp4,
             &playlist,
             start,
-            start + chrono::Duration::seconds(60),
+            start + ersatzrs_time::Duration::seconds(60),
             None,
             true,
             None,
@@ -11694,7 +12047,7 @@ mod tests {
             OutputFormat::Hls,
             playlist,
             playlist_start,
-            playlist_start - chrono::Duration::seconds(1),
+            playlist_start - ersatzrs_time::Duration::seconds(1),
             Some(10),
             false,
             None,
@@ -11792,7 +12145,7 @@ mod tests {
 
         let trim_result = test_trim_result(10, None, ["live000010.ts", "live000011.ts"]);
         let mut state = TsContinuityState::default();
-        normalize_hls_ts_continuity(&working_dir, &trim_result, &mut state)
+        normalize_hls_ts_continuity(&working_dir, &trim_result, &mut state, None)
             .await
             .expect("normalize continuity");
 
@@ -11833,7 +12186,7 @@ mod tests {
 
         let trim_result = test_trim_result(10, None, ["live000010.ts", "live000011.ts"]);
         let mut state = TsContinuityState::default();
-        normalize_hls_ts_continuity(&working_dir, &trim_result, &mut state)
+        normalize_hls_ts_continuity(&working_dir, &trim_result, &mut state, None)
             .await
             .expect("normalize continuity");
 
@@ -11880,7 +12233,7 @@ mod tests {
 
         let trim_result = test_trim_result(10, None, ["live000010.ts", "live000011.ts"]);
         let mut state = TsContinuityState::default();
-        normalize_hls_ts_continuity(&working_dir, &trim_result, &mut state)
+        normalize_hls_ts_continuity(&working_dir, &trim_result, &mut state, None)
             .await
             .expect("normalize continuity");
 
@@ -11913,7 +12266,7 @@ mod tests {
 
         let trim_result = test_trim_result(12, None, ["live000012.ts"]);
         let mut state = TsContinuityState::default();
-        normalize_hls_ts_continuity(&working_dir, &trim_result, &mut state)
+        normalize_hls_ts_continuity(&working_dir, &trim_result, &mut state, None)
             .await
             .expect("missing segment is a normal playlist race");
 
@@ -12536,7 +12889,7 @@ mod tests {
         );
     }
 
-    fn playback_profile() -> PlaybackProfile {
+    pub(super) fn playback_profile() -> PlaybackProfile {
         PlaybackProfile {
             profile: FFmpegProfile {
                 video_format: FFmpegProfileVideoFormat::H264,
@@ -12567,6 +12920,7 @@ mod tests {
             original_media_path: "/media/test.mkv".to_owned(),
             media_path: "/media/test.mkv".to_owned(),
             playout_item_id: 1,
+            jukebox_request_id: None,
             media_item_id: 1,
             media_version_id: 1,
             media_file_id: None,
@@ -13256,3 +13610,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "hls_native_indexes_tests.rs"]
+mod native_indexes_tests;

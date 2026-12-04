@@ -10,6 +10,7 @@ pub mod addon_media_list_options;
 pub mod artwork_cleanup;
 pub mod commands;
 pub mod error;
+pub mod jukebox;
 pub mod operations;
 mod playout_projection;
 pub mod ports;
@@ -129,6 +130,25 @@ impl ApplicationServices {
         self.ports.addons().scan_repositories().await
     }
 
+    /// Initialize a fresh profile from the application-owned offline catalog.
+    pub async fn initialize_official_addon_source(
+        &self,
+    ) -> std::result::Result<(), AddonRuntimeError> {
+        self.ports.addons().initialize_official_source().await
+    }
+
+    /// Apply an explicit operator decision to the reviewed official source.
+    pub async fn change_official_addon_source(
+        &self,
+        action: ports::OfficialSourceAction,
+        expected_owner: &str,
+    ) -> std::result::Result<(), ports::OfficialSourceChangeError> {
+        self.ports
+            .addons()
+            .change_official_source(action, expected_owner)
+            .await
+    }
+
     pub async fn remove_addon_repository(
         &self,
         repository_id: String,
@@ -141,11 +161,18 @@ impl ApplicationServices {
         repository_id: String,
         addon_id: String,
         adopt_legacy: bool,
-    ) -> std::result::Result<(), AddonRuntimeError> {
+        review_token: String,
+    ) -> std::result::Result<(), ports::AddonInstallError> {
         self.ports
             .addons()
-            .install(repository_id, addon_id, adopt_legacy)
+            .install(repository_id, addon_id, adopt_legacy, review_token)
             .await
+    }
+
+    pub async fn unverified_addon_sources_enabled(
+        &self,
+    ) -> std::result::Result<bool, AddonRuntimeError> {
+        self.ports.addons().unverified_sources_enabled().await
     }
 
     pub async fn set_unverified_addon_sources(
@@ -183,6 +210,34 @@ impl ApplicationServices {
             .addons()
             .set_default_remote_stream_addon(addon_id)
             .await
+    }
+
+    pub async fn prepare_addon_file_review(
+        &self,
+        archive: Vec<u8>,
+    ) -> std::result::Result<ports::AddonFileReview, ports::AddonFileReviewError> {
+        self.ports.addons().prepare_file_review(archive).await
+    }
+
+    pub async fn addon_file_review(
+        &self,
+        token: &str,
+    ) -> std::result::Result<ports::AddonFileReview, ports::AddonFileReviewError> {
+        self.ports.addons().get_file_review(token).await
+    }
+
+    pub async fn confirm_addon_file_review(
+        &self,
+        token: &str,
+    ) -> std::result::Result<ports::AddonFileReview, ports::AddonFileReviewError> {
+        self.ports.addons().confirm_file_review(token).await
+    }
+
+    pub async fn cancel_addon_file_review(
+        &self,
+        token: &str,
+    ) -> std::result::Result<(), ports::AddonFileReviewError> {
+        self.ports.addons().cancel_file_review(token).await
     }
 
     pub async fn install_addon_from_package(
@@ -533,7 +588,7 @@ impl ApplicationServices {
         Ok(self
             .ports
             .managed_library_operations()
-            .prune_publication_history(chrono::Utc::now())
+            .prune_publication_history(ersatzrs_time::Utc::now())
             .await?)
     }
 
@@ -542,7 +597,7 @@ impl ApplicationServices {
         Ok(self
             .ports
             .addon_media_list_lifecycle()
-            .prune_all_unpinned_revisions(chrono::Utc::now())
+            .prune_all_unpinned_revisions(ersatzrs_time::Utc::now())
             .await?)
     }
 
@@ -3413,11 +3468,13 @@ impl ApplicationServices {
         &self,
         work: commands::ScanWorkRequest,
     ) -> commands::ExecuteScanOutcome {
-        execute_scan_work_with_runtime(
+        execute_scan_work_with_runtime_and_claim(
             work,
             self.ports.scan_runtime(),
             self.ports.playout_builds(),
+            self.ports.channel_runtime(),
             &self.operations,
+            None,
         )
         .await
     }
@@ -3428,7 +3485,7 @@ impl ApplicationServices {
     ) -> Result<Option<ersatzrs_core::repositories::ManagedLibraryOperationClaim>> {
         self.ports
             .managed_library_operations()
-            .claim_next(chrono::Utc::now())
+            .claim_next(ersatzrs_time::Utc::now())
             .await
             .map_err(Into::into)
     }
@@ -3440,7 +3497,7 @@ impl ApplicationServices {
     ) -> Result<bool> {
         self.ports
             .managed_library_operations()
-            .heartbeat(claim, chrono::Utc::now())
+            .heartbeat(claim, ersatzrs_time::Utc::now())
             .await
             .map_err(Into::into)
     }
@@ -3521,7 +3578,7 @@ impl ApplicationServices {
     ) -> Result<Option<ersatzrs_core::repositories::ManagedLibraryOperationClaim>> {
         self.ports
             .managed_library_operations()
-            .claim_operation(operation_id, chrono::Utc::now())
+            .claim_operation(operation_id, ersatzrs_time::Utc::now())
             .await
             .map_err(Into::into)
     }
@@ -3705,7 +3762,7 @@ async fn execute_managed_library_operation(
                                 generation: job.generation,
                                 owner_token: claim.operation.owner_token.clone(),
                                 lease_owner: claim.lease_owner.clone(),
-                                active_at: chrono::Utc::now(),
+                                active_at: ersatzrs_time::Utc::now(),
                             },
                         )
                         .await;
@@ -4345,7 +4402,8 @@ async fn schedule_publication_retry(
         (operation + u64::from(attempt)) % u64::try_from(jitter_window + 1).unwrap_or(2),
     )
     .unwrap_or(0);
-    let next = chrono::Utc::now() + chrono::Duration::seconds((base + jitter).min(60));
+    let next =
+        ersatzrs_time::Utc::now() + ersatzrs_time::Duration::seconds((base + jitter).min(60));
     match application
         .ports
         .managed_library_operations()
@@ -4717,6 +4775,7 @@ async fn execute_durable_scan(
         },
         application.ports.scan_runtime(),
         application.ports.playout_builds(),
+        application.ports.channel_runtime(),
         &application.operations,
         Some(claim),
     )
@@ -4803,19 +4862,29 @@ impl ersatzrs_core::maintenance::ScheduledLibraryScanRequester for ApplicationSe
     }
 }
 
+#[cfg(test)]
 async fn execute_scan_work_with_runtime(
     work: commands::ScanWorkRequest,
     runtime: &dyn ScanRuntime,
     playout_builds: &dyn PlayoutBuildQueue,
     operations: &OperationCoordinator,
 ) -> commands::ExecuteScanOutcome {
-    execute_scan_work_with_runtime_and_claim(work, runtime, playout_builds, operations, None).await
+    execute_scan_work_with_runtime_and_claim(
+        work,
+        runtime,
+        playout_builds,
+        &scan_execution_tests::ProjectionRuntime::default(),
+        operations,
+        None,
+    )
+    .await
 }
 
 async fn execute_scan_work_with_runtime_and_claim(
     work: commands::ScanWorkRequest,
     runtime: &dyn ScanRuntime,
     playout_builds: &dyn PlayoutBuildQueue,
+    channel_runtime: &dyn ChannelRuntime,
     operations: &OperationCoordinator,
     managed_claim: Option<&ersatzrs_core::repositories::ManagedLibraryOperationClaim>,
 ) -> commands::ExecuteScanOutcome {
@@ -4871,10 +4940,18 @@ async fn execute_scan_work_with_runtime_and_claim(
         return commands::ExecuteScanOutcome::CleanupUnconfirmed;
     }
 
-    match result.and_then(|report| {
+    let result = result.and_then(|report| {
         commands::require_scan_playout_refreshes(report, playout_builds, operations)
             .map_err(|error| ScanRuntimeError::new(error.to_string()))
-    }) {
+    });
+    let result = match result {
+        Ok(()) => {
+            playout_projection::refresh_scanned_library(channel_runtime, work.request.library_id())
+                .await
+        }
+        Err(error) => Err(error),
+    };
+    match result {
         Ok(()) => {
             guard.complete();
             commands::ExecuteScanOutcome::Completed
@@ -4899,6 +4976,10 @@ impl std::fmt::Debug for ApplicationServices {
 
 #[cfg(test)]
 mod scan_execution_tests {
+    #[path = "scan_projection_tests.rs"]
+    mod projection_tests;
+    pub(super) use projection_tests::ProjectionRuntime;
+
     use std::sync::Mutex;
 
     use async_trait::async_trait;
@@ -5210,6 +5291,7 @@ mod scan_execution_tests {
                         work,
                         &runtime,
                         &queue,
+                        &ProjectionRuntime::default(),
                         &operations,
                         Some(acquired),
                     )

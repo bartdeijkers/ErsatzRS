@@ -21,9 +21,18 @@ impl PendingPlayoutBuild {
         &mut self,
         item_id: EntityId,
         source_time: DateTime<Utc>,
+        channel: EntityId,
+        target_time: DateTime<Utc>,
     ) -> Result<crate::playback::CandidateOverlayContext> {
         validate_deadline(self.deadline)?;
-        crate::playback::CandidateOverlayContext::read(&mut self.tx, item_id, source_time).await
+        crate::playback::CandidateOverlayContext::read(
+            &mut self.tx,
+            item_id,
+            source_time,
+            channel,
+            target_time,
+        )
+        .await
     }
 
     pub(crate) const fn playout_id(&self) -> EntityId {
@@ -94,7 +103,7 @@ impl SqlitePlayoutRepository {
         &self,
         result: &SchedulingResult,
         playout: &Playout,
-        max_playout_offset: chrono::Duration,
+        max_playout_offset: ersatzrs_time::Duration,
     ) -> Result<PendingPlayoutBuild> {
         validate_deadline(result.publication_deadline)?;
         let source_fence = if playout.schedule_kind
@@ -142,10 +151,20 @@ impl SqlitePlayoutRepository {
             classic_timeline::validate_publication(&mut tx, playout.id, result, max_playout_offset)
                 .await?;
         }
+        let removing_items = result.clear_items
+            || !result.items_to_remove.is_empty()
+            || result.remove_before.is_some();
+        let write_time = encode_datetime(Utc::now());
+        let reserved = if removing_items {
+            super::super::jukebox::preservation::reserved_count(&mut tx, playout.id, &write_time)
+                .await?
+        } else {
+            0
+        };
         if result.clear_items {
             if let Some(seam) = result.retain_through {
                 let cutoff = result.remove_before.unwrap_or(seam)
-                    - max_playout_offset.max(chrono::Duration::zero());
+                    - max_playout_offset.max(ersatzrs_time::Duration::zero());
                 sqlx::query(
                     r#"DELETE FROM "PlayoutItem" WHERE "PlayoutId" = ?
                        AND ("Finish" > ? OR "Finish" < ?)"#,
@@ -172,7 +191,7 @@ impl SqlitePlayoutRepository {
                     .repository()?;
             }
             if let Some(cutoff) = result.remove_before {
-                let cutoff = cutoff - max_playout_offset.max(chrono::Duration::zero());
+                let cutoff = cutoff - max_playout_offset.max(ersatzrs_time::Duration::zero());
                 sqlx::query(r#"DELETE FROM "PlayoutItem" WHERE "PlayoutId" = ? AND "Finish" < ?"#)
                     .bind(playout.id)
                     .bind(encode_datetime(cutoff))
@@ -182,7 +201,37 @@ impl SqlitePlayoutRepository {
             }
         }
 
+        if reserved > 0
+            && super::super::jukebox::preservation::reserved_count(&mut tx, playout.id, &write_time)
+                .await?
+                != reserved
+        {
+            return Err(RepositoryError::Conflict(
+                "jukebox_claim_requires_preserving_refresh".into(),
+            ));
+        }
+        let mut claims = Vec::new();
         for item in &result.added_items {
+            let claim = item.jukebox_request_id;
+            if let Some(request) = claim {
+                let collection = super::super::jukebox::preservation::eligible_collection(
+                    &mut tx,
+                    playout.channel_id,
+                    request,
+                    item,
+                )
+                .await?;
+                let Some(collection) = collection.filter(|_| {
+                    item.filler_kind == ersatzrs_domain::FillerKind::None
+                        && item.playout_id == playout.id
+                        && item.start > Utc::now()
+                }) else {
+                    return Err(RepositoryError::Conflict(
+                        "jukebox_boundary_or_media_changed".into(),
+                    ));
+                };
+                claims.push((collection, item));
+            }
             // Insert without an explicit Id so SQLite auto-assigns one.
             let inserted = sqlx::query(
                 r#"INSERT INTO "PlayoutItem" (
@@ -193,8 +242,8 @@ impl SqlitePlayoutRepository {
                     "PreferredAudioTitle", "PreferredSubtitleLanguageCode",
                     "SubtitleMode", "MediaVersionId", "VideoStreamIndex",
                     "AudioStreamIndex", "SubtitleStreamIndex", "BlockKey", "CollectionKey",
-                    "CollectionEtag", "SchedulingContext"
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+                    "CollectionEtag", "SchedulingContext", "JukeboxRequestId"
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
             )
             .bind(item.playout_id)
             .bind(item.media_item_id)
@@ -221,6 +270,7 @@ impl SqlitePlayoutRepository {
             .bind(&item.collection_key)
             .bind(&item.collection_etag)
             .bind(&item.scheduling_context)
+            .bind(claim)
             .execute(&mut *tx)
             .await
             .repository()?;
@@ -247,11 +297,29 @@ impl SqlitePlayoutRepository {
         // gaps entirely, and cannot be used as the persisted UI projection.
         rebuild_playout_gaps(&mut tx, playout.id).await?;
 
+        let mut settings = std::collections::BTreeMap::new();
+        for (collection, item) in claims {
+            let policy = super::super::jukebox::rotation::cached_cooldowns(
+                &mut tx,
+                &mut settings,
+                collection,
+                item.media_item_id,
+            )
+            .await?;
+            super::super::jukebox::preservation::validate_cooldown(
+                &mut tx,
+                playout.channel_id,
+                item,
+                policy,
+            )
+            .await?;
+        }
+
         // ── history ───────────────────────────────────────────────────────────
         if result.clear_items {
             if let Some(seam) = result.retain_through {
                 let cutoff = result.remove_before.unwrap_or(seam)
-                    - max_playout_offset.max(chrono::Duration::zero());
+                    - max_playout_offset.max(ersatzrs_time::Duration::zero());
                 sqlx::query(
                     r#"DELETE FROM "PlayoutHistory" WHERE "PlayoutId" = ?
                        AND ("When" >= ? OR "Finish" > ? OR "Finish" < ?)"#,

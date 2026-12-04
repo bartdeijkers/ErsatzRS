@@ -357,6 +357,7 @@ mod tests {
         };
         let source = TeletextGuideSourceFence {
             version: TELETEXT_GUIDE_SOURCE_FENCE_VERSION,
+            jukebox: None,
             context_digest_version: TELETEXT_GUIDE_CONTEXT_DIGEST_VERSION,
             context_digest: [0; 32],
             channel_ids: vec![17],

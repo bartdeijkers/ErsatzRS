@@ -124,7 +124,15 @@ separate hosted shards. Cargo tools are prepared in the build job; execution
 jobs use its verified nextest/helper executables. The full test selection remains
 intact. Hosted execution remains an explicit fallback rather than the default.
 
-**Automatic hosted fallback.** When the repository secret
+For a single delivery on GitHub-hosted runners, include `[github-hosted]` in
+the same-repository PR title and the merge commit message. Automatic PR and
+push checks then use the hosted pool even when local runners are online.
+
+**Automatic hosted fallback.** Pull requests never use it: they always wait
+for the self-hosted pool, so a pull request opened while the workstation is off
+queues until its runners are back (maintainer decision, 2026-11-20; hosted
+fallback builds took 47-70 minutes and lost runners). For other runs, when the
+repository secret
 `CI_RUNNER_STATUS_TOKEN` is set, a run that was not dispatched with an explicit
 `runner` checks the runner status in Preflight. If no self-hosted runner with
 the `self-hosted` and `Linux` labels is online, every later job of that
@@ -157,6 +165,41 @@ summary as skipped. Their budgets are never relaxed. The self-hosted runners
 and the weekly full run on `main` keep proving them; a change merged from a
 hosted run is covered by the next weekly run on the self-hosted runners.
 
+**Heavy checks.** [`heavy-checks.yml`](.github/workflows/heavy-checks.yml)
+runs the full lane for one pull request or branch: every Rust, Next and
+teletext job and the general and Level 1.5 browser suites in Chromium and
+Firefox, the same scope as the weekly full run. Start it from **Actions →
+Heavy checks → Run workflow** (choose the branch and runner pool), by adding
+the `heavy-checks` label to a pull request, or automatically for pull requests
+that change the HDR/4K colour filters (`filter/hdr.rs`, `filter/tonemap.rs`,
+`filter/colorspace.rs`) or `ersatzrs-hwprobe`. Other labels start nothing and
+cannot cancel a running heavy run. It builds its own artifacts and reports
+`verify / CI ok`, never the required `CI ok` check. Pull-request heavy runs use
+the self-hosted pool; a manual run may choose `github-hosted`.
+
+To qualify the official add-on catalog in a release candidate, select the
+pushed branch and its full commit SHA. Use the self-hosted release runners:
+
+```bash
+gh workflow run heavy-checks.yml --ref <branch> -f runner=self-hosted \
+  -F qualify_packages=true -f expected_sha=<full-commit-sha>
+```
+
+The run retains the four complete host archives and per-platform runtime
+reports as Actions artifacts. It tests Linux x64 and Windows x64 natively,
+Linux ARM64 and ARMv7 under QEMU, and each Linux production image locally on
+the runner. The offline profile starts with the packaged Next runtime and a
+previously provisioned managed FFmpeg. Each Linux job downloads its pinned
+Next archive and web assets once. Both the host package and the production
+image stage Next from that archive and verify it against the release manifest.
+Release publication is a separate workflow.
+
+Cancelling an ARM cross-build stops its Docker compiler. If the runner itself
+disappears first, its next cross-build clears any compiler it left behind.
+To find a surviving compiler before then, use
+`docker ps --filter label=org.ersatzrs.release-run=<run-id>` on the release
+host and stop the listed container for the cancelled job.
+
 For a dependency-audit correction, use the existing workflow's focused mode:
 
 ```bash
@@ -169,10 +212,7 @@ running on that branch. Mixed focused modes are rejected, and an audit-only
 success never proves full CI or skips a later full gate. Reuse unaffected
 evidence and separately recheck behavior affected by the dependency correction.
 
-Native JWT cryptography statically links AWS-LC through `aws-lc-rs`. A C/C++
-compiler is required; Windows x64 builds also use NASM. The selected non-FIPS
-backend does not change the application's HS256-only token contract. See the
-[upstream build requirements](https://aws.github.io/aws-lc-rs/requirements/index.html).
+IPTV and HDHomeRun streams are unauthenticated. For remote access, use a VPN or an authenticated reverse proxy. If either `JWT__IssuerSigningKey` or `JWT:IssuerSigningKey` is set, remove it and restart ErsatzRS to enable streaming.
 
 Two self-hosted runners share one physical machine. Each runner runs its jobs
 serially in its own workspace, so sharing build output across that runner's
@@ -326,12 +366,12 @@ runtime do not become current proof. The original producer identity remains in
 the manifest. A later push whose exact tree already passed full verification
 uses that tested-tree marker to avoid a duplicate compilation and test run.
 
-For a completed full artifact-reuse run, `resume_run` may name its run ID to
-retry its failed checks without repeating successful unchanged checks. Supply
-the same `reuse_artifacts` references. Preflight verifies the original run and
-complete job inventory through GitHub, binds both archive hashes and producer
-identities to its successful provider log, and compares clean exact source,
-artifact-consumer code, global flags and each check's execution definition.
+For a completed full self-hosted run, `resume_run` may name its run ID to retry
+its failed checks while reusing successful unchanged checks. Supply the exact
+`reuse_artifacts` references. Preflight verifies the original run and complete
+job inventory through GitHub. It binds both digests to the successful local
+publication steps or the verified artifact-reuse record, then compares the
+clean source, artifact consumers, global flags and individual job definitions.
 Changed native runtime, dependency, Rust-test, selector or embedded release-note
 inputs cannot reuse results. A changed job definition requires that check to run
 again. The explicitly qualified `ffmpeg-profiles.spec.ts` and
@@ -345,6 +385,14 @@ rerun only changed and failed spec files, using the existing browser filter.
 Unchanged successful cases retain their original proof. Missing logs, incomplete
 counts, unrelated projects or setup/global failures keep the full browser scope;
 the exact log hashes and counts remain in the composed proof.
+A successful ready PR can also supply `resume_run` evidence. Use the merge
+SHA recorded by the artifact producer, which may differ from the PR head and
+the final merge SHA. The gate requires the same Git tree, successful publication
+of both referenced artifacts and matching job definitions. It imports only
+successful jobs from the same attempt. For Rust and browser jobs that can
+narrow their selection, the original job log must show the full scope. CI
+executes any missing or narrower suite on the reused artifacts.
+
 Only failed browser suite/project entries are selected when their execution is
 unchanged. Format, dependency audit, commit lint, contract tests and complete
 artifact verification still run; `CI ok` requires every remaining check and
@@ -473,7 +521,7 @@ gh run view <run-id> --json jobs --jq '.jobs[] | "\(.name): \(.conclusion)"'
 
 Create the release tag only when the evidence run reports the same full
 `headSha`, `status: completed`, and `conclusion: success`, **and** its job
-list shows `success` for `Format`, `Clippy`, `Build CI artifacts`, the `Test` job(s) for its runner
+list shows `success` for `Format`, `Clippy`, the `Test` job(s) for its runner
 configuration, `Teletext 1.5`, all four required `Playwright E2E` combinations
 (general and Level 1.5 in Chromium and Firefox), `Next engine`, `Cargo deny`, and
 `Documentation links`. A green workflow conclusion alone is not enough,
@@ -483,6 +531,30 @@ dispatched full run on the candidate SHA as release evidence. A failed, cancelle
 in-progress run is not release evidence. Any commit or amend after the
 successful run creates a new candidate SHA and requires new CI evidence before
 tagging.
+
+For the build requirement, accept either a successful `Build CI artifacts` job
+or a successful `Verify reused CI artifacts` job with a successful `CI ok`.
+For a reuse run, count successful checks recorded in the full gate's
+`Verified reused check provenance` as well as freshly executed checks. The
+provenance must identify the release SHA and cover any required check counted
+from the earlier run.
+If a previous full run already passed for the exact release SHA, use that
+run as the evidence. If only the artifacts are available from earlier CI, pass
+both immutable Rust and web references to a [full reuse run](#reuse-verified-artifacts-for-ci-recovery)
+on a branch at the release SHA:
+
+```bash
+gh workflow run ci.yml --ref "$candidate_branch" -f runner=self-hosted \
+  -F reuse_artifacts=@release-ci-artifacts.json -f resume_run="$previous_ci_run"
+```
+
+The JSON file supplies the original producer SHA, cache key, SHA-256, toolchain
+and build flags for each artifact. Set `previous_ci_run` to the numeric ID of
+the completed run that used those artifacts. Full verification checks the source and
+workspace coverage before reusing the archived test binaries and matched web
+bundle. It passes the full set of release checks by combining the recorded
+results with any checks still due on the release SHA. Windows and Linux distribution packages have their own build and
+verification in the release workflow.
 
 Level 2.5 Rust and browser suites remain optional explicit dispatches for the
 experimental enhanced features. They do not replace any required general or
@@ -565,6 +637,16 @@ pull request's changed paths to work:
   Wrappers lose that exemption when their source shape gains native behavior.
   Mixed Rust modules and server functions keep native coverage. A selected
   general Rust filter that matches zero tests fails.
+- **Teletext checks need a teletext change** (maintainer decision,
+  2026-11-20). The `Teletext 1.5` Rust job and the base teletext browser suite
+  run only when a non-documentation path names teletext (`teletext`, `drcs`,
+  `zvbi`, `tti_`) or a changed browser fixture is imported by a teletext spec.
+  Playback, Next, FFmpeg, shared UI, translations and broad build/CI inputs no
+  longer select them; the selected suites themselves are not shortened. The
+  weekly full run and the manual `teletext_only` dispatch keep covering
+  teletext for other changes. The only exception is `teletext-decoder-health`
+  for source-storage changes, whose provider Health scenarios no other spec
+  proves. When a teletext change selects them:
 - Teletext browser tests: whole authoring, editor and runtime specs, including
   explicit cross-family and shared dependencies. Crate membership alone does
   not select them. Shared hydration selects every affected browser family;
@@ -612,7 +694,7 @@ pull request's changed paths to work:
   that page, and the weekly full run owns that residual risk.
 - Build, toolchain and CI inputs, `ersatzrs-core`, `ersatzrs-domain`,
   migrations, shared Playwright infrastructure and any unmapped path select
-  everything, except the reviewed foundation ownership described above. New
+  everything except the teletext checks (unless the change touches teletext), except the reviewed foundation ownership described above. New
   production inputs, deletions and unknown paths also retain
   this conservative fallback until ownership is reviewed. A new admin
   interface module (page, page helper, primitive or its CSS) is the exception:
@@ -669,7 +751,7 @@ A green main run executes small checks and may point to earlier exact-tree PR
 or full proof. Record both its provenance and the original behavioral evidence;
 never count skipped jobs as fresh passes. For release qualification, find a
 completed full run for the exact candidate SHA and inspect every required job
-listed above. The existing source-bound PR-proof and failed-job recovery tools
+listed above, including the artifact check for the selected build method. The existing source-bound PR-proof and failed-job recovery tools
 accept full runs dispatched directly through `ci.yml`; the weekly reusable
 workflow is independently visible full-suite evidence, not a direct recovery
 producer for those tools.
@@ -746,6 +828,21 @@ The run is titled `CI (Test only)` and cannot suppress a later full CI run throu
 the duplicate-run check. It is scoped test evidence, not full CI acceptance.
 When deliberately preserving earlier checks, `[skip ci]` on the repair commit
 prevents the automatic full PR run; the manual dispatch still checks that commit.
+
+### Qualify the row 305 worker alongside full application CI
+
+Run the full suite on the combined candidate branch:
+
+```bash
+gh workflow run ci.yml --ref integrate/ucu16-rows-297-305 -f runner=github-hosted -f qualify_next_candidate=true
+```
+
+CI packages the reviewed Next source for Linux x64, ARM64, ARMv7 and Windows
+x64 one at a time. The Next engine job verifies the Linux package receipt,
+exercises playback and checks that the troubleshooting ZIP contains the invalid
+scheduled item and its outcome. The general Chromium job exercises the streaming
+JWT migration. Packages stay attached to the run for 14 days. Managed worker
+promotion is a separate decision under ADR 0135.
 
 ### Rerun only Next engine checks after a fixture repair
 
@@ -1102,7 +1199,8 @@ distribution, and records both the application and recipe revisions in image
 labels. Require the tagged source's complete applicable CI contract; optional
 experimental Level 2.5 jobs do not become recovery prerequisites. Verify the
 actual three-platform output and startup before publishing the application
-draft. Do not copy ordinary archive binaries into Bookworm without qualifying
+draft. If the maintainer already published the archives, the explicit
+`published_release` input accepts only the current latest stable release. Do not copy ordinary archive binaries into Bookworm without qualifying
 their strong GLIBC imports: a newer build host can produce incompatible ELFs.
 
 For application release 1.2.0 only, the maintainer deferred Docker image
@@ -1120,7 +1218,7 @@ The two crates that dominate cold build time:
   per profile per target; switching profiles invalidates the cache.
 - **`sqlx`** — declared once in `[workspace.dependencies]` so all four crates
   (`ersatzrs-infra`, `-web`, `-scanner`, `-scheduler`) share a single sqlx
-  compilation with feature union `runtime-tokio,sqlite,migrate,chrono,uuid,macros`.
+  compilation with feature union `runtime-tokio,sqlite,migrate,uuid,macros`.
   `sqlx-macros` is held at `opt-level = 0` because optimisation buys nothing
   for proc-macro crates.
 

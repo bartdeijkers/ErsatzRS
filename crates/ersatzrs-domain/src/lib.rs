@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod addon_file_review;
 pub mod addon_list_lifecycle;
 pub mod addon_list_selection;
 pub mod addon_media_list_delivery;
@@ -11,11 +12,13 @@ pub mod content_variants;
 pub mod ffmpeg;
 pub mod filler;
 pub mod graphics;
+pub mod jukebox;
 pub mod library;
 pub mod media;
 pub mod media_playback_timeline;
 pub mod media_source;
 pub mod metadata;
+pub mod official_addons;
 pub mod playout;
 pub mod playout_projection;
 pub mod scanning;

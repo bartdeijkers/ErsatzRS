@@ -1,7 +1,6 @@
 #[cfg(test)]
 mod tests {
-    use crate::host::state::{AppState, IptvAccessTokenVerifier, SystemStartup};
-    use chrono::{Duration, TimeZone, Utc};
+    use crate::host::state::{AppState, SystemStartup};
     use ersatzrs_app::commands::{CreatePlayout, SavePlayoutScheduleFile};
     use ersatzrs_core::{
         repositories::{ChannelRepository, FfmpegProfileRepository},
@@ -11,6 +10,7 @@ mod tests {
         },
     };
     use ersatzrs_domain::{Channel, FFmpegProfile, Playout};
+    use ersatzrs_time::{Duration, TimeZone, Utc};
 
     async fn fixture() -> (
         AppState,
@@ -30,7 +30,7 @@ mod tests {
             ersatzrs_ffmpeg::FfmpegRuntimeReport::for_tests(),
             uuid::Uuid::nil(),
             2,
-            IptvAccessTokenVerifier::disabled(),
+            false,
             tx,
             ersatzrs_core::locking::EntityLocker::default(),
         );

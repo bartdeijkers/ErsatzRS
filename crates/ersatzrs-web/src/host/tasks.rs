@@ -255,7 +255,7 @@ pub fn spawn_background_tasks(
             maintenance.artwork_cleanup_rx,
             shutdown.clone(),
         )),
-        tokio::spawn(run_addon_media_list_maintenance(
+        tokio::spawn(run_addon_profile_maintenance(
             maintenance.pool.clone(),
             maintenance.application.clone(),
             shutdown.clone(),
@@ -271,6 +271,10 @@ pub fn spawn_background_tasks(
             shutdown.clone(),
         )),
         tokio::spawn(run_addon_item_operations(
+            maintenance.pool.clone(),
+            shutdown.clone(),
+        )),
+        tokio::spawn(run_official_catalog_refresh(
             maintenance.pool.clone(),
             shutdown.clone(),
         )),
@@ -315,15 +319,17 @@ async fn run_addon_media_list_imports(
             _ = interval.tick() => {}
         }
         let work = async {
-            let refreshed = refresh_coordinator.process_one(chrono::Utc::now()).await?;
+            let refreshed = refresh_coordinator
+                .process_one(ersatzrs_time::Utc::now())
+                .await?;
             let probed = source_probes
-                .process_one_source_probe(chrono::Utc::now())
+                .process_one_source_probe(ersatzrs_time::Utc::now())
                 .await?;
             let imported = coordinator.process_one_import_page().await?;
             let detailed = coordinator.process_one_detail().await?;
             let auto_published = ersatzrs_infra::addon_media_list_auto_publication::process_one(
                 &pool,
-                chrono::Utc::now(),
+                ersatzrs_time::Utc::now(),
             )
             .await?;
             let projected =
@@ -366,6 +372,39 @@ async fn run_addon_media_list_imports(
     }
 }
 
+async fn run_official_catalog_refresh(pool: DbPool, shutdown: CancellationToken) {
+    use ersatzrs_infra::addons::official::{refresh::run_due, transport::GithubCatalogTransport};
+
+    // The durable source policy determines eligibility. Short ticks also pick
+    // up manual checks without holding an admin request open.
+    let mut interval = tokio::time::interval(std::time::Duration::from_secs(15));
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut transport = None;
+    loop {
+        tokio::select! {
+            () = shutdown.cancelled() => break,
+            _ = interval.tick() => {}
+        }
+        let client = if let Some(client) = transport.as_ref() {
+            client
+        } else {
+            let Ok(client) = GithubCatalogTransport::new() else {
+                tracing::warn!("official add-on repository client could not be initialized");
+                continue;
+            };
+            transport.insert(client)
+        };
+        tokio::select! {
+            () = shutdown.cancelled() => break,
+            result = run_due(&pool, client) => {
+                if let Err(error) = result {
+                    tracing::warn!(%error, "official add-on repository check could not be recorded");
+                }
+            }
+        }
+    }
+}
+
 async fn run_addon_tool_maintenance(pool: DbPool, shutdown: CancellationToken) {
     let coordinator =
         ersatzrs_infra::addon_tool_maintenance::AddonToolMaintenanceCoordinator::new(pool);
@@ -377,7 +416,7 @@ async fn run_addon_tool_maintenance(pool: DbPool, shutdown: CancellationToken) {
             _ = interval.tick() => {}
         }
         if coordinator
-            .schedule_startup(chrono::Utc::now())
+            .schedule_startup(ersatzrs_time::Utc::now())
             .await
             .is_err()
         {
@@ -385,7 +424,7 @@ async fn run_addon_tool_maintenance(pool: DbPool, shutdown: CancellationToken) {
             continue;
         }
         let (cancel, cancellation) = tokio::sync::oneshot::channel();
-        let work = coordinator.process_one(chrono::Utc::now(), cancellation);
+        let work = coordinator.process_one(ersatzrs_time::Utc::now(), cancellation);
         tokio::pin!(work);
         tokio::select! {
             () = shutdown.cancelled() => {
@@ -497,7 +536,7 @@ async fn run_maintenance_scheduler(
     shutdown: CancellationToken,
 ) {
     let operations = application.operations();
-    if let Err(error) = run_scheduler(SchedulerOptions {
+    if let Err(error) = Box::pin(run_scheduler(SchedulerOptions {
         tick: std::time::Duration::from_mins(1),
         build_requests: Some(playout_build_rx),
         application: Some(application.clone()),
@@ -509,14 +548,14 @@ async fn run_maintenance_scheduler(
         locker: Some(operations.entity_locker()),
         shutdown: Some(shutdown),
         ..SchedulerOptions::default()
-    })
+    }))
     .await
     {
         tracing::error!(%error, "maintenance scheduler exited");
     }
 }
 
-async fn run_addon_media_list_maintenance(
+async fn run_addon_profile_maintenance(
     pool: DbPool,
     application: Arc<ersatzrs_app::ApplicationServices>,
     shutdown: CancellationToken,
@@ -536,6 +575,11 @@ async fn run_addon_media_list_maintenance(
             _ = interval.tick() => {}
         }
 
+        // User interactions also prune expired reviews. The hourly profile
+        // sweep recovers abandoned uploads even when nobody revisits Sources.
+        if let Err(error) = ersatzrs_infra::addons::review::cleanup(&pool).await {
+            tracing::warn!(%error, "could not prune expired add-on file reviews");
+        }
         if let Err(error) = application
             .prune_addon_media_list_publication_history()
             .await
@@ -548,7 +592,7 @@ async fn run_addon_media_list_maintenance(
         }
 
         let coordinator = AddonMediaListRefreshCoordinator::new(pool.clone());
-        if let Err(error) = coordinator.admit_due(chrono::Utc::now()).await {
+        if let Err(error) = coordinator.admit_due(ersatzrs_time::Utc::now()).await {
             tracing::warn!(error = %error, "failed to admit due add-on media-list refreshes");
         }
 

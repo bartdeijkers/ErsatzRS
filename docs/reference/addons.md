@@ -29,10 +29,13 @@ retroactively.
 | `teletext.pages.v1` | Produces unpublished base page drafts from the host's bounded read-only programme guide. |
 | `teletext.pages.v2` | Adds authored declarations while retaining the base page model; enhanced-only support is experimental. |
 | `teletext.pages.v3` | Retains the v2 service and adds versioned template/theme, editable-zone and dynamic-field metadata. |
+| `jukebox.teletext-catalog.v1` | Adds the selected channel’s public jukebox codes and titles to its v3 page producer request. |
+| `jukebox.viewer.v1` | Assigns stable codes and viewer text for a published jukebox collection. |
 | `declarative-panel.v1` | Renders host-owned text, status, key/value, and link blocks. |
 
-Unknown capability versions are never executed. The v1 platform does not
-provide a public add-on HTTP API, event stream, or video-jukebox request API.
+The host invokes supported capability versions. Viewer pages run on a host-owned
+route. External jukebox adapters use the scoped management-listener request
+and event endpoints. [Jukebox reference](video-jukebox-api.md)
 Teletext production uses a separately bounded host invocation, selected channel
 profiles and complete page validation. A successful response grants neither
 publication authority nor a new package activation. Stream and preview use the

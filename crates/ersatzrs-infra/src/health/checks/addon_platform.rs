@@ -5,6 +5,8 @@ use super::super::{
 use crate::db::DbRow;
 use ersatzrs_addon_contract::{AddonCheckStatus, AddonManifest, AddonToolUpdateWarning};
 use ersatzrs_core::repositories::AddonMediaListLifecycleRepository;
+use ersatzrs_domain::official_addons::{OfficialAddonSource, OfficialSourceState};
+use ersatzrs_time::{DateTime, Duration, Utc};
 use semver::Version;
 
 pub(crate) struct AddonPlatformHealthCheck {
@@ -25,7 +27,7 @@ impl HealthCheck for AddonPlatformHealthCheck {
 
     async fn check(&self) -> Result<HealthCheckResult> {
         let sources = sqlx::query(
-            r#"SELECT "Id", "Kind", "LastError"
+            r#"SELECT "Id", "Kind", "LastError", "LastScan"
                FROM "AddonSource" ORDER BY "Id""#,
         )
         .fetch_all(&self.pool)
@@ -45,8 +47,18 @@ impl HealthCheck for AddonPlatformHealthCheck {
 
         let mut failures = Vec::new();
         let mut warnings = Vec::new();
+        let mut official_warning = None;
         for row in sources {
-            if let Some(warning) = local_source_finding(&row) {
+            if row.try_get::<&str, _>("Kind").map_err(sqlx_error)? == "official" {
+                let source =
+                    crate::addons::official::status(&self.pool)
+                        .await
+                        .map_err(|error| {
+                            ersatzrs_core::health::HealthCheckError::Database(error.to_string())
+                        })?;
+                let registered: &str = row.try_get("LastScan").map_err(sqlx_error)?;
+                official_warning = official_refresh_finding(&source, registered, Utc::now());
+            } else if let Some(warning) = local_source_finding(&row) {
                 warnings.push(warning);
             }
         }
@@ -82,6 +94,12 @@ impl HealthCheck for AddonPlatformHealthCheck {
             )
             .with_link("/settings/addons"));
         }
+        let link = if warnings.is_empty() && official_warning.is_some() {
+            "/settings/addons?view=sources#official-source"
+        } else {
+            "/settings/addons"
+        };
+        warnings.extend(official_warning);
         if !warnings.is_empty() {
             return Ok(HealthCheckResult::new(
                 self.title(),
@@ -89,10 +107,39 @@ impl HealthCheck for AddonPlatformHealthCheck {
                 warnings.into_iter().take(5).collect::<Vec<_>>().join("; "),
                 "One or more add-ons need attention",
             )
-            .with_link("/settings/addons"));
+            .with_link(link));
         }
         Ok(HealthCheckResult::pass(self.title()).with_link("/settings/addons"))
     }
+}
+
+/// A catalog check affects the offers, independently of installed package health.
+fn official_refresh_finding(
+    source: &OfficialAddonSource,
+    registered: &str,
+    now: DateTime<Utc>,
+) -> Option<String> {
+    if source.state != OfficialSourceState::Active || !source.enabled {
+        return None;
+    }
+    if let Some(code) = &source.refresh_error {
+        return Some(format!(
+            "Official repository check failed ({code}). The previous catalog remains available."
+        ));
+    }
+    if source.automatic_updates {
+        // A new bundled catalog has no successful remote check yet. Allow it
+        // the same two daily check intervals before raising a stale warning.
+        let since =
+            DateTime::parse_from_rfc3339(source.last_success.as_deref().unwrap_or(registered))
+                .ok()?;
+        if now.signed_duration_since(since) >= Duration::hours(48) {
+            return Some(
+                "Official repository has had no successful check in the last 48 hours.".to_owned(),
+            );
+        }
+    }
+    None
 }
 
 async fn tool_maintenance_findings(pool: &Pool<Db>, row: &DbRow) -> Result<Vec<String>> {
@@ -329,6 +376,83 @@ async fn installation_findings(
         None
     };
     (None, warning)
+}
+
+#[cfg(test)]
+mod official_refresh_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn official_refresh_health_distinguishes_stale_failed_and_intentionally_idle_sources() {
+        let temp = tempfile::tempdir().unwrap();
+        let pool = crate::db::init(&format!(
+            "sqlite:{}",
+            temp.path().join("health.db").display()
+        ))
+        .await
+        .unwrap();
+        sqlx::query(r#"INSERT INTO "AddonSource"
+            ("Id","Kind","Name","RootPath","ManifestJson","ContentSha256","LastScan")
+            VALUES (?, 'official', 'Official', 'official', '{}', 'digest', strftime('%Y-%m-%dT%H:%M:%SZ','now'))"#)
+            .bind(crate::addons::official::BUNDLED_REPOSITORY_ID).execute(&pool).await.unwrap();
+        sqlx::query(r#"UPDATE "OfficialAddonSource" SET "State" = 'active' WHERE "Id" = 1"#)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let health = AddonPlatformHealthCheck::new(pool.clone());
+        let now = Utc::now().timestamp();
+        let fresh = now - 60;
+        let old = now - 49 * 60 * 60;
+        for (enabled, automatic, success, error, expected) in [
+            (true, true, None, None, None),
+            (true, true, Some(fresh), None, None),
+            (true, true, Some(old), None, Some("48 hours")),
+            (true, false, Some(old), None, None),
+            (
+                true,
+                false,
+                Some(old),
+                Some("rate-limit"),
+                Some("rate-limit"),
+            ),
+            (false, true, Some(old), Some("rate-limit"), None),
+            (true, true, Some(fresh), None, None),
+        ] {
+            sqlx::query(
+                r#"UPDATE "OfficialAddonSource"
+                SET "Enabled" = ?, "AutomaticUpdates" = ?, "LastSuccess" = ?, "RefreshError" = ?"#,
+            )
+            .bind(enabled)
+            .bind(automatic)
+            .bind(success)
+            .bind(error)
+            .execute(&pool)
+            .await
+            .unwrap();
+            let result = health.check().await.unwrap();
+            if let Some(message) = expected {
+                assert_eq!(result.status, HealthCheckStatus::Warning);
+                assert!(result.message.contains(message), "{}", result.message);
+                assert_eq!(
+                    result.link.unwrap().link,
+                    "/settings/addons?view=sources#official-source"
+                );
+            } else {
+                assert_eq!(result.status, HealthCheckStatus::Pass);
+            }
+        }
+        // A never-checked source that has outlived its first two daily intervals must surface.
+        sqlx::query(r#"UPDATE "OfficialAddonSource" SET "LastSuccess" = NULL"#)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(r#"UPDATE "AddonSource" SET "LastScan" = strftime('%Y-%m-%dT%H:%M:%SZ', ?, 'unixepoch')"#)
+            .bind(old).execute(&pool).await.unwrap();
+        assert_eq!(
+            health.check().await.unwrap().status,
+            HealthCheckStatus::Warning
+        );
+    }
 }
 
 #[cfg(test)]

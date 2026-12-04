@@ -145,9 +145,122 @@ last page off changes the selection like an add-on binding does. Its response
 carries exact seven-bit rows that the engine applies as physical base rows on
 empty Base pages. The engine's no-hidden-row rule applies unchanged: a page
 with text under a double-height line, or double height on row 23 or 24, is a
-per-page Check issue rather than having those bytes dropped. Refresh after publication, custom pages during published
-Scripted intervals, the element's subpage cycle time and the acceptance
-evidence remain open in the `teletext-support` parity record.
+per-page Check issue rather than having those bytes dropped. New Check results
+also retain validated dynamic-field locations and sources with the exact page
+rows and element revision. Older stored results without that recipe remain
+frozen; refresh must never infer bindings from a later element or link.
+The application can fill or blank only those saved dynamic cell ranges and
+identify affected pages. A read-only field snapshot includes the next actual
+programme/gap boundary; clock-only values need no programme query. The native
+engine also has a distinct ACK-bound display-refresh path: unchanged displays
+use repeat headers when service metadata, magazine data and resource banks are
+identical. Changed dependencies and ordinary publications retain full
+acquisition. Display indices are mapped past the carousel's resource prefix;
+resource lifecycle, exact ACK and programme-clock checks remain unchanged.
+The response monitor distinguishes content revisions and wake times from
+publication/guide expiry. Only future content wakes shorten its polling sleep;
+an overdue wake after a failed read must not create an immediate retry loop.
+The pump dispatches a confirmed same-origin content refresh through the native
+cache-preserving ACK path. Inactive and post-expiry replacements retain full
+acquisition.
+The Base response owner now loads the host producer recipe from the exact,
+digest-checked manual revision. It retains the final published physical rows,
+including fixed editorial cells, and derives only the saved dynamic ranges.
+Programme projections share the existing observation cadence and expose an
+earlier actual programme/gap boundary. Clock fields use local date/time and
+change only at their own boundaries. A failed programme read blanks every
+dynamic field on that logical page, including its clock-only subpages, until
+the programme read recovers; independent clock pages continue. Bounded native
+encoding preserves unrelated displays, declarations and explicit resource
+lifecycles. The original selection is confirmed again after field work, under
+the same deadline and original authority cap. Derived cells cannot renew it.
+The semantic programme transition is retained separately from the next polling
+time. A clock-only render must still refuse data that crosses that retained
+transition. Clock validity concerns only bound fields on healthy logical pages;
+intentionally blank failed fields and unbound clock categories do not expire
+unrelated output. Final origin confirmation also rechecks derived-field validity.
+Reauthorization of the cached original remains independent, allowing due fields
+to refresh under that same original rather than making stale derived cells a
+permanent rejection of their origin. A private UTC test seam runs the actual
+read/derive/encode owner; admission and operation deadlines keep the real
+monotonic clock.
+Field observations belong to each response and preserve the unchanged manual
+origin. A separate field revision and decimal failed logical page numbers travel
+with requested and sink-acknowledged selections. Merely preparing, installing or
+rejecting a proposal cannot imply recovery. The host-local registry retains the
+last acknowledged blank fields after an output ends; a later authored-field receipt clears
+that warning only when no other observed active output still confirms failures.
+Withdrawal and output without field metadata cannot establish field recovery.
+No raw projection error, programme title or mutable element lookup enters these
+diagnostics. Other pages and audio/video remain independent.
+
+Admin source map: `/channels/{id}/teletext`, `TeletextDraftPreview` SSR component,
+`teletext_drafts/output_status.rs`, with data supplied by the existing preview
+server-function boundary and response-owned output observer. This read-only
+status uses native paragraphs and definition lists inside the existing preview;
+no island, shared primitive, new action or JavaScript dependency is added.
+The same SSR status works without JavaScript. Browser proof must distinguish
+requested blank fields from a healthy historical receipt, retain decimal page
+numbers after the stream ends and show the localized Health warning.
+Joined native and browser acceptance remain open below.
+Confirmation of an already published Base original retains its host producer
+membership, including the absence of that producer. Removing the last element
+link cannot revoke saved pages, and a newly linked page cannot become output
+without publication. Installed add-on identities and settings remain exact at
+output confirmation; new Check and new publication retain full current-selection
+equality. Automatic Base guide preparation keeps its existing current installed
+profiles and producer-id checks, restoring only the manual original's host
+membership. Published-source preparation and its post-CPU recheck use this same
+distinction. The absence of a published host source never invokes the mutable
+element planner.
+The background guide coordinator uses the same frozen host-membership comparison
+when classifying dependency changes; only actual installed producer removal can
+disable the guide on that basis.
+Accepted Effective originals use the same host-membership distinction during
+output confirmation and native reconstruction. The host remains a canonical
+Base-origin member beside Scripted On/Off members; every real add-on, Lua
+origin/owner, original interval boundary and stored-original association stays
+exact. New Check, publication requests and generation acceptance keep full
+current-selection equality. The native output reload retains the original
+expiry/deadline and is followed by full artifact and accepted-pointer
+confirmation; historical reload and fresh publication do not gain output
+authority. Later link addition cannot fill a published absence, and removing
+the last element cannot replace saved source bytes or trigger producer/Lua replay.
+Effective automatic guide regeneration also retains the immutable manual host
+source and its presence or absence. Only real Base profiles retain the guide
+worker's existing current-profile refresh behavior; Scripted owners, targets,
+intervals and the original transition remain exact. The native add-on adapter
+checks these published dependencies at resolution and immediately before
+launch; fresh Check still checks full current membership. Unsupported adapters
+refuse this published-source invocation. The same comparison fences derived
+runtime settlement and output confirmation, with manual generation/source,
+lease, qualification and transaction checks unchanged. This does not authorize
+new publication or substitute current element content.
+Native custom-field reads/encoding share the existing response-local bounded
+admission wait used by cached guide confirmation. A temporary occupied slot can
+wait for actual worker release within the original deadline and cadence; it
+cannot create a queue, increase capacity or renew source/operation validity.
+Automatic Base guide regeneration borrows the custom source from the checked,
+immutable original design revision. It changes only the invocation correlation;
+rows, element revisions and field recipes remain exact, even after subsequent
+element edits or deletion. New Check still uses the latest linked elements.
+This reuse retains the existing selection, response, admission and deadline
+fences and grants no independent publication authority. Response-owned
+Effective/Scripted field refresh and joined automatic-guide output now retain the
+published recipe and membership. Actual Lua On/Off ordinary-output proof covers
+page-local field failure/Health/recovery and original interval expiry to the
+independent Base original. Part3c local qualification and required exact-head CI,
+merge and safe task cleanup are complete through PR159/617a2e92. The parity record
+owns exact evidence and the remaining feature requirements. Base refresh/restart/
+reporting remains complete within its recorded scope. PR160 additionally captures
+validated element cycle timing in the immutable original. Native rotation never
+advances before those seconds have elapsed; a due subpage uses the next complete
+page boundary and the existing bounded null-slot capacity. Field/guide refresh
+retains the published timing and applicable phase. Older originals keep their
+legacy transmission behavior until an explicit new Check/publication. Native
+and independently decoded ordinary-output qualification are complete within the
+scope recorded in the parity checklist; CI/delivery are tracked there. Other
+custom-page packages stay open.
 Acceptance needs unit and native publication evidence, one independently decoded
 stream that carries a custom page with refreshed fields next to the TV-guide
 pages, and the Playwright flows for upload, field binding, channel linking and

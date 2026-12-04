@@ -16,7 +16,7 @@ use tracing_subscriber::registry::Registry;
 use tracing_subscriber::{layer::SubscriberExt, reload, util::SubscriberInitExt, EnvFilter};
 use uuid::Uuid;
 
-use crate::host::state::{AppState, IptvAccessTokenVerifier, SystemStartup};
+use crate::host::state::{AppState, SystemStartup};
 
 /// Upper bound on how long shutdown waits for background tasks to drain before
 /// forcing exit, so a stuck task cannot hang the tray "Exit" / `docker stop`.
@@ -34,6 +34,8 @@ const MUXRATE_DEFAULT_MPEGTS_RUN_BAT: &[u8] = b"\xEF\xBB\xBF@echo off\n\n\"{{ FF
 const PCR_DEFAULT_MPEGTS_RUN_BAT: &[u8] = b"\xEF\xBB\xBF@echo off\n\n\"{{ FFmpegPath }}\" -nostdin -threads 1 -hide_banner -loglevel error -nostats -fflags +genpts+discardcorrupt+igndts -readrate 1.0 -i \"{{ HlsUrl }}\" -map 0 -c copy -muxrate {{ MuxRate }} -pcr_period {{ PcrPeriod }} -metadata service_provider=\"ErsatzTV\" -metadata service_name=\"{{ ChannelName }}\" -f mpegts pipe:1\n";
 const READBURST_DEFAULT_MPEGTS_RUN_SH: &[u8] = b"#! /bin/sh\n\n\"$ETV_FFMPEG_PATH\" -nostdin -threads 1 -hide_banner -loglevel error -nostats -fflags +genpts+discardcorrupt+igndts -readrate 1.0 -readrate_initial_burst 6 -i \"$ETV_HLS_URL\" -map 0 -c copy -muxrate {{ MuxRate }} -pcr_period {{ PcrPeriod }} -metadata service_provider=\"ErsatzTV\" -metadata service_name=\"$ETV_CHANNEL_NAME\" -f mpegts pipe:1\n";
 const READBURST_DEFAULT_MPEGTS_RUN_BAT: &[u8] = b"\xEF\xBB\xBF@echo off\n\n\"%ETV_FFMPEG_PATH%\" -nostdin -threads 1 -hide_banner -loglevel error -nostats -fflags +genpts+discardcorrupt+igndts -readrate 1.0 -readrate_initial_burst 6 -i \"%ETV_HLS_URL%\" -map 0 -c copy -muxrate {{ MuxRate }} -pcr_period {{ PcrPeriod }} -metadata service_provider=\"ErsatzTV\" -metadata service_name=\"%ETV_CHANNEL_NAME%\" -f mpegts pipe:1\n";
+const SPARSE_DEFAULT_MPEGTS_RUN_SH: &[u8] = b"#! /bin/sh\n\n\"$ETV_FFMPEG_PATH\" -nostdin -threads 1 -hide_banner -loglevel error -nostats -fflags +genpts+discardcorrupt+igndts -readrate 1.0 -readrate_initial_burst 6 -i \"$ETV_HLS_URL\" -map 0 -c copy -max_interleave_delta 100000 -muxrate {{ MuxRate }} -pcr_period {{ PcrPeriod }} -metadata service_provider=\"ErsatzTV\" -metadata service_name=\"$ETV_CHANNEL_NAME\" -f mpegts pipe:1\n";
+const SPARSE_DEFAULT_MPEGTS_RUN_BAT: &[u8] = b"\xEF\xBB\xBF@echo off\n\n\"%ETV_FFMPEG_PATH%\" -nostdin -threads 1 -hide_banner -loglevel error -nostats -fflags +genpts+discardcorrupt+igndts -readrate 1.0 -readrate_initial_burst 6 -i \"%ETV_HLS_URL%\" -map 0 -c copy -max_interleave_delta 100000 -muxrate {{ MuxRate }} -pcr_period {{ PcrPeriod }} -metadata service_provider=\"ErsatzTV\" -metadata service_name=\"%ETV_CHANNEL_NAME%\" -f mpegts pipe:1\n";
 const DEFAULT_MPEGTS_SCRIPT_FILES: &[DefaultMpegTsScriptFile] = &[
     DefaultMpegTsScriptFile {
         name: "mpegts.yml",
@@ -48,6 +50,7 @@ const DEFAULT_MPEGTS_SCRIPT_FILES: &[DefaultMpegTsScriptFile] = &[
             MUXRATE_DEFAULT_MPEGTS_RUN_SH,
             PCR_DEFAULT_MPEGTS_RUN_SH,
             READBURST_DEFAULT_MPEGTS_RUN_SH,
+            SPARSE_DEFAULT_MPEGTS_RUN_SH,
         ],
     },
     DefaultMpegTsScriptFile {
@@ -58,6 +61,7 @@ const DEFAULT_MPEGTS_SCRIPT_FILES: &[DefaultMpegTsScriptFile] = &[
             MUXRATE_DEFAULT_MPEGTS_RUN_BAT,
             PCR_DEFAULT_MPEGTS_RUN_BAT,
             READBURST_DEFAULT_MPEGTS_RUN_BAT,
+            SPARSE_DEFAULT_MPEGTS_RUN_BAT,
         ],
     },
 ];
@@ -150,6 +154,15 @@ pub async fn run() {
         .expect("database initialisation failed");
 
     init_logging(&startup.pool).await;
+    if startup.schema_status.is_ready() {
+        let repositories = ersatzrs_infra::repositories::make_repositories(startup.pool.clone());
+        ersatzrs_app::jukebox::recover(
+            &repositories.jukebox,
+            &ersatzrs_core::repositories::jukebox::SystemJukeboxClock,
+        )
+        .await
+        .expect("jukebox request recovery failed");
+    }
     ersatzrs_infra::subtitle_cache_nul::repair_once(
         &startup.pool,
         &ersatzrs_infra::file_system_layout::subtitle_cache_folder(),
@@ -247,6 +260,15 @@ pub async fn run() {
         super::artwork_cleanup::TokioArtworkCleanupQueue::channel();
     app_state.artwork_cleanup = std::sync::Arc::new(artwork_cleanup);
 
+    if app_state.system_startup.is_ready() {
+        if let Err(error) = app_state
+            .application
+            .initialize_official_addon_source()
+            .await
+        {
+            tracing::warn!(%error, "bundled official add-on source initialization failed; startup will retry on the next launch");
+        }
+    }
     scan_local_addon_repositories_on_startup(&app_state.pool).await;
 
     let recovered_refreshes =
@@ -281,7 +303,8 @@ pub async fn run() {
 
     let task_handles = super::tasks::spawn_background_tasks(
         super::tasks::HdhrTaskInputs {
-            enabled: !app_state.iptv_access_token_verifier.is_enabled(),
+            enabled: !app_state.legacy_streaming_key_configured
+                && !super::config::hdhr_discovery_disabled(),
             device_uuid: app_state.device_uuid,
             tuner_count: app_state.tuner_count.clone(),
             listen_port: listeners.streaming_addr.port(),
@@ -356,6 +379,44 @@ async fn prepare_streaming_resources() {
     }
     if let Err(error) = create_user_content_folders().await {
         tracing::warn!(%error, "failed to create user content folders");
+    }
+    create_driver_cache_folders(driver_cache_variables()).await;
+}
+
+#[allow(
+    clippy::disallowed_methods,
+    reason = "GPU drivers read these variables directly; they are not ErsatzRS settings"
+)]
+fn driver_cache_variables() -> Vec<(&'static str, Option<std::ffi::OsString>)> {
+    DRIVER_CACHE_VARIABLES
+        .iter()
+        .map(|variable| (*variable, std::env::var_os(variable)))
+        .collect()
+}
+
+/// GPU driver cache variables that ErsatzTV's `Startup.cs` prepares.
+const DRIVER_CACHE_VARIABLES: &[&str] = &["XDG_CACHE_HOME", "CUDA_CACHE_PATH"];
+
+/// Create the folders named by the GPU driver cache variables. Drivers only
+/// create their own subfolder inside them, so an operator who points them at a
+/// fresh volume would otherwise lose every compiled CUDA kernel and shader and
+/// recompile them on each `FFmpeg` launch. Failure only logs a warning, as in
+/// ErsatzTV.
+async fn create_driver_cache_folders(
+    variables: impl IntoIterator<Item = (&'static str, Option<std::ffi::OsString>)>,
+) {
+    for (variable, folder) in variables {
+        let Some(folder) = folder.filter(|folder| !folder.is_empty()) else {
+            continue;
+        };
+        if let Err(error) = tokio::fs::create_dir_all(&folder).await {
+            tracing::warn!(
+                %error,
+                variable,
+                folder = %Path::new(&folder).display(),
+                "failed to create GPU driver cache folder"
+            );
+        }
     }
 }
 
@@ -693,11 +754,18 @@ async fn seed_default_mpegts_script_in(folder: &std::path::Path) -> io::Result<(
         if tokio::fs::try_exists(&path).await? {
             if !script_file.legacy_contents.is_empty() {
                 let existing = tokio::fs::read(&path).await?;
-                if script_file
-                    .legacy_contents
-                    .iter()
-                    .any(|legacy| existing == *legacy)
-                {
+                // Windows packages can seed the same known batch template with CRLF.
+                let batch_lf = (script_file.name == "run.bat")
+                    .then(|| {
+                        std::str::from_utf8(&existing)
+                            .ok()
+                            .map(|s| s.replace("\r\n", "\n"))
+                    })
+                    .flatten();
+                if script_file.legacy_contents.iter().any(|legacy| {
+                    existing == *legacy
+                        || batch_lf.as_ref().is_some_and(|s| s.as_bytes() == *legacy)
+                }) {
                     tokio::fs::write(path, script_file.contents).await?;
                 }
             }
@@ -1045,8 +1113,7 @@ async fn build_app_state(
         tracing::warn!(%error, "failed to reconcile enabled add-on media sources");
     }
     let repositories = ersatzrs_infra::repositories::make_repositories(pool.clone());
-    let iptv_access_token_verifier =
-        IptvAccessTokenVerifier::from_optional_secret(load_iptv_jwt_signing_key());
+    let legacy_streaming_key_configured = legacy_streaming_key_configured();
 
     let device_uuid = if let Some(value) = load_config_value(
         &repositories.config,
@@ -1085,7 +1152,7 @@ async fn build_app_state(
         ffmpeg_runtime,
         device_uuid,
         tuner_count,
-        iptv_access_token_verifier,
+        legacy_streaming_key_configured,
         playout_build_tx,
         scan_work_tx,
         next_engine.locker,
@@ -1095,11 +1162,11 @@ async fn build_app_state(
     Ok(state)
 }
 
-fn load_iptv_jwt_signing_key() -> Option<String> {
+fn legacy_streaming_key_configured() -> bool {
     #[allow(clippy::disallowed_methods)]
-    std::env::var("JWT__IssuerSigningKey")
-        .ok()
-        .or_else(|| std::env::var("JWT:IssuerSigningKey").ok())
+    ["JWT__IssuerSigningKey", "JWT:IssuerSigningKey"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some())
 }
 
 async fn load_config_value(
@@ -1135,6 +1202,28 @@ pub async fn healthz(axum::extract::State(state): axum::extract::State<AppState>
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn driver_cache_folders_are_created_from_configured_variables() {
+        let root = tempfile::tempdir().expect("temporary folder");
+        let cuda = root.path().join("cache").join("cuda");
+        let xdg = root.path().join("cache").join("xdg");
+        let blocked = root.path().join("blocked");
+        std::fs::write(&blocked, b"file").expect("blocking file");
+
+        super::create_driver_cache_folders([
+            ("XDG_CACHE_HOME", Some(xdg.clone().into_os_string())),
+            ("CUDA_CACHE_PATH", Some(cuda.clone().into_os_string())),
+            ("UNSET", None),
+            ("EMPTY", Some(std::ffi::OsString::new())),
+            ("BLOCKED", Some(blocked.join("child").into_os_string())),
+        ])
+        .await;
+
+        assert!(xdg.is_dir());
+        assert!(cuda.is_dir());
+        assert!(blocked.is_file());
+    }
+
     use super::*;
     use std::collections::BTreeMap;
     use std::sync::Mutex;
@@ -1335,6 +1424,27 @@ mod tests {
         assert!(run_bat.contains("ETV_FFMPEG_PATH"));
         assert!(run_bat.contains("MuxRate"));
         assert!(run_bat.contains("PcrPeriod"));
+    }
+
+    #[tokio::test]
+    async fn seed_default_mpegts_script_upgrades_shipped_teletext_timestamp_templates() {
+        let root = tempfile::tempdir().unwrap();
+        let batch = std::str::from_utf8(SPARSE_DEFAULT_MPEGTS_RUN_BAT)
+            .unwrap()
+            .replace('\n', "\r\n");
+        tokio::fs::write(root.path().join("run.bat"), batch)
+            .await
+            .unwrap();
+        tokio::fs::write(root.path().join("run.sh"), SPARSE_DEFAULT_MPEGTS_RUN_SH)
+            .await
+            .unwrap();
+        seed_default_mpegts_script_in(root.path()).await.unwrap();
+        for name in ["run.bat", "run.sh"] {
+            let updated = tokio::fs::read_to_string(root.path().join(name))
+                .await
+                .unwrap();
+            assert!(updated.contains("{{ TeletextTimestampFlag }}"));
+        }
     }
 
     #[tokio::test]

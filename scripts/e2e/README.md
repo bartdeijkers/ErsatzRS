@@ -1,5 +1,8 @@
 # TSDuck playback gate (E2E)
 
+For the two-airing channel 1 test with audio switching and rendered DVB
+subtitles, follow [Test channel 1 playback in VLC](../../docs/how-to/test-channel-one-vlc.md).
+
 ## Protected DRCS editor dependency trial
 
 Use the same pinned QTM1.0/cac2167 binary, image, Qt6.10.2 SDK and visible X11
@@ -992,6 +995,19 @@ and non-strict captures retain the original failure. This does not prove caption
 content or completeness: exact source-bound cue, transition and clear evidence
 is still required separately. Run `bash scripts/e2e/test-tsduck-delivery.sh` for
 the bundled positive, rejection, delivery and retention regressions.
+
+The fixed page888 recovery-boundary trial has a maintainer-approved alternative
+(2026-11-13): `analyze_ts` may receive the exact qualified caption source and
+the original complete-AV-PES capture prefix as its fourth and fifth arguments.
+It independently rederives native-effective source cue timing within the same
+8 ms from matching coded video and selected audio in both programme epochs.
+The source fixture hash, raw subtitle PES, counts, endpoints, monotonicity and
+three-second absolute clock bound remain checked. Raw cadence flags stay in the
+analysis and source report; all other strict checks and the separate glyph/clear
+oracle remain required. This does not change the generic qualifier or establish
+receiver delivery-deadline conformance. Run
+`python3 -W error -m unittest discover -s scripts/e2e -p test_teletext_source_cue_clock.py`
+for its positive and adversarial controls.
 
 ### A note on PCR jitter
 

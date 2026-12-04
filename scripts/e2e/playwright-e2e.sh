@@ -252,6 +252,8 @@ trap cleanup EXIT INT TERM
 # otherwise replace/remove pkg files while this host is serving its pages.
 log "snapshotting the matched server and site into the isolated test runtime"
 cp "$SERVER_BIN" "$TMP_ROOT/$(basename "$SERVER_BIN")"
+mkdir -p "$TMP_ROOT/assets"
+cp -R "$REPO_ROOT/assets/official-addons" "$TMP_ROOT/assets/"
 mkdir -p "$TMP_ROOT/site"
 cp -R "$SITE_ROOT/." "$TMP_ROOT/site/"
 SERVER_BIN="$TMP_ROOT/$(basename "$SERVER_BIN")"
@@ -330,6 +332,7 @@ E2E_BASE_URL="$BASE_URL" \
 E2E_DB_PATH="$DB_PATH_ENV" \
 ERSATZRS_DB_PATH="$DB_PATH_ENV" \
 E2E_APP_STATE_DIR="$APP_STATE_DIR_ENV" \
+E2E_APP_DATA_DIR="$APP_DATA_DIR_ENV" \
 E2E_SERVER_BIN="$(native_env_path "$SERVER_BIN")" \
 E2E_SITE_ROOT="$SITE_ROOT_ENV" \
 E2E_SPONSORBLOCK_HOST_LOG="$(native_env_path "$TMP_LOG")" \

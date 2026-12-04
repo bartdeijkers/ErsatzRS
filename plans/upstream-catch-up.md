@@ -1,11 +1,13 @@
 # Upstream ErsatzTV catch-up
 
-## Accepted catch-up through row 289 (2026-11-13)
+## Accepted catch-up through row 296 (2026-11-18)
 
-UCU-00–16 are Complete within their accepted scopes. UCU-16 closes rows286–289
-through the fixed terminal `c41969b3bba66f14bf1d0be9e041b52218f65871`.
-The accepted baseline is owned only by docs/automation/parity-baseline.md.
-Rows 290–296 are observed and pending outside the accepted window.
+UCU-00–16 and the UCU-16 continuation are Complete within their accepted
+scopes. The seven continuation rows close in order through the fixed
+`9c6b3deaca1feb0639134b880e8dd5eed225ee6d` boundary. The
+[authoritative Pin table](../docs/automation/parity-baseline.md) owns the
+accepted baseline. Milestone `ucu-16-continuation` owns the exact qualification,
+source and delivery evidence. The accepted Classic window remains rows286–289.
 
 Milestone `ucu-16` owns the finite acceptance list, source 237008bd, all four
 required private package/runtime scopes, canonical local gates and full
@@ -25,15 +27,165 @@ of non-applicability. Earlier accepted UCU windows and Phase9 stay closed.
 | Window | Ordered rows | Fixed terminal revision | Current state |
 | --- | --- | --- | --- |
 | UCU-13 | 255–259 | v26.11.5 / `d5482b7f06b06de3f117bfb5010f4e27e37209a2` | Complete |
-| UCU-14 | 260–271 | v26.11.6 / `d3a653346fc5f3080f54c93e6b2c6dfbf22a812e` | Complete; advisory debt remains unverified |
+| UCU-14 | 260–271 | v26.11.6 / `d3a653346fc5f3080f54c93e6b2c6dfbf22a812e` | Complete; advisory closed as not applicable (2026-11-21) |
 | UCU-15 | 272–285 | v26.12.0 / `53b3b42a02533ad8e72af09565b494f2b19e40fc` | Complete; Native retained |
 | UCU-16 | 286–289 | `c41969b3bba66f14bf1d0be9e041b52218f65871` | Complete; Native retained |
+| UCU-16 continuation | 290–296 | `9c6b3deaca1feb0639134b880e8dd5eed225ee6d` | Complete |
+| UCU-16 v26.13.0 | 297–309 | v26.13.0 / `50ba609df3a2c139a7fb4ca8761d52ecdce42463` | Complete; managed Next v0.2.7 adopted |
 
-The ledger contains **296 observed rows**. All **289 rows in the approved
-window** have a disposition. The remaining **7 rows are pending**. Approved Deferred
-rows remain explicitly unverified. The source-map notes below retain their original
-component scope and historical pre-acceptance wording. The terminal ledger and
-owning milestones carry final acceptance, required proof and preserved failures.
+The ledger has **317 observed commits, 317 processed and 0 awaiting disposition** (rows 310–317 registered by the daily catch-up routine on 2026-11-22, 2026-11-24, 2026-11-26, 2026-12-02 and 2026-12-03). Row 315 moves upstream Next to v0.2.9; that worker qualified in PR 224, is published unchanged as `next-0.2.9-e9c1a7be-ersatzrs.1` and is adopted for managed playback on 2026-12-02 (ucu18-next-v029 resolved). No upstream release follows row 315 yet, so the Pin table stays at v26.14.0. Rows 310–312 move upstream Next to v0.2.8; that worker qualified in PR 210, is published unchanged as `next-0.2.8-9d4635cf-ersatzrs.1` and is adopted for managed playback together with the Pin table advance to v26.14.0 on 2026-11-26. Rows 297–309 have dispositions through upstream v26.13.0, and the Pin table advanced to that release on 2026-11-21 by maintainer approval. The rows 305, 307 and 308 Next worker (Next v0.2.7) qualified on all four required targets, is published unchanged as `next-0.2.7-aa0aedb5-ersatzrs.1` and is adopted for managed playback in the same delivery.
+Each row has an individual disposition. Approved Deferred rows retain their
+recorded scope. The source maps below preserve the original checkpoints.
+
+### Accepted UCU-16 continuation (2026-11-18)
+
+PR165 delivered exact source tree `a8151363726cfac1b082174377bcca69f1d7c694`
+on `main` at `24c1fe6e`. Full recovery CI `44268846381` and protected Ready CI
+`44271486531` pass. Milestone `ucu-16-continuation` retains the original
+failure, the successful unchanged source-run checks, the independently
+verified artifacts and the full four-platform and playback proof. Native Linux
+and Windows passed playback with their private packages. ARM64 and ARMv7
+passed build, package and QEMU software execution. Native ARM, macOS and
+unavailable hardware retain their approved deferrals.
+
+The qualified Next release remains pinned to the exact approved asset set.
+Linux and Windows verify anonymous cold acquisition and unchanged managed
+restart. Native remains selectable alongside Next. The local checkpoints
+below describe their evidence as it was gathered before this delivery.
+
+#### Row290 source map and local repair package
+
+Exact source `84caf129c8b5b286434004cb3dc235ea9ea00bb3` changes seven paths:
+fallback provider/tests, metadata repository/interface/backfill tests, local scan
+handler and changelog. The six new fallback dates are already stamped by Rust's
+existing generic, music-video and remote-stream insertion paths. Existing-row
+repair was missing: the persisted public-rescan regression retains year1 before
+the fix (`row290-baseline.log`), independently of the earlier invalid fixture.
+
+The scanner now repairs only exact unset UTC dates in the selected library path,
+using first-version/file creation time, .NET's Unix fallback where necessary and
+a future-time clamp. Reads use bounded64-row batches outside writer transactions;
+writes retain the existing managed-operation lease fence and compare the old
+value. Existing metadata IDs, dates, titles, update timestamps and international
+tracks survive. Missing/pathless files stay unchanged. Search reads SQL dates
+directly, so no separate index rebuild or scheduling checkpoint reset is added.
+Search Projection Health counts unresolved logical local owners and points to a
+rescan; it clears when the persisted dates are repaired. No migration is needed.
+
+Local scanner/Health selection:320 pass; its six loopback-mock failures are
+sandbox socket-bind denials. The identical six pass with loopback permitted,
+composing326 passing cases. Existing teletext write-fence cases remain green.
+All six backfill query plans use existing path/owner/version/file indexes; the
+bounded candidate order uses a temporary sort. Receipts and exact source hashes:
+`tmp/evidence/ucu16-tail-9c6b3dea/row290-source-audit.json` and adjacent logs.
+Final integrated local selection47/47 passes, including nine-culture Health
+messages, all existing i18n checks and the platform-independent exact-date
+search oracle. Strict affected all-target lint also passes; the local stopping
+condition is Complete. This is not an accepted row disposition or window
+qualification. Canonical evidence belongs to milestone ucu-16-continuation;
+Row291's following local package is also Complete; row292 is next.
+
+Hydration source map for the Health message: `/system/health`, SSR `HealthPage`,
+existing `HealthIsland`/`render_row`, persisted `AdminHealthSnapshot` and
+`load_health_snapshot`/`RefreshHealthSnapshot`. The ordinary refresh POST and
+no-JS table retain their current behavior. Only `health_check_message_text` and
+nine language files change; no DOM/island boundary changes. Required existing
+browser target: `tests/e2e/health-refresh.spec.ts`, headed Chromium/Firefox,
+including refresh/recovery and no-JS. Matched-bundle/final browser acceptance
+remains with the owning continuation milestone.
+
+#### Row291 source map and session-settings package
+
+- Exact ErsatzTV source `46a334c4ca024b302bda819b6e58629ee454919a`:
+  `ChannelConfigConverter`, `StartFFmpegNextSessionHandler`, generated channel
+  config/types, converter regressions, FFmpeg settings helper text, changelog
+  and Next pin (`8c75907eb72b1160a55308348754bc666b45203c`).
+- Persisted inputs: channel `IdleBehavior`, `ffmpeg.segmenter.timeout_seconds`
+  (default60) and `ffmpeg.segmenter.initial_segment_count` (default1).
+  Keep Running emits idle0. Readiness1–3 is omitted,4–10 is honored, above10
+  caps at10. The worker owns configured idle expiry; real viewer activity owns
+  heartbeat touches. Capacity, cancellation, process-tree cleanup, refresh,
+  normal/preview isolation and on-demand checkpoints remain host-owned.
+  Browser previews retain their existing expiring producer even when the
+  separate live channel is Keep Running (ADR0095).
+- Existing Rust UI/settings validation and persistence already expose both
+  global inputs and the channel's idle choice. `NextHost::configuration`,
+  `protocol::ChannelConfig`, `NextSession::monitor` and the HLS/TS demand paths
+  define their actual Next behavior. Before this work the wire config had no
+  session block; the host owned idle expiry and touched the heartbeat every5s.
+- Runtime boundary: published Next025 lacks SessionConfig. ADR0131's retained
+  indexed-reader patch already advertises channel schema0.1.4 for a different
+  additive extension. Upstream0.1.4 introduces session fields. A schema URI or
+  pin label alone therefore cannot prove this contract. Qualify an exact fixed
+  successor with all required existing patches/retirement controls; do not
+  mutate the accepted pin or operator installation while preparing it.
+- Consumer blockers discovered during mapping: the MPEG-TS wrapper's explicit
+  programme-segment admission would wait for a requested20 while Next only
+  publishes10; ordinary HLS trusts worker readiness. Next master/preview/wrapper
+  requests also retain a hard20s deadline, too short for readiness10 with the
+  worker's12s publication lead. Cap wrapper admission at10 and derive one
+  overall Next request deadline from the persisted startup budget; preserve
+  Native deadlines and keep every read bounded.
+- Smallest initial trial: persisted normal/browser-preview config regression
+  through the real host, using upstream defaults, Keep Running, custom timeout,
+  omitted low readiness and a capped high request. Preserve actual selected
+  audio/subtitles, profile settings and explicit Native/legacy paths.
+- Local stopping condition: source-backed config/persistence regression and
+  supervised viewer-heartbeat/idle/readiness evidence pass without weakening
+  existing cleanup/continuity. Real successor/package/window/platform acceptance
+  stays mandatory and separate. No substitute host-only setting is accepted.
+
+#### Row292 scan projection and subtitle source map
+
+- Exact source `6bbb38d86bb5065ced69bfb0a034b35d0d34f74d` changes ten paths:
+  `NextPlayoutDependents.ForLibrary`, `ScannerService`, subtitle-path query,
+  internal subtitle transport, `PlayoutItemConverter` and its tests, dependency
+  tests, two C# test/nullability corrections and the changelog. No UI form or
+  validator changes. The application operation must synchronize the affected
+  Next channels after a successful local/Plex/Jellyfin/Emby scan.
+- Dependency identity: a distinct Next channel number, rooted in persisted
+  `PlayoutItem -> MediaItem -> LibraryPath -> Library`, including mirrors whose
+  source may use Native. Unrelated libraries/channels must not be notified.
+  Existing `ChannelRuntime` projection notifications reach live and preview
+  registries without touching viewers, restarting workers or rebuilding schedules.
+- Rust path: application scan execution and cleanup/admission gates in
+  `ersatzrs-app`, `NativeScanRuntime`, existing Next dependency resolver and
+  `NativeChannelRuntime`. The original gap omitted the projection update;
+  the completion gate now uses these existing boundaries while retaining
+  managed-claim ownership and scheduler intents.
+- Current local evidence: scan notification and known/unknown hint components
+  pass82 composed controls, strict lint and seven existing real text runtime
+  cases. Milestone `ucu-16-continuation` owns exact runs and scope. The row is
+  still In progress. A real post-publication barrier reproduces sidecar removal
+  killing FFmpeg/Next before readiness, despite a passing present-file AV/caption
+  control. The original negative is retained. ADR0136's local caption relay
+  closes that local component with all four mutations in both Burn and Convert,
+  nine grant/HTTP controls, seven existing text cases and strict affected lint.
+  The completed provider/prepared continuation is retained in the owning milestone.
+- Ordinary provider continuation: `provider_caption_source.rs` reuses the
+  caption grant, authenticated provider fetch and Burn cache. A full mutable
+  subtitle digest reproduced a20s readiness failure after row removal. Signed
+  AV authority now preserves occurrence, source, selected AV and provider roots
+  while the original caption can become empty. Final35 controls include16
+  provider races and the retained local/text/HTTP proof, plus per-source artifact
+  reuse across occurrences. Exact pins and source-owned intents keep their
+  strict paths; the optional-intent and private-preview boundaries are locally closed in the finite milestone list.
+- Subtitle audit: upstream adds an empty ASS response for stale/pathless subtitle
+  IDs. The initial Rust audit found no equivalent mutable subtitle-ID transport;
+  ADR0136 now qualifies the ordinary local/provider/prepared and private-preview
+  boundaries. The finite local list is closed; shared window acceptance remains mandatory.
+  Preserve exact pinned-selection failure and existing source authority.
+- Probe contract: standalone SRT/subrip/mov_text maps to subrip/srt, ASS/SSA to
+  ass/ass and WebVTT/VTT to webvtt/webvtt, always standalone stream0. Unknown
+  codecs retain normal probing. Embedded multiplexed tracks retain media hints;
+  prepared extracted/provider/generated bytes need hints for their actual format.
+- Initial proof: public application scan against persisted dependencies with
+  real local scanner and live/preview spies, plus actual serialized subtitle
+  source regressions. Stopping condition: successful scans notify only affected
+  Next consumers, failure/cleanup gates cannot notify, schedule rows remain
+  intact, stale/pathless subtitle cases and known/unknown hints have faithful
+  source-backed controls. Required decoded playback/window/platform proof stays
+  with the continuation milestone; no live library is mutated.
 
 ### UCU-16 source maps (initial work on 2026-11-11)
 
@@ -206,8 +358,8 @@ absence of a public advisory is not evidence of non-applicability. Keep an exact
 external blocker if necessary. Maintainer amendment2026-11-07 explicitly defers
 row271 as unverified later work under parity debt
 `ucu14-windows-advisory-applicability`; it no longer blocks this catch-up or
-the approved runtime publication. Retain the applicability/fix obligation and
-resume it when upstream details become available; do not claim a security fix.
+the approved runtime publication. On 2026-11-21 the maintainer closed it as not
+applicable to ErsatzRS (a .NET Windows build concern); no security fix is claimed.
 Audit the terminal Next and FFmpeg changes as
 behavior, not a reason to adopt ErsatzTV's FFmpeg8 or remove working features.
 Retain FFmpeg9, drawvg and current verified packages unless a demonstrated gap
@@ -1593,15 +1745,15 @@ Canonical acceptance, finite completion list and evidence: `ucu-12` in
 ## Accepted UCU-12 target and ledger state
 
 - Initial pin: `0d301df5e8512fdfccf3a611188d27ab1690ee31` (row 0; no upstream commit processed).
-- UCU-15 fixed target (2026-11-07): v26.12.0 / `53b3b42a02533ad8e72af09565b494f2b19e40fc`
-  — prep for release v26.12.0; supersedes the earlier `06c008b4` observation.
+- Active continuation target (verified live2026-11-16):
+  `9c6b3deaca1feb0639134b880e8dd5eed225ee6d` — chore: update next (#3146).
+  This fixes the new work boundary; it does not advance the accepted Pin table.
 - Fixed accepted UCU-12 target (verified 2026-10-24): `f640c252276d008a5e1697fbfbb65a65fc352a5a`
   — docs: prep for release v26.11.4.
-- UCU-16 completed the Classic window at row 289 (`c41969b3`). Rows 290–296 retain their
-  provisional source notes pending review in a subsequent window.
-- The v26.12.0 release baseline covered the first 285 commits. UCU-10, UCU-11
-  and UCU-12 retain their original completed boundaries. UCU-13 (rows 255–259),
-  UCU-14 (260–271) and UCU-15 (272–285) are complete.
+- See the current ledger counter at the top of this plan.
+- Completed windows through row289 retain **0 pending rows**. The authoritative
+  Pin table owns the accepted boundary. UCU-10–15 retain their completed scopes;
+  UCU-16 rows286–289 remain Complete. The accepted continuation covers rows 290–296.
   The original plan covered 152 through
   `495e3799`; the maintainer expanded the target to the latest upstream commit
   on 2026-09-19, so the ten newer commits are also pending in this ledger. The 2026-09-22
@@ -6902,7 +7054,7 @@ Schema rows and the random-start cluster retain the original plan's cautions.
 | 268 | `0378f80c` | fix: dont pass jwt when disabled (#3120) | Port | JWT-safe conditional IPTV URLs | `21419be2` | ucu-14; bare-token validation rejects URL/control metacharacters and disabled JWT emits no token. This tested behavior is not attributed to the unpublished advisory. |
 | 269 | `507002dd` | build: bump next and ffmpeg (#3121) | Adapt (ADR 0130) | Fixed runtime and hardware-safety corrections | `3bcf60f1; 21419be2` | ucu-14; consolidate applicable AMF/QSV/runtime source corrections in FFmpeg9/Next025 with independent source/software proof. Unsupported native hardware remains approved unverified debt, not inferred success. |
 | 270 | `d314d147` | build: next v0.2.4 and ffmpeg 8.1.2-7 (#3122) | Adapt (ADR 0130) | Stable checksum-pinned first-party runtimes | `3bcf60f1; 21419be2` | ucu-14; released FFmpeg2.0.10 and Next025 replace intermediate upstream pins. All37 anonymous assets and four package sets match qualified checksums; AMF-specific physical behavior remains unverified. |
-| 271 | `d3a65334` | prep for release v26.11.6 | Deferred (maintainer approval) | Unverified Windows advisory applicability | `21419be2; bac9e119` | ucu-14; explicit2026-11-07 amendment permits closure while retaining ucu14-windows-advisory-applicability. Source and official-package audits do not identify an authoritative fix. GHSA-qrh2-626h-76m2 is neither fixed nor inapplicable by this disposition; resume when authoritative details appear. |
+| 271 | `d3a65334` | prep for release v26.11.6 | N/A (maintainer decision 2026-11-21) | Windows advisory not applicable to ErsatzRS | `21419be2; bac9e119` | ucu-14; explicit2026-11-07 amendment permits closure while retaining ucu14-windows-advisory-applicability. Source and official-package audits do not identify an authoritative fix. On 2026-11-21 the maintainer closed GHSA-qrh2-626h-76m2 as not applicable to ErsatzRS (a .NET Windows build concern); no ErsatzRS fix is claimed. |
 | 272 | `4e17aad3` | feat!: remove legacy engine (#3123) | Adapt (maintainer decision) | Native and Next remain supported | `21419be2` | ucu-15; decline upstream Native removal and bulk migration. Stored engine/profile choices, Native routes, controls, tracks and teletext remain supported beside the managed Next default. Current both-engine playback and UI proof pass. |
 | 273 | `244c6a15` | build: bump next and ffmpeg (#3124) | Adapt (ADR 0130) | Separate-input buffering and runtime safety | `3bcf60f1; 21419be2` | ucu-15; qualified FFmpeg9/Next025 retain applicable queue/surface and clock corrections. Existing unchanged buffering/caption regressions and four-target software playback pass; unavailable QSV hardware is unverified. |
 | 274 | `4df5b69e` | build: bump next (#3125) | Adapt (ADR 0130) | Low-frame-rate Native NVENC and OpenCL safety | `21419be2` | ucu-15; numeric B-frame/GOP limits, vendor loader behavior and software fallback are reconciled.71 focused cases and four actual Windows FFmpeg210 H264/HEVC1fps outputs preserve frames, timestamps and keyframes; Next retains its fixed source. |
@@ -6922,10 +7074,31 @@ Schema rows and the random-start cluster retain the original plan's cautions.
 | 287 | `e51ac60c` | fix: classic schedule discard to fill (#3137) | Port | classic-scheduling | `cfbce4ce; 237008bd` | ucu-16; accepted 2026-11-13. Saved discard budgets reach the scheduler. Exact40/40/40/15-minute fixtures, bounded skips/reset/exhaustion, tails/fallback, following-item transition and rejected cursor/filler rollback pass, including production SQLite restart/Continue/Refresh. Required four-platform and final proof is owned by milestone ucu-16. |
 | 288 | `a143968e` | fix: classic schedule bug fixes (#3138) | Port | classic-scheduling | `cfbce4ce; 237008bd` | ucu-16; accepted 2026-11-13. Actual show/music-video-artist/song-album-artist/movie/other-video groups use distinct complete keys and independent persisted anchors. Custom shrink/empty resume, ungroupable fallback, duplicate membership, all supported orders, Continue/Refresh and unsafe-checkpoint refusal pass. Milestone ucu-16 owns required final/platform proof. |
 | 289 | `c41969b3` | fix: classic filler expression and random count (#3139) | Adapt (ADR 0098) | classic-scheduling | `cfbce4ce; 237008bd` | ucu-16; accepted 2026-11-13. Chapter filtering preserves source values; seeded Random Count advances across persisted restart/Continue/Refresh with rollback and Health guards. Approved option2 rejects unknown parameters and preserves whole content/padding without internal breaks on invalid expressions, with redacted preset diagnostics. Required four-platform/final proof passes; existing YAML chapter-expression debt remains separate. |
-| 290 | `84caf129` | fix: local library date added (#3140) |  |  |  | Pending, unassigned. Provisional assessment: Adapt, half already covered. Upstream gives fallback metadata (missing NFO or other metadata errors) a `DateAdded` of now, and backfills existing local items whose `DateAdded` is unset with the file's creation time on the next library scan (`IMetadataRepository.BackfillDateAdded`, `ScanLocalLibraryHandler`). Our scanner already stamps `DateAdded` on fallback inserts (`crates/ersatzrs-scanner/src/lib.rs:3406`, `insert_fallback_metadata`); the audit should check whether rows written before that existed carry an empty `DateAdded`, and whether a creation-time backfill on rescan is needed. Upstream evidence: `BackfillDateAddedTests`, `FallbackMetadataProviderTests`. |
-| 291 | `46a334c4` | feat: send idle and ready config values to next (#3141) |  |  |  | Pending, unassigned. Provisional assessment: Adapt, with a Next pin bump to the develop line (`v0.2.6-8c75907e-develop`). Channel config moves to version `0.1.4` and gains a `session` block: `idle_timeout_seconds` is 0 (never idle) for **Idle Behavior > Keep Running**, otherwise the FFmpeg segmenter timeout (default 60); `ready_segment_count` is sent only when **HLS Segmenter Initial Segment Count** exceeds Next's new default of 3, capped at 10. Audit starts at our channel-config version selection `crates/ersatzrs-infra/src/next_engine/host.rs:262` (already knows `0.1.4`) and the idle timeout we pass to the session (`crates/ersatzrs-infra/src/next_engine/host.rs:129`); confirm Keep Running and the initial-segment setting reach Next. |
-| 292 | `6bbb38d8` | fix: sync next playout after library scan (#3142) |  |  |  | Pending, unassigned. Provisional assessment: Adapt, three linked behaviours. (1) After every library scan upstream re-syncs Next playouts for the channels whose items come from that library (`NextPlayoutDependents.ForLibrary`, `ScannerService`), so items whose subtitles a scan replaced no longer play fallback filler. (2) The internal subtitle endpoint serves an empty subtitle for a stale or path-less subtitle id instead of failing the whole item. (3) Text subtitles (srt/mov_text, ass/ssa, webvtt) now carry a probe hint so Next stops probing them before each item. Audit starts at our persisted probe hints `crates/ersatzrs-infra/src/next_engine/probe_hint.rs:70` (subtitle hints) and at whether a completed scan triggers Next publication (`crates/ersatzrs-infra/src/next_engine/publication.rs:57`); also check our subtitle-serving route for the stale-id case. Upstream evidence: `NextPlayoutDependentsTests`, `PlayoutItemConverterTests`. |
-| 293 | `d1e6d52e` | build: ffmpeg 8.1.2-41c82b12-develop (#3143) |  |  |  | Pending, unassigned. Provisional assessment: likely Covered by our FFmpeg 9 line, one check. Upstream moves ErsatzTV-ffmpeg to the develop build `8.1.2-41c82b12-develop` (with `last_release` 8.1.2-8) to backport an FFmpeg 9.x fix: the `subtitles` filter now uses complex (HarfBuzz) shaping by default, so Arabic lam-alef ligatures (such as in بلا) no longer show a box in burned-in text subtitles when the font lacks U+FEFF. ErsatzRS runs FFmpeg 9 and builds with `--enable-libharfbuzz` (`crates/ersatzrs-ffmpeg/src/version.rs:82`); the audit should confirm our `subtitles_filter` (`crates/ersatzrs-ffmpeg/src/filter/simple.rs:303`) gets complex shaping by default on the managed runtime, ideally with an Arabic burn-in fixture. International subtitle surface. |
-| 294 | `fafd9b43` | perf: optimize playout builds (#3144) |  |  |  | Pending, unassigned. Provisional assessment: Adapt or N/A, performance only. Upstream adds a per-build `CollectionItemsCache` so smart, multi and playlist collections load once per playout build instead of once per use in classic schedules, block schedules and playlists, and loads enumerator state with its owner instead of per fill group/anchor. No behaviour change is intended. Audit starts at our per-name collection loaders `crates/ersatzrs-infra/src/repositories/scheduling.rs:1545` (`collection_items_by_name`) and `:1641` (`smart_collection_items_by_name`): check whether a build re-queries the same smart collection repeatedly, and measure before adapting. |
-| 295 | `1a566770` | fix: jellyfin external stream order (#3145) |  |  |  | Pending, unassigned. Provisional assessment: Port, likely a real gap. Jellyfin lists external streams (sidecar subtitles, external audio) before the file's own streams, so raw indexes are shifted; compatible servers such as Silo list them last. Upstream's old fix subtracted the highest external index, which gave negative video/audio indexes when external streams came last and broke Next playback (`expected u32`). The new `SourceStreamIndex` subtracts only the external streams that precede each index, and a migration rescans affected Jellyfin movies and episodes. Our projection writes Jellyfin's raw index unchanged (`crates/ersatzrs-infra/src/jellyfin/projection.rs:440`, `index: stream.index.unwrap_or_default()`) and only filters external streams out of the source declaration (`:390`); the audit should check whether audio/subtitle selection maps to the wrong source stream when external streams are present, port the per-index correction, and decide on a rescan of affected Jellyfin items. International audio/subtitle surface. |
-| 296 | `9c6b3dea` | chore: update next (#3146) |  |  |  | Pending, unassigned. Provisional assessment: Adapt for the pin, with one behaviour to prove. Next moves to `v0.2.6-6c9e0cf7-develop`, and the channel config gains a cache folder (`FileSystemLayout`, `cache/next`) so Next scales a still-image watermark once and caches it instead of scaling it for every frame; that fixes streams falling below realtime with large still-image watermarks on slow CPUs. Our Next pin stays on the ErsatzRS-next 0.2.5 line, so the pin follows the next rebase; the audit should check whether our Next channel config needs the cache directory and where Next watermarks are projected (`crates/ersatzrs-infra/src/next_engine/graphics.rs:92`). The native pipeline is unaffected. |
+| 290 | `84caf129` | fix: local library date added (#3140) | Port | scanner | `2f49534d, b7ed5cbe` | ucu-16-continuation. Accepted 2026-11-18. Ordinary rescans restore unset creation dates within the library and claim boundary. SQLite reopen, search, repeated scans, missing files, metadata and international tracks are covered. |
+| 291 | `46a334c4` | feat: send idle and ready config values to next (#3141) | Adapt (ADR 0135) | mpeg-ts-channel-streaming | `2f49534d, 81468d07` | ucu-16-continuation. Accepted 2026-11-18. Saved readiness and idle settings reach Next, including omission, capped buffering and viewer-owned demand. The actual archived worker is refused before publication. Native playback and preview expiry remain supported. |
+| 292 | `6bbb38d8` | fix: sync next playout after library scan (#3142) | Adapt (ADR 0136) | playout-rebuild-on-impacting-changes | `2f49534d, 5451f767` | ucu-16-continuation. Accepted 2026-11-18. Successful scans refresh dependent Next projections without resetting scheduling. Stale sidecars preserve decoded AV and selected audio through local, provider and prepared sources. Source, session and publication authority remain fenced. |
+| 293 | `d1e6d52e` | build: ffmpeg 8.1.2-41c82b12-develop (#3143) | Covered | ffmpeg-9-performance-and-support | `7477ccc0` | ucu-16-continuation. Accepted 2026-11-18. The supported FFmpeg 9 runtime already renders complex Arabic ASS and SRT shaping. Paired complex and simple renders and independent glyph controls establish coverage. |
+| 294 | `fafd9b43` | perf: optimize playout builds (#3144) | Port | classic-scheduling | `096ac73d` | ucu-16-continuation. Accepted 2026-11-18. Classic, next preview and block builds share immutable smart-source results within a build. Batched artist membership preserves hit order, independent playout choices and refresh continuity. |
+| 295 | `1a566770` | fix: jellyfin external stream order (#3145) | Adapt (ADR 0137) | scanner | `8e99a05f, a1a5e30a, b006a45e` | ucu-16-continuation. Accepted 2026-11-18. A separate physical map preserves logical Jellyfin track IDs, stored paths and pins across rescans and SQLite reopen. Real Native and Next playback verifies external-first, external-last and interleaved layouts with international tracks. |
+| 296 | `9c6b3dea` | chore: update next (#3146) | Adapt (ADR 0135) | upstream-baseline-catch-up | `1b6c88d0, a0288bba, 93c97b42` | ucu-16-continuation. Accepted 2026-11-18. The fixed Next successor retains all thirteen corrections and the indexed, selected-track and caption safeguards. Four qualified packages, exact public assets and native Linux and Windows cold and cached acquisition verify the managed pin. |
+| 297 | `bb54ad40` | build: ffmpeg 8.1.2-9 (#3147) | N/A | ffmpeg-9-performance-and-support | `docs(status): assess dependency and runner changes through row 304` | Only the upstream FFmpeg 8 packaging pin changes. ErsatzRS ships FFmpeg 9, with Arabic shaping verified at row 293 (7477ccc0). |
+| 298 | `4b7230b7` | chore: update next (#3148) | Covered | ffmpeg-filter-graph | `48f46423` | Eight Native FFmpeg 9 encodes with scaled RGB PNG and full-range JPEG watermarks preserved the limited-range H.264 tag and all luma samples outside the overlay. The scaled permanent-watermark argv snapshot also passed. The managed Next pin follows its separate qualification process. |
+| 299 | `b04c2422` | chore: update next (#3149) | Port | mpeg-ts-channel-streaming | `91d75ca5` | Classic, Block, YAML and Lua can clip filler or media to a positive window shorter than a frame. Native HLS and MPEG-TS now advance to the next item before encoding that window, using the effective output frame rate. Retained startup admission, cancellation and producer cleanup also apply across the skip. |
+| 300 | `738633eb` | chore: update dependencies (#3150) | N/A | upstream-baseline-catch-up | `docs(status): assess dependency and runner changes through row 304` | The NuGet upgrades affect .NET applications and test tools. The Next tag is managed independently under the row 296 pin contract. |
+| 301 | `ddb16b6c` | fix: refit updates missing from last commit (#3151) | N/A | scanner | `docs(status): assess dependency and runner changes through row 304` | The Refit 17 serializer change has no Rust dependency counterpart. Jellyfin and Emby models.rs deserialize TotalRecordCount and ProductionYear as integers. Plex uses string ratingKey and integer totalSize in plex.rs. Quoted integer compatibility in the upstream regression fixture remains scanner debt. |
+| 302 | `8b2af35c` | fix: remove jwt streaming auth (#3152) | Port | mpeg-ts-channel-streaming | `20ff1b69` | Removed streaming JWT generation, propagation and validation. IPTV and HDHomeRun refuse requests while either legacy signing-key variable is present. The admin shell gives localized removal instructions. With the key removed, public streaming URLs carry no access token. |
+| 303 | `ab318c5c` | ci: build macOS arm64 on macos-26 runners (#3154) | N/A | upstream-baseline-catch-up | `docs(status): assess dependency and runner changes through row 304` | Upstream changes macOS artifact, Next pin and PR runner images. Both macOS CI targets are deferred under the supported-platform decision in AGENTS.md. |
+| 304 | `ebcf9fa6` | fix: troubleshooting results without report (#3153) | Port | support-pages | `39127368` | A Next failure before FFmpeg starts now yields a downloadable troubleshooting ZIP when logs.txt, outcome.txt or ffmpeg_stderr.log is present. Three focused archive tests cover each marker, original paths, report compatibility and metadata-only rejection. |
+| 305 | `ba432329` | chore: update next (#3155) | Adapt | upstream-baseline-catch-up (ADR 0135) | `ci(release): integrate row 305 into the combined candidate` | The 12 reviewed patches apply to Next 9133cd28, including upstream NVIDIA probe shutdown and pre-encoder dossiers. Combined CI qualifies four candidate packages and exercises the row 304 archive path. Qualification results and managed adoption are pending under ucu16-next-row305. |
+| 306 | `53c14d71` | fix: docker cuda cache (#3156) | N/A | ffmpeg-9-performance-and-support | `docs(status): record dispositions for rows 306-309` | Superseded by row 307 before release. The ErsatzRS images run with a writable `HOME=/data` on the persistent volume, so the default CUDA kernel cache already survives restarts for the non-root service user. |
+| 307 | `510d3c5c` | chore: update next (#3157) | Adapt | ffmpeg-9-performance-and-support; upstream-baseline-catch-up (ADR 0135) | `fix(web): create GPU driver cache folders at startup`; `build(release): rebase the Next candidate onto upstream v0.2.7` | Startup now creates the `XDG_CACHE_HOME` and `CUDA_CACHE_PATH` folders when set, as `Startup.cs` does, which covers Native and Next. The Docker variables are not needed because `HOME=/data` is writable. The Next pin change and its libplacebo shader cache in `cache.folder` follow the v0.2.7 candidate of row 308. |
+| 308 | `d0570286` | chore: update next (#3158) | Adapt | upstream-baseline-catch-up (ADR 0135) | `build(release): rebase the Next candidate onto upstream v0.2.7` | The row 305 candidate moves to Next v0.2.7 (aa0aedb5) before qualification. Nine patches apply unchanged and 0010–0012 are rebased. Qualification and managed adoption are pending under ucu16-next-row305. |
+| 309 | `50ba609d` | prep for release v26.13.0 | N/A | upstream-baseline-catch-up | `docs(status): record dispositions for rows 306-309` | Upstream release changelog only. The rows through v26.13.0 complete the UCU-16 source window; the Pin table advanced to this release on 2026-11-21 together with managed adoption of the qualified Next v0.2.7 worker. |
+| 310 | `546874e3` | chore: update dependencies (#3159) | Adapt | upstream-baseline-catch-up (ADR 0135); ffmpeg-9-performance-and-support | `build(release): rebase the Next candidate onto upstream v0.2.8`; `build(release): adopt Next 0.2.8 and advance the pin to v26.14.0` | The .NET package bumps (WebMarkupMin, SkiaSharp, Dapper, Scalar) and the upstream FFmpeg 8 image pin are N/A: ErsatzRS has no .NET dependencies and ships its own FFmpeg 9 runtime. (a) Next `a4f5f2e` "fix: copy keyframe seek" (frozen video or early fallback after seeking into MKV/MP4 copy sources) is released in Next v0.2.8 (9d4635cf); the Next candidate is rebased onto that release. Upstream changed only Next, not the legacy FFmpeg pipeline that Native ports, so Native parity is unchanged. (b) The Docker radeonsi H.264 VAAPI hang is fixed upstream by Mesa 26.2.7; the ErsatzRS image installs distro `mesa-va-drivers`, so applicability stays unverified while Docker publication is deferred. Qualified in PR 210 CI, published as `next-0.2.8-9d4635cf-ersatzrs.1` and adopted for managed playback on 2026-11-26 (ucu17-next-v028 resolved). |
+| 311 | `078a6480` | chore: update next (#3160) | Adapt | upstream-baseline-catch-up (ADR 0135) | `build(release): rebase the Next candidate onto upstream v0.2.8`; `build(release): adopt Next 0.2.8 and advance the pin to v26.14.0` | Next `2acfa67` "fix: hls audio overlap" (PTS scanner, playlist manager and ffpipeline audio priming offset) for MPEG-TS audio drifting out of sync at item boundaries is released in Next v0.2.8 and included in the rebased candidate. Only Next changed upstream; the legacy pipeline that Native ports is unchanged. Qualified in PR 210 CI, published as `next-0.2.8-9d4635cf-ersatzrs.1` and adopted for managed playback on 2026-11-26 (ucu17-next-v028 resolved). |
+| 312 | `029c6ec4` | chore: update ffmpeg and next (#3161) | Adapt | upstream-baseline-catch-up (ADR 0135) | `build(release): rebase the Next candidate onto upstream v0.2.8`; `build(release): adopt Next 0.2.8 and advance the pin to v26.14.0` | `.github/next-tag` moves to the released Next v0.2.8, which the rebased candidate follows. The ErsatzTV-ffmpeg 8.1.2-10 image and Mesa 26.2.7 Docker pins are N/A: ErsatzRS ships its own FFmpeg 9 runtime and Docker publication is deferred. Qualified in PR 210 CI, published as `next-0.2.8-9d4635cf-ersatzrs.1` and adopted for managed playback on 2026-11-26 (ucu17-next-v028 resolved). |
+| 313 | `1374aaf3` | prep for release v26.14.0 | N/A (upstream tooling) | upstream-baseline-catch-up | `docs(status): register rows 312-314 and rebase Next onto v0.2.8` | Upstream release changelog only; tag v26.14.0 points at this commit. The ErsatzRS release follows after the Next v0.2.8 adoption and the Pin table advance. |
+| 314 | `d508bec2` | chore: update dependencies (#3162) | N/A (upstream tooling) | upstream-baseline-catch-up | `docs(status): register rows 312-314 and rebase Next onto v0.2.8` | .NET package bumps only (EF Core 10, NCalc, Jint, Testably, WebMarkupMin) and a MySQL provider swap from Pomelo to Microting. ErsatzRS has no .NET dependencies and supports SQLite only. After v26.14.0. |
+| 315 | `575e83b5` | chore: update ffmpeg and next (#3163) | Adapt | upstream-baseline-catch-up (ADR 0135) | `build(release): rebase the Next candidate onto upstream v0.2.9`; `build(release): adopt Next 0.2.9` | `.github/next-tag` moves to Next v0.2.9 (e9c1a7be: NVIDIA SDK 12.1 requirement, AMF VP9 decode fallback), which the rebased candidate `0.2.9-e9c1a7be-ersatzrs.1` follows. Qualified in PR 224 CI, published as `next-0.2.9-e9c1a7be-ersatzrs.1` and adopted for managed playback on 2026-12-02 (ucu18-next-v029 resolved). The ErsatzTV-ffmpeg 8.1.2-11 image pins are N/A: ErsatzRS ships its own FFmpeg 9 runtime. The upstream Health change appends the Next accel/encoder probe error to software-encode warnings; whether ErsatzRS Health surfaces that error stays open as ucu18-next-probe-error-health, not claimed. |
+| 316 | `fc3a1675` | chore: update ffmpeg (#3164) | N/A (upstream tooling) | upstream-baseline-catch-up | `docs(status): register rows 316-317` | `.github/ffmpeg.json` and the Docker images move to the ErsatzTV-ffmpeg `8.1.2-ee51ee20-develop` build; the changelog notes its AMF fix (`vpp_amf` no longer uses OpenCL when a DX11 device is available). ErsatzRS ships its own FFmpeg 9 runtime and does not consume ErsatzTV-ffmpeg images, and Docker publication is deferred. Whether the ErsatzRS FFmpeg 9 build has the same AMF OpenCL behaviour is unverified: no AMF hardware is available. |
+| 317 | `82d683e9` | fix: strip invalid characters when writing xmltv (#3165) | Covered | xmltv-guide | `docs(status): register rows 316-317` | Upstream removes XML 1.0-forbidden characters from rendered guide template output before minification. ErsatzRS already sanitizes every template fragment at the XML output boundary (`append_fragment` → `sanitize_xml` in `crates/ersatzrs-web/src/transport/iptv/guide/xml.rs`, since PR #114) and validates it before writing. Regressions `xmltv_sanitizes_xml10_forbidden_characters_only` and `xmltv_sanitizes_every_bundled_kind_without_losing_rich_metadata` cover it. Small difference: ErsatzRS replaces a forbidden character with U+FFFD instead of dropping it; both produce a valid guide, and stored metadata stays unchanged. |

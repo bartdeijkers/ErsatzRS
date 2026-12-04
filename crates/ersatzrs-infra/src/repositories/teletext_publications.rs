@@ -329,7 +329,7 @@ pub(super) async fn check_current_source_at(
     tx: &mut Transaction<'_, Db>,
     fence: &TeletextGuideSourceFence,
     check: &ersatzrs_core::repositories::TeletextGuideGenerationCheck,
-    now: chrono::DateTime<chrono::Utc>,
+    now: ersatzrs_time::DateTime<ersatzrs_time::Utc>,
 ) -> std::result::Result<
     ersatzrs_core::repositories::TeletextGuideGenerationQualification,
     ersatzrs_core::repositories::TeletextGenerationRejection,
@@ -341,7 +341,7 @@ async fn check_current_source_clock(
     tx: &mut Transaction<'_, Db>,
     fence: &TeletextGuideSourceFence,
     check: &ersatzrs_core::repositories::TeletextGuideGenerationCheck,
-    now: Option<chrono::DateTime<chrono::Utc>>,
+    now: Option<ersatzrs_time::DateTime<ersatzrs_time::Utc>>,
 ) -> std::result::Result<
     ersatzrs_core::repositories::TeletextGuideGenerationQualification,
     ersatzrs_core::repositories::TeletextGenerationRejection,
@@ -365,7 +365,7 @@ async fn check_current_source_clock(
         .ok_or(G::GuideFreshnessRequired)?
         .map_err(|_| G::GuideFreshnessRequired)?;
     qualification
-        .validate_current(now.unwrap_or_else(chrono::Utc::now))
+        .validate_current(now.unwrap_or_else(ersatzrs_time::Utc::now))
         .map_err(|_| G::GuideFreshnessRequired)?;
     Ok(qualification)
 }
@@ -380,11 +380,35 @@ struct SourceProof {
     >,
 }
 
+async fn check_jukebox_source(
+    tx: &mut Transaction<'_, Db>,
+    fence: &TeletextGuideSourceFence,
+    current_role: bool,
+    now: Option<ersatzrs_time::DateTime<ersatzrs_time::Utc>>,
+) -> std::result::Result<(), R> {
+    if let Some(expected) = &fence.jukebox {
+        let captured =
+            crate::jukebox_viewer::teletext_source(tx, expected.channel_id, fence.captured_at)
+                .await
+                .map_err(|_| R::GuideUnavailable)?;
+        if captured.as_ref() != Some(expected) {
+            return Err(R::GuideChanged);
+        }
+        if current_role {
+            let at = now.unwrap_or_else(ersatzrs_time::Utc::now);
+            if expected.next_boundary.is_some_and(|end| at >= end) {
+                return Err(R::GuideChanged);
+            }
+        }
+    }
+    Ok(())
+}
+
 async fn check_source_inner(
     tx: &mut Transaction<'_, Db>,
     check: SourceCheck<'_>,
     current_role: bool,
-    now: Option<chrono::DateTime<chrono::Utc>>,
+    now: Option<ersatzrs_time::DateTime<ersatzrs_time::Utc>>,
 ) -> std::result::Result<SourceProof, R> {
     if Instant::now() >= check.deadline {
         return Err(R::GuideTimedOut);
@@ -433,6 +457,7 @@ async fn check_source_inner(
     };
     let deadline = check.deadline;
     let digest_version = check.fence.context_digest_version;
+    check_jukebox_source(tx, check.fence, current_role, now).await?;
     let current_source = current_role.then(|| check.fence.clone());
     let hold = check.hold.clone();
     // Move the exact transaction-owned capture into a joined bounded CPU worker.
@@ -454,7 +479,7 @@ async fn check_source_inner(
                     .channels()
                     .iter()
                     .flat_map(crate::xmltv::CapturedGuideChannel::occurrences),
-                now.unwrap_or_else(chrono::Utc::now),
+                now.unwrap_or_else(ersatzrs_time::Utc::now),
             )
         });
         if Instant::now() >= deadline {

@@ -6,15 +6,20 @@ use crate::next_engine::protocol::{Source, Track};
 use std::collections::BTreeSet;
 
 pub(super) fn timing(track: &Track) -> (Option<u64>, Option<u64>) {
-    let Source::Local {
-        in_point_ms,
-        out_point_ms,
-        ..
-    } = track.source.as_ref().unwrap()
-    else {
-        panic!("finite local track")
-    };
-    (*in_point_ms, *out_point_ms)
+    match track.source.as_ref().unwrap() {
+        Source::Local {
+            in_point_ms,
+            out_point_ms,
+            ..
+        }
+        | Source::Http {
+            is_live: Some(false),
+            in_point_ms,
+            out_point_ms,
+            ..
+        } => (*in_point_ms, *out_point_ms),
+        _ => panic!("finite local track or non-live caption relay"),
+    }
 }
 
 async fn packets(ffprobe: &Path, path: &Path, stream: &str, video: bool) -> serde_json::Value {
@@ -246,6 +251,22 @@ fn pinned_decimal_writer_identifies_exact_source_ticks_without_cue_tolerance() {
     assert!(std::panic::catch_unwind(|| format_ticks("0.86")).is_err());
 }
 
+/// Every selected-page caption a captioned real-time trial must deliver.
+const CAPTION_LABELS: [&str; 3] = ["889 EARLY", "889 LATE", "889 FINAL"];
+
+/// Whether a join at the actual callback seek can observe every selected
+/// caption before the outpoint. This is the same interval `check` derives its
+/// expected cues from, evaluated before any delivered output is inspected.
+pub(super) fn join_observes_every_caption(independent: &str, seek: u64, end: u64) -> bool {
+    let join = i64::try_from(seek).unwrap();
+    let finish = i64::try_from(end).unwrap();
+    let cues = cue_blocks(independent);
+    CAPTION_LABELS.iter().all(|label| {
+        cues.iter()
+            .any(|(start, end, text)| text.contains(label) && end.min(&finish) > start.max(&join))
+    })
+}
+
 pub(super) async fn check(
     tools: (&Path, &Path),
     source: &Path,
@@ -278,11 +299,12 @@ pub(super) async fn check(
     );
     let first_output_pts = actual["packets"][0]["pts"].as_i64().unwrap();
     let landed_source_ticks = first_output_pts - shift - origin;
-    assert!(first_output_pts >= 0 && landed_source_ticks >= 0);
-    // Pinned Next0.2.2 render_subtitle_segment fixes the offset using the two
-    // independently truncated millisecond coordinates, clamps below zero and
-    // nudges the MPEGTS timestamp map by one tick. No timing tolerance is used.
-    let offset_ms = first_output_pts / 90 - landed_source_ticks / 90;
+    assert!(landed_source_ticks >= 0);
+    // On the first pass Next starts WebVTT at stream time zero. Its copy seek
+    // cuts 2 ms before the keyframe DTS. With this fixture's unreordered
+    // video the first packet therefore presents at 180 ticks on the TS clock.
+    assert_eq!(first_output_pts, 180, "unexpected first copied frame PTS");
+    let offset_ms = -(landed_source_ticks / 90);
     let mapped = |value: i64| 1 + (value + offset_ms).max(0) * 90;
     let join = i64::try_from(seek).unwrap();
     let finish = i64::try_from(end).unwrap();
@@ -303,7 +325,7 @@ pub(super) async fn check(
         "coded_video_pts_dts_association":true,"alternate_aac_payload_identity":true,
     })).unwrap()).await.unwrap();
     if captioned {
-        for text in ["889 EARLY", "889 LATE", "889 FINAL"] {
+        for text in CAPTION_LABELS {
             assert!(
                 actual_cues.iter().any(|(_, _, body)| body.contains(text)),
                 "missing actual {text}"

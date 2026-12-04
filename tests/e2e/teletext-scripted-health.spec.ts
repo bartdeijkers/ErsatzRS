@@ -42,7 +42,7 @@ async function openFolded(form: Locator): Promise<void> {
   }
 }
 async function profileAndBinding(page: Page, fixture: TeletextChannelFixture, js: boolean): Promise<number> {
-  await page.goto(`/channels/${fixture.channels[1]}/teletext`); await ready(page, js);
+  await page.goto(`/channels/${fixture.channels[1]}/teletext?advanced=1`); await ready(page, js);
   const form = page.locator(`[data-addon-id="${fixture.addonId}"] [data-testid="teletext-profile-form"][data-profile-id=""]`);
   await openFolded(form);
   await form.locator('[name="name"]').fill('Synthetic health profile');
@@ -119,7 +119,7 @@ async function localizedViews(page: Page, fixture: TeletextChannelFixture, js: b
     await expect(page.locator('[data-theme]').first()).toHaveAttribute('data-theme', dark ? 'dark' : 'light');
     const row = page.getByRole('row').filter({ has: page.getByText(text('ScriptedPlayoutState'), { exact: true }) });
     await expect(row).toHaveCount(1);
-    await expect(row.locator('span[aria-label]').first()).toHaveAttribute('aria-label', text(pass ? 'Pass' : 'Fail'));
+    await expect(row.getByRole('cell', { name: text(pass ? 'Pass' : 'Fail'), exact: true })).toBeVisible();
     for (const [key, channel] of messages) await expect(row).toContainText(text(key).replace('{channel}', String(channel)));
     await expect(row).not.toContainText('Scripted teletext interval for channel');
     await expect(row).not.toContainText('scoped native generation');

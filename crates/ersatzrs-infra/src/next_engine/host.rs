@@ -20,20 +20,25 @@ pub(crate) use publication::AppliedHostPlayout;
 #[cfg(test)]
 pub(crate) async fn publication_fixture(
     root: &std::path::Path,
-) -> (Arc<NextHost>, DbPool, EntityLocker, chrono::DateTime<Utc>) {
+) -> (
+    Arc<NextHost>,
+    DbPool,
+    EntityLocker,
+    ersatzrs_time::DateTime<Utc>,
+) {
     let (host, start) = publication::tests::fixture(root).await;
     (host.clone(), host.pool.clone(), host.locker.clone(), start)
 }
 pub use publication::PreparedHostPlayout;
 use publication::ProjectedSchedule;
 
-use chrono::Utc;
 use ersatzrs_core::{
     hls::{HlsAdmissionStatus, HlsSessionHandle, HlsSessionRegistry},
     locking::EntityLocker,
     path_replacement::PathReplacement,
     repositories::{ChannelRepository, RepositoryError},
 };
+use ersatzrs_time::Utc;
 use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 use tokio::{sync::Mutex, time::Instant};
 
@@ -79,7 +84,7 @@ struct SessionCompletion {
 
 /// One exact Next process instance; normal playback and preview never share it.
 pub(super) struct DynamicContext {
-    pub started_at: chrono::DateTime<Utc>,
+    pub started_at: ersatzrs_time::DateTime<Utc>,
     pub request: NextStart,
     pub troubleshooting: Option<Arc<super::troubleshooting::Session>>,
     pub transfers: Arc<super::session_transfers::SessionTransfers>,
@@ -91,7 +96,7 @@ pub(super) struct DynamicContext {
 fn retain_dynamic_context(
     contexts: &mut HashMap<uuid::Uuid, DynamicContext>,
     request: &NextStart,
-    started_at: chrono::DateTime<Utc>,
+    started_at: ersatzrs_time::DateTime<Utc>,
 ) -> uuid::Uuid {
     let instance = uuid::Uuid::new_v4();
     contexts.insert(
@@ -261,8 +266,21 @@ impl NextHost {
         if self.indexed.is_some() {
             configuration.version = Some("https://ersatztv.org/channel/version/0.1.4".into());
             configuration.playout.layout = Some(super::publication::indexed::INDEX_VERSION.into());
-        } else if !self.legacy_configuration {
-            configuration.version = Some("https://ersatztv.org/channel/version/0.1.3".into());
+        }
+        if !self.legacy_configuration {
+            config::configure_shared_cache(
+                &mut configuration,
+                &crate::file_system_layout::next_cache_folder(),
+            )
+            .map_err(|_| ProcessError::Preparation("cache configuration"))?;
+            // Browser preview has its own expiring producer, even when the live
+            // channel keeps running (ADR0095).
+            let idle = if request.preview {
+                ersatzrs_domain::ChannelIdleBehavior::StopOnDisconnect
+            } else {
+                channel.idle_behavior
+            };
+            configuration.session = Some(super::session_config::load(&self.pool, idle).await?);
         }
         if let Some(fallback) = configuration
             .fallback
@@ -308,11 +326,19 @@ impl NextHost {
         registry: Arc<dyn HlsSessionRegistry>,
         request: NextStart,
     ) -> Option<tokio::task::JoinHandle<()>> {
-        let session = Arc::new(NextSession::new(
+        let mut session = NextSession::new(
             request.number.clone(),
             request.output.clone(),
             request.deadline,
-        ));
+        );
+        if !request.preview {
+            session.jukebox = Some(super::jukebox::Tracker::new(
+                &request.output,
+                self.pool.clone(),
+                request.channel_id,
+            ));
+        }
+        let session = Arc::new(session);
         if !registry.try_insert(session.clone()).await {
             if let Some(existing) = registry.try_get(&request.number).await {
                 existing.touch();
@@ -389,8 +415,13 @@ impl NextHost {
                 )
                 .await
             };
+            let idle_policy = if host.legacy_configuration {
+                super::session::IdlePolicy::Host(request.idle_timeout)
+            } else {
+                super::session::IdlePolicy::Worker
+            };
             let outcome = tokio::select! {
-                outcome = Box::pin(session.run(startup, request.idle_timeout, |deadline| {
+                outcome = Box::pin(session.run_with_policy(startup, idle_policy, |deadline| {
                     host.refresh(&publisher, request.channel_id, &request.replacements, deadline)
                 })) => outcome,
                 never = checkpoints.run(&session) => match never {},
@@ -551,12 +582,12 @@ impl NextHost {
         deadline: std::time::Instant,
     ) -> std::result::Result<(), RefreshError> {
         loop {
-            let finish =
-                chrono::DateTime::from_timestamp(253_402_300_799, 0).ok_or(RefreshError::Read)?;
+            let finish = ersatzrs_time::DateTime::from_timestamp(253_402_300_799, 0)
+                .ok_or(RefreshError::Read)?;
             let now = Utc::now();
             // Callback bounds are 100 ns ticks; preserve every representable
             // bit of the publication boundary without moving it into the future.
-            let start = chrono::DateTime::from_timestamp(
+            let start = ersatzrs_time::DateTime::from_timestamp(
                 now.timestamp(),
                 now.timestamp_subsec_nanos() / 100 * 100,
             )

@@ -6,7 +6,6 @@ use std::{
     time::Instant,
 };
 
-use chrono::{DateTime, Utc};
 use ersatzrs_app::{
     teletext_channel_documents::ChannelTeletextDocumentError,
     teletext_generations::TeletextGenerationStoreError,
@@ -34,6 +33,7 @@ use ersatzrs_ffmpeg::teletext::{
     TeletextComposedMainEncodingError, TeletextEncodingError, TeletextMainCompositionSource,
     TeletextNativeDefaultPageEncodingFailure, TeletextNormalizedMainProgramFailure, TeletextRaster,
 };
+use ersatzrs_time::{DateTime, Utc};
 use sha2::{Digest, Sha256};
 
 use super::teletext_channel_documents::{
@@ -57,6 +57,7 @@ use super::teletext_runtime_policy::{
 };
 use super::teletext_work::{self, TeletextWorkError};
 
+pub(crate) mod atlas;
 mod effective;
 mod guide;
 mod refresh;
@@ -204,6 +205,7 @@ pub struct TeletextAuthoringPreview {
     guide_original: bool,
     selection: AuthoringSelection,
     publication: Option<TeletextAuthoringPublicationObservation>,
+    pub(crate) hits: crate::admin::server_fns::teletext_atlas::AtlasHitMap,
     raster: Option<TeletextRaster>,
     navigation: Vec<TeletextNavigationLink>,
     pages: Vec<TeletextPageAddress>,
@@ -933,6 +935,44 @@ pub async fn prepare_teletext_design(
     .await
 }
 
+/// A selected jukebox producer reads the output channel even when the TV guide is off.
+async fn requires_source_capture(
+    pool: Option<&ersatzrs_infra::db::DbPool>,
+    input: Option<&super::teletext_runtime_policy::NativeTeletextAuthoringInput>,
+    deadline: Instant,
+) -> Result<bool, TeletextAuthoringError> {
+    let Some(input) = input else {
+        return Ok(false);
+    };
+    let guide = input.guide_channel_ids();
+    if guide.is_some_and(|ids| !ids.is_empty()) {
+        return Ok(true);
+    }
+    let bound = if let Some(pool) = pool {
+        before(deadline, async {
+            let mut connection = pool
+                .acquire()
+                .await
+                .map_err(|_| failure(TeletextAuthoringStatus::Unavailable))?;
+            ersatzrs_infra::jukebox_viewer::teletext_source(
+                &mut connection,
+                input.channel_id(),
+                Utc::now(),
+            )
+            .await
+            .map(|source| source.is_some())
+            .map_err(|_| failure(TeletextAuthoringStatus::Unavailable))
+        })
+        .await??
+    } else {
+        false
+    };
+    if guide.is_some() && !bound {
+        return Err(failure(TeletextAuthoringStatus::InvalidInput));
+    }
+    Ok(bound)
+}
+
 async fn prepare_design_inner(
     application: &ApplicationServices,
     pool: Option<&ersatzrs_infra::db::DbPool>,
@@ -960,8 +1000,13 @@ async fn prepare_design_inner(
     let owner = input.entry();
     let selection = observed_selection(application, request.channel_id, operation.deadline).await?;
     let selection = checked_selection(selection, &request.selection_digest, &operation).await?;
-    Box::pin(check_custom_pages(application, &selection)).await?;
-    let candidate = if input.guide_channel_ids().is_some() {
+    Box::pin(check_custom_pages(
+        application,
+        &selection,
+        input.page_layout.as_deref(),
+    ))
+    .await?;
+    let candidate = if requires_source_capture(pool, Some(&input), operation.deadline).await? {
         guide::prepare_base(
             application,
             pool.ok_or_else(|| failure(TeletextAuthoringStatus::InvalidInput))?,
@@ -1017,6 +1062,7 @@ async fn prepare_design_inner(
 async fn check_custom_pages(
     application: &ApplicationServices,
     selection: &TeletextChannelSelectionSnapshot,
+    guide_layout: Option<&str>,
 ) -> Result<(), TeletextAuthoringError> {
     if !selection
         .bindings
@@ -1026,7 +1072,7 @@ async fn check_custom_pages(
         return Ok(());
     }
     let plan = application
-        .plan_teletext_custom_pages(selection.channel_id, Utc::now())
+        .plan_teletext_custom_pages_with_layout(selection.channel_id, Utc::now(), guide_layout)
         .await
         .map_err(|_| failure(TeletextAuthoringStatus::Unavailable))?;
     if plan.is_ready() {
@@ -1061,6 +1107,7 @@ async fn prepare_static_candidate(
     let locales = super::teletext_guide::supported_locales();
     let generation = uuid::Uuid::new_v4().to_string();
     let context = SuppliedTeletextGuideContext {
+        page_layout: None,
         generation: &generation,
         locale,
         supported_locales: &locales,
@@ -1079,6 +1126,8 @@ async fn prepare_static_candidate(
         TeletextChannelDocumentPreparation {
             context: &context,
             expected_selection: Some(selection),
+            custom_page_source:
+                ersatzrs_app::teletext_channel_documents::TeletextCustomPageSource::Current,
             deadline: operation.deadline,
         },
         policy,
@@ -1201,7 +1250,7 @@ fn render_original(
     let owner = request
         .owner
         .ok_or_else(|| failure(TeletextAuthoringStatus::InvalidInput))?;
-    let (raster, navigation, pages) = render_service(service, owner, budget)?;
+    let (raster, navigation, pages, hits) = render_service(service, owner, budget)?;
     check_deadline(deadline)?;
     Ok(TeletextAuthoringPreview {
         identity: TeletextAuthoringIdentity {
@@ -1214,6 +1263,7 @@ fn render_original(
         guide_original: restored.guide_source().is_some() && restored.encoded().is_some(),
         selection: AuthoringSelection::Base(restored.selection().clone()),
         publication: None,
+        hits,
         raster: Some(raster),
         navigation,
         pages,
@@ -1280,10 +1330,11 @@ fn render_service(
         TeletextRaster,
         Vec<TeletextNavigationLink>,
         Vec<TeletextPageAddress>,
+        crate::admin::server_fns::teletext_atlas::AtlasHitMap,
     ),
     TeletextAuthoringError,
 > {
-    let preview = project_teletext_preview(
+    let mut preview = project_teletext_preview(
         service,
         owner,
         TeletextColourPixelOptions {
@@ -1309,6 +1360,7 @@ fn render_service(
             }),
         }
     })?;
+    let hits = std::mem::take(&mut preview.hits);
     let (raster, navigation) = preview.into_parts();
     let pages = service
         .declared()
@@ -1318,7 +1370,7 @@ fn render_service(
         .iter()
         .map(|page| page.address)
         .collect();
-    Ok((raster, navigation.to_vec(), pages))
+    Ok((raster, navigation.to_vec(), pages, hits))
 }
 
 async fn stored_scope(
@@ -1395,6 +1447,23 @@ async fn observed_selection(
     before(
         deadline,
         application.observe_channel_teletext_document_selection(channel_id),
+    )
+    .await?
+    .map_err(|error| preparation_error(&error))
+}
+
+/// Published guide preparation observes real dependencies without current host edits.
+async fn observed_published_selection(
+    application: &ApplicationServices,
+    channel_id: i64,
+    deadline: Instant,
+) -> Result<TeletextChannelSelectionSnapshot, TeletextAuthoringError> {
+    if channel_id <= 0 {
+        return Err(failure(TeletextAuthoringStatus::WrongChannel));
+    }
+    before(
+        deadline,
+        application.observe_published_channel_teletext_dependencies(channel_id),
     )
     .await?
     .map_err(|error| preparation_error(&error))
@@ -1572,6 +1641,15 @@ fn channel_error(error: ChannelTeletextDocumentEncodingError) -> TeletextAuthori
         }
         ChannelTeletextDocumentEncodingError::WorkerFailed => {
             failure(TeletextAuthoringStatus::WorkerFailed)
+        }
+        ChannelTeletextDocumentEncodingError::Timing(error)
+            if matches!(
+                error.as_ref(),
+                ersatzrs_ffmpeg::teletext::TeletextTransportError::CycleTiming { .. }
+                    | ersatzrs_ffmpeg::teletext::TeletextTransportError::SubpageCapacity
+            ) =>
+        {
+            failure(TeletextAuthoringStatus::ResourceLimit)
         }
         ChannelTeletextDocumentEncodingError::Encoding(error) => {
             let mut location = TeletextAuthoringLocation {

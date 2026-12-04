@@ -2,6 +2,7 @@ mod block;
 mod block_sources;
 pub use block_sources::validate_block_history_checkpoint;
 mod classic;
+pub mod jukebox;
 #[cfg(test)]
 mod playlist_tests;
 mod programme;
@@ -12,21 +13,21 @@ mod yaml;
 use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
-use chrono::{DateTime, Duration, Utc};
 use ersatzrs_domain::{
     ChannelPlayoutMode, CollectionType, EntityId, FillerKind, FillerMode, FixedStartTimeBehavior,
     MarathonGroupBy, PlaybackOrder, Playout, PlayoutAnchor, PlayoutClassicCheckpoint, PlayoutGap,
     PlayoutHistory, PlayoutItem, PlayoutProgramScheduleAnchor, PlayoutScheduleItemFillGroupIndex,
     PlayoutScheduleKind, PlayoutScriptedCheckpoint, ProgramScheduleItem,
 };
+use ersatzrs_time::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::repositories::Result as RepositoryResult;
 
 pub use block::{
-    BlockDefinition, BlockKey, BlockSchedulingEngine, BlockTemplate, BlockTemplateItem,
-    BlockTemplateSchedule, EffectiveBlock, EffectiveBlockItem, EffectiveBreakContent,
-    EffectiveDeco, EffectiveDecoSelection, EffectiveDecoTemplateItem,
+    validate_block_history_through, BlockDefinition, BlockKey, BlockSchedulingEngine,
+    BlockTemplate, BlockTemplateItem, BlockTemplateSchedule, EffectiveBlock, EffectiveBlockItem,
+    EffectiveBreakContent, EffectiveDeco, EffectiveDecoSelection, EffectiveDecoTemplateItem,
 };
 pub use classic::{
     audit_classic_refresh_checkpoint, audit_classic_runtime_state,
@@ -391,6 +392,8 @@ pub trait BlockPreviewRepository: Send + Sync {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SchedulingReferenceData {
+    /// Approved music videos and recent starts for an opted-in channel.
+    pub jukebox: Option<std::sync::Arc<jukebox::JukeboxRotation>>,
     /// Explicit rebuild policy supplied by the scheduler owner after admission.
     pub preservation: PlayoutPreservation,
     /// Host-selected earliest handover, accounting for producer work ahead and
@@ -844,6 +847,8 @@ pub struct SchedulingResult {
     pub retain_through: Option<DateTime<Utc>>,
     pub remove_before: Option<DateTime<Utc>>,
     pub added_items: Vec<PlayoutItem>,
+    /// First proposed boundary per new jukebox claim, before decoration shifts its start.
+    pub jukebox_boundaries: BTreeMap<EntityId, DateTime<Utc>>,
     pub added_gaps: Vec<PlayoutGap>,
     pub added_history: Vec<PlayoutHistory>,
     pub history_to_remove: Vec<EntityId>,

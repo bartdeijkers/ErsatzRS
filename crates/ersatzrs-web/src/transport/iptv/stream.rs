@@ -1,6 +1,12 @@
 #[path = "stream_epoch_output.rs"]
 mod epoch_output;
 
+#[path = "stream_completion_progress.rs"]
+mod completion_progress;
+
+#[path = "stream_jukebox.rs"]
+mod jukebox;
+
 use epoch_output::{EpochStreamWriter, StreamEpochWrite};
 
 #[path = "stream_external.rs"]
@@ -66,7 +72,6 @@ use axum::{
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
 };
-use chrono::{DateTime, NaiveDateTime, Timelike, Utc};
 use ersatzrs_core::hls::{HlsSessionHandle, HlsSessionRegistry};
 use ersatzrs_core::path_replacement::{replace_path, PathPlatform, PathReplacement};
 use ersatzrs_core::repositories::{
@@ -124,6 +129,7 @@ use ersatzrs_infra::transcode_capacity::{
     try_reserve_mpeg_ts_wrapper_capacity, ActiveTranscodeReservation, ActiveTranscodeSlot,
     DEFAULT_ACTIVE_TRANSCODE_LIMIT,
 };
+use ersatzrs_time::{DateTime, NaiveDateTime, Timelike, Utc};
 use sqlx::Row;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 #[cfg(test)]
@@ -144,7 +150,6 @@ use super::teletext_accepted_output::{
 use super::teletext_binding::{TeletextOutputAdmission, TeletextOutputBinding, TeletextOutputRole};
 use super::teletext_output::TeletextPumpError;
 use crate::host::state::AppState;
-use crate::transport::iptv::access_token::AccessToken;
 use crate::transport::iptv::{hls, hls::HlsQuery, LegacyWrapperQuery};
 
 static NEXT_GRAPHICS_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
@@ -182,6 +187,7 @@ struct MpegTsScriptRenderData {
     ffmpeg_path: String,
     muxrate_bps: i64,
     pcr_period_ms: u32,
+    preserve_teletext_pts: bool,
 }
 
 pub async fn serve_transport_stream(
@@ -226,7 +232,8 @@ async fn serve_transport_stream_with_binding(
     query: &HlsQuery,
     binding: Option<Arc<TeletextOutputBinding>>,
 ) -> Response {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    let started = tokio::time::Instant::now();
+    let deadline = started + Duration::from_secs(20);
     let lookup = tokio::time::timeout_at(
         deadline,
         state.repositories.channel.get_by_number(channel_number),
@@ -244,6 +251,17 @@ async fn serve_transport_stream_with_binding(
         }
     };
 
+    let deadline = match hls::channel_startup_deadline(
+        state,
+        channel.streaming_engine,
+        started.into_std(),
+        deadline.into_std(),
+    )
+    .await
+    {
+        Ok(deadline) => deadline.into(),
+        Err(response) => return response,
+    };
     let mode = channel_transport_stream_mode(query.mode.as_deref(), &channel);
 
     if binding.is_some() && matches!(mode, TransportStreamMode::RedirectToHls) {
@@ -263,14 +281,7 @@ async fn serve_transport_stream_with_binding(
 
     match mode {
         TransportStreamMode::RedirectToHls => {
-            let access_token = AccessToken::for_request(
-                query.access_token.clone(),
-                state.iptv_access_token_verifier.is_enabled(),
-            );
-            let target = format!(
-                "/iptv/channel/{channel_number}.m3u8{}",
-                access_token.query()
-            );
+            let target = format!("/iptv/channel/{channel_number}.m3u8");
             axum::response::Redirect::temporary(&target).into_response()
         }
         TransportStreamMode::Legacy => {
@@ -278,7 +289,7 @@ async fn serve_transport_stream_with_binding(
         }
         TransportStreamMode::HybridWrapper => {
             Box::pin(serve_segmenter_wrapper_stream(
-                state, &channel, query, output, deadline,
+                state, &channel, output, deadline,
             ))
             .await
         }
@@ -720,6 +731,27 @@ impl RetainedTsOutput {
     }
 }
 
+async fn wait_for_sub_frame_successor(
+    deadline: tokio::time::Instant,
+    wait: Duration,
+    cancellation: Option<&mut tokio::sync::oneshot::Receiver<()>>,
+) -> bool {
+    let cancelled = async {
+        match cancellation {
+            Some(receiver) => {
+                let _ = receiver.await;
+            }
+            None => std::future::pending::<()>().await,
+        }
+    };
+    tokio::select! {
+        biased;
+        () = cancelled => false,
+        () = tokio::time::sleep_until(deadline) => false,
+        () = tokio::time::sleep(wait) => true,
+    }
+}
+
 fn serve_channel_stream_admitted(
     state: &AppState,
     channel: Channel,
@@ -729,15 +761,53 @@ fn serve_channel_stream_admitted(
     admission: Option<IntervalStreamAdmission>,
     output: TeletextOutputAdmission,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Response> + Send + '_>> {
-    Box::pin(serve_channel_stream_admitted_inner(
-        state,
-        channel,
-        output_format,
-        mode,
-        deadline,
-        admission,
-        output,
-    ))
+    Box::pin(async move {
+        let mut admission = admission;
+        let mut cursor = None;
+        loop {
+            match Box::pin(serve_channel_stream_admitted_inner(
+                state,
+                channel.clone(),
+                output_format,
+                mode,
+                deadline,
+                admission,
+                output.clone(),
+                cursor,
+            ))
+            .await
+            {
+                StreamAttempt::Response(response) => return response,
+                StreamAttempt::Skipped {
+                    finish,
+                    mut next_admission,
+                } => {
+                    if tokio::time::Instant::now() >= deadline {
+                        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                    }
+                    if next_admission
+                        .as_ref()
+                        .is_none_or(|a| a.legacy_item.is_none())
+                    {
+                        let wait = (finish - Utc::now()).to_std().unwrap_or_default();
+                        if !wait_for_sub_frame_successor(
+                            deadline,
+                            wait,
+                            next_admission
+                                .as_mut()
+                                .map(|admission| &mut admission.cancellation),
+                        )
+                        .await
+                        {
+                            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                        }
+                    }
+                    cursor = Some(finish);
+                    admission = next_admission;
+                }
+            }
+        }
+    })
 }
 
 /// Source-free capacity waiting; dropping the response signals the owned task.
@@ -829,7 +899,7 @@ fn retained_interval_stream_response(
             if matches!(outcome, DirectStreamOutcome::CleanupUnconfirmed) {
                 slate_cleanup_confirmed = false;
             }
-            if !matches!(outcome, DirectStreamOutcome::Completed) {
+            if !outcome.is_completed() {
                 break None;
             }
         };
@@ -1001,7 +1071,31 @@ async fn cancel_retained_startup(
     confirmed
 }
 
-#[allow(clippy::too_many_lines)]
+enum StreamAttempt {
+    Response(Response),
+    Skipped {
+        finish: DateTime<Utc>,
+        next_admission: Option<IntervalStreamAdmission>,
+    },
+}
+
+impl From<StatusCode> for StreamAttempt {
+    fn from(status: StatusCode) -> Self {
+        Self::Response(status.into_response())
+    }
+}
+
+impl From<Response> for StreamAttempt {
+    fn from(response: Response) -> Self {
+        Self::Response(response)
+    }
+}
+
+#[allow(
+    clippy::too_many_lines,
+    clippy::too_many_arguments,
+    reason = "Single admission path; the sub-frame window and its cancellation are passed explicitly."
+)]
 async fn serve_channel_stream_admitted_inner(
     state: &AppState,
     channel: Channel,
@@ -1010,10 +1104,15 @@ async fn serve_channel_stream_admitted_inner(
     startup_deadline: tokio::time::Instant,
     mut interval_admission: Option<IntervalStreamAdmission>,
     mut output: TeletextOutputAdmission,
-) -> Response {
+    cursor: Option<DateTime<Utc>>,
+) -> StreamAttempt {
     if output.validate_format(output_format).is_err() {
-        return teletext_output_unavailable();
+        return teletext_output_unavailable().into();
     }
+    let retained_response = interval_admission
+        .as_ref()
+        .is_some_and(|a| a.retained_required);
+    let admission_deadline = interval_admission.as_ref().map(|a| a.deadline);
     let mut legacy_item = interval_admission
         .as_mut()
         .and_then(|admission| admission.legacy_item.take());
@@ -1024,12 +1123,24 @@ async fn serve_channel_stream_admitted_inner(
         .as_ref()
         .is_some_and(LegacyWrapperItemCancellation::is_cancelled)
     {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        return StatusCode::SERVICE_UNAVAILABLE.into();
     }
     let retained_teletext = interval_admission
         .as_ref()
         .and_then(|admission| admission.teletext.clone());
-    let now = Utc::now();
+    let now = if let Some(cursor) = cursor {
+        cursor
+    } else if legacy_item.is_some() {
+        Box::pin(legacy_source_playback_time(
+            state,
+            channel.id,
+            legacy_item.as_ref(),
+            startup_deadline,
+        ))
+        .await
+    } else {
+        Utc::now()
+    };
     let active = tokio::time::timeout_at(
         startup_deadline,
         external::load(state, channel.id, now, startup_deadline),
@@ -1040,7 +1151,7 @@ async fn serve_channel_stream_admitted_inner(
             channel_id = channel.id,
             "stream source discovery exceeded startup deadline"
         );
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        return StatusCode::SERVICE_UNAVAILABLE.into();
     };
     let active = match active {
         Ok(Some(path)) => path,
@@ -1049,7 +1160,9 @@ async fn serve_channel_stream_admitted_inner(
                 channel_number = %channel.number,
                 "no active playout item; returning 503"
             );
-            return (StatusCode::SERVICE_UNAVAILABLE, "no active playout item").into_response();
+            return (StatusCode::SERVICE_UNAVAILABLE, "no active playout item")
+                .into_response()
+                .into();
         }
         Err(
             error @ RepositoryError::Unavailable {
@@ -1058,19 +1171,28 @@ async fn serve_channel_stream_admitted_inner(
             },
         ) => {
             tracing::warn!(%error, channel_id = channel.id, "external JSON programme is unavailable");
-            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            return StatusCode::SERVICE_UNAVAILABLE.into();
         }
         Err(error) => {
             tracing::error!(%error, channel_number = %channel.number, "failed to load active playout item");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            return StatusCode::INTERNAL_SERVER_ERROR.into();
         }
     };
+
+    if legacy_item.is_some() {
+        tracing::debug!(
+            channel_id = channel.id,
+            playout_item_id = active.playout_item_id,
+            playback_at = %now,
+            "owned legacy item selected"
+        );
+    }
 
     if legacy_cancellation
         .as_ref()
         .is_some_and(LegacyWrapperItemCancellation::is_cancelled)
     {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        return StatusCode::SERVICE_UNAVAILABLE.into();
     }
     let interval_source = active
         .remote_stream
@@ -1083,12 +1205,13 @@ async fn serve_channel_stream_admitted_inner(
         .as_ref()
         .is_some_and(|admission| admission.retained_required)
         && interval_source.is_none()
+        && cursor.is_none()
     {
         tracing::warn!(
             channel_id = channel.id,
             "retained source changed during capacity admission"
         );
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        return StatusCode::SERVICE_UNAVAILABLE.into();
     }
     // Accepted originals need the actual retained attempt's first-byte command
     // identity. The current extension certifies only the initial rate, so never
@@ -1097,10 +1220,10 @@ async fn serve_channel_stream_admitted_inner(
         output = output.without_optional_accepted();
     }
     if interval_source.is_some() && (output.accepted().is_some() || output.live().is_some()) {
-        return teletext_output_unavailable();
+        return teletext_output_unavailable().into();
     }
     if interval_source.is_some() && interval_admission.is_some() && output.has_authored_output() {
-        return teletext_output_unavailable();
+        return teletext_output_unavailable().into();
     }
     if interval_source.is_some() && interval_admission.is_none() {
         return retained_interval_stream_response(
@@ -1110,7 +1233,8 @@ async fn serve_channel_stream_admitted_inner(
             effective_streaming_mode,
             startup_deadline,
             output,
-        );
+        )
+        .into();
     }
 
     let runtime_capabilities = state.ffmpeg_runtime.read().await.capabilities.clone();
@@ -1130,7 +1254,7 @@ async fn serve_channel_stream_admitted_inner(
             Ok(command) => command,
             Err(error) => {
                 tracing::warn!(channel_id=channel.id,%error,"live source inventory or embedded caption policy is unavailable");
-                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                return StatusCode::SERVICE_UNAVAILABLE.into();
             }
         }
     } else {
@@ -1141,7 +1265,7 @@ async fn serve_channel_stream_admitted_inner(
     } else {
         match load_required_path_replacements(state, &channel, "MPEG-TS stream").await {
             Ok(replacements) => replacements,
-            Err(response) => return response,
+            Err(response) => return response.into(),
         }
     };
 
@@ -1152,6 +1276,22 @@ async fn serve_channel_stream_admitted_inner(
             replace_path(&replacements, &active.media_path, PathPlatform::Unix)
         };
 
+    let native_indexes = if active.external.is_none() && active.remote_stream.is_none() {
+        match ersatzrs_infra::playback::NativeStreamIndexMap::capture(
+            &state.pool,
+            active.media_version_id,
+        )
+        .await
+        {
+            Ok(indexes) => Some(indexes),
+            Err(error) => {
+                tracing::warn!(%error, channel_id=channel.id, "Native source mapping unavailable");
+                return StatusCode::UNSUPPORTED_MEDIA_TYPE.into();
+            }
+        }
+    } else {
+        None
+    };
     let source_stream = match async {
         if let Some(media) = &active.external {
             ersatzrs_infra::playback::source_video_stream_from_probe(&media.probe)
@@ -1177,7 +1317,7 @@ async fn serve_channel_stream_admitted_inner(
                 media_version_id = active.media_version_id,
                 "failed to load source video metadata; refusing to build FFmpeg command"
             );
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            return StatusCode::INTERNAL_SERVER_ERROR.into();
         }
     };
     let mut source_audio_streams = match async {
@@ -1198,7 +1338,7 @@ async fn serve_channel_stream_admitted_inner(
                 media_version_id = active.media_version_id,
                 "failed to load source audio metadata; refusing to build FFmpeg command"
             );
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            return StatusCode::INTERNAL_SERVER_ERROR.into();
         }
     };
     if let Some(stream_index) = active
@@ -1217,18 +1357,18 @@ async fn serve_channel_stream_admitted_inner(
                 stream_index,
                 "pinned audio stream is unavailable; refusing fallback selection"
             );
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            return StatusCode::INTERNAL_SERVER_ERROR.into();
         }
     }
     let playback_profile = match load_channel_playback_profile(&state.pool, channel.id).await {
         Ok(Some(profile)) => profile,
         Ok(None) => {
             tracing::error!(channel_number = %channel.number, "channel has no playback ffmpeg profile");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            return StatusCode::INTERNAL_SERVER_ERROR.into();
         }
         Err(error) => {
             tracing::error!(%error, channel_number = %channel.number, "failed to load playback ffmpeg profile");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            return StatusCode::INTERNAL_SERVER_ERROR.into();
         }
     };
     let effective_acceleration =
@@ -1261,7 +1401,7 @@ async fn serve_channel_stream_admitted_inner(
                     $controllers,
                 )
                 .await;
-                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                return StatusCode::SERVICE_UNAVAILABLE.into();
             }
         };
     }
@@ -1280,7 +1420,7 @@ async fn serve_channel_stream_admitted_inner(
         let extractor =
             ersatzrs_infra::ffprobe::FfprobeExtractor::new(ersatzrs_ffmpeg::ffprobe_path());
         let Ok(programme_ms) = u64::try_from(active.content_seek_position(now).as_millis()) else {
-            return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
+            return StatusCode::UNSUPPORTED_MEDIA_TYPE.into();
         };
         let mut cancellation = admission.cancellation;
         let (sender, receiver) = tokio::sync::oneshot::channel();
@@ -1320,7 +1460,7 @@ async fn serve_channel_stream_admitted_inner(
                 )
                 .await;
             }
-            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            return StatusCode::SERVICE_UNAVAILABLE.into();
         }
         match result {
             Ok(Some(playback)) => {
@@ -1329,19 +1469,21 @@ async fn serve_channel_stream_admitted_inner(
                 prepared_playback = Some(PreparedSourcePlayback::Retained(Box::new(playback)));
                 source
             }
-            Ok(None) => return StatusCode::NO_CONTENT.into_response(),
+            Ok(None) => return StatusCode::NO_CONTENT.into(),
             Err(error) => {
                 tracing::warn!(channel_id = channel.id, %error,
                     "retained interval input preparation failed");
-                return (StatusCode::SERVICE_UNAVAILABLE, error.to_string()).into_response();
+                return (StatusCode::SERVICE_UNAVAILABLE, error.to_string())
+                    .into_response()
+                    .into();
             }
         }
     } else if let Some(command) = &streaming_command {
         let Some(cancellation) = retained_cancellation.as_mut() else {
-            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            return StatusCode::SERVICE_UNAVAILABLE.into();
         };
         if interval_reservation.is_none() {
-            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            return StatusCode::SERVICE_UNAVAILABLE.into();
         }
         let work = match crate::host::teletext_work::begin(
             &state.application,
@@ -1352,7 +1494,7 @@ async fn serve_channel_stream_admitted_inner(
             Ok(work) => work,
             Err(error) => {
                 tracing::warn!(channel_id=channel.id,%error,"live source caption preparation admission refused");
-                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                return StatusCode::SERVICE_UNAVAILABLE.into();
             }
         };
         let work_hold = work.hold_work();
@@ -1394,7 +1536,7 @@ async fn serve_channel_stream_admitted_inner(
                     work_hold.retain_until_restart();
                 }
             }
-            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            return StatusCode::SERVICE_UNAVAILABLE.into();
         }
         match result {
             Ok(mut playback) => {
@@ -1415,7 +1557,7 @@ async fn serve_channel_stream_admitted_inner(
                         {
                             work_hold.retain_until_restart();
                         }
-                        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                        return StatusCode::SERVICE_UNAVAILABLE.into();
                     }
                 }
                 playback.video_input = playback.video_input.clone().without_readrate();
@@ -1434,7 +1576,7 @@ async fn serve_channel_stream_admitted_inner(
             }
             Err(error) => {
                 tracing::warn!(channel_id=channel.id,%error,"live source prefix preparation failed");
-                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                return StatusCode::SERVICE_UNAVAILABLE.into();
             }
         }
     } else if active.external.is_some() {
@@ -1478,7 +1620,7 @@ async fn serve_channel_stream_admitted_inner(
                     None,
                 )
                 .await;
-                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                return StatusCode::SERVICE_UNAVAILABLE.into();
             }
         }
     } else {
@@ -1518,7 +1660,7 @@ async fn serve_channel_stream_admitted_inner(
             None,
         )
         .await;
-        return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
+        return StatusCode::UNSUPPORTED_MEDIA_TYPE.into();
     }
     let target_frame_rate = if playback_profile.profile.normalize_framerate {
         match load_channel_target_frame_rate(&state.pool, channel.id).await {
@@ -1540,7 +1682,7 @@ async fn serve_channel_stream_admitted_inner(
                     None,
                 )
                 .await;
-                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                return StatusCode::INTERNAL_SERVER_ERROR.into();
             }
         }
     } else {
@@ -1565,7 +1707,7 @@ async fn serve_channel_stream_admitted_inner(
                 None,
             )
             .await;
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            return StatusCode::INTERNAL_SERVER_ERROR.into();
         }
     };
     let subtitle_mode = active.subtitle_mode.unwrap_or(channel.subtitle_mode);
@@ -1657,7 +1799,7 @@ async fn serve_channel_stream_admitted_inner(
                     None,
                 )
                 .await;
-                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                return StatusCode::INTERNAL_SERVER_ERROR.into();
             }
         }
     };
@@ -1742,7 +1884,9 @@ async fn serve_channel_stream_admitted_inner(
                     None,
                 )
                 .await;
-                return (StatusCode::UNSUPPORTED_MEDIA_TYPE, error.to_string()).into_response();
+                return (StatusCode::UNSUPPORTED_MEDIA_TYPE, error.to_string())
+                    .into_response()
+                    .into();
             }
         }
     } else {
@@ -1779,6 +1923,56 @@ async fn serve_channel_stream_admitted_inner(
         audio_selection
     };
     fence_cancelled_startup!(&[], None);
+    // Copy-mode direct output uses the physical source rate. Retained and
+    // live inputs have supplied their selected physical stream by this point.
+    let output_rate = target_frame_rate
+        .filter(|_| {
+            effective_streaming_mode != StreamingMode::HttpLiveStreamingDirect
+                || hls_direct_mpegts_needs_transcode(
+                    output_format,
+                    effective_streaming_mode,
+                    source_stream.as_ref(),
+                    &source_audio_streams,
+                    audio_selection,
+                )
+        })
+        .or_else(|| source_stream.as_ref().and_then(|stream| stream.frame_rate));
+    if let (Some(finish), Some(rate), Some(window)) = (
+        parse_sqlite_utc_timestamp(&active.playout_finish),
+        output_rate,
+        active.remaining_duration(now),
+    ) {
+        if finish > now && rate.is_sub_frame(window) {
+            if !cancel_retained_startup(
+                prepared_playback
+                    .take()
+                    .map(PreparedSourcePlayback::into_prepared),
+                interval_reservation.as_ref(),
+                Some(&mut external_subtitle_owner),
+                &[],
+                None,
+            )
+            .await
+            {
+                return StatusCode::SERVICE_UNAVAILABLE.into();
+            }
+            let next_admission = interval_reservation.zip(retained_cancellation).map(
+                |(reservation, cancellation)| IntervalStreamAdmission {
+                    reservation,
+                    cancellation,
+                    deadline: admission_deadline.unwrap_or(startup_deadline),
+                    teletext: retained_teletext,
+                    retained_required: retained_response,
+                    legacy_item,
+                },
+            );
+            return StreamAttempt::Skipped {
+                finish,
+                next_admission,
+            };
+        }
+    }
+
     let subtitle = if active.has_pinned_stream_selection {
         if let Some(stream_index) = active.subtitle_stream_index {
             match async {
@@ -1817,7 +2011,7 @@ async fn serve_channel_stream_admitted_inner(
                         None,
                     )
                     .await;
-                    return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                    return StatusCode::INTERNAL_SERVER_ERROR.into();
                 }
             }
         } else {
@@ -1892,7 +2086,7 @@ async fn serve_channel_stream_admitted_inner(
                     None,
                 )
                 .await;
-                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                return StatusCode::INTERNAL_SERVER_ERROR.into();
             }
         }
     };
@@ -1927,7 +2121,7 @@ async fn serve_channel_stream_admitted_inner(
                         None,
                     )
                     .await;
-                    return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                    return StatusCode::SERVICE_UNAVAILABLE.into();
                 }
             }
         }
@@ -1956,7 +2150,8 @@ async fn serve_channel_stream_admitted_inner(
                     StatusCode::SERVICE_UNAVAILABLE,
                     "selected provider subtitle is unavailable",
                 )
-                    .into_response();
+                    .into_response()
+                    .into();
             };
             Some(prepared)
         }
@@ -2002,7 +2197,8 @@ async fn serve_channel_stream_admitted_inner(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
             "selected source-clock subtitles are unsupported with retained intervals",
         )
-            .into_response();
+            .into_response()
+            .into();
     }
     let metadata = playback_output_metadata(
         Some("ErsatzTV"),
@@ -2029,7 +2225,7 @@ async fn serve_channel_stream_admitted_inner(
                     None,
                 )
                 .await;
-                return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
+                return StatusCode::UNSUPPORTED_MEDIA_TYPE.into();
             }
         }
     } else {
@@ -2083,7 +2279,7 @@ async fn serve_channel_stream_admitted_inner(
             None,
         )
         .await;
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        return StatusCode::INTERNAL_SERVER_ERROR.into();
     }
     fence_cancelled_startup!(&[], None);
     let subtitle_input = if interval_source.is_some() {
@@ -2102,7 +2298,9 @@ async fn serve_channel_stream_admitted_inner(
                     None,
                 )
                 .await;
-                return (StatusCode::UNPROCESSABLE_ENTITY, error.to_string()).into_response();
+                return (StatusCode::UNPROCESSABLE_ENTITY, error.to_string())
+                    .into_response()
+                    .into();
             }
         }
     };
@@ -2157,7 +2355,7 @@ async fn serve_channel_stream_admitted_inner(
                         None,
                     )
                     .await;
-                    return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                    return StatusCode::SERVICE_UNAVAILABLE.into();
                 }
                 match result {
                     Ok(inputs) => inputs,
@@ -2174,7 +2372,7 @@ async fn serve_channel_stream_admitted_inner(
                             None,
                         )
                         .await;
-                        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                        return StatusCode::SERVICE_UNAVAILABLE.into();
                     }
                 }
             } else {
@@ -2268,7 +2466,7 @@ async fn serve_channel_stream_admitted_inner(
                         Some(&mut dynamic_text_controllers),
                     )
                     .await;
-                    return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                    return StatusCode::SERVICE_UNAVAILABLE.into();
                 }
                 result
             } else {
@@ -2303,7 +2501,12 @@ async fn serve_channel_stream_admitted_inner(
     };
     let channel_start_time = parse_sqlite_utc_timestamp(&active.playout_start).unwrap_or(now);
     let remaining_duration = active.remaining_duration(now);
-    let stream_duration = if effective_streaming_mode == StreamingMode::TransportStream {
+    // A ticker may supply frames indefinitely. A finite direct response must
+    // stop at the scheduled clip end so the viewer receives terminal EOF.
+    let stream_duration = if effective_streaming_mode == StreamingMode::TransportStream
+        || (effective_streaming_mode == StreamingMode::HttpLiveStreamingDirect
+            && !graphics_overlays.is_empty())
+    {
         remaining_duration
     } else {
         None
@@ -2339,7 +2542,9 @@ async fn serve_channel_stream_admitted_inner(
                 Some(&mut dynamic_text_controllers),
             )
             .await;
-            return (StatusCode::SERVICE_UNAVAILABLE, error.to_string()).into_response();
+            return (StatusCode::SERVICE_UNAVAILABLE, error.to_string())
+                .into_response()
+                .into();
         }
     };
     fence_cancelled_startup!(&graphics_cleanup_dirs, Some(&mut dynamic_text_controllers));
@@ -2384,7 +2589,7 @@ async fn serve_channel_stream_admitted_inner(
                 .await;
 
                 tracing::warn!(channel_id = channel.id, %error, "song image preparation failed");
-                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                return StatusCode::SERVICE_UNAVAILABLE.into();
             }
         }
     };
@@ -2439,26 +2644,58 @@ async fn serve_channel_stream_admitted_inner(
                     Some(&mut dynamic_text_controllers),
                 )
                 .await;
-                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                return StatusCode::INTERNAL_SERVER_ERROR.into();
             }
         }
     } else {
         None
     };
-    // The owned legacy wrapper paces its final output. Keep this exact-page
-    // Burn producer bounded by that consumer's backpressure instead of applying
-    // a second readrate clock to its source-page decoder. Independent prepared
-    // carriage captions retain ordinary AV pacing on the primary media input.
-    let wrapper_paces_source_caption = output.role() == TeletextOutputRole::InternalItem
+    // The owned legacy wrapper paces final output. Its finite native producers
+    // share that clock through bounded backpressure, rather than pacing twice.
+    // Cursor publication additionally requires actual terminal progress and EOF.
+    let wrapper_paces_finite_item = output.role() == TeletextOutputRole::InternalItem
         && legacy_item.is_some()
         && output_format == OutputFormat::MpegTs
         && effective_streaming_mode == StreamingMode::TransportStream
         && !retained_stream
-        && source_caption_owner.as_ref().is_some_and(|source| {
-            source.delivery() == ersatzrs_domain::SourceTeletextCaptionDelivery::Burn
-                && subtitle_input.as_ref() == Some(&source.input())
-        });
-    let primary_input = if wrapper_paces_source_caption {
+        && remaining_duration.is_some()
+        && active.remote_stream.is_none()
+        && active.external.is_none()
+        && song.is_none();
+    let jukebox_playback = active.jukebox_request_id.and_then(|_| {
+        let expected = remaining_duration?;
+        (output.role() == TeletextOutputRole::FinalDirectMpegTs
+            && channel.playout_source != ersatzrs_domain::ChannelPlayoutSource::Mirror
+            && cursor.is_none()
+            && !expected.is_zero()
+            && !retained_stream
+            && active.remote_stream.is_none())
+        .then(|| jukebox::Playback {
+            ledger: state.repositories.jukebox.clone(),
+            item_id: active.playout_item_id,
+            expected,
+        })
+    });
+    let report_progress = wrapper_paces_finite_item || jukebox_playback.is_some();
+    if wrapper_paces_finite_item {
+        if let (Some(item), Some(start), Some(finish), Some(duration)) = (
+            legacy_item.as_mut(),
+            parse_sqlite_utc_timestamp(&active.playout_start),
+            parse_sqlite_utc_timestamp(&active.playout_finish),
+            remaining_duration,
+        ) {
+            if let Some(cursor) = super::legacy_wrapper_admission::LegacyWrapperPlaybackCursor::new(
+                active.playout_item_id,
+                now,
+                start,
+                finish,
+                duration,
+            ) {
+                item.bind_playout(cursor);
+            }
+        }
+    }
+    let primary_input = if wrapper_paces_finite_item {
         media_input.clone().without_readrate()
     } else {
         media_input.clone()
@@ -2467,8 +2704,17 @@ async fn serve_channel_stream_admitted_inner(
         .remote_stream
         .as_ref()
         .is_some_and(|stream| stream.liveness == ersatzrs_domain::RemoteStreamLiveness::Live);
-    let build_command = |input, metadata, subtitle_input| {
-        let (acceleration, request) = build_stream_request_with_retained_inputs(
+    let native_mapping_valid = match &native_indexes {
+        Some(indexes) => indexes.validate(&state.pool).await.is_ok(),
+        None => true,
+    };
+    let build_command = |input: InputFile, metadata, subtitle_input| {
+        let input = if wrapper_paces_finite_item {
+            input.without_readrate()
+        } else {
+            input
+        };
+        let (acceleration, mut request) = build_stream_request_with_retained_inputs(
             input,
             output_format,
             start_position,
@@ -2489,6 +2735,13 @@ async fn serve_channel_stream_admitted_inner(
             is_live_remote,
             song.as_deref(),
         );
+        if !native_mapping_valid {
+            return Err(ersatzrs_ffmpeg::UnsupportedSource {
+                reason: "Jellyfin source mapping changed during preparation".into(),
+            });
+        }
+        apply_native_indexes(native_indexes.as_ref(), &resolved, &mut request)?;
+        completion_progress::configure(&mut request, report_progress);
         let request = source_teletext::consumer_request(
             acceleration,
             request,
@@ -2534,7 +2787,9 @@ async fn serve_channel_stream_admitted_inner(
                     Some(&mut dynamic_text_controllers),
                 )
                 .await;
-                return (StatusCode::UNSUPPORTED_MEDIA_TYPE, error.to_string()).into_response();
+                return (StatusCode::UNSUPPORTED_MEDIA_TYPE, error.to_string())
+                    .into_response()
+                    .into();
             }
         };
     if let Some(playback) = prepared_playback.as_mut() {
@@ -2550,7 +2805,7 @@ async fn serve_channel_stream_admitted_inner(
                 Some(&mut dynamic_text_controllers),
             )
             .await;
-            return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
+            return StatusCode::UNSUPPORTED_MEDIA_TYPE.into();
         }
     }
     let slate_metadata = metadata.clone();
@@ -2581,6 +2836,8 @@ async fn serve_channel_stream_admitted_inner(
             let song = song.clone();
             let channel_number = channel.number.clone();
             let pool = state.pool.clone();
+            let native_indexes = native_indexes.clone();
+            let original = resolved.clone();
             Box::new(move |mode, cancel| {
                 Box::pin(async move {
                     let (capabilities, force_software_encode) = match mode {
@@ -2703,39 +2960,63 @@ async fn serve_channel_stream_admitted_inner(
                         force_software_encode,
                         "rebuilding channel stream command after runtime hardware rejection"
                     );
+                    if let Some(indexes) = &native_indexes {
+                        if indexes.validate(&pool).await.is_err() {
+                            if let Some(fresh) = fresh.take() {
+                                fresh
+                                    .prepared
+                                    .cancel()
+                                    .await
+                                    .map_err(|error| StreamSpawnError::prepared(&error))?;
+                            }
+                            return Ok(None);
+                        }
+                    }
                     let ordinary_caption_fallback = ordinary_caption
                         .as_ref()
                         .map(|caption| {
-                            build_stream_command_with_retained_inputs(
-                                media_input.clone(),
-                                output_format,
-                                start_position,
-                                stream_duration,
-                                &playback_profile,
-                                target_frame_rate,
-                                effective_streaming_mode,
-                                caption.metadata.clone(),
-                                capabilities.clone(),
-                                source_stream.clone(),
-                                source_audio_streams.clone(),
-                                audio_selection,
-                                caption.input.clone(),
-                                watermark_inputs.clone(),
-                                graphics_overlays.clone(),
-                                Some(opacity_clock),
-                                retained_stream,
-                                is_live_remote,
-                                song.as_deref(),
-                            )
-                            .map(|(command, _)| command)
+                            let fallback_input = if wrapper_paces_finite_item && !retained_stream {
+                                media_input.clone().without_readrate()
+                            } else {
+                                media_input.clone()
+                            };
+                            let (acceleration, mut request) =
+                                build_stream_request_with_retained_inputs(
+                                    fallback_input,
+                                    output_format,
+                                    start_position,
+                                    stream_duration,
+                                    &playback_profile,
+                                    target_frame_rate,
+                                    effective_streaming_mode,
+                                    caption.metadata.clone(),
+                                    capabilities.clone(),
+                                    source_stream.clone(),
+                                    source_audio_streams.clone(),
+                                    audio_selection,
+                                    caption.input.clone(),
+                                    watermark_inputs.clone(),
+                                    graphics_overlays.clone(),
+                                    Some(opacity_clock),
+                                    retained_stream,
+                                    is_live_remote,
+                                    song.as_deref(),
+                                );
+                            completion_progress::configure(
+                                &mut request,
+                                report_progress && !retained_stream,
+                            );
+                            apply_native_indexes(native_indexes.as_ref(), &original, &mut request)
+                                .and_then(|()| ersatzrs_ffmpeg::build_pipeline_command_with_source_teletext_plan(acceleration,request))
+                                .map(|(command, _)| command)
                         })
                         .transpose();
-                    let primary_input = if wrapper_paces_source_caption && !retained_stream {
+                    let primary_input = if wrapper_paces_finite_item && !retained_stream {
                         media_input.without_readrate()
                     } else {
                         media_input
                     };
-                    let (acceleration, request) = build_stream_request_with_retained_inputs(
+                    let (acceleration, mut request) = build_stream_request_with_retained_inputs(
                         primary_input,
                         output_format,
                         start_position,
@@ -2756,12 +3037,18 @@ async fn serve_channel_stream_admitted_inner(
                         is_live_remote,
                         song.as_deref(),
                     );
+                    completion_progress::configure(
+                        &mut request,
+                        report_progress && !retained_stream,
+                    );
+                    let native_mapping =
+                        apply_native_indexes(native_indexes.as_ref(), &original, &mut request);
                     let source_caption_request = source_teletext::consumer_request(
                         acceleration,
                         request,
                         retry_source_caption_owner.as_deref(),
                     );
-                    let command = source_caption_request.build();
+                    let command = native_mapping.and_then(|()| source_caption_request.build());
                     let (Ok((command, source_caption_plan)), Ok(ordinary_caption_fallback)) =
                         (command, ordinary_caption_fallback)
                     else {
@@ -2819,7 +3106,7 @@ async fn serve_channel_stream_admitted_inner(
                         Some(&mut dynamic_text_controllers),
                     )
                     .await;
-                    return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                    return StatusCode::SERVICE_UNAVAILABLE.into();
                 }
                 if effective_streaming_mode != ersatzrs_domain::StreamingMode::TransportStream {
                     shutdown_dynamic_text_controllers(dynamic_text_controllers).await;
@@ -2828,7 +3115,8 @@ async fn serve_channel_stream_admitted_inner(
                         StatusCode::SERVICE_UNAVAILABLE,
                         [(axum::http::header::RETRY_AFTER, "1")],
                     )
-                        .into_response();
+                        .into_response()
+                        .into();
                 }
                 if let Some(playback) = prepared_playback.take() {
                     cancel_retained_startup(
@@ -2840,7 +3128,7 @@ async fn serve_channel_stream_admitted_inner(
                     )
                     .await;
 
-                    return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                    return StatusCode::SERVICE_UNAVAILABLE.into();
                 }
                 return mpeg_ts_capacity_wait_response(
                     state,
@@ -2858,7 +3146,8 @@ async fn serve_channel_stream_admitted_inner(
                     output,
                     None,
                 )
-                .await;
+                .await
+                .into();
             }
             Err(error) => {
                 tracing::error!(
@@ -2878,7 +3167,7 @@ async fn serve_channel_stream_admitted_inner(
                 )
                 .await;
 
-                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                return StatusCode::INTERNAL_SERVER_ERROR.into();
             }
         }
     } else {
@@ -2902,11 +3191,13 @@ async fn serve_channel_stream_admitted_inner(
             StatusCode::SERVICE_UNAVAILABLE,
             "retained interval startup deadline expired",
         )
-            .into_response();
+            .into_response()
+            .into();
     }
-    let retained_output = if prepared_playback
-        .as_ref()
-        .is_some_and(PreparedSourcePlayback::is_retained)
+    let retained_output = if retained_response
+        || prepared_playback
+            .as_ref()
+            .is_some_and(PreparedSourcePlayback::is_retained)
     {
         match RetainedTsOutput::from_command(
             &command,
@@ -2939,7 +3230,9 @@ async fn serve_channel_stream_admitted_inner(
                 )
                 .await;
 
-                return (StatusCode::UNSUPPORTED_MEDIA_TYPE, reason).into_response();
+                return (StatusCode::UNSUPPORTED_MEDIA_TYPE, reason)
+                    .into_response()
+                    .into();
             }
         }
     } else {
@@ -2959,7 +3252,7 @@ async fn serve_channel_stream_admitted_inner(
             Some(&mut dynamic_text_controllers),
         )
         .await;
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        return StatusCode::SERVICE_UNAVAILABLE.into();
     }
     match spawn_stream_body_with_lifetime(
         &command,
@@ -2977,6 +3270,7 @@ async fn serve_channel_stream_admitted_inner(
             .map(|output| (output.terminal.clone(), output.completed.clone())),
         output,
         legacy_item.take().map(LegacyStreamLifetime::Item),
+        jukebox_playback,
     )
     .await
     {
@@ -3002,6 +3296,7 @@ async fn serve_channel_stream_admitted_inner(
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     }
+    .into()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3052,7 +3347,6 @@ fn resolve_transport_stream_mode(
 async fn serve_segmenter_wrapper_stream(
     state: &AppState,
     channel: &Channel,
-    query: &HlsQuery,
     output: TeletextOutputAdmission,
     startup_deadline: tokio::time::Instant,
 ) -> Response {
@@ -3082,7 +3376,7 @@ async fn serve_segmenter_wrapper_stream(
 
     let settings = tokio::time::timeout_at(startup_deadline, async {
         (
-            hls::load_initial_segment_count(state).await,
+            hls::load_initial_segment_count_for_engine(state, channel.streaming_engine).await,
             hls::load_segmenter_startup_timeout(state).await,
         )
     })
@@ -3106,16 +3400,8 @@ async fn serve_segmenter_wrapper_stream(
             Err(response) => return response,
         };
     let aac_latm_audio = playback_profile.profile.audio_format == FFmpegProfileAudioFormat::AacLatm;
-    let access_token = AccessToken::for_request(
-        query.access_token.clone(),
-        state.iptv_access_token_verifier.is_enabled(),
-    );
-    let hls_url = build_segmenter_wrapper_hls_url(
-        *streaming_addr,
-        &channel.number,
-        channel.streaming_engine,
-        &access_token,
-    );
+    let hls_url =
+        build_segmenter_wrapper_hls_url(*streaming_addr, &channel.number, channel.streaming_engine);
     let metadata = channel_stream_metadata(channel);
     let wrapper_muxrate_bps = mpeg_ts_wrapper_muxrate_bps(&playback_profile);
     let (command, cleanup_paths) = match segmenter_wrapper_command(
@@ -3366,6 +3652,11 @@ async fn segmenter_wrapper_command(
         } else {
             let command = if bitmap_segmenter_owns_pacing(state, channel).await? {
                 build_mpegts_segmenter_wrapper_command_for_paced_bitmap(
+                    hls_url, metadata, aac_latm_audio, Some(wrapper_muxrate_bps),
+                )
+            } else if wrapper_preserves_teletext_pts(state, channel).await
+            {
+                ersatzrs_ffmpeg::build_mpegts_segmenter_wrapper_command_for_teletext(
                     hls_url, metadata, aac_latm_audio, Some(wrapper_muxrate_bps),
                 )
             } else {
@@ -3638,6 +3929,7 @@ async fn serve_legacy_concat_stream(
         None,
         output,
         Some(LegacyStreamLifetime::Wrapper(owner)),
+        None,
     )
     .await
     {
@@ -3893,7 +4185,7 @@ fn legacy_wrapper_capacity_wait_body(
             )
             .await
             {
-                DirectStreamOutcome::Completed => {}
+                DirectStreamOutcome::Completed | DirectStreamOutcome::CompletedWithProgress(_) => {}
                 outcome => break outcome,
             }
             tokio::select! {
@@ -3933,20 +4225,13 @@ fn build_segmenter_wrapper_hls_url(
     address: std::net::SocketAddr,
     channel_number: &str,
     engine: ersatzrs_domain::StreamingEngine,
-    access_token: &AccessToken,
 ) -> String {
     // ADR 0099: live WebVTT in a master stalls FFmpeg's MPEG-TS copy wrapper.
     // Converted text stays on HLS; this already-started session carries video/audio.
     if engine == ersatzrs_domain::StreamingEngine::Next {
-        return format!(
-            "http://{address}/iptv/session/{channel_number}/hls.m3u8{}",
-            access_token.query()
-        );
+        return format!("http://{address}/iptv/session/{channel_number}/hls.m3u8");
     }
-    format!(
-        "http://{address}/iptv/channel/{channel_number}.m3u8?mode=segmenter{}",
-        access_token.query_amp()
-    )
+    format!("http://{address}/iptv/channel/{channel_number}.m3u8?mode=segmenter")
 }
 
 fn channel_stream_metadata(channel: &Channel) -> OutputMetadata {
@@ -4174,6 +4459,18 @@ fn mpeg_ts_wrapper_muxrate_bps(playback_profile: &PlaybackProfile) -> i64 {
     MpegTsMuxingOptions::from_bitrates(video_kbps, audio_kbps).muxrate_bps
 }
 
+async fn wrapper_preserves_teletext_pts(state: &AppState, channel: &Channel) -> bool {
+    channel.streaming_engine == ersatzrs_domain::StreamingEngine::Legacy
+        && channel.streaming_mode == StreamingMode::TransportStreamHybrid
+        && state
+            .ffmpeg_runtime
+            .read()
+            .await
+            .capabilities
+            .teletext_decoder
+            .preserves_original_pts()
+}
+
 async fn configured_mpegts_script_command(
     state: &AppState,
     channel: &Channel,
@@ -4216,6 +4513,7 @@ async fn configured_mpegts_script_command(
             ffmpeg_path: ersatzrs_ffmpeg::ffmpeg_path(),
             muxrate_bps,
             pcr_period_ms: MPEGTS_PCR_PERIOD_MS,
+            preserve_teletext_pts: wrapper_preserves_teletext_pts(state, channel).await,
         },
     )
     .await
@@ -4338,6 +4636,14 @@ fn render_mpegts_script_template(template: &str, data: &MpegTsScriptRenderData) 
     let muxrate = data.muxrate_bps.to_string();
     let pcr_period = data.pcr_period_ms.to_string();
     template
+        .replace(
+            "{{ TeletextTimestampFlag }}",
+            if data.preserve_teletext_pts {
+                "+preserve_teletext_pts"
+            } else {
+                ""
+            },
+        )
         .replace("{{ HlsUrl }}", &data.hls_url)
         .replace("{{HlsUrl}}", &data.hls_url)
         .replace("{{ ChannelName }}", &data.channel_name)
@@ -4384,6 +4690,7 @@ pub(crate) struct ActivePlayoutItem {
     pub(crate) external:
         Option<Arc<ersatzrs_infra::external_json::playback::ResolvedExternalMedia>>,
     pub(crate) playout_item_id: i64,
+    pub(crate) jukebox_request_id: Option<i64>,
     pub(crate) media_path: String,
     pub(crate) media_item_id: i64,
     pub(crate) media_version_id: i64,
@@ -4440,6 +4747,36 @@ impl ActivePlayoutItem {
     }
 }
 
+async fn legacy_source_playback_time(
+    state: &AppState,
+    channel_id: i64,
+    item: Option<&LegacyWrapperItemGuard>,
+    deadline: tokio::time::Instant,
+) -> DateTime<Utc> {
+    if let Some(cursor) = item.and_then(LegacyWrapperItemGuard::predecessor) {
+        let previous = tokio::time::timeout_at(
+            deadline,
+            external::load(state, channel_id, cursor.selected_at, deadline),
+        )
+        .await;
+        if let Ok(Ok(Some(previous))) = previous {
+            if legacy_cursor_matches(cursor, &previous) {
+                return cursor.finish;
+            }
+        }
+    }
+    Utc::now()
+}
+
+fn legacy_cursor_matches(
+    cursor: &super::legacy_wrapper_admission::LegacyWrapperPlaybackCursor,
+    active: &ActivePlayoutItem,
+) -> bool {
+    active.playout_item_id == cursor.item_id
+        && parse_sqlite_utc_timestamp(&active.playout_start) == Some(cursor.start)
+        && parse_sqlite_utc_timestamp(&active.playout_finish) == Some(cursor.finish)
+}
+
 #[allow(clippy::too_many_lines)]
 pub(crate) async fn load_active_media_path(
     pool: &DbPool,
@@ -4455,6 +4792,7 @@ pub(crate) async fn load_active_media_path(
         r#"SELECT mf."Path" AS "MediaPath",
                   mf."Id" AS "MediaFileId",
                   pi."Id" AS "PlayoutItemId",
+                  pi."JukeboxRequestId",
                   pi."MediaItemId" AS "MediaItemId",
                   mv."Id" AS "MediaVersionId",
                   mv."Duration" AS "ContentDuration",
@@ -4602,6 +4940,7 @@ pub(crate) async fn load_active_media_path(
     Ok(Some(ActivePlayoutItem {
         external: None,
         playout_item_id: decode_active_item_column(&row, "PlayoutItemId")?,
+        jukebox_request_id: decode_active_item_column(&row, "JukeboxRequestId")?,
         media_path,
         media_item_id: decode_active_item_column(&row, "MediaItemId")?,
         media_version_id: decode_active_item_column(&row, "MediaVersionId")?,
@@ -4904,6 +5243,7 @@ fn build_stream_command_with_input_and_opacity_clock(
     clippy::too_many_arguments,
     reason = "The command wrapper preserves the existing playback selection contract."
 )]
+#[cfg(test)]
 fn build_stream_command_with_retained_inputs(
     input: InputFile,
     output_format: OutputFormat,
@@ -4989,7 +5329,12 @@ fn build_stream_request_with_retained_inputs(
         &source_audio_streams,
         audio_selection,
     );
-    let desired_streaming_mode = if needs_hls_direct_mpegts_transcode {
+    // MPEG-TS can carry the original codec, but a rendered overlay needs
+    // decoded frames. Leave a compatible audio stream on the direct copy path.
+    let render_direct_graphics = output_format == OutputFormat::MpegTs
+        && streaming_mode == StreamingMode::HttpLiveStreamingDirect
+        && !graphics_overlays.is_empty();
+    let desired_streaming_mode = if needs_hls_direct_mpegts_transcode || render_direct_graphics {
         StreamingMode::TransportStream
     } else {
         streaming_mode
@@ -5001,14 +5346,16 @@ fn build_stream_request_with_retained_inputs(
         target_frame_rate,
         desired_streaming_mode,
     );
-    if needs_hls_direct_mpegts_transcode {
+    if needs_hls_direct_mpegts_transcode || render_direct_graphics {
         if matches!(
             desired.video_format,
             FFmpegProfileVideoFormat::Copy | FFmpegProfileVideoFormat::None
         ) {
             desired.video_format = FFmpegProfileVideoFormat::H264;
         }
-        if desired.audio_format == FFmpegProfileAudioFormat::Copy {
+        if !needs_hls_direct_mpegts_transcode {
+            desired.audio_format = FFmpegProfileAudioFormat::Copy;
+        } else if desired.audio_format == FFmpegProfileAudioFormat::Copy {
             desired.audio_format = FFmpegProfileAudioFormat::Ac3;
         }
         normalize_hls_direct_mpegts_h264_preset(
@@ -5719,10 +6066,10 @@ impl LegacyStreamLifetime {
         }
     }
 
-    fn complete(self, success: bool) {
+    fn complete(self, success: bool, produced: Option<Duration>) {
         if let Self::Item(item) = self {
             if success {
-                item.complete();
+                item.complete(produced);
             }
         }
     }
@@ -5730,10 +6077,24 @@ impl LegacyStreamLifetime {
 
 enum DirectStreamOutcome {
     Completed,
+    CompletedWithProgress(Duration),
     Cancelled,
     Failed(DirectStreamFailure),
     TransportFailed(TeletextPumpError),
     CleanupUnconfirmed,
+}
+
+impl DirectStreamOutcome {
+    fn is_completed(&self) -> bool {
+        matches!(self, Self::Completed | Self::CompletedWithProgress(_))
+    }
+
+    fn completed_duration(&self) -> Option<Duration> {
+        match self {
+            Self::CompletedWithProgress(duration) => Some(*duration),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -5901,6 +6262,7 @@ async fn spawn_stream_body_with_prepared_input(
         terminal,
         output,
         None,
+        None,
     )
     .await
 }
@@ -5927,6 +6289,7 @@ async fn spawn_stream_body_with_lifetime(
     terminal: Option<(Arc<std::sync::atomic::AtomicU8>, Arc<Notify>)>,
     output: TeletextOutputAdmission,
     lifetime: Option<LegacyStreamLifetime>,
+    jukebox_playback: Option<jukebox::Playback>,
 ) -> Result<Body, StreamSpawnError> {
     if lifetime
         .as_ref()
@@ -6108,7 +6471,8 @@ async fn spawn_stream_body_with_lifetime(
         }
     }
     // The immutable snapshot is the command that created this exact child.
-    // Plain/fixed callers retain no new argv copy or application context.
+    // Finite internal completion also needs the exact generated command seal.
+    // Other plain/fixed callers retain no argv copy or application context.
     let output = output.with_command(command);
     if child.stdout.is_none() {
         return match reap_stream_process(&mut child).await {
@@ -6145,6 +6509,14 @@ async fn spawn_stream_body_with_lifetime(
         lifetime.is_some(),
         lifetime.as_ref().map(LegacyStreamLifetime::close_handle),
     );
+
+    let (body, jukebox_report) = match jukebox_playback {
+        Some(playback) => {
+            let (send, receive) = tokio::sync::oneshot::channel();
+            (playback.observe_body(body, receive), Some(send))
+        }
+        None => (body, None),
+    };
 
     tokio::spawn(async move {
         let capacity_guard = capacity_reservation;
@@ -6210,15 +6582,20 @@ async fn spawn_stream_body_with_lifetime(
             }
         }
         // The next concat request may arrive immediately after terminal EOF.
-        // Release the actual encoder and exclusive item permit before it.
+        // Retry consumers also retain the encoder lease. Release those owners,
+        // the actual encoder and exclusive item permit before exposing EOF.
+        drop(retry);
         drop(capacity_guard);
         if let Some(lifetime) = lifetime {
-            lifetime.complete(matches!(outcome, DirectStreamOutcome::Completed));
+            lifetime.complete(outcome.is_completed(), outcome.completed_duration());
+        }
+        if let Some(report) = jukebox_report {
+            let _ = report.send(outcome.completed_duration());
         }
         let close_output = terminal.is_some() || output_completion.is_some();
         if let Some((terminal, completed)) = terminal {
             terminal.store(
-                if matches!(outcome, DirectStreamOutcome::Completed) {
+                if outcome.is_completed() {
                     TERMINAL_SUCCESS
                 } else {
                     TERMINAL_FAILURE
@@ -6331,7 +6708,7 @@ fn spawn_stream_body_waiting_for_mpegts_capacity(
                 if let Some(deferred) = &deferred_wrapper {
                     let deadline = tokio::time::Instant::now() + deferred.startup_timeout;
                     match supervise_capacity_slates_until_ready(
-                        deferred.wait_until_ready(deadline),
+                        Box::pin(deferred.wait_until_ready(deadline)),
                         &slate_command,
                         &mut writer,
                         &cancel,
@@ -6481,7 +6858,7 @@ fn spawn_stream_body_waiting_for_mpegts_capacity(
             )
             .await
             {
-                DirectStreamOutcome::Completed => {
+                DirectStreamOutcome::Completed | DirectStreamOutcome::CompletedWithProgress(_) => {
                     tokio::time::sleep(MPEG_TS_CAPACITY_RETRY_INTERVAL).await;
                 }
                 DirectStreamOutcome::Cancelled => break,
@@ -6558,7 +6935,7 @@ async fn supervise_capacity_slates_until_ready<W: StreamEpochWrite>(
             result = &mut ready => (Some(result), round.await),
         };
         match outcome {
-            DirectStreamOutcome::Completed => {
+            DirectStreamOutcome::Completed | DirectStreamOutcome::CompletedWithProgress(_) => {
                 if let Some(result) = ready_result {
                     return Ok(result);
                 }
@@ -6614,6 +6991,7 @@ async fn supervise_stream_command_with_retry_cancellable<W: StreamEpochWrite>(
 ) -> DirectStreamOutcome {
     let mut output = output.clone();
     let song = retry.as_ref().and_then(|retry| retry.song.clone());
+    let mut prior_media = false;
     loop {
         let outcome = supervise_stream_process_with_retry_context(
             &mut child,
@@ -6641,8 +7019,14 @@ async fn supervise_stream_command_with_retry_cancellable<W: StreamEpochWrite>(
         )
         .await;
         let DirectStreamOutcome::Failed(mut stderr) = outcome else {
-            return outcome;
+            return match outcome {
+                DirectStreamOutcome::CompletedWithProgress(_) if prior_media => {
+                    DirectStreamOutcome::Completed
+                }
+                outcome => outcome,
+            };
         };
+        prior_media |= stderr.wrote_media;
         if stderr.wrote_media
             && (output.has_authored_output()
                 || remote_stream.is_some_and(|stream| {
@@ -7002,7 +7386,7 @@ type StreamOutputCompletion = tokio::sync::oneshot::Sender<Result<(), &'static s
 
 fn stream_output_result(outcome: &DirectStreamOutcome) -> Result<(), &'static str> {
     match outcome {
-        DirectStreamOutcome::Completed => Ok(()),
+        DirectStreamOutcome::Completed | DirectStreamOutcome::CompletedWithProgress(_) => Ok(()),
         DirectStreamOutcome::Cancelled => Err("encoded output was cancelled"),
         DirectStreamOutcome::Failed(_) => Err("encoded output producer failed"),
         DirectStreamOutcome::TransportFailed(error) => {
@@ -7215,7 +7599,7 @@ async fn supervise_stream_process_with_retry_context<W: StreamEpochWrite>(
         }
         result
     };
-    let (wrote_media, transport_error) = tokio::select! {
+    let (wrote_media, written_bytes, transport_error) = tokio::select! {
         biased;
         () = cancel.notified() => {
             tracing::debug!(channel_number = %channel_number, "channel stream cancelled; killing ffmpeg");
@@ -7238,8 +7622,9 @@ async fn supervise_stream_process_with_retry_context<W: StreamEpochWrite>(
                 let _ = child.start_kill();
             }
             let wrote_media = !empty_output && result.as_ref().map_or(true, |bytes| *bytes > 0);
+            let written_bytes = result.as_ref().ok().copied();
             let transport_error = if output.has_authored_output() || joined_output { result.err() } else { None };
-            (wrote_media, transport_error)
+            (wrote_media, written_bytes, transport_error)
         }
     };
 
@@ -7282,9 +7667,32 @@ async fn supervise_stream_process_with_retry_context<W: StreamEpochWrite>(
     }
     match waited {
         Ok(status) if status.success() => {
-            let _ = await_stderr_tail(stderr_task).await;
-            transport_error.map_or(
-                DirectStreamOutcome::Completed,
+            let stderr = await_stderr_tail(stderr_task).await;
+            let generated_progress = output
+                .command()
+                .and_then(FfmpegCommand::mpegts_output_policy)
+                .is_some_and(ersatzrs_ffmpeg::MpegTsOutputPolicy::reports_stderr_progress);
+            let reported = generated_progress
+                .then(|| {
+                    written_bytes.and_then(|bytes| {
+                        completion_progress::completed_duration(&stderr.redacted_stderr, bytes)
+                    })
+                })
+                .flatten();
+            if generated_progress {
+                tracing::debug!(
+                    ?written_bytes,
+                    ?reported,
+                    "finite producer completion report evaluated"
+                );
+            }
+            transport_error.map_or_else(
+                || {
+                    reported.map_or(
+                        DirectStreamOutcome::Completed,
+                        DirectStreamOutcome::CompletedWithProgress,
+                    )
+                },
                 DirectStreamOutcome::TransportFailed,
             )
         }
@@ -7458,9 +7866,39 @@ fn ffmpeg_stderr_is_hardware_encoder_open_failure(stderr: &str) -> bool {
         || lower.contains("no capable devices found")
 }
 
+fn apply_native_indexes(
+    indexes: Option<&ersatzrs_infra::playback::NativeStreamIndexMap>,
+    original: &str,
+    request: &mut PipelineRequest,
+) -> Result<(), ersatzrs_ffmpeg::UnsupportedSource> {
+    if let Some(indexes) = indexes {
+        indexes
+            .apply(original, request)
+            .map_err(|_| ersatzrs_ffmpeg::UnsupportedSource {
+                reason: "Jellyfin physical stream mapping is unavailable".into(),
+            })?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn sub_frame_successor_wait_releases_on_disconnect() {
+        let wait = Duration::from_mins(1);
+        let deadline = tokio::time::Instant::now() + wait;
+        let (sender, mut receiver) = tokio::sync::oneshot::channel();
+        drop(sender);
+        let ready = tokio::time::timeout(
+            Duration::from_secs(1),
+            wait_for_sub_frame_successor(deadline, wait, Some(&mut receiver)),
+        )
+        .await
+        .expect("disconnect must wake the admission wait");
+        assert!(!ready);
+    }
 
     #[test]
     fn legacy_waiting_body_drop_fences_owner_installed_after_disposal() {
@@ -7679,6 +8117,7 @@ mod tests {
             None,
             TeletextOutputAdmission::plain(TeletextOutputRole::InternalItem),
             Some(LegacyStreamLifetime::Item(item)),
+            None,
         )
         .await
         .unwrap();
@@ -7734,6 +8173,7 @@ mod tests {
             None,
             TeletextOutputAdmission::plain(TeletextOutputRole::InternalItem),
             Some(LegacyStreamLifetime::Item(item)),
+            None,
         )
         .await
         .unwrap();
@@ -7756,7 +8196,7 @@ mod tests {
             try_reserve_active_transcode(2, ActiveTranscodeSlot::new_mpeg_ts("item-success"));
         assert!(next_encoder.is_some());
         drop(next_encoder);
-        next.complete();
+        next.complete(None);
         drop(owner);
         drop(wrapper);
         assert_eq!(active_transcode_snapshot(2).active, 0);
@@ -7951,6 +8391,33 @@ mod tests {
             "native_null_audio_direct_copy_retained",
             snapshots.join("\n\n")
         );
+    }
+
+    #[test]
+    fn jukebox_direct_ticker_encodes_filtered_video_and_copies_compatible_audio() {
+        let command = build_stream_command_with_opacity_clock(
+            "/media/clip.mp4",
+            OutputFormat::MpegTs,
+            Duration::ZERO,
+            Some(Duration::from_secs(3)),
+            &playback_profile(),
+            None,
+            StreamingMode::HttpLiveStreamingDirect,
+            OutputMetadata::default(),
+            FfmpegCapabilityReport::default(),
+            Some(source_320p()),
+            vec![SourceAudioStream::new(SourceAudioCodec::Aac).with_index(1)],
+            PlaybackAudioSelection::Automatic,
+            None,
+            Vec::new(),
+            vec![GraphicsPipelineOverlay::Drawtext {
+                z_index: 0,
+                filter: "drawtext=text=001".into(),
+            }],
+            None,
+        )
+        .unwrap();
+        insta::assert_snapshot!("jukebox_direct_ticker", command.arguments.join("\n"));
     }
 
     #[test]
@@ -8325,6 +8792,7 @@ mod tests {
             )"#,
             r#"CREATE TABLE "PlayoutItem" (
                 "Id" INTEGER PRIMARY KEY,
+                "JukeboxRequestId" INTEGER,
                 "MediaItemId" INTEGER NOT NULL,
                 "PlayoutId" INTEGER NOT NULL,
                 "InPoint" TEXT NOT NULL,
@@ -8965,6 +9433,7 @@ mod tests {
         ActivePlayoutItem {
             external: None,
             playout_item_id: 1,
+            jukebox_request_id: None,
             media_path: "/media/calibration-1.mp4".to_owned(),
             media_item_id: 10,
             media_version_id: 20,
@@ -8985,6 +9454,37 @@ mod tests {
             subtitle_stream_index: None,
             remote_stream: None,
         }
+    }
+
+    #[test]
+    fn legacy_playback_cursor_requires_the_fresh_predecessor_identity_and_bounds() {
+        use super::super::legacy_wrapper_admission::LegacyWrapperPlaybackCursor;
+        let mut active = active_playout_item(
+            "2026-11-13 12:00:00",
+            "2026-11-13 12:01:00",
+            Duration::ZERO,
+            Duration::from_mins(1),
+        );
+        let start = parse_sqlite_utc_timestamp(&active.playout_start).unwrap();
+        let finish = parse_sqlite_utc_timestamp(&active.playout_finish).unwrap();
+        let cursor = LegacyWrapperPlaybackCursor::new(
+            active.playout_item_id,
+            start + ersatzrs_time::Duration::seconds(54),
+            start,
+            finish,
+            Duration::from_secs(6),
+        )
+        .unwrap();
+        assert!(legacy_cursor_matches(&cursor, &active));
+        // A replacement/reset cannot borrow a previously completed row's clock.
+        active.playout_item_id += 1;
+        assert!(!legacy_cursor_matches(&cursor, &active));
+        active.playout_item_id -= 1;
+        active.playout_start = "2026-11-13 12:00:01".into();
+        assert!(!legacy_cursor_matches(&cursor, &active));
+        active.playout_start = "2026-11-13 12:00:00".into();
+        active.playout_finish = "2026-11-13 12:01:01".into();
+        assert!(!legacy_cursor_matches(&cursor, &active));
     }
 
     #[test]
@@ -9203,38 +9703,30 @@ mod tests {
     }
 
     #[test]
-    fn segmenter_wrapper_url_preserves_access_token() {
-        let token = AccessToken::new(Some("abc123".to_owned()));
+    fn segmenter_wrapper_url_uses_only_the_mode_query() {
         assert_eq!(
             build_segmenter_wrapper_hls_url(
                 "127.0.0.1:8409".parse().unwrap(),
                 "7",
                 ersatzrs_domain::StreamingEngine::Legacy,
-                &token
             ),
-            "http://127.0.0.1:8409/iptv/channel/7.m3u8?mode=segmenter&access_token=abc123"
+            "http://127.0.0.1:8409/iptv/channel/7.m3u8?mode=segmenter"
         );
     }
 
     #[test]
     fn next_segmenter_wrapper_uses_authenticated_media_playlist_without_webvtt() {
-        let token = AccessToken::new(Some("synthetic-token".to_owned()));
         let url = build_segmenter_wrapper_hls_url(
             "127.0.0.1:8409".parse().unwrap(),
             "7",
             ersatzrs_domain::StreamingEngine::Next,
-            &token,
         );
-        assert_eq!(
-            url,
-            "http://127.0.0.1:8409/iptv/session/7/hls.m3u8?access_token=synthetic-token"
-        );
+        assert_eq!(url, "http://127.0.0.1:8409/iptv/session/7/hls.m3u8");
         assert_eq!(
             build_segmenter_wrapper_hls_url(
                 "127.0.0.1:8409".parse().unwrap(),
                 "7",
                 ersatzrs_domain::StreamingEngine::Next,
-                &AccessToken::default(),
             ),
             "http://127.0.0.1:8409/iptv/session/7/hls.m3u8"
         );
@@ -9279,6 +9771,7 @@ mod tests {
                 ffmpeg_path: "/opt/ffmpeg/bin/ffmpeg".to_owned(),
                 muxrate_bps: 9_830_400,
                 pcr_period_ms: 20,
+                preserve_teletext_pts: false,
             },
         );
 
@@ -9297,6 +9790,7 @@ mod tests {
             ffmpeg_path: "ffmpeg".into(),
             muxrate_bps: 12_000_000,
             pcr_period_ms: MPEGTS_PCR_PERIOD_MS,
+            preserve_teletext_pts: false,
         };
         for name in [None, Some(" ".into()), Some("missing-script".into())] {
             let script = MpegTsScript {
@@ -9449,6 +9943,7 @@ mod tests {
                 ffmpeg_path: "/opt/ffmpeg/bin/ffmpeg".to_owned(),
                 muxrate_bps: 9_830_400,
                 pcr_period_ms: 20,
+                preserve_teletext_pts: false,
             },
         )
         .await
@@ -9489,13 +9984,12 @@ mod tests {
             },
         };
         let data = MpegTsScriptRenderData {
-            hls_url:
-                "http://localhost:8409/iptv/channel/7.m3u8?mode=segmenter&access_token=synthetic"
-                    .into(),
+            hls_url: "http://localhost:8409/iptv/channel/7.m3u8?mode=segmenter".into(),
             channel_name: "Télévision \"日本語\"".into(),
             ffmpeg_path: "outils été/映像/ffmpeg".into(),
             muxrate_bps: 9_830_400,
             pcr_period_ms: 20,
+            preserve_teletext_pts: true,
         };
         for (name, template) in [
             (
@@ -9889,7 +10383,8 @@ mod tests {
                 "hls",
                 ersatzrs_infra::transcode_capacity::ActiveTranscodeKind::HlsWorkAhead,
                 Arc::new(std::sync::atomic::AtomicI64::new(
-                    (chrono::Utc::now() - chrono::Duration::seconds(10)).timestamp_millis(),
+                    (ersatzrs_time::Utc::now() - ersatzrs_time::Duration::seconds(10))
+                        .timestamp_millis(),
                 )),
                 ersatzrs_infra::transcode_capacity::ActiveTranscodeReclaimHandle::new(
                     Arc::clone(&notify),
@@ -10952,7 +11447,7 @@ mod tests {
         "rect 0 0 480 270 setcolor #00ff00 fill\n"
     }
 
-    fn playback_profile() -> PlaybackProfile {
+    pub(super) fn playback_profile() -> PlaybackProfile {
         PlaybackProfile {
             profile: FFmpegProfile {
                 video_format: FFmpegProfileVideoFormat::H264,
@@ -11401,3 +11896,7 @@ mod tests {
         ));
     }
 }
+
+#[cfg(test)]
+#[path = "stream_native_indexes_tests.rs"]
+mod native_indexes_tests;

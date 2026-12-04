@@ -164,6 +164,9 @@ RUN set -eux; \
 COPY --from=intel-media /out/ /
 RUN ldconfig
 
+# The host resolves the bundled catalog relative to its executable in both images.
+COPY assets/official-addons /usr/local/bin/assets/official-addons
+
 FROM runtime-base AS runtime-release
 COPY --from=rust-build /build/target/release/ersatzrs-web /usr/local/bin/ersatzrs-web
 COPY --from=rust-build /build/target/release/ersatzrs-scanner /usr/local/bin/ersatzrs-scanner

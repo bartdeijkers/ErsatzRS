@@ -1,0 +1,437 @@
+diff --git a/crates/ersatztv-channel/Cargo.toml b/crates/ersatztv-channel/Cargo.toml
+index aeb5e84..ae2b1d5 100644
+--- a/crates/ersatztv-channel/Cargo.toml
++++ b/crates/ersatztv-channel/Cargo.toml
+@@ -19,6 +19,7 @@ reqwest = { workspace = true }
+ schemars = { workspace = true }
+ serde = { workspace = true }
+ serde_json = { workspace = true }
++sha2 = { workspace = true }
+ serde_path_to_error = { workspace = true }
+ simple-expand-tilde = { workspace = true }
+ tempfile = { workspace = true }
+@@ -37,6 +38,3 @@ path = "src/bin/gen_channel_config_schema.rs"
+ [[bin]]
+ name = "gen-describe-schema"
+ path = "src/bin/gen_describe_schema.rs"
+-
+-[dev-dependencies]
+-sha2 = { workspace = true }
+diff --git a/crates/ersatztv-channel/src/channel_session.rs b/crates/ersatztv-channel/src/channel_session.rs
+index 562c0bd..f33ab56 100644
+--- a/crates/ersatztv-channel/src/channel_session.rs
++++ b/crates/ersatztv-channel/src/channel_session.rs
+@@ -1,3 +1,4 @@
++use crate::playlist_manager::jukebox::Claim as JukeboxClaim;
+ use std::borrow::Cow;
+ use std::collections::{HashMap, VecDeque};
+ use std::fmt::Formatter;
+@@ -447,6 +448,10 @@ impl ChannelSession {
+             .get_current_item(&self.transcoded_until)
+             .await;
+ 
++        let selected_claim = current_item_result
++            .as_ref()
++            .ok()
++            .and_then(|item| JukeboxClaim::parse(&item.id));
+         // a fallback shorter than the retry budget drains the buffer
+         let mut min_fallback = Duration::ZERO;
+         if let Ok(
+@@ -493,6 +498,13 @@ impl ChannelSession {
+             }
+         };
+ 
++        if is_fallback && let Some(claim) = selected_claim {
++            self.playlist_manager
++                .lock()
++                .await
++                .finish_jukebox(claim, false)
++                .await;
++        }
+         let state = Self::reseek_mid_item(self.state, current_item.start, self.transcoded_until);
+         if state != self.state {
+             log::debug!(
+@@ -527,6 +539,13 @@ impl ChannelSession {
+                 return Err(e);
+             }
+             Err(e) => {
++                if !is_fallback && let Some(claim) = selected_claim {
++                    self.playlist_manager
++                        .lock()
++                        .await
++                        .finish_jukebox(claim, false)
++                        .await;
++                }
+                 // an ended pass may still output a short tail
+                 if let ChannelError::SourceEnded { reached, .. } = &e {
+                     self.transcoded_until = *reached;
+@@ -824,8 +843,8 @@ impl ChannelSession {
+                 .ok()
+                 .map(|v| v.frame_rate.clone())
+         });
+-        if let Some(frame_rate) = output_frame_rate
+-            && is_sub_frame(window, &frame_rate)
++        if let Some(ref frame_rate) = output_frame_rate
++            && is_sub_frame(window, frame_rate)
+         {
+             // with -shortest, h264_vaapi segfaults when -t is under one frame
+             log::debug!(
+@@ -943,15 +962,20 @@ impl ChannelSession {
+             None => text.to_owned(),
+         };
+ 
+-        self.playlist_manager
+-            .lock()
+-            .await
+-            .before_new_pipeline(
+-                self.transcoded_until - self.start_time_offset,
+-                pipeline_result.stream_start(),
+-                subtitle_source,
+-            )
+-            .await?;
++        let requested = (!is_fallback)
++            .then(|| JukeboxClaim::parse(&current_item.id))
++            .flatten();
++        {
++            let mut playlist = self.playlist_manager.lock().await;
++            playlist
++                .before_new_pipeline(
++                    self.transcoded_until - self.start_time_offset,
++                    pipeline_result.stream_start(),
++                    subtitle_source,
++                )
++                .await?;
++            playlist.track_jukebox(requested);
++        }
+ 
+         // stream current item
+         let mut ffmpeg_child = ersatztv_core::process::command(&self.ffmpeg_path)
+@@ -1072,6 +1096,23 @@ impl ChannelSession {
+             });
+         }
+ 
++        if let Some(claim) = requested
++            && is_complete
++            && produced.is_positive()
++        {
++            // The general fallback tolerance is a whole segment. Only the
++            // output frame cadence can explain a shortfall for a receipt.
++            let short = finish - self.transcoded_until - produced;
++            let complete = !short.is_positive()
++                || output_frame_rate
++                    .as_ref()
++                    .is_some_and(|rate| is_sub_frame(short.unsigned_abs(), rate));
++            self.playlist_manager
++                .lock()
++                .await
++                .finish_jukebox(claim, complete)
++                .await;
++        }
+         Ok((finish, is_complete))
+     }
+ 
+diff --git a/crates/ersatztv-channel/src/describe.rs b/crates/ersatztv-channel/src/describe.rs
+index 38238d0..822857a 100644
+--- a/crates/ersatztv-channel/src/describe.rs
++++ b/crates/ersatztv-channel/src/describe.rs
+@@ -100,6 +100,8 @@ pub struct OutputFiles {
+     /// Touched by the integrator while it still wants the channel; the channel stops when it goes
+     /// stale.
+     pub heartbeat: String,
++    /// Private version 1 jukebox producer observations relative to the output folder.
++    pub jukebox_observations_v1: String,
+ }
+ 
+ #[derive(Serialize, Deserialize, Debug, JsonSchema, PartialEq)]
+@@ -134,6 +136,7 @@ impl Describe {
+                     segment_template: SEGMENT_FILE_TEMPLATE.to_string(),
+                     ready: READY_FILE_NAME.to_string(),
+                     heartbeat: HEARTBEAT_FILE_NAME.to_string(),
++                    jukebox_observations_v1: "jukebox-v1/observations.json".into(),
+                 },
+                 segment_seconds: SEGMENT_SECONDS,
+                 keyframe_seconds: KEYFRAME_INTERVAL_SECONDS,
+diff --git a/crates/ersatztv-channel/src/playlist_manager.rs b/crates/ersatztv-channel/src/playlist_manager.rs
+index e4eae47..72cf075 100644
+--- a/crates/ersatztv-channel/src/playlist_manager.rs
++++ b/crates/ersatztv-channel/src/playlist_manager.rs
+@@ -1,3 +1,4 @@
++pub(crate) mod jukebox;
+ use std::collections::{HashMap, HashSet, VecDeque};
+ use std::path::{Path, PathBuf};
+ use std::sync::Arc;
+@@ -52,6 +53,7 @@ impl SubtitleSource {
+ 
+ #[derive(Clone)]
+ pub struct PlaylistManager {
++    jukebox: jukebox::Evidence,
+     output_folder: PathBuf,
+     ready_file: PathBuf,
+     heartbeat_file: PathBuf,
+@@ -107,6 +109,7 @@ impl PlaylistManager {
+         let heartbeat_file = output_folder.join(HEARTBEAT_FILE_NAME);
+ 
+         PlaylistManager {
++            jukebox: Default::default(),
+             output_folder,
+             ready_file,
+             heartbeat_file,
+@@ -138,6 +141,19 @@ impl PlaylistManager {
+         }
+     }
+ 
++    pub(crate) fn track_jukebox(&mut self, claim: Option<jukebox::Claim>) {
++        self.jukebox.begin(claim);
++    }
++
++    pub(crate) async fn finish_jukebox(&mut self, claim: jukebox::Claim, success: bool) {
++        if success {
++            self.jukebox.complete(claim);
++        } else {
++            self.jukebox.fail(claim);
++        }
++        self.jukebox.publish(&self.output_folder).await;
++    }
++
+     pub fn timeout(&self) -> &bool {
+         &self.timeout
+     }
+@@ -256,6 +272,7 @@ impl PlaylistManager {
+ 
+             let program_date_time = self.last_segment_end;
+ 
++            self.jukebox.segment(&self.output_folder, &file).await;
+             self.segments.push_back(Segment {
+                 path: file.clone(),
+                 program_date_time,
+@@ -295,6 +312,7 @@ impl PlaylistManager {
+         let cutoff = OffsetDateTime::now_utc() - Duration::from_mins(2);
+         while !self.segments.is_empty() && self.segments[0].program_date_time < cutoff {
+             if let Some(removed) = self.segments.remove(0) {
++                self.jukebox.trim(&removed.path);
+                 self.media_sequence += 1;
+                 if self.discontinuity_before.contains(&removed.path) {
+                     self.discontinuity_before.remove(&removed.path);
+@@ -312,6 +330,7 @@ impl PlaylistManager {
+             }
+         }
+ 
++        self.jukebox.publish(&self.output_folder).await;
+         let playlist_segment_count = self
+             .write_playlists(Some(PLAYLIST_WINDOW_SEGMENTS), false)
+             .await?;
+diff --git a/crates/ersatztv-channel/src/playlist_manager/jukebox.rs b/crates/ersatztv-channel/src/playlist_manager/jukebox.rs
+new file mode 100644
+index 0000000..51c2593
+--- /dev/null
++++ b/crates/ersatztv-channel/src/playlist_manager/jukebox.rs
+@@ -0,0 +1,184 @@
++//! Private producer evidence. Only namespaced, persisted request occurrences
++//! opt in. Segment records expire with the ordinary HLS retention window.
++use super::{ChannelError, IoContext, Path, write_atomic};
++use serde::Serialize;
++use sha2::{Digest, Sha256};
++use std::collections::BTreeMap;
++use time::OffsetDateTime;
++use tokio::io::AsyncReadExt;
++
++pub(super) const FILE: &str = "jukebox-v1/observations.json";
++
++#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
++pub(crate) struct Claim {
++    request: i64,
++    item: i64,
++}
++
++impl Claim {
++    pub(crate) fn parse(id: &str) -> Option<Self> {
++        let (request, item) = id.strip_prefix("jukebox-v1-")?.split_once('-')?;
++        let claim = Self {
++            request: request.parse().ok()?,
++            item: item.parse().ok()?,
++        };
++        (claim.request > 0 && claim.item > 0).then_some(claim)
++    }
++}
++
++#[derive(Clone, Serialize)]
++struct Segment {
++    claim: Claim,
++    digest: [u8; 32],
++    terminal: bool,
++}
++
++#[derive(Default, Clone, Serialize)]
++pub(super) struct Evidence {
++    segments: BTreeMap<String, Segment>,
++    failures: BTreeMap<i64, Claim>,
++    #[serde(skip)]
++    failed_at: BTreeMap<i64, OffsetDateTime>,
++    #[serde(skip)]
++    active: Option<Claim>,
++    #[serde(skip)]
++    last: Option<String>,
++    #[serde(skip)]
++    dirty: bool,
++}
++
++impl Evidence {
++    pub(super) fn begin(&mut self, claim: Option<Claim>) {
++        self.active = claim;
++        self.last = None;
++    }
++
++    pub(super) async fn segment(&mut self, folder: &Path, name: &str) {
++        let Some(claim) = self.active else { return };
++        self.last = None;
++        let path = folder.join(name);
++        let Ok(mut file) = tokio::fs::File::open(path).await else {
++            return;
++        };
++        let mut digest = Sha256::new();
++        let mut buf = vec![0; 32768];
++        let mut nonempty = false;
++        loop {
++            match file.read(&mut buf).await {
++                Ok(0) => break,
++                Ok(n) => {
++                    nonempty = true;
++                    digest.update(&buf[..n]);
++                }
++                Err(_) => return,
++            }
++        }
++        if nonempty {
++            self.segments.insert(
++                name.to_owned(),
++                Segment {
++                    claim,
++                    digest: digest.finalize().into(),
++                    terminal: false,
++                },
++            );
++            self.last = Some(name.to_owned());
++            self.dirty = true;
++        }
++    }
++
++    pub(super) fn complete(&mut self, claim: Claim) {
++        if self.active == Some(claim)
++            && let Some(segment) = self
++                .last
++                .as_ref()
++                .and_then(|name| self.segments.get_mut(name))
++        {
++            segment.terminal = true;
++            self.dirty = true;
++        }
++    }
++
++    pub(super) fn fail(&mut self, claim: Claim) {
++        self.failed_at
++            .insert(claim.request, OffsetDateTime::now_utc());
++        self.failures.insert(claim.request, claim);
++        self.dirty = true;
++    }
++
++    pub(super) fn trim(&mut self, name: &str) {
++        self.dirty |= self.segments.remove(name).is_some();
++    }
++
++    pub(super) async fn publish(&mut self, folder: &Path) {
++        let cutoff = OffsetDateTime::now_utc() - time::Duration::minutes(2);
++        self.failed_at.retain(|id, at| {
++            if *at >= cutoff {
++                return true;
++            }
++            self.failures.remove(id);
++            self.dirty = true;
++            false
++        });
++        if self.dirty {
++            if self.write(folder).await.is_ok() {
++                self.dirty = false;
++            } else {
++                log::warn!("could not publish jukebox playback evidence");
++            }
++        }
++    }
++
++    async fn write(&self, folder: &Path) -> Result<(), ChannelError> {
++        let file = folder.join(FILE);
++        let directory = folder.join("jukebox-v1");
++        tokio::fs::create_dir_all(&directory)
++            .await
++            .io_context("create playback evidence directory", &directory)?;
++        let bytes = serde_json::to_vec(self).expect("only integer, string and byte-array fields");
++        write_atomic(&directory, file, bytes).await
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[tokio::test]
++    async fn only_the_last_published_segment_of_the_requested_pass_can_complete() {
++        let dir = tempfile::tempdir().unwrap();
++        let folder = dir.path();
++        tokio::fs::write(folder.join("s.ts"), b"requested")
++            .await
++            .unwrap();
++        tokio::fs::write(folder.join("f.ts"), b"fallback")
++            .await
++            .unwrap();
++        let requested = Claim::parse("jukebox-v1-1-2").unwrap();
++        assert!(Claim::parse("2").is_none());
++        let mut e = Evidence::default();
++        e.begin(Some(requested));
++        e.segment(folder, "s.ts").await;
++        e.complete(requested);
++        assert!(e.segments["s.ts"].terminal);
++        e.begin(None);
++        e.segment(folder, "f.ts").await;
++        e.complete(requested);
++        assert!(!e.segments.contains_key("f.ts"));
++        let failed = Claim::parse("jukebox-v1-3-4").unwrap();
++        e.begin(Some(failed));
++        e.segment(folder, "missing.ts").await;
++        e.complete(failed);
++        e.fail(failed);
++        e.publish(folder).await;
++        let report: serde_json::Value =
++            serde_json::from_slice(&tokio::fs::read(folder.join(FILE)).await.unwrap()).unwrap();
++        assert_eq!(report["failures"]["3"]["item"], 4);
++        assert_eq!(report["segments"]["s.ts"]["claim"]["item"], 2);
++        assert_eq!(
++            report["segments"]["s.ts"]["digest"],
++            serde_json::json!(Sha256::digest(b"requested").as_slice())
++        );
++        e.trim("s.ts");
++        assert!(e.segments.is_empty());
++    }
++}
+diff --git a/schema/describe.json b/schema/describe.json
+index b45aac0..80d5be5 100644
+--- a/schema/describe.json
++++ b/schema/describe.json
+@@ -267,6 +267,10 @@
+           "description": "Touched by the integrator while it still wants the channel; the channel stops when it goes\nstale.",
+           "type": "string"
+         },
++        "jukebox_observations_v1": {
++          "description": "Private version 1 jukebox producer observations relative to the output folder.",
++          "type": "string"
++        },
+         "playlist": {
+           "description": "HLS media playlist for the channel.",
+           "type": "string"
+@@ -289,7 +293,8 @@
+         "subtitle_playlist",
+         "segment_template",
+         "ready",
+-        "heartbeat"
++        "heartbeat",
++        "jukebox_observations_v1"
+       ]
+     },
+     "RuntimeCapability": {

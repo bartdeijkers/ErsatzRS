@@ -3,6 +3,11 @@
 
 #[path = "playback_candidate.rs"]
 mod candidate;
+#[path = "playback_jukebox_ticker.rs"]
+pub(crate) mod jukebox_ticker;
+#[path = "playback_stream_indexes.rs"]
+pub(crate) mod source_indexes;
+pub use source_indexes::NativeStreamIndexMap;
 #[path = "playback_source_teletext.rs"]
 pub mod source_teletext;
 #[path = "playback_transient.rs"]
@@ -16,7 +21,6 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use crate::condition::{evaluate as evaluate_condition, ConditionContext};
-use chrono::{DateTime, Datelike, NaiveDate, Timelike, Utc};
 use ersatzrs_core::language_codes;
 use ersatzrs_core::repositories::{GraphicsRepository as _, RepositoryError, Result};
 use ersatzrs_domain::{
@@ -33,6 +37,7 @@ use ersatzrs_ffmpeg::{
     SourceColorParams, SourceVideoCodec, SourceVideoStream, SubtitleMethod, WatermarkFadeKind,
     WatermarkFadePoint, WatermarkOverlay,
 };
+use ersatzrs_time::{DateTime, Datelike, NaiveDate, Timelike, Utc};
 use sqlx::Row;
 
 use crate::db::DbPool;
@@ -1378,7 +1383,7 @@ pub async fn load_playback_subtitle_candidates(
 
 /// Filter embedded metadata against the resolved file before preference ranking.
 /// External/generated subtitles are separate sources and remain available.
-async fn load_subtitles_for_media_version(
+pub(crate) async fn load_subtitles_for_media_version(
     pool: &DbPool,
     media_item_id: i64,
     media_version_id: i64,
@@ -2765,6 +2770,12 @@ async fn render_playback_graphics_overlays_inner(
         if let Some(startup) = startup.as_deref_mut() {
             startup.check()?;
         }
+        let ticker = jukebox_ticker::render(pool, context, &output_dir);
+        let ticker = match startup.as_deref_mut() {
+            Some(startup) => startup.child_free(ticker).await??,
+            None => ticker.await?,
+        };
+        artifacts.overlays.extend(ticker);
         for resolved in graphics {
             let variable_context = GraphicsTemplateContext {
                 channel_id: context.channel_id,
@@ -3860,15 +3871,15 @@ fn matches_integer_filter(values: &[i32], needle: i32) -> bool {
     values.is_empty() || values.contains(&needle)
 }
 
-fn csharp_day_of_week(weekday: chrono::Weekday) -> i32 {
+fn csharp_day_of_week(weekday: ersatzrs_time::Weekday) -> i32 {
     match weekday {
-        chrono::Weekday::Mon => 1,
-        chrono::Weekday::Tue => 2,
-        chrono::Weekday::Wed => 3,
-        chrono::Weekday::Thu => 4,
-        chrono::Weekday::Fri => 5,
-        chrono::Weekday::Sat => 6,
-        chrono::Weekday::Sun => 0,
+        ersatzrs_time::Weekday::Mon => 1,
+        ersatzrs_time::Weekday::Tue => 2,
+        ersatzrs_time::Weekday::Wed => 3,
+        ersatzrs_time::Weekday::Thu => 4,
+        ersatzrs_time::Weekday::Fri => 5,
+        ersatzrs_time::Weekday::Sat => 6,
+        ersatzrs_time::Weekday::Sun => 0,
     }
 }
 
@@ -4849,7 +4860,10 @@ mod tests {
         assert_eq!(audio[0].language.as_deref(), Some("jpn"));
         assert_eq!(audio[0].title.as_deref(), Some("Main audio"));
         assert!(audio[0].default);
-        assert_eq!(probe.version.duration, chrono::Duration::seconds(120));
+        assert_eq!(
+            probe.version.duration,
+            ersatzrs_time::Duration::seconds(120)
+        );
     }
 
     #[test]
@@ -4928,7 +4942,7 @@ mod tests {
         probe.streams[0].index = -1;
         assert!(source_audio_streams_from_probe(&probe).is_err());
     }
-    use chrono::TimeZone;
+    use ersatzrs_time::TimeZone;
 
     pub(super) async fn source_stream_test_pool() -> DbPool {
         let pool = sqlx::sqlite::SqlitePoolOptions::new()

@@ -4,8 +4,8 @@ use std::{
 };
 
 use async_trait::async_trait;
-use chrono::{Duration, TimeZone as _, Utc};
 use ersatzrs_domain::{EntityId, TeletextChannelSelectionSnapshot, TeletextPublicationRequest};
+use ersatzrs_time::{Duration, TimeZone as _, Utc};
 use serde_json::{json, Value};
 
 use super::{
@@ -25,6 +25,7 @@ fn fence() -> TeletextGuideSourceFence {
     let captured_at = Utc.with_ymd_and_hms(2026, 3, 28, 12, 0, 0).unwrap();
     TeletextGuideSourceFence {
         version: TELETEXT_GUIDE_SOURCE_FENCE_VERSION,
+        jukebox: None,
         context_digest_version: TELETEXT_GUIDE_CONTEXT_DIGEST_VERSION,
         context_digest: [7; 32],
         channel_ids: vec![2, 1],
@@ -176,7 +177,7 @@ fn invalid_versions_metadata_and_window_fail_without_normalization() {
         Err(TeletextGuideSourceFenceError::CalendarWindow)
     );
     let mut invalid = fence();
-    invalid.captured_at = chrono::DateTime::from_timestamp(59, 1_000_000_000).unwrap();
+    invalid.captured_at = ersatzrs_time::DateTime::from_timestamp(59, 1_000_000_000).unwrap();
     assert_eq!(
         invalid.validate(),
         Err(TeletextGuideSourceFenceError::CalendarWindow)

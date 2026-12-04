@@ -2,22 +2,25 @@ feature    = 'MPEG-TS channel streaming'
 etv_source = '`$ERSATZTV_SRC/ErsatzTV/Controllers/IptvController.cs` (ts branch), `$ERSATZTV_SRC/ErsatzTV.Core/FFmpeg/FFmpegStreamSelector.cs`, `$ERSATZTV_SRC/ErsatzTV.Core/FFmpeg/FFmpegLibraryProcessService.cs`'
 rs_target  = '`crates/ersatzrs-web/src/transport/iptv/stream.rs`, `crates/ersatzrs-infra/src/playback.rs`, `crates/ersatzrs-ffmpeg`'
 status     = 'In progress'
-adr        = []
+adr        = ['0135']
 summary    = '''
-Ported: `/iptv/channel/{number}.ts` resolves the active PlayoutItem through
-`MediaVersion`/`MediaFile`, applies provider path replacements, selects
-persisted subtitles with playout-item overrides falling back to channel
-language/mode preferences, expands ISO aliases (`nl`/`nld`/`dut`, etc.),
-honors `ffmpeg.use_embedded_subtitles`, requires extracted text embedded
-subtitles outside HLS-direct, and streams MPEG-TS from FFmpeg with
-`kill_on_drop` cleanup. Text subtitles burn through FFmpeg `subtitles=` with
-the extracted font cache; image subtitles are scaled/padded and centered.
+Native playback checks the remaining item against the normalized output or source frame rate and advances past a sub-frame interval before encoding (row 299).
+Row 302 retires streaming JWTs. A configured legacy signing key disables IPTV and HDHomeRun until removed. Generated stream and guide URLs omit access tokens.
+
+Row291 accepts saved Next readiness and viewer-owned idle under ADR0135.
+Milestone ucu-16-continuation owns the real-worker proof.
+
+The TS route resolves the playout file and provider path mapping. Saved item
+overrides precede channel language and mode choices with ISO aliases. Embedded
+subtitle configuration and extracted text govern non-HLS-direct playback. The
+FFmpeg child cleans up with `kill_on_drop`. Text burns with cached fonts and
+image subtitles scale, pad and center.
 
 Both ErsatzTV `.ts` behaviors are ported. Empty/mixed `.ts` mode resolves the
 channel streaming setting, HLS-configured channels redirect to `.m3u8`,
 `mode=ts` selects the modern hybrid wrapper, and `mode=ts-legacy` selects the
 legacy concat branch. The modern wrapper starts/touches the HLS segmenter,
-reads `/iptv/channel/{n}.m3u8?mode=segmenter[&access_token=...]`, emits the
+reads `/iptv/channel/{n}.m3u8?mode=segmenter`, emits the
 upstream copy-all/readrate/mpegts stdout shape with ErsatzRS CBR mux-rate and
 20 ms PCR-period hardening so FFmpeg emits regular PCR, and selects the AAC-LATM decoder when
 the profile requires it. The legacy branch ports ErsatzTV's
@@ -76,22 +79,15 @@ evidence    = 'Original bounded provider proof reported EIO and Illegal seek aft
 resolved    = false
 
 [[debt]]
-id = 'ucu09-row145-external-json-consumption'
-description = 'External JSON native playback now consumes transient local/Plex metadata, selected audio/subtitles and graphics without creating library or timeline rows. The source audit confirmed Next external JSON playback is absent upstream.'
-discovered = '2026-09-29'
-resolved = true
-evidence = 'UCU-09 owns source review, resolver/relay and subtitle ownership regressions, native HTTP and MPEG-TS/fMP4 HLS decoded multi-programme captures, XMLTV, zero library inserts, strict affected lint, smoke and 87 passing TSDuck checks. Software probing does not claim hardware acceptance; the approved UCU-09 hardware debt remains explicit.'
+id          = 'native-hybrid-selectable-source-tracks'
+description = 'Retain both selectable AC-3 tracks and embedded DVB teletext subtitle page 888 for two five-minute local airings on native MPEG-TS Hybrid with the seeded 1080p SDR profile.'
+discovered  = '2026-11-27'
+evidence    = 'The packaged baseline lost the second track and page in segment zero. The Windows candidate retained both audio PIDs and page 888 in the first and last sampled HLS segments and all 6,003 received PMTs. One libVLC session presented all 15,000 frames and all 120 subtitle boundaries on time, with 59 audible track changes. See docs/testresults_playback/202611271156_channel-one-test-results.md.'
+resolved    = true
 
 [[debt]]
-id = 'ucu09-row148-next-subtitle-sources'
-description = 'Row148 requires safe provider sidecar projection including Plex Other Videos, unavailable-file handling, effective image-subtitle sources, music-video metadata subtitles and correct generated-credit timing. Provider ownership, caption eligibility and converter branch acceptance are complete.'
-discovered = '2026-09-29'
-resolved = true
-evidence = 'Upstream c673082e source audit covers converter, subtitle resolution, native/troubleshooting provider eligibility and music-video loading. Shared Plex preparation now uses current owner credentials and clean stream-path bindings. Six focused tests and decoded native/official Next burn and convert proof pass, including Plex Other Videos; canonical evidence is in UCU-09. Provider caption eligibility now includes Plex Other Videos across native/Next/troubleshooting with a seven-provider regression matrix. Automatic missing-source omission, exact-pin errors, deferred prepared-file checks, music-video metadata, image sources, seek and HTTP(S) normalization pass. UCU-09 records 245 Next checks, three decoded runtime checks, four final availability checks, strict lint and native smoke, with the scope of reused transport evidence. Row148 is Port.'
-
-[[debt]]
-id = 'ucu09-row150'
-description = 'Generated Next channel configuration omits fallback.show_error, leaving emergency fallback reasons invisible. Row150 requires default error-card rendering independent of normal subtitle mode.'
-discovered = '2026-09-30'
-resolved = true
-evidence = 'UCU-09 records the failing default regression, 19 wire/overlay and 246 Next checks, eight decoded official-engine gap/failed-media Burn/Convert and explicit-off cases, normal HLS audio/subtitle retention, real-host playback smoke and final strict lint. Generated fallback.show_error is true, nullable/false wire values and overlay precedence are preserved. No new runtime or native-engine contract is introduced.'
+id          = 'native-hybrid-ac3-frame-cadence-and-vlc-switching'
+description = 'Preserve the AC-3 frame cadence across native HLS encoder handoffs and meet the documented PCM silence and switch-latency limits on the real VLC output.'
+discovered  = '2026-11-27'
+evidence    = 'The 15:54 Windows run passed two complete channel 1 airings with the maintainer-approved allowance of up to 2 s silence during a verified VLC selection. All 59 switches met the revised limit (maximum silence 1.818 s), with zero missing PCM outside those intervals. Both transmitted AC-3 PIDs retained cadence, all 15,000 video frames and 120 subtitle boundaries passed, and all 421 receiver A/V windows decoded (largest absolute offset 12.444 ms). Historical runs retain their original limits. See docs/testresults_playback/202611271554_channel-one-test-results.md.'
+resolved    = true

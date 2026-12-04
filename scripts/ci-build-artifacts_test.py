@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import textwrap
 import unittest
 from unittest.mock import patch
 
@@ -705,6 +706,12 @@ class RequiredPrProof(unittest.TestCase):
         options.update(changes)
         return artifacts.resume_pr_plan(**options)
 
+    def test_candidate_requires_the_qualified_source_tree_marker(self):
+        with self.assertRaises(ValueError):
+            self.plan(candidate=True)
+        marker = dict(self.artifact, name="ci-next-qualified-" + "c" * 40)
+        self.assertEqual(self.plan(candidate=True, artifact=marker)["run_id"], self.run["id"])
+
     def test_full_manual_proof_is_bound_to_source_tree_and_execution(self):
         self.assertEqual(self.plan(), dict(run_id=123, source_sha=SHA, execution_sha='b' * 40,
                                           source_tree='c' * 40, artifact_id=456))
@@ -821,6 +828,16 @@ class CompletedCheckReuse(unittest.TestCase):
         options.update(changes)
         return artifacts.resume_plan(**options)
 
+    def test_ordinary_resume_accepts_only_skipped_candidate_packages(self):
+        candidate = dict(id=9999, run_id=123, name="Qualify Next candidate / Candidate linux-x64",
+                         status="completed", conclusion="skipped")
+        self.jobs["jobs"].append(candidate)
+        self.jobs["total_count"] += 1
+        self.plan()
+        candidate["conclusion"] = "success"
+        with self.assertRaisesRegex(ValueError, "ordinary full CI job inventory"):
+            self.plan()
+
     def test_only_actual_successes_are_reused_and_failed_checks_remain_required(self):
         proof = self.plan()
         self.assertEqual(set(proof['jobs']), {'clippy', 'test', 'hydration'})
@@ -828,6 +845,137 @@ class CompletedCheckReuse(unittest.TestCase):
         self.assertEqual(proof['execution_sha'], 'b' * 40)
         self.assertEqual(proof['browser_pending'], [])
         self.assertEqual(len(proof['jobs']['hydration']), 4)
+
+    def ordinary_publisher(self):
+        run = dict(self.run, repository={'id': 456}, run_attempt=1)
+        jobs = deepcopy(self.jobs)
+        producer = next(row for row in jobs['jobs'] if row['name'] == 'Verify reused CI artifacts')
+        producer.update(name='Build CI artifacts', labels=['self-hosted', 'Linux', 'X64'],
+                        steps=[])
+        references = json.loads(self.references)
+        logs = []
+        for kind, label in (('rust', 'Rust'), ('web', 'web')):
+            key = f'456-{SHA}-123-1-{kind}'
+            references[kind].update(source_sha=SHA, cache_key=key)
+            producer['steps'].append(dict(name=f'Publish local {label} artifact',
+                                          status='completed', conclusion='success'))
+            logs.extend([f'##[group]Run python3 scripts/ci-build-artifacts.py publish-local --kind {kind} '
+                         f'--archive ci-artifacts/{kind}.tar.gz \\',
+                         f'  CI_ARTIFACT_KEY: {key}', '##[endgroup]', 'digest=' + 'e' * 64])
+        return run, jobs, producer, references, '\n'.join(logs)
+
+    def test_ordinary_self_hosted_full_build_can_prove_unchanged_checks(self):
+        run, jobs, _, references, log = self.ordinary_publisher()
+        proof = self.plan(run=run, jobs=jobs, references=json.dumps(references), producer_log=log)
+        self.assertEqual(set(proof['jobs']), {'clippy', 'test', 'hydration'})
+
+    def ready_pr(self):
+        run, jobs, _, references, log = self.ordinary_publisher()
+        run.update(event="pull_request", conclusion="success", head_sha="f" * 40)
+        jobs["jobs"] = [row for row in jobs["jobs"] if not row["name"].endswith("firefox)")]
+        jobs["total_count"] = len(jobs["jobs"])
+        for row in jobs["jobs"]:
+            row.update(conclusion="success", labels=["self-hosted", "Linux", "X64"], run_attempt=1)
+        logs = {
+            "Test": "  NEXTEST_FILTER: all()",
+            "Next engine": "  NEXT_CASE_SET: all",
+            "Playwright E2E (general, chromium)": (
+                "  PR_GENERAL_FILTER: channels.spec.ts$\n"
+                "  COMBINED_CANDIDATE: false\n  BROWSER_ONLY: none"
+            ),
+            "Playwright E2E (1.5, chromium)": (
+                "  PR_TELETEXT_FILTER: \n  COMBINED_CANDIDATE: false\n  BROWSER_ONLY: none"
+            ),
+        }
+        return dict(run=run, jobs=jobs, references=json.dumps(references), producer_log=log,
+                    pr_source=SHA, job_logs=logs, changes=[])
+
+    def test_same_tree_pr_reuses_only_actual_full_scope_jobs(self):
+        proof = self.plan(**self.ready_pr())
+        self.assertEqual(proof["source_sha"], SHA)
+        self.assertEqual(set(proof["jobs"]), {"clippy", "test", "next_engine", "teletext"})
+        pending = {(row["suite"], row["project"]) for row in proof["browser_pending"]}
+        self.assertEqual(pending, {("general", "chromium"), ("general", "firefox"), ("1.5", "firefox")})
+        self.assertEqual(len(proof["browser_passed"]), 1)
+
+    def test_different_browser_filter_syntax_can_cover_the_same_specs(self):
+        evidence = self.ready_pr()
+        evidence["browser_specs"] = {"1.5": {"teletext-flow", "teletext-health"}}
+        evidence["job_logs"]["Playwright E2E (1.5, chromium)"] = (
+            r"  PR_TELETEXT_FILTER: (^|/)(teletext-health|teletext-flow)\.spec\.ts$"
+            "\n  COMBINED_CANDIDATE: \n  BROWSER_ONLY: \n"
+            '  echo "::notice title=Capacity proofs skipped::"'
+        )
+        self.assertEqual(len(self.plan(**evidence)["browser_passed"]), 1)
+        evidence["browser_specs"]["1.5"].add("teletext-other")
+        self.assertEqual(self.plan(**evidence)["browser_passed"], [])
+
+    def test_pr_workflow_binds_the_archive_merge_commit_to_the_run_head(self):
+        options = self.ready_pr()
+        execution = "b" * 40
+        head = options["run"]["head_sha"]
+
+        def git(command, **_):
+            match command[1:]:
+                case ["rev-parse", "HEAD"]:
+                    return execution + "\n"
+                case ["cat-file", "commit", source]:
+                    self.assertEqual(source, SHA)
+                    return f"tree {'c' * 40}\nparent {'d' * 40}\nparent {head}\n\nMerge"
+                case ["show", path] if path.endswith("ci.yml"):
+                    return self.workflow
+                case ["show", path] if path.endswith("ci-build-artifacts.py"):
+                    return self.helper
+                case _:
+                    self.fail(f"Unexpected command {command!r}")
+
+        def check():
+            return artifacts.resume_checks(
+                options["run"], options["jobs"], "fixture/repo", execution,
+                options["references"], options["producer_log"], job_logs=options["job_logs"]
+            )
+
+        with (patch.object(artifacts.subprocess, "check_output", side_effect=git),
+              patch.object(artifacts.subprocess, "run", return_value=SimpleNamespace(returncode=0)),
+              patch.object(artifacts, "verify_source_equivalence", return_value=[]),
+              patch.object(artifacts, "resume_browser_inventory", return_value={})):
+            self.assertEqual(check()["source_sha"], SHA)
+            options["run"]["head_sha"] = "e" * 40
+            with self.assertRaisesRegex(ValueError, "tested merge of the PR head"):
+                check()
+
+    def test_same_tree_pr_uses_no_ambiguous_or_scoped_results(self):
+        evidence = self.ready_pr()
+        logs = evidence["job_logs"]
+        logs["Test"] = "  NEXTEST_FILTER: package(=ersatzrs-web)"
+        logs["Next engine"] = ""
+        logs["Playwright E2E (1.5, chromium)"] += "\n##[notice]Capacity proofs skipped"
+        clippy = next(row for row in evidence["jobs"]["jobs"] if row["name"] == "Clippy")
+        clippy["run_attempt"] = 2
+        proof = self.plan(**evidence)
+        self.assertEqual(set(proof["jobs"]), {"teletext"})
+        self.assertEqual(len(proof["browser_pending"]), 4)
+        evidence["changes"] = ["BUILD.md"]
+        with self.assertRaisesRegex(ValueError, "unchanged merge tree"):
+            self.plan(**evidence)
+
+    def test_ordinary_build_reuse_requires_both_exact_successful_publications(self):
+        for fault in ('hosted', 'failed step', 'wrong source', 'wrong key', 'wrong digest', 'missing digest'):
+            run, jobs, producer, references, log = self.ordinary_publisher()
+            if fault == 'hosted':
+                producer['labels'] = ['ubuntu-24.04']
+            if fault == 'failed step':
+                producer['steps'][0]['conclusion'] = 'failure'
+            if fault == 'wrong source':
+                references['rust']['source_sha'] = 'd' * 40
+            if fault == 'wrong key':
+                references['rust']['cache_key'] = f'456-{SHA}-124-1-rust'
+            if fault == 'wrong digest':
+                references['web']['sha256'] = 'f' * 64
+            if fault == 'missing digest':
+                log = log.rsplit('\ndigest=', 1)[0]
+            with self.subTest(fault=fault), self.assertRaisesRegex(ValueError, 'artifact publish'):
+                self.plan(run=run, jobs=jobs, references=json.dumps(references), producer_log=log)
 
     def test_foreign_live_cancelled_focused_and_wrong_workflow_runs_are_refused(self):
         for field, value in [('head_repository', {'full_name': 'foreign/repo'}),
@@ -972,6 +1120,33 @@ def preflight(**outputs):
     return SimpleNamespace(preflight=SimpleNamespace(outputs=Outputs(**outputs)))
 
 
+class HeavyChecks(unittest.TestCase):
+    """The on-demand heavy run reuses the full lane without becoming `CI ok`."""
+
+    def setUp(self):
+        root = Path(__file__).resolve().parents[1] / ".github/workflows"
+        self.ci = (root / "ci.yml").read_text()
+        self.heavy = (root / "heavy-checks.yml").read_text()
+
+    def test_heavy_run_calls_the_full_lane(self):
+        self.assertIn("uses: ./.github/workflows/ci.yml", self.heavy)
+        self.assertIn("full_lane: true", self.heavy)
+        self.assertIn("secrets: inherit", self.heavy)
+        self.assertIn("      full_lane:\n        type: boolean\n        default: false", self.ci)
+        duplicate = self.ci.split("      - id: duplicate\n", 1)[1].split("\n      - ", 1)[0]
+        self.assertIn("CI_FULL_LANE: ${{ inputs.full_lane }}", duplicate)
+        # The full lane is chosen before the pull-request lane can select domains.
+        self.assertLess(duplicate.index("process.env.CI_FULL_LANE === 'true'"),
+                        duplicate.index("context.eventName === 'pull_request'"))
+
+    def test_labels_cannot_cancel_or_start_unrelated_runs(self):
+        self.assertIn("context.payload.label?.name === label", self.heavy)
+        self.assertIn("github.event.label.name != 'heavy-checks'", self.heavy)
+        self.assertIn("format('label-{0}', github.run_id)", self.heavy)
+        # Ordinary PR checks still never trigger on labels.
+        self.assertNotRegex(self.ci, r"(?m)^    types:.*\blabeled\b")
+
+
 class FocusedAuditSelection(unittest.TestCase):
     """Evaluate actual job conditions, including implicit successful-needs gates."""
 
@@ -989,12 +1164,12 @@ class FocusedAuditSelection(unittest.TestCase):
         return bool(eval(expression.strip(), {"__builtins__": {}}, {
             "inputs": SimpleNamespace(**inputs), "needs": needs,
             "github": SimpleNamespace(event_name="workflow_dispatch"),
-            "always": lambda: True, "cancelled": lambda: False, "true": True, "false": False,
+            "always": lambda: True, "cancelled": lambda: False, "failure": lambda: False, "true": True, "false": False,
             "env": env or SimpleNamespace(),
         }))
 
     def scheduled(self, lane="full", selection=None, **selected):
-        inputs = dict(audit_only=False, test_only=False, next_engine_only=False,
+        inputs = dict(qualify_next_candidate=False, audit_only=False, test_only=False, next_engine_only=False,
                       teletext_only="none", browser_only="none", browser_case_set="fixtures", reuse_artifacts="", next_case_set="all")
         inputs.update(selected)
         scheduled = set()
@@ -1018,10 +1193,20 @@ class FocusedAuditSelection(unittest.TestCase):
         return scheduled
 
     def test_default_manual_run_keeps_every_job(self):
-        self.assertEqual(self.scheduled(), set(self.jobs))
+        self.assertEqual(self.scheduled(), set(self.jobs) - {"next_candidate_packages"})
+
+    def test_candidate_packages_are_required_on_selected_full_and_pr_runs(self):
+        for lane in ("full", "pr"):
+            outputs = {"next_candidate": "true"}
+            self.assertEqual(self.scheduled(lane=lane, selection=outputs), set(self.jobs))
+            self.assertEqual(self.ci_ok_exit(lane, {}, outputs=outputs), 0)
+            self.assertNotEqual(self.ci_ok_exit(lane, {"next_candidate_packages": "skipped"}, outputs=outputs), 0)
+        result = self.preflight_diff([{"filename": "scripts/release/next-patches/row305/manifest.json",
+                                       "status": "added"}])
+        self.assertEqual(json.loads(result.stdout)["output"]["next_candidate"], "true")
 
     def test_full_reuse_keeps_every_gate_and_requires_complete_scope(self):
-        self.assertEqual(self.scheduled(reuse_artifacts='{"rust":{},"web":{}}'), set(self.jobs))
+        self.assertEqual(self.scheduled(reuse_artifacts='{"rust":{},"web":{}}'), set(self.jobs) - {'next_candidate_packages'})
         provider = self.jobs["build"].split("name: Reuse verified CI artifacts", 1)[1].split("      - uses:", 1)[0]
         self.assertIn("REQUIRE_FULL_WORKSPACE:", provider)
         self.assertIn('"$kind" == \'rust\' && "$REQUIRE_FULL_WORKSPACE" == \'true\'', provider)
@@ -1228,7 +1413,7 @@ class FocusedAuditSelection(unittest.TestCase):
         })["include"]
 
     def test_lanes_schedule_only_their_jobs(self):
-        everything = set(self.jobs)
+        everything = set(self.jobs) - {"next_candidate_packages"}
         self.assertEqual(self.scheduled(lane="pr"), everything)
         self.assertEqual(self.scheduled(lane="light"),
                          everything - {"build", "test", "next_engine", "teletext", "hydration"})
@@ -1256,7 +1441,7 @@ class FocusedAuditSelection(unittest.TestCase):
                     self.assertEqual(self.evaluate(expression, inputs, preflight(lane=lane, **outputs)), expected)
         selected = dict(run_test="false", run_next="false", run_teletext="false", run_browser="true")
         self.assertEqual(self.scheduled(lane="pr", selection=selected),
-                         set(self.jobs) - {"test", "next_engine", "teletext"})
+                         set(self.jobs) - {"test", "next_engine", "teletext", "next_candidate_packages"})
 
     def test_artifact_consumers_require_their_executable_capabilities(self):
         for job, capability in (("test", "rust-tests"), ("next_engine", "smoke-server"),
@@ -1306,6 +1491,9 @@ class FocusedAuditSelection(unittest.TestCase):
         needs["preflight"]["outputs"] = {"skip": skip, "lane": lane, "tree": "", "deselected": deselected}
         if lane == "pr":
             omitted = set(json.loads(deselected))
+            if (outputs or {}).get("next_candidate") != "true":
+                omitted.add("next_candidate_packages")
+            needs["preflight"]["outputs"]["deselected"] = json.dumps(sorted(omitted))
             flags = {key: job not in omitted for job, key in (("test", "run_test"), ("next_engine", "run_next"),
                      ("teletext", "run_teletext"), ("hydration", "run_browser"))}
             flags.update(build_rust=any(flags[key] for key in ("run_test", "run_next", "run_teletext")),
@@ -1322,7 +1510,7 @@ class FocusedAuditSelection(unittest.TestCase):
         flags = dict(run_test='false', run_next='true', run_teletext='true',
                      run_browser='false', reuse_clippy='true')
         self.assertEqual(self.scheduled(selection=flags, reuse_artifacts='{"rust":{},"web":{}}'),
-                         set(self.jobs) - {'test', 'hydration', 'clippy'})
+                         set(self.jobs) - {'test', 'hydration', 'clippy', 'next_candidate_packages'})
         expression = re.search(r"^      matrix: (.+)$", self.jobs["hydration"], re.M)[1]
         expression = expression.removeprefix("${{").removesuffix("}}").strip()
         expression = expression.replace("&&", " and ").replace("||", " or ")
@@ -1623,11 +1811,33 @@ class FocusedAuditSelection(unittest.TestCase):
                                              ("self-hosted", "", False), ("github-hosted", "", True)):
                     self.assertEqual(self.evaluate(pick, dict(runner=runner), preflight(pool=pool)), hosted)
         step = self.jobs["preflight"].split("name: Choose the runner pool", 1)[1]
-        self.assertIn("if: ${{ !inputs.runner }}", step)
+        self.assertIn("!inputs.runner && steps.hosted_delivery.outcome == 'skipped'", step)
         self.assertIn("secrets.CI_RUNNER_STATUS_TOKEN", step)
         self.assertIn("continue-on-error: true", step.split("script:", 1)[0])
         self.assertIn("github-authentication-token-expiration", step)
-        self.assertIn("pool: ${{ steps.pool.outputs.pool }}", self.jobs["preflight"])
+        # Pull requests never fall back to hosted runners; the check precedes
+        # the runner status call.
+        guard = step.index("context.eventName === 'pull_request'")
+        self.assertLess(guard, step.index("core.setOutput('pool', 'github-hosted')"))
+        self.assertLess(guard, step.index("GET /repos/{owner}/{repo}/actions/runners"))
+        self.assertIn("steps.hosted_delivery.outcome == 'success' && 'github-hosted' || steps.pool.outputs.pool", self.jobs["preflight"])
+
+    def test_hosted_delivery_marker_is_scoped_to_the_requested_pr_or_push(self):
+        step = self.jobs["preflight"].split("name: Use GitHub-hosted runners for this delivery", 1)[1]
+        condition = re.search(r"^        if: (.+)$", step, re.M)[1]
+        for event, same_repo, title, message, runner, expected in [
+            ("pull_request", True, "[github-hosted]", "", "", True),
+            ("pull_request", False, "[github-hosted]", "", "", False),
+            ("pull_request", True, "regular", "", "", False),
+            ("push", True, "", "merge PR [github-hosted]", "", True),
+            ("push", True, "", "regular", "", False),
+            ("workflow_dispatch", True, "", "[github-hosted]", "self-hosted", False),
+        ]:
+            expr = condition.replace("github.event_name", repr(event)).replace(
+                "github.event.pull_request.head.repo.full_name == github.repository", str(same_repo)).replace(
+                "contains(github.event.pull_request.title, '[github-hosted]')", str("[github-hosted]" in title)).replace(
+                "contains(github.event.head_commit.message, '[github-hosted]')", str("[github-hosted]" in message))
+            self.assertEqual(self.evaluate(expr, dict(runner=runner), SimpleNamespace()), expected)
 
     def test_reuse_has_no_download_fallback_and_has_an_honest_job_name(self):
         self.assertIn("name: ${{ inputs.reuse_artifacts && 'Verify reused CI artifacts' || 'Build CI artifacts' }}",
@@ -1702,7 +1912,10 @@ class FocusedAuditSelection(unittest.TestCase):
                                         download=fetch, stage_patched_snapshot=verify)
                 spec = SimpleNamespace(loader=SimpleNamespace(exec_module=lambda _: None))
                 env_file = root / "github.env"
-                with patch.dict(os.environ, TMPDIR=str(root), GITHUB_ENV=str(env_file)), \
+                # Exercise the candidate inventory independently of the archived
+                # worker used by the full Next gate.
+                with patch.dict(os.environ, TMPDIR=str(root), GITHUB_ENV=str(env_file),
+                                NEXT_CASE_SET="subtitle-nul"), \
                      patch("importlib.util.spec_from_file_location", return_value=spec), \
                      patch("importlib.util.module_from_spec", return_value=stage):
                     if refused:
@@ -1717,6 +1930,7 @@ class FocusedAuditSelection(unittest.TestCase):
                     release = "retained" if rid.startswith("osx-") else "current"
                     self.assertIn(f"https://example.invalid/{release}/{manifest['runtime_packages'][rid]['asset']}", urls)
                 values = dict(line.split("=", 1) for line in env_file.read_text().splitlines())
+                self.assertNotIn("ERSATZRS_NEXT_TEST_LEGACY_BIN", values)
                 packages = Path(values["NEXT_CANDIDATE_PACKAGES"])
                 self.assertEqual((packages / "manifest.json").read_bytes(), manifest_path.read_bytes())
                 self.assertEqual({p.name for p in packages.iterdir()},
@@ -1724,6 +1938,152 @@ class FocusedAuditSelection(unittest.TestCase):
                 self.assertEqual(Path(values["ERSATZRS_NEXT_TEST_PACKAGE_ARCHIVE"]),
                                  packages / manifest["runtime_packages"]["linux-x64"]["asset"])
                 self.assertEqual(Path(values["ERSATZRS_NEXT_TEST_PACKAGE_MANIFEST"]), manifest_path)
+
+
+class HostPackageQualification(unittest.TestCase):
+    """The manual candidate reuses production recipes without release authority."""
+
+    root = Path(__file__).resolve().parents[1]
+    flows = root / ".github/workflows"
+    candidate = (flows / "qualify-host-packages.yml").read_text()
+    release = (flows / "release.yml").read_text()
+    heavy = (flows / "heavy-checks.yml").read_text()
+
+    def test_candidate_reuses_one_pinned_next_download_per_linux_target(self):
+        action = (self.root / ".github/actions/release-docker-inputs/action.yml").read_text()
+        script = textwrap.dedent(action.split("      run: |\n", 1)[1])
+        manifest = json.loads((self.root / "scripts/release/next-patches/manifest.json").read_text())
+        self.assertIn("if: ${{ inputs.candidate-rid == '' }}", action)
+        self.assertNotIn("candidate-rid:", self.release)
+        self.assertLess(self.candidate.index("uses: ./.github/actions/release-host-build"),
+                        self.candidate.index("uses: ./.github/actions/release-docker-inputs"))
+        self.assertLess(self.candidate.index("uses: ./.github/actions/release-docker-inputs"),
+                        self.candidate.index("uses: ./.github/actions/release-host-archive"))
+        self.assertIn("next-snapshot-dir: ${{ matrix.platform != '' && '.next-snapshot' || '' }}", self.candidate)
+        with tempfile.TemporaryDirectory() as temp:
+            gh = Path(temp) / "gh"
+            gh.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
+            gh.chmod(0o755)
+            for rid in ("linux-x64", "linux-arm64", "linux-arm", ""):
+                with self.subTest(rid=rid):
+                    package = manifest["runtime_packages"].get(rid, {})
+                    tag = package.get("distribution_tag", manifest["distribution_tag"])
+                    expected = ["release", "download", tag, "--repo", manifest["distribution_repository"],
+                                "--dir", ".next-snapshot"]
+                    if rid:
+                        expected.extend(["--pattern", package["asset"]])
+                    result = subprocess.run(["bash", "-c", script], cwd=self.root, text=True, capture_output=True,
+                                            env=dict(os.environ, PATH=f"{temp}:{os.environ['PATH']}", CANDIDATE_RID=rid))
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.splitlines(), expected)
+
+    def test_release_build_actions_do_not_prune_the_shared_cargo_home(self):
+        for name in ("release-web-assets", "release-host-build"):
+            with self.subTest(action=name):
+                action = (self.root / ".github/actions" / name / "action.yml").read_text()
+                self.assertNotRegex(action.lower(), r"uses:\s*swatinem/rust-cache@")
+
+    def test_cross_build_stops_only_its_runner_compilers_on_cancel_and_restart(self):
+        action = self.root / ".github/actions/release-host-build"
+        self.assertIn('exec bash "$GITHUB_ACTION_PATH/cross-build.sh" "$TARGET"', (action / "action.yml").read_text())
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            owner = hashlib.sha256(f"99\0shared runner 2\0{temp}\0".encode()).hexdigest()
+            label = f"org.ersatzrs.release-cross-runner={owner}"
+            docker = root / "docker"
+            docker.write_text("""#!/bin/bash
+set -eu
+case "$1" in
+    ps) [[ "$*" == "ps --quiet --filter label=$EXPECTED_LABEL" ]]; cat owned ;;
+    stop) [[ "$*" == "stop --timeout 2 $(cat owned)" ]]; cat owned >> stopped; : > owned ;;
+    *) exit 88 ;;
+esac
+""")
+            cross = root / "cross"
+            cross.write_text("""#!/bin/bash
+set -eu
+[[ "$CROSS_CONTAINER_OPTS" == "--label=$EXPECTED_LABEL --label=org.ersatzrs.release-run=42" ]]
+[[ "$*" == "build --release --bin ersatzrs-web --bin ersatzrs-scanner --bin ersatzrs-healthcheck --target arm-target" ]]
+if [[ "$OUTCOME" == INT || "$OUTCOME" == TERM ]]; then
+    echo active > owned
+    kill -s "$OUTCOME" "$PPID"
+    exec sleep 3
+fi
+exit "$OUTCOME"
+""")
+            for path in (docker, cross):
+                path.chmod(0o755)
+            for outcome, code in (("0", 0), ("17", 17), ("INT", 130), ("TERM", 143)):
+                with self.subTest(outcome=outcome):
+                    (root / "owned").write_text("stale\n")
+                    (root / "stopped").write_text("")
+                    env = dict(os.environ, PATH=f"{temp}:{os.environ['PATH']}", GITHUB_REPOSITORY_ID="99",
+                               RUNNER_NAME="shared runner 2", RUNNER_TEMP=temp, GITHUB_RUN_ID="42",
+                               EXPECTED_LABEL=label, OUTCOME=outcome, CROSS_CONTAINER_OPTS="")
+                    result = subprocess.run(["bash", str(action / "cross-build.sh"), "arm-target"],
+                                            cwd=root, env=env, timeout=5, capture_output=True)
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    self.assertEqual((root / "stopped").read_text().splitlines(),
+                                     ["stale", "active"] if outcome in ("INT", "TERM") else ["stale"])
+
+    def test_candidate_requires_manual_dispatch_exact_branch_sha_and_self_hosted_pool(self):
+        packages = self.heavy.split("  packages:\n", 1)[1]
+        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.qualify_packages", packages)
+        self.assertNotIn("secrets:", packages)
+        self.assertIn("type: boolean\n        default: false", self.heavy)
+        start = self.candidate.index("          set -euo pipefail")
+        end = self.candidate.index("      - uses: actions/checkout", start)
+        guard = self.candidate[start:end]
+        sha = "a" * 40
+        env = dict(os.environ, GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF_TYPE="branch",
+                   GITHUB_SHA=sha, EXPECTED=sha, RUNNER_POOL="self-hosted")
+        for overrides in ({}, {"EXPECTED": ""}, {"EXPECTED": "b" * 40}, {"EXPECTED": "a" * 7},
+                          {"RUNNER_POOL": "github-hosted"}, {"GITHUB_REF_TYPE": "tag"},
+                          {"GITHUB_EVENT_NAME": "pull_request"}):
+            with self.subTest(overrides=overrides):
+                result = subprocess.run(["bash", "-c", guard], env=env | overrides, check=False)
+                self.assertEqual(result.returncode == 0, not overrides)
+        self.assertEqual(self.candidate.count("ref: ${{ github.sha }}"), 2)
+
+    def test_candidate_follows_release_matrix_and_builds_real_archives_and_images(self):
+        def matrix(text):
+            entries = re.findall(r"^          - rid: ([^\n]+)\n((?:            [^\n]+\n)+)", text, re.M)
+            return {rid: dict(line.strip().split(": ", 1) for line in block.splitlines())
+                    for rid, block in entries}
+
+        rid_targets = matrix(self.candidate)
+        self.assertEqual(set(rid_targets), {"linux-x64", "linux-arm", "linux-arm64", "win-x64"})
+        release_targets = matrix(self.release)
+        self.assertEqual({rid: {k: v for k, v in entry.items() if k != "platform"}
+                          for rid, entry in rid_targets.items()}, release_targets)
+        self.assertEqual({entry["platform"] for entry in rid_targets.values()},
+                         {'""', "linux/amd64", "linux/arm64", "linux/arm/v7"})
+        self.assertIn('--archive "$ARCHIVE_PATH"', self.candidate)
+        self.assertIn('--runtime-image "$LOCAL_IMAGE"', self.candidate)
+        self.assertIn('--image "$LOCAL_IMAGE"', self.candidate)
+        self.assertIn('ersatzrs-release.output=type=docker', self.candidate)
+        for action in ("release-web-assets", "release-host-build", "release-host-archive", "release-docker-inputs"):
+            call = f"uses: ./.github/actions/{action}"
+            self.assertIn(call, self.candidate)
+            self.assertIn(call, self.release)
+
+    def test_publication_remains_in_tag_workflow(self):
+        recipes = [path.read_text() for path in (self.root / ".github/actions").glob("release-*/action.yml")]
+        effects = ("secrets.", "contents: write", "packages: write", "id-token: write", "docker push",
+                   "--push", "push: true", "docker/login-action", "azure/login", "gh release upload",
+                   "gh release create", "gh release edit", "git tag", "git push", "imagetools create")
+        for source in [self.candidate, *recipes]:
+            for effect in effects:
+                self.assertNotIn(effect, source)
+        self.assertIn("contents: read", self.candidate)
+        self.assertIn("tags:", self.release)
+        self.assertNotIn("workflow_dispatch:", self.release)
+        self.assertIn("gh release upload", self.release)
+        self.assertIn("push: true", self.release)
+        sign = self.release.index("azure/trusted-signing-action")
+        self.assertLess(self.release.index("uses: ./.github/actions/release-host-build"), sign)
+        self.assertLess(sign, self.release.index("uses: ./.github/actions/release-host-archive"))
+
 
 
 if __name__ == "__main__":

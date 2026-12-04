@@ -15,23 +15,24 @@ use crate::{
     loglevel_error, mpegts_muxrate, mpegts_output, mpegts_pcr_period, no_autoscale, no_b_frames,
     no_demux_decode_delay, no_scene_detect, no_standard_input, no_stats, normalize_loudness_filter,
     pad_filter, pad_vaapi_filter, pad_vaapi_software_filter, pipe_output, preserve_hdr10_filter,
-    progress_to_stdout, realtime_filter, reset_pts_filter, scale_subtitle_image_filter,
-    sdr_to_hdr10_cuda_filter, sdr_to_hdr10_filter, select_forced_software_video_decoder,
-    select_software_video_decoder, select_video_decoder, song_progress_filter,
-    standard_format_flags, still_image_loop_filter, strip_dolby_vision_metadata_filter,
-    subtitle_overlay_cuda_filter, subtitle_overlay_filter, subtitle_overlay_vaapi_filter,
-    subtitle_scale_npp_filter, subtitles_filter, time_limit, tonemap_filter_for,
-    unknown_source_scale_filter, vaapi_subtitle_pixel_format_filter, watermark_alpha_format_filter,
-    watermark_opacity_expression_filter_with_clock, watermark_opacity_filter,
-    watermark_overlay_cuda_filter, watermark_overlay_filter, watermark_scale_filter,
-    yadif_cuda_filter, AudioFilter, ColorParams, CommandGenerator, ComplexFilter,
-    ContentLightLevel, DolbyVisionConfiguration, DolbyVisionHandling, FfmpegCapability,
-    FfmpegCapabilityReport, FfmpegCommand, FfmpegRuntimeReport, FilterChain, FrameRate, FrameSize,
-    FrameState, GraphicsOverlayFilter, HardwareCapabilitiesFactory, HardwareGraphOperation,
-    Hdr10OutputSupport, IncompleteDolbyVisionMetadata, InputFile, InputKind,
-    MasteringDisplayMetadata, MpegTsMuxingOptions, PipelineStep, PixelFormat, SourceColorTags,
-    SourceTransferKind, SourceVideoCodec, StreamKind, SubtitleMethod, TonemapAlgorithm,
-    VaapiProfileEntrypoint, WatermarkOpacityClock, WatermarkOverlay, NVENC_HDR_DEVICE_PREFIX,
+    progress_to_stderr, progress_to_stdout, realtime_filter, reset_pts_filter,
+    scale_subtitle_image_filter, sdr_to_hdr10_cuda_filter, sdr_to_hdr10_filter,
+    select_forced_software_video_decoder, select_software_video_decoder, select_video_decoder,
+    song_progress_filter, standard_format_flags, still_image_loop_filter,
+    strip_dolby_vision_metadata_filter, subtitle_overlay_cuda_filter, subtitle_overlay_filter,
+    subtitle_overlay_vaapi_filter, subtitle_scale_npp_filter, subtitles_filter, time_limit,
+    tonemap_filter_for, unknown_source_scale_filter, vaapi_subtitle_pixel_format_filter,
+    watermark_alpha_format_filter, watermark_opacity_expression_filter_with_clock,
+    watermark_opacity_filter, watermark_overlay_cuda_filter, watermark_overlay_filter,
+    watermark_scale_filter, yadif_cuda_filter, AudioFilter, ColorParams, CommandGenerator,
+    ComplexFilter, ContentLightLevel, DolbyVisionConfiguration, DolbyVisionHandling,
+    FfmpegCapability, FfmpegCapabilityReport, FfmpegCommand, FfmpegRuntimeReport, FilterChain,
+    FrameRate, FrameSize, FrameState, GraphicsOverlayFilter, HardwareCapabilitiesFactory,
+    HardwareGraphOperation, Hdr10OutputSupport, IncompleteDolbyVisionMetadata, InputFile,
+    InputKind, MasteringDisplayMetadata, MpegTsMuxingOptions, PipelineStep, PixelFormat,
+    SourceColorTags, SourceTransferKind, SourceVideoCodec, StreamKind, SubtitleMethod,
+    TonemapAlgorithm, VaapiProfileEntrypoint, WatermarkOpacityClock, WatermarkOverlay,
+    NVENC_HDR_DEVICE_PREFIX,
 };
 
 const QSV_EXTRA_HARDWARE_FRAMES: u32 = 64;
@@ -105,8 +106,8 @@ pub fn av1_output_error(format: OutputFormat) -> Option<&'static str> {
     )
 }
 
-/// One private segment-muxer list owned by an explicit bitmap-Carriage producer.
-/// This typed intent is activated only after the exact Copy caption plan qualifies.
+/// Private segment list for a native MPEG-TS subtitle producer. The segment
+/// muxer keeps copied DVB subtitles and teletext in the same TS as video/audio.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HlsMpegTsSegments {
     pub producer_playlist: String,
@@ -134,6 +135,14 @@ pub struct OutputMetadata {
     pub subtitle_title: Option<String>,
 }
 
+/// Destination for optional machine-readable `FFmpeg` progress reports.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FfmpegProgressOutput {
+    #[default]
+    Stdout,
+    Stderr,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -159,6 +168,8 @@ pub struct FfmpegState {
     pub output_ts_offset: Option<Duration>,
     pub thread_count: Option<u32>,
     pub report_progress: bool,
+    /// Used only while progress reporting is enabled; media stdout stays separate on `Stderr`.
+    pub progress_output: FfmpegProgressOutput,
     pub do_not_map_metadata: bool,
     pub metadata: OutputMetadata,
     pub hls: Option<HlsOutput>,
@@ -180,6 +191,7 @@ impl Default for FfmpegState {
             output_ts_offset: None,
             thread_count: None,
             report_progress: true,
+            progress_output: FfmpegProgressOutput::Stdout,
             do_not_map_metadata: true,
             metadata: OutputMetadata::default(),
             hls: None,
@@ -209,6 +221,36 @@ pub struct PipelineRequest {
 }
 
 impl PipelineRequest {
+    /// Keep the preferred track first and expose the other probed audio streams
+    /// of the same physical media input to the receiver.
+    pub fn include_alternate_audio(&mut self, media_path: &str) {
+        let Some(first) = self.source_audio_streams.first() else {
+            return;
+        };
+        let Some(input) = self
+            .inputs
+            .iter_mut()
+            .find(|i| i.kind == InputKind::Audio && i.path == media_path)
+        else {
+            return;
+        };
+        if !input.streams.first().is_some_and(|mapped| {
+            self.source_audio_streams
+                .iter()
+                .any(|s| s.index == mapped.index)
+        }) {
+            input.streams = vec![crate::MediaStream::new(first.index)];
+        }
+        for stream in &self.source_audio_streams {
+            if !input
+                .streams
+                .iter()
+                .any(|mapped| mapped.index == stream.index)
+            {
+                input.streams.push(crate::MediaStream::new(stream.index));
+            }
+        }
+    }
     /// Replace a song's picture while keeping its selected audio and subtitles.
     /// The finite PNG is never sought; seek belongs to the original audio input.
     #[must_use]
@@ -431,14 +473,31 @@ impl GraphicsPipelineOverlay {
     /// output timestamps. Native image inputs prepare their own source phases.
     #[must_use]
     pub fn with_programme_offset(mut self, offset: std::time::Duration) -> Self {
-        if !offset.is_zero() {
-            if let Self::Drawvg { filter, .. } | Self::Drawtext { filter, .. } = &mut self {
-                let offset = offset.as_secs_f64();
-                *filter =
-                    format!("settb=AVTB,setpts=PTS+{offset}/TB,{filter},setpts=PTS-{offset}/TB");
-            }
-        }
+        self.align_programme_clock(offset, std::time::Duration::ZERO);
         self
+    }
+
+    /// Align the frame filter's clock at the first presented frame, then
+    /// restore the incoming timestamps for downstream filters and the muxer.
+    pub fn align_programme_clock(
+        &mut self,
+        programme_elapsed: std::time::Duration,
+        filter_position: std::time::Duration,
+    ) {
+        if programme_elapsed == filter_position {
+            return;
+        }
+        if let Self::Drawvg { filter, .. } | Self::Drawtext { filter, .. } = self {
+            let (shift, restore) = if programme_elapsed > filter_position {
+                ('+', '-')
+            } else {
+                ('-', '+')
+            };
+            let offset = programme_elapsed.abs_diff(filter_position).as_secs_f64();
+            *filter = format!(
+                "settb=AVTB,setpts=PTS{shift}{offset}/TB,{filter},setpts=PTS{restore}{offset}/TB"
+            );
+        }
     }
 
     pub(crate) const fn z_index(&self) -> i32 {
@@ -1393,7 +1452,13 @@ fn build_transcode_pipeline(
     ];
 
     if request.state.report_progress {
-        steps.insert(3, progress_to_stdout());
+        steps.insert(
+            3,
+            match request.state.progress_output {
+                FfmpegProgressOutput::Stdout => progress_to_stdout(),
+                FfmpegProgressOutput::Stderr => progress_to_stderr(),
+            },
+        );
     }
 
     if request.state.retained_stream_timestamps {
@@ -1545,6 +1610,19 @@ fn build_transcode_pipeline(
             && input.is_image_based_subtitle
             && input.subtitle_method == Some(SubtitleMethod::Burn)
     });
+    request.graphics_overlays.extend(
+        request
+            .drawvg_filters
+            .drain(..)
+            .map(|filter| GraphicsPipelineOverlay::drawvg(0, filter)),
+    );
+    request
+        .graphics_overlays
+        .sort_by_key(GraphicsPipelineOverlay::z_index);
+    let has_drawvg_graphics = request
+        .graphics_overlays
+        .iter()
+        .any(|overlay| matches!(overlay, GraphicsPipelineOverlay::Drawvg { .. }));
     let has_native_graphics_overlay = request
         .graphics_overlays
         .iter()
@@ -1558,8 +1636,12 @@ fn build_transcode_pipeline(
             && !input.is_image_based_subtitle
             && input.subtitle_method == Some(SubtitleMethod::Burn)
     });
-    download_hardware_frames_for_drawtext(
-        has_drawtext_graphics,
+    let nvenc_drawvg = has_drawvg_graphics
+        && effective_acceleration == HardwareAccelerationKind::Nvenc
+        && !is_video_copy;
+    let software_graphics = has_drawtext_graphics || nvenc_drawvg;
+    download_hardware_frames_for_graphics(
+        software_graphics,
         &request.desired,
         &mut target_state,
         &mut filter_chain,
@@ -1567,7 +1649,7 @@ fn build_transcode_pipeline(
     let use_cuda_overlay = uses_cuda_overlay(effective_acceleration, &request.desired)
         && profile_5_operation(&request).is_none()
         && !has_text_subtitle_burn
-        && !has_drawtext_graphics;
+        && !software_graphics;
     let force_vaapi_software_overlay = force_vaapi_software_overlay(
         &request.desired,
         has_watermark_overlay,
@@ -1739,11 +1821,31 @@ fn build_transcode_pipeline(
         &request,
         effective_acceleration,
         use_cuda_overlay,
-        has_watermark_overlay || has_native_graphics_overlay || !request.drawvg_filters.is_empty(),
+        has_watermark_overlay || has_native_graphics_overlay || has_drawvg_graphics,
         &mut target_state,
         &mut filter_chain,
     );
 
+    let ac3_programme_duration = request.state.duration.filter(|_| {
+        request.desired.audio_format == FFmpegProfileAudioFormat::Ac3
+            && request.state.output_format == OutputFormat::Hls
+            && request
+                .state
+                .hls
+                .as_ref()
+                .is_some_and(|hls| hls.mpegts_segments.is_some())
+            && request.desired.video_format != FFmpegProfileVideoFormat::Copy
+            && request.state.output_start.is_none()
+            && !request.state.retained_stream_timestamps
+            && !request.state.end_at_shortest
+            && request
+                .inputs
+                .iter()
+                .any(|input| input.kind == InputKind::Audio)
+            && request.runtime_capabilities.as_ref().is_none_or(|report| {
+                report.has_bitstream_filter("noise") && report.has_filter("adelay")
+            })
+    });
     if request.desired.audio_format != FFmpegProfileAudioFormat::Copy {
         filter_chain.audio.push(normalize_loudness_filter(
             match request.desired.normalize_loudness_mode {
@@ -1760,22 +1862,22 @@ fn build_transcode_pipeline(
         if request.desired.pad_audio {
             filter_chain.audio.push(audio_pad_filter());
         }
+        if let Some(duration) = ac3_programme_duration {
+            // The native AC-3 encoder has 256 samples of delay in a
+            // 1,536-sample frame. Start it one whole packet before programme
+            // audio. That first packet then contains only priming, while the
+            // final programme samples fit in their intended output packet.
+            let rates = request
+                .desired
+                .audio_sample_rate
+                .map_or_else(|| "48000|44100|32000".to_owned(), |rate| rate.to_string());
+            filter_chain.audio.push(format!(
+                "atrim=duration={},aformat=sample_rates={rates},adelay=1280S:all=1,asetpts=PTS-1280/SR/TB",
+                format_duration_seconds(duration)
+            ));
+        }
     }
 
-    request.graphics_overlays.extend(
-        request
-            .drawvg_filters
-            .iter()
-            .cloned()
-            .map(|filter| GraphicsPipelineOverlay::drawvg(0, filter)),
-    );
-    request
-        .graphics_overlays
-        .sort_by_key(GraphicsPipelineOverlay::z_index);
-    let has_drawvg_graphics = request
-        .graphics_overlays
-        .iter()
-        .any(|overlay| matches!(overlay, GraphicsPipelineOverlay::Drawvg { .. }));
     let mut emit_pixel_format_output_option =
         should_emit_pixel_format_output_option(&request, effective_acceleration, &target_state);
 
@@ -1847,7 +1949,14 @@ fn build_transcode_pipeline(
             }
         }
     }
-    if (has_drawtext_graphics
+    if nvenc_drawvg {
+        // Cairo outputs RGB. Convert to the encoder surface layout in software
+        // before uploading, including when a drawtext or image overlay follows it.
+        let format = hardware_surface_format(request.desired.bit_depth);
+        filter_chain.pixel_format.push(format!("format={format}"));
+        filter_chain.pixel_format.push(cuda_overlay_upload);
+        emit_pixel_format_output_option = false;
+    } else if (has_drawtext_graphics
         || (effective_acceleration == HardwareAccelerationKind::Vaapi
             && force_vaapi_software_overlay
             && has_native_graphics_overlay))
@@ -1872,6 +1981,12 @@ fn build_transcode_pipeline(
         ));
     }
 
+    if let Some(duration) = ac3_programme_duration {
+        filter_chain.pixel_format.push(format!(
+            "trim=duration={}",
+            format_duration_seconds(duration)
+        ));
+    }
     let is_intel = matches!(
         effective_acceleration,
         HardwareAccelerationKind::Vaapi | HardwareAccelerationKind::Qsv
@@ -1896,6 +2011,30 @@ fn build_transcode_pipeline(
     }
 
     steps.push(PipelineStep::complex_filter(complex.options));
+    if let Some(audio) = request.inputs.iter().find(|i| i.kind == InputKind::Audio) {
+        for (position, mapped) in audio.streams.iter().enumerate().skip(1) {
+            if let Some(stream) = request
+                .source_audio_streams
+                .iter()
+                .find(|s| s.index == mapped.index)
+            {
+                for (key, value) in [
+                    ("language", stream.language.as_deref()),
+                    ("title", stream.title.as_deref()),
+                ] {
+                    if let Some(value) = value {
+                        steps.push(PipelineStep::generic(
+                            "alternate_audio_metadata",
+                            [
+                                format!("-metadata:s:a:{position}"),
+                                format!("{key}={value}"),
+                            ],
+                        ));
+                    }
+                }
+            }
+        }
+    }
     if request
         .inputs
         .iter()
@@ -1909,11 +2048,36 @@ fn build_transcode_pipeline(
             ),
             source_metadata_is_runtime_only,
         ));
+        if ac3_programme_duration.is_some() {
+            steps.push(PipelineStep::generic(
+                "discard_ac3_preroll_packet",
+                ["-bsf:a", "noise=amount=0:drop=not(n)"],
+            ));
+        }
     }
     if let Some(encoder) = subtitle_encoder(&request.inputs) {
         steps.push(encoder);
+        if let Some(duration) = ac3_programme_duration {
+            steps.push(PipelineStep::generic(
+                "subtitle_programme_end",
+                [
+                    "-bsf:s".to_owned(),
+                    format!(
+                        "noise=amount=0:drop='gte(pts*tb,{})'",
+                        format_duration_seconds(duration)
+                    ),
+                ],
+            ));
+        }
     }
 
+    if let Some(duration) = ac3_programme_duration {
+        // FFmpeg's implicit output atrim measures duration from the first
+        // padded frame. The graph already bounds programme video and sound.
+        // Allow the 1280-sample preroll at AC-3's lowest rate (32 kHz), so
+        // the implicit trim also passes the very last programme samples.
+        request.state.duration = Some(duration.saturating_add(Duration::from_millis(40)));
+    }
     add_output_options(
         &mut steps,
         &request.state,
@@ -2399,16 +2563,51 @@ pub fn build_pipeline_command_with_source_bitmap_carriage_plan(
     )
 }
 
+fn copies_embedded_teletext(inputs: &[InputFile]) -> bool {
+    let mut captions = inputs
+        .iter()
+        .filter(|input| input.kind == InputKind::Subtitle);
+    let Some(caption) = captions.next() else {
+        return false;
+    };
+    captions.next().is_none()
+        && caption.subtitle_method == Some(SubtitleMethod::Copy)
+        && caption.subtitle_image_format == Some(crate::SubtitleImageFormat::DvbTeletext)
+        && inputs.iter().any(|input| {
+            input.kind == InputKind::Video && input.source_key() == caption.source_key()
+        })
+}
+
 fn build_pipeline_command_with_optional_source_plan(
     acceleration: HardwareAccelerationKind,
-    request: PipelineRequest,
+    mut request: PipelineRequest,
     capture_plan: bool,
     expected_bitmap_copy: Option<&InputFile>,
 ) -> Result<(FfmpegCommand, Option<crate::SourceTeletextInputPlan>), UnsupportedSource> {
     if let Some(reason) = unsupported_source_reason_for_acceleration(Some(acceleration), &request) {
         return Err(UnsupportedSource { reason });
     }
-    let segments = requested_mpegts_segments(&request, expected_bitmap_copy.is_some())?;
+    let embedded_teletext =
+        expected_bitmap_copy.is_none() && copies_embedded_teletext(&request.inputs);
+    let segments = requested_mpegts_segments(
+        &request,
+        expected_bitmap_copy.is_some() || embedded_teletext,
+    )?;
+    let source_video_clock = embedded_teletext
+        && !request.state.retained_stream_timestamps
+        && request.desired.frame_rate.is_none()
+        && request.desired.video_format == FFmpegProfileVideoFormat::H264
+        && matches!(
+            acceleration,
+            HardwareAccelerationKind::None | HardwareAccelerationKind::Nvenc
+        );
+    // An offset on the outer segment muxer also inflates the first EXTINF
+    // of every new programme. Only the inner transport needs the channel clock.
+    let segment_offset = if segments.is_some() {
+        request.state.output_ts_offset.take()
+    } else {
+        None
+    };
     let desired = request.desired.clone();
     let hls = request.state.hls.clone();
     let inputs = request.inputs.clone();
@@ -2448,7 +2647,7 @@ fn build_pipeline_command_with_optional_source_plan(
     let mut command = generate(&pipeline);
     let mut plan = observe(&pipeline, &command);
     if segments.is_some() {
-        if plan.is_none() {
+        if !embedded_teletext && plan.is_none() {
             return Err(unsupported_segments());
         }
         let hls = hls.as_ref().ok_or_else(unsupported_segments)?;
@@ -2457,10 +2656,16 @@ fn build_pipeline_command_with_optional_source_plan(
             .iter_mut()
             .find(|step| matches!(step, PipelineStep::Generic { name: "hls", .. }))
             .ok_or_else(unsupported_segments)?;
-        *output = mpegts_segments_output(hls, &desired, acceleration)?;
+        *output = mpegts_segments_output(
+            hls,
+            &desired,
+            acceleration,
+            segment_offset,
+            source_video_clock,
+        )?;
         command = generate(&pipeline);
         plan = observe(&pipeline, &command);
-        if plan.is_none() {
+        if !embedded_teletext && plan.is_none() {
             return Err(unsupported_segments());
         }
     }
@@ -2520,7 +2725,7 @@ fn bitmap_carriage_output_options(
 
 fn requested_mpegts_segments(
     request: &PipelineRequest,
-    bitmap: bool,
+    supports_segments: bool,
 ) -> Result<Option<HlsMpegTsSegments>, UnsupportedSource> {
     let Some(segments) = request
         .state
@@ -2530,7 +2735,7 @@ fn requested_mpegts_segments(
     else {
         return Ok(None);
     };
-    if !bitmap
+    if !supports_segments
         || request.state.output_format != OutputFormat::Hls
         || segments.producer_playlist.is_empty()
         || segments.producer_playlist.len() > 4096
@@ -2544,8 +2749,9 @@ fn requested_mpegts_segments(
 
 fn unsupported_segments() -> UnsupportedSource {
     UnsupportedSource {
-        reason: "Private MPEG-TS segments require the exact explicit bitmap-Carriage HLS plan"
-            .into(),
+        reason:
+            "Private MPEG-TS segments require bound bitmap carriage or same-input DVB teletext copy"
+                .into(),
     }
 }
 
@@ -3262,13 +3468,14 @@ fn download_cuda_frames_for_software_overlay(
     target_state.pixel_format = desired.pixel_format();
 }
 
-fn download_hardware_frames_for_drawtext(
-    has_drawtext: bool,
+fn download_hardware_frames_for_graphics(
+    software_graphics: bool,
     desired: &DesiredVideoState,
     target_state: &mut FrameState,
     filter_chain: &mut FilterChain,
 ) {
-    if !has_drawtext || target_state.frame_data_location != crate::FrameDataLocation::Hardware {
+    if !software_graphics || target_state.frame_data_location != crate::FrameDataLocation::Hardware
+    {
         return;
     }
 
@@ -4978,12 +5185,27 @@ fn mpegts_segments_output(
     hls: &HlsOutput,
     desired: &DesiredVideoState,
     acceleration: HardwareAccelerationKind,
+    offset: Option<Duration>,
+    source_video_clock: bool,
 ) -> Result<PipelineStep, UnsupportedSource> {
     let segments = hls
         .mpegts_segments
         .as_ref()
         .ok_or_else(unsupported_segments)?;
     let mut options = hls_encoding_options(desired, acceleration);
+    if source_video_clock {
+        // The first video frame can start between frame-rate ticks (e.g. after
+        // AC-3 priming). Copied teletext retains that fractional TS timestamp.
+        options.extend(["-enc_time_base:v", "1:90000", "-fps_mode:v", "vfr"].map(str::to_owned));
+    }
+    let mut inner_options =
+        mpegts_muxing_options(desired).hls_segment_options(hls.segment_options.as_deref());
+    if let Some(offset) = offset.filter(|_| desired.video_format != FFmpegProfileVideoFormat::Copy)
+    {
+        inner_options.push_str(":output_ts_offset=");
+        inner_options.push_str(&format_duration_seconds(offset));
+        inner_options.push('s');
+    }
     options.extend([
         "-f".into(),
         "segment".into(),
@@ -5000,7 +5222,7 @@ fn mpegts_segments_output(
         "-segment_start_number".into(),
         segments.start_number.to_string(),
         "-segment_format_options".into(),
-        mpegts_muxing_options(desired).hls_segment_options(hls.segment_options.as_deref()),
+        inner_options,
         "-segment_list".into(),
         segments.producer_playlist.clone(),
         hls.segment_template.clone(),

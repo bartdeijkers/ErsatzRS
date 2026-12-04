@@ -17,9 +17,9 @@ use super::{
     TeletextInstallationSnapshot, TeletextLanguage, TeletextNationalOption, TeletextPageAddress,
     TeletextPageContract, TeletextPageDraft, TeletextPageKind, TeletextPageNumber,
     TeletextPageSetDraft, TeletextPhysicalBaseOverlay, TeletextPhysicalBaseRow,
-    TeletextSelectionSnapshot, TeletextSubcode,
+    TeletextSelectionSnapshot, TeletextSubcode, TeletextSubpageCycle,
 };
-use crate::EntityId;
+use crate::{validate_teletext_element_bindings, EntityId, TeletextElementBinding};
 
 /// Reserved producer id of the host-owned custom pages source.
 pub const TELETEXT_CUSTOM_PAGES_PRODUCER_ID: &str = "ersatzrs.host.custom-pages";
@@ -63,6 +63,43 @@ pub fn teletext_custom_pages_selection(channel_id: EntityId) -> TeletextSelectio
     }
 }
 
+/// Compare an already published original with current installed dependencies.
+/// Host custom-page membership is frozen by explicit publication; its latest
+/// links may be added or removed without changing that original. Every real
+/// add-on identity/settings and the channel remain exact. This comparison grants
+/// no publication authority; new Check/publication still use complete equality.
+#[must_use]
+pub fn teletext_published_selection_matches(
+    current: &super::TeletextChannelSelectionSnapshot,
+    published: &super::TeletextChannelSelectionSnapshot,
+) -> bool {
+    if current.channel_id <= 0 || current.channel_id != published.channel_id {
+        return false;
+    }
+    let host = teletext_custom_pages_selection(current.channel_id);
+    for selection in [current, published] {
+        if selection.bindings.len() > super::MAX_TELETEXT_PAGE_RECORDS
+            || !selection
+                .bindings
+                .windows(2)
+                .all(|pair| pair[0].addon_id < pair[1].addon_id)
+            || selection.bindings.iter().any(|binding| {
+                is_teletext_custom_pages_producer(&binding.addon_id) && *binding != host
+            })
+        {
+            return false;
+        }
+    }
+    current
+        .bindings
+        .iter()
+        .filter(|binding| !is_teletext_custom_pages_producer(&binding.addon_id))
+        .eq(published
+            .bindings
+            .iter()
+            .filter(|binding| !is_teletext_custom_pages_producer(&binding.addon_id)))
+}
+
 /// Response of the host producer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -82,8 +119,19 @@ pub struct TeletextCustomPageWire {
     pub page: u16,
     pub subcode: u16,
     pub national_option: u8,
+    /// Explicitly checked element timing. Older originals retain their legacy
+    /// transmission behavior; never infer timing from mutable current elements.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cycle_seconds: Option<u16>,
     /// Display rows 1..=24, each 40 seven-bit cells as 80 hexadecimal digits.
     pub rows: Vec<TeletextCustomRowWire>,
+    /// Published dynamic-field locations, normalized to this single subpage.
+    /// Older frozen documents have no refresh recipe; never infer it from the
+    /// current mutable element or link.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dynamic_fields: Vec<TeletextElementBinding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub channel_links: Vec<crate::TeletextNavigationLink>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,7 +152,10 @@ impl TeletextCustomRowWire {
         Self { row, cells: hex }
     }
 
-    fn decode(&self) -> Option<[u8; 40]> {
+    /// Decode the stored row without changing its control codes. Validation
+    /// still rejects eight-bit cells before native encoding.
+    #[must_use]
+    pub fn decode(&self) -> Option<[u8; 40]> {
         let bytes = self.cells.as_bytes();
         if bytes.len() != 80 {
             return None;
@@ -133,6 +184,10 @@ pub enum TeletextCustomPagesError {
     Duplicate { page: u16, subcode: u16 },
     #[error("custom page {page} has an invalid row {row}")]
     Row { page: u16, row: u8 },
+    #[error("custom page {page} has an invalid dynamic field snapshot")]
+    Fields { page: u16 },
+    #[error("custom page {page} has invalid or inconsistent subpage timing")]
+    Cycle { page: u16 },
 }
 
 /// A checked host response: empty Base pages plus their exact rows.
@@ -141,6 +196,8 @@ pub struct TeletextCustomPagesDocument {
     draft: TeletextPageSetDraft,
     overlays: Vec<TeletextPhysicalBaseOverlay>,
     origins: Vec<TeletextCustomPageOrigin>,
+    cycles: Vec<TeletextSubpageCycle>,
+    channel_links: Vec<(TeletextPageAddress, Vec<crate::TeletextNavigationLink>)>,
 }
 
 /// Which element revision produced one page; recorded with the publication.
@@ -177,19 +234,37 @@ impl TeletextCustomPagesDocument {
         let language = TeletextLanguage::new("und".to_owned())
             .map_err(|_| TeletextCustomPagesError::RecordCount)?;
         let mut seen = BTreeSet::new();
+        let mut cycles = std::collections::BTreeMap::new();
         let mut pages = Vec::with_capacity(wire.pages.len());
         let mut overlays = Vec::with_capacity(wire.pages.len());
+        let mut channel_links = Vec::new();
         let mut origins = Vec::with_capacity(wire.pages.len());
-        for page in wire.pages {
+        for mut page in wire.pages {
             let invalid = TeletextCustomPagesError::Address { page: page.page };
             let address = TeletextPageAddress {
                 page: TeletextPageNumber::new(page.page).map_err(|_| invalid)?,
                 subcode: TeletextSubcode::new(page.subcode).map_err(|_| invalid)?,
             };
+            if !page.channel_links.is_empty() {
+                if page.channel_links.len() > 4 {
+                    return Err(invalid);
+                }
+                channel_links.push((address, std::mem::take(&mut page.channel_links)));
+            }
             let national_option =
                 TeletextNationalOption::new(page.national_option).map_err(|_| invalid)?;
             if page.element_id <= 0 || page.element_revision <= 0 {
                 return Err(invalid);
+            }
+            collect_cycle(&mut cycles, &page, address.page)?;
+            if validate_teletext_element_bindings(&page.dynamic_fields, 1).is_err()
+                || page.dynamic_fields.iter().any(|field| {
+                    !field.source.is_dynamic()
+                        || !field.static_text.is_empty()
+                        || !page.rows.iter().any(|row| row.row == field.row)
+                })
+            {
+                return Err(TeletextCustomPagesError::Fields { page: page.page });
             }
             if !seen.insert(address) {
                 return Err(TeletextCustomPagesError::Duplicate {
@@ -246,6 +321,8 @@ impl TeletextCustomPagesDocument {
             },
             overlays,
             origins,
+            channel_links,
+            cycles: cycles.into_values().flatten().collect(),
         })
     }
 
@@ -264,6 +341,17 @@ impl TeletextCustomPagesDocument {
         &self.origins
     }
 
+    /// Published timing per logical page, absent for older frozen originals.
+    #[must_use]
+    pub fn channel_links(&self) -> &[(TeletextPageAddress, Vec<crate::TeletextNavigationLink>)] {
+        &self.channel_links
+    }
+
+    #[must_use]
+    pub fn subpage_cycles(&self) -> &[TeletextSubpageCycle] {
+        &self.cycles
+    }
+
     /// Move the empty Base pages and their exact rows to the encoder.
     #[must_use]
     pub fn into_parts(self) -> (TeletextPageSetDraft, Vec<TeletextPhysicalBaseOverlay>) {
@@ -271,21 +359,110 @@ impl TeletextCustomPagesDocument {
     }
 }
 
+fn collect_cycle(
+    cycles: &mut std::collections::BTreeMap<TeletextPageNumber, Option<TeletextSubpageCycle>>,
+    page: &TeletextCustomPageWire,
+    number: TeletextPageNumber,
+) -> Result<(), TeletextCustomPagesError> {
+    let cycle = page
+        .cycle_seconds
+        .map(|seconds| TeletextSubpageCycle::new(number, seconds))
+        .transpose()
+        .map_err(|_| TeletextCustomPagesError::Cycle { page: page.page })?;
+    if cycles
+        .insert(number, cycle)
+        .is_some_and(|previous| previous != cycle)
+    {
+        return Err(TeletextCustomPagesError::Cycle { page: page.page });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "custom_pages_cycle_tests.rs"]
+mod cycle_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn published_host_cannot_exceed_the_original_base_producer_limit() {
+        let bindings = (0..super::super::MAX_TELETEXT_PAGE_RECORDS)
+            .map(|index| {
+                let mut base = teletext_custom_pages_selection(1);
+                base.addon_id = format!("org.example.capacity.p{index:04}");
+                base.installation.addon_id.clone_from(&base.addon_id);
+                base
+            })
+            .collect();
+        let original = super::super::TeletextChannelSelectionSnapshot {
+            channel_id: 1,
+            bindings,
+        };
+        assert!(teletext_published_selection_matches(&original, &original));
+        let mut with_host = original.clone();
+        with_host
+            .bindings
+            .insert(0, teletext_custom_pages_selection(1));
+        assert!(!teletext_published_selection_matches(&original, &with_host));
+        assert!(!teletext_published_selection_matches(&with_host, &original));
+        with_host.bindings.pop();
+        assert!(teletext_published_selection_matches(&with_host, &with_host));
+    }
+
+    #[test]
+    fn published_selection_freezes_only_authentic_host_membership() {
+        let empty = super::super::TeletextChannelSelectionSnapshot {
+            channel_id: 1,
+            bindings: Vec::new(),
+        };
+        let host = super::super::TeletextChannelSelectionSnapshot {
+            channel_id: 1,
+            bindings: vec![teletext_custom_pages_selection(1)],
+        };
+        assert!(teletext_published_selection_matches(&empty, &host));
+        assert!(teletext_published_selection_matches(&host, &empty));
+        let mut forged = host.clone();
+        forged.bindings[0].binding_revision += 1;
+        assert!(!teletext_published_selection_matches(&forged, &host));
+        assert!(!teletext_published_selection_matches(&host, &forged));
+        let mut duplicate = host.clone();
+        duplicate.bindings.push(host.bindings[0].clone());
+        assert!(!teletext_published_selection_matches(&duplicate, &host));
+        let mut other_channel = empty.clone();
+        other_channel.channel_id = 2;
+        assert!(!teletext_published_selection_matches(&other_channel, &host));
+        let mut addon = teletext_custom_pages_selection(1);
+        addon.addon_id = "org.example.guide".to_owned();
+        addon.installation.addon_id.clone_from(&addon.addon_id);
+        let installed = super::super::TeletextChannelSelectionSnapshot {
+            channel_id: 1,
+            bindings: vec![addon.clone()],
+        };
+        let mut combined = installed.clone();
+        combined.bindings.insert(0, host.bindings[0].clone());
+        assert!(teletext_published_selection_matches(&installed, &combined));
+        let mut changed = installed.clone();
+        changed.bindings[0].profile_revision += 1;
+        assert!(!teletext_published_selection_matches(&changed, &combined));
+        assert!(!teletext_published_selection_matches(&empty, &installed));
+    }
 
     fn page(number: u16, subcode: u16) -> TeletextCustomPageWire {
         let mut cells = [b' '; 40];
         cells[0] = 0x01; // alpha red
         cells[1..6].copy_from_slice(b"Hello");
         TeletextCustomPageWire {
+            channel_links: Vec::new(),
             element_id: 7,
             element_revision: 3,
             page: number,
             subcode,
             national_option: 0,
+            cycle_seconds: None,
             rows: vec![TeletextCustomRowWire::new(1, &cells)],
+            dynamic_fields: Vec::new(),
         }
     }
 
@@ -309,6 +486,69 @@ mod tests {
         assert_eq!(overlay.rows()[0].cells()[0], 0x01);
         assert_eq!(&overlay.rows()[0].cells()[1..6], b"Hello");
         assert_eq!(document.origins()[0].element_revision, 3);
+    }
+
+    fn dynamic_field() -> TeletextElementBinding {
+        TeletextElementBinding {
+            field: "NOW".to_owned(),
+            subpage: 0,
+            row: 1,
+            column: 1,
+            length: 10,
+            source: crate::TeletextElementBindingSource::NowTitle,
+            static_text: String::new(),
+        }
+    }
+
+    #[test]
+    fn published_dynamic_fields_survive_serialization_and_legacy_rows_stay_frozen() {
+        let legacy = wire(vec![page(150, 0)]);
+        let bytes = serde_json::to_vec(&legacy).unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("dynamic_fields"));
+        let restored: TeletextCustomPagesWire = serde_json::from_slice(&bytes).unwrap();
+        assert!(restored.pages[0].dynamic_fields.is_empty());
+        assert!(TeletextCustomPagesDocument::from_wire(restored, "g").is_ok());
+
+        let mut original = legacy;
+        original.pages[0].dynamic_fields.push(dynamic_field());
+        let bytes = serde_json::to_vec(&original).unwrap();
+        let restored: TeletextCustomPagesWire = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(restored, original);
+        assert!(TeletextCustomPagesDocument::from_wire(restored, "g").is_ok());
+    }
+
+    #[test]
+    fn refresh_fields_cannot_escape_the_published_dynamic_cell_ranges() {
+        let valid = dynamic_field();
+        let mut invalid = Vec::new();
+        let mut field = valid.clone();
+        field.row = 0;
+        invalid.push(vec![field]);
+        let mut field = valid.clone();
+        field.row = 2; // No published row at this location.
+        invalid.push(vec![field]);
+        let mut field = valid.clone();
+        field.column = 39;
+        invalid.push(vec![field]);
+        let mut field = valid.clone();
+        field.subpage = 1;
+        invalid.push(vec![field]);
+        let mut field = valid.clone();
+        field.source = crate::TeletextElementBindingSource::ChannelName;
+        invalid.push(vec![field]);
+        let mut field = valid.clone();
+        field.static_text = "unpublished".to_owned();
+        invalid.push(vec![field]);
+        invalid.push(vec![valid.clone(), valid.clone()]);
+        invalid.push(vec![valid; crate::MAX_TELETEXT_ELEMENT_BINDINGS + 1]);
+        for fields in invalid {
+            let mut page = page(150, 0);
+            page.dynamic_fields = fields;
+            assert_eq!(
+                TeletextCustomPagesDocument::from_wire(wire(vec![page]), "g"),
+                Err(TeletextCustomPagesError::Fields { page: 150 })
+            );
+        }
     }
 
     #[test]

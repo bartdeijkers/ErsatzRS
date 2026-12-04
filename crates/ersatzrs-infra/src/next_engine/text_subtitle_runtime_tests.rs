@@ -7,6 +7,38 @@ mod on_demand_runtime_tests;
 #[path = "source_teletext_runtime_tests.rs"]
 mod source_teletext_runtime_tests;
 
+// Unix exec barrier scopes the input-open race without replacing the worker.
+// Required Windows runtime/ownership acceptance remains with the window gate.
+#[cfg(unix)]
+#[path = "caption_publication_runtime_tests.rs"]
+mod caption_publication_runtime_tests;
+
+pub(super) async fn assert_programme_video(ffmpeg: &Path, segment: &Path, case: &str) {
+    let mut command = Command::new(ffmpeg);
+    command
+        .args(["-v", "error", "-nostdin", "-i"])
+        .arg(segment)
+        .args([
+            "-map",
+            "0:v:0",
+            "-frames:v",
+            "1",
+            "-vf",
+            "scale=1:1:flags=area",
+            "-pix_fmt",
+            "rgb24",
+            "-f",
+            "rawvideo",
+            "pipe:1",
+        ]);
+    let pixel = tool(command).await;
+    assert_eq!(pixel.len(), 3);
+    assert!(
+        pixel[2] > 150 && pixel[0] < 100 && pixel[1] < 100,
+        "row292 published-caption change replaced programme video: case={case} rgb={pixel:?}"
+    );
+}
+
 const CUES: &str = "1\n00:00:00,000 --> 00:00:05,000\nBEFORE SEEK\n\n2\n00:00:05,000 --> 00:00:55,000\nNext text conversion proof\n\n3\n00:00:55,000 --> 00:01:00,000\nAFTER SEEK\n";
 
 async fn generate_text_clip(ffmpeg: &Path, folder: &Path) -> PathBuf {
@@ -72,9 +104,9 @@ async fn configure_text_tracks(pool: &crate::db::DbPool, embedded: bool, convert
     let mut item = selection::tests::item();
     item.id = 1;
     item.playout_id = 1;
-    item.in_point = chrono::Duration::seconds(5);
-    item.out_point = chrono::Duration::seconds(55);
-    item.finish = item.start + chrono::Duration::seconds(50);
+    item.in_point = ersatzrs_time::Duration::seconds(5);
+    item.out_point = ersatzrs_time::Duration::seconds(55);
+    item.finish = item.start + ersatzrs_time::Duration::seconds(50);
     if off || embedded {
         item.pinned_stream_selection = Some(ersatzrs_domain::PinnedStreamSelection {
             media_version_id: 100,
@@ -243,13 +275,6 @@ type ObservedItems =
     std::sync::Arc<tokio::sync::Mutex<Vec<crate::next_engine::protocol::PlayoutItem>>>;
 type ObservedStatuses = std::sync::Arc<tokio::sync::Mutex<Vec<u16>>>;
 
-pub(super) async fn observed_callback_listener(
-    host: std::sync::Arc<host::NextHost>,
-    items: ObservedItems,
-) -> CallbackListener {
-    callback_listener_inner(host, Some(items), None).await
-}
-
 // The deterministic decoder gate is intentionally a Unix-only native fixture.
 #[cfg(unix)]
 pub(super) async fn observed_callback_status_listener(
@@ -341,6 +366,10 @@ async fn callback_connection(
                 let mut lines = request.split("\r\n");
                 let target = lines.next().unwrap().strip_prefix("GET ").unwrap()
                     .strip_suffix(" HTTP/1.1").unwrap();
+                if target.starts_with("/ffmpeg/next-caption/") {
+                    callback_caption(&mut socket,&host,target).await;
+                    return;
+                }
                 let headers: Vec<_> = lines.filter_map(|line| line.split_once(':')).collect();
                 let header = |name: &str| headers.iter()
                     .find(|(key, _)| key.eq_ignore_ascii_case(name))
@@ -381,8 +410,8 @@ async fn callback_connection(
                     if let Some(binding) = target.strip_prefix("/ffmpeg/next-fallback/") {
                         let parts: Vec<_> = binding.split('/').collect();
                         assert_eq!(parts.len(), 3);
-                        let now = chrono::DateTime::parse_from_rfc3339(header("x-etv-now").unwrap()).unwrap().with_timezone(&chrono::Utc);
-                        let until = chrono::DateTime::parse_from_rfc3339(header("x-etv-until").unwrap()).unwrap().with_timezone(&chrono::Utc);
+                        let now = ersatzrs_time::DateTime::parse_from_rfc3339(header("x-etv-now").unwrap()).unwrap().with_timezone(&ersatzrs_time::Utc);
+                        let until = ersatzrs_time::DateTime::parse_from_rfc3339(header("x-etv-until").unwrap()).unwrap().with_timezone(&ersatzrs_time::Utc);
                         let item = host.resolve_fallback(parts[0].parse().unwrap(), parts[1].parse().unwrap(), parts[2].parse().unwrap(),
                             header("x-etv-channel").unwrap(), uuid::Uuid::parse_str(header(crate::next_engine::media::SESSION_HEADER).unwrap()).unwrap(),
                             header("x-etv-dynamic-id").unwrap(), now, until).await.expect("production fallback callback");
@@ -398,10 +427,10 @@ async fn callback_connection(
                     })
                         .split('/').collect();
                     assert_eq!(parts.len(), 4);
-                    let now = chrono::DateTime::parse_from_rfc3339(header("x-etv-now").unwrap())
-                        .unwrap().with_timezone(&chrono::Utc);
-                    let until = chrono::DateTime::parse_from_rfc3339(header("x-etv-until").unwrap())
-                        .unwrap().with_timezone(&chrono::Utc);
+                    let now = ersatzrs_time::DateTime::parse_from_rfc3339(header("x-etv-now").unwrap())
+                        .unwrap().with_timezone(&ersatzrs_time::Utc);
+                    let until = ersatzrs_time::DateTime::parse_from_rfc3339(header("x-etv-until").unwrap())
+                        .unwrap().with_timezone(&ersatzrs_time::Utc);
                     match host.resolve_dynamic(parts[0].parse().unwrap(), parts[1].parse().unwrap(),
                         parts[2], if parts[3] == "off" { None } else { Some(parts[3].parse().unwrap()) }, header("x-etv-channel").unwrap(),
                         uuid::Uuid::parse_str(header(crate::next_engine::media::SESSION_HEADER)
@@ -562,7 +591,7 @@ async fn text_runtime_cases(prepared_artifact: bool, after_final_cue: bool, sett
     }
 }
 
-async fn assert_text_playlist(
+pub(super) async fn assert_text_playlist(
     output: &Path,
     playlist: &str,
     converted: bool,
@@ -633,6 +662,12 @@ mod fallback_runtime_tests;
 #[path = "prepared_artifact_runtime_tests.rs"]
 mod prepared_artifact_runtime;
 
+#[path = "transient_caption_runtime_tests.rs"]
+mod transient_caption_runtime;
+
+#[path = "prepared_caption_authority_runtime_tests.rs"]
+mod prepared_caption_controls;
+
 // POSIX-shell fixture add-on; native production code remains platform-neutral.
 #[cfg(unix)]
 #[path = "retained_callback_runtime_tests.rs"]
@@ -665,6 +700,22 @@ async fn configure_competing_text_tracks(
         INSERT INTO "Subtitle" ("MovieMetadataId","SubtitleKind","StreamIndex","Codec","Default","Forced","SDH","Language","IsExtracted","DateAdded","DateUpdated")
         VALUES (20,0,3,'subrip',1,0,0,'nld',0,'2026-09-23','2026-09-23');"#)
         .execute(pool).await.unwrap();
+}
+
+async fn callback_caption(socket: &mut tokio::net::TcpStream, host: &host::NextHost, target: &str) {
+    use tokio::io::AsyncWriteExt as _;
+    let parts: Vec<_> = target
+        .trim_start_matches("/ffmpeg/next-caption/")
+        .split('/')
+        .collect();
+    assert_eq!(parts.len(), 2);
+    let (status, content_type, text) = match host.read_caption(parts[0], parts[1]).await {
+        Ok(document) => ("200 OK", document.content_type, document.text),
+        Err(_) => ("410 Gone", "text/plain", String::new()),
+    };
+    let response=format!("HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",text.len());
+    let _ = socket.write_all(response.as_bytes()).await;
+    let _ = socket.shutdown().await;
 }
 
 async fn write_callback_response(

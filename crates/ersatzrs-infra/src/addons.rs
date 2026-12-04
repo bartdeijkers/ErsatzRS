@@ -3,6 +3,8 @@
 //! Add-ons are data plus executables. They never load into the ErsatzRS
 //! process, and their manifests can only select host-controlled launch modes.
 
+pub mod official;
+pub mod review;
 pub(crate) mod teletext_profile_settings;
 mod tool_execution;
 
@@ -21,7 +23,6 @@ use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
 use base64::Engine as _;
-use chrono::{DateTime, Utc};
 use ed25519_dalek::{Signature, Verifier as _, VerifyingKey};
 use ersatzrs_addon_contract::{
     sanitize_addon_diagnostic_code, validate_addon_id, AddonCheckResult, AddonCheckStatus,
@@ -43,6 +44,7 @@ use ersatzrs_addon_contract::{
     OPERATION_CODE_FAILED, OPERATION_CODE_MISSING_SECRET, OPERATION_CODE_MISSING_SETTING,
 };
 use ersatzrs_domain::EntityId;
+use ersatzrs_time::{DateTime, Utc};
 use futures_util::StreamExt as _;
 #[cfg(windows)]
 use process_wrap::tokio::JobObject;
@@ -101,6 +103,9 @@ const FILE_SECRET_DIAGNOSTIC: &str =
 /// Safe add-on lifecycle failure.
 #[derive(Debug, thiserror::Error)]
 pub enum AddonError {
+    /// The approved source or package changed before installation.
+    #[error("the reviewed add-on offer changed")]
+    OfferChanged,
     /// The deployment allowlist is invalid.
     #[error("trusted add-on repository configuration is invalid: {0}")]
     Configuration(String),
@@ -113,6 +118,24 @@ pub enum AddonError {
     /// Repository authenticity or rollback protection failed.
     #[error("add-on repository trust verification failed: {0}")]
     Trust(String),
+    /// The review token expired or has already been consumed.
+    #[error("the file review expired or has already been used")]
+    FileReviewExpired,
+    /// Another review or confirmation is using the available capacity.
+    #[error("another add-on file review is in progress")]
+    FileReviewBusy,
+    /// Uploaded packages require the profile's explicit trust decision.
+    #[error("enable unknown sources before reviewing or installing a file")]
+    UnknownSourcesDisabled,
+    /// The upload is neither an individual add-on nor a complete repository.
+    #[error("the file is not a supported add-on or repository ZIP")]
+    InvalidFileReview,
+    /// The reviewed official repository state changed before submission.
+    #[error("the official repository changed; review its current contents")]
+    OfficialSourceChanged,
+    /// The candidate would replace different or newer contents owned by the operator.
+    #[error("the existing repository has offers that cannot be adopted safely")]
+    OfficialSourceConflict,
     /// A remote artifact could not be retrieved safely.
     #[error("add-on repository download failed: {0}")]
     Download(String),
@@ -182,6 +205,7 @@ impl TrustedAddonRepository {
 /// Add-on offer paired with its source.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AvailableAddon {
+    pub review_token: Option<String>,
     pub repository_id: String,
     pub addon: CatalogAddon,
     pub host_compatible: bool,
@@ -228,6 +252,16 @@ pub struct InstalledAddon {
     pub last_check_message: Option<String>,
     pub last_check_tool_update: Option<AddonToolUpdateWarning>,
     pub last_check_at: Option<String>,
+}
+
+impl InstalledAddon {
+    /// An installation whose source was retired or removed needs explicit consent
+    /// before a repository offer may take over its package and data namespace.
+    #[must_use]
+    pub fn requires_source_adoption(&self) -> bool {
+        self.source_id.is_none()
+            && (self.repository_id.is_some() || self.trust_tier == AddonTrustTier::Local)
+    }
 }
 
 /// Stored value or reference for one manifest-declared setting.
@@ -973,6 +1007,7 @@ pub async fn list_available_addons(pool: &DbPool) -> Result<Vec<AvailableAddon>,
             continue;
         }
         available.extend(index.addons.into_iter().map(|addon| AvailableAddon {
+            review_token: None,
             host_compatible: addon.host_version.matches(&host_version),
             package_available: addon.packages.contains_key(rid)
                 || addon.packages.contains_key("any"),
@@ -1134,7 +1169,9 @@ pub async fn scan_local_addon_repositories(pool: &DbPool) -> Result<usize, Addon
 pub async fn list_local_addon_sources(pool: &DbPool) -> Result<Vec<LocalAddonSource>, AddonError> {
     let rows = sqlx::query(
         r#"SELECT "Id", "Name", "Kind", "RootPath", "LastScan", "LastError"
-           FROM "AddonSource" ORDER BY "Name", "Id""#,
+           FROM "AddonSource" WHERE "Kind" <> 'official' OR EXISTS (
+               SELECT 1 FROM "OfficialAddonSource" WHERE "State" = 'active')
+           ORDER BY "Name", "Id""#,
     )
     .fetch_all(pool)
     .await
@@ -1172,8 +1209,13 @@ pub async fn list_local_addon_sources(pool: &DbPool) -> Result<Vec<LocalAddonSou
 /// Returns an error when persisted source or manifest state is invalid.
 pub async fn list_local_available_addons(pool: &DbPool) -> Result<Vec<AvailableAddon>, AddonError> {
     let rows = sqlx::query(
-        r#"SELECT "SourceId", "AddonId", "ManifestJson", "ContentSha256"
-           FROM "AddonSourceOffer" ORDER BY "SourceId", "AddonId""#,
+        r#"SELECT o."SourceId", o."AddonId", o."ManifestJson", o."ContentSha256",
+                  s."Kind", s."StateRevision", p."Generation" AS "OfficialGeneration"
+           FROM "AddonSourceOffer" o JOIN "AddonSource" s ON s."Id" = o."SourceId"
+           LEFT JOIN "OfficialAddonSource" p ON s."Kind" = 'official' AND p."Id" = 1
+           WHERE s."Kind" <> 'official' OR EXISTS (
+               SELECT 1 FROM "OfficialAddonSource" WHERE "State" = 'active' AND "Enabled" = 1)
+           ORDER BY o."SourceId", o."AddonId""#,
     )
     .fetch_all(pool)
     .await
@@ -1201,7 +1243,14 @@ pub async fn list_local_available_addons(pool: &DbPool) -> Result<Vec<AvailableA
             .repository()
             .map_err(repository_error)?;
         let addon = catalog_view_from_manifest(&manifest, rid, &digest);
+        let review_token = local_offer_review_token(
+            row.try_get("Kind").map_err(database_error)?,
+            row.try_get("StateRevision").map_err(database_error)?,
+            row.try_get("OfficialGeneration").map_err(database_error)?,
+            &digest,
+        );
         offers.push(AvailableAddon {
+            review_token: Some(review_token),
             repository_id: source_id,
             host_compatible: manifest.host_version.matches(&host),
             package_available: manifest.entrypoint_for(rid).is_some(),
@@ -1234,7 +1283,9 @@ pub async fn load_local_addon_icon(
                   offer."ContentSha256"
            FROM "AddonSourceOffer" AS offer
            JOIN "AddonSource" AS source ON source."Id" = offer."SourceId"
-           WHERE offer."SourceId" = ? AND offer."AddonId" = ?"#,
+           WHERE offer."SourceId" = ? AND offer."AddonId" = ?
+             AND (source."Kind" <> 'official' OR EXISTS (
+                 SELECT 1 FROM "OfficialAddonSource" WHERE "State" = 'active' AND "Enabled" = 1))"#,
     )
     .bind(source_id)
     .bind(addon_id)
@@ -1312,7 +1363,27 @@ pub async fn install_local_repository_bundle(
     pool: &DbPool,
     archive: Vec<u8>,
 ) -> Result<LocalRepositoryImport, AddonError> {
+    install_local_repository_bundle_in(pool, archive, &addon_repository_bundles_folder()).await
+}
+
+async fn install_local_repository_bundle_in(
+    pool: &DbPool,
+    archive: Vec<u8>,
+    bundle_root: &Path,
+) -> Result<LocalRepositoryImport, AddonError> {
+    import_bundle(pool, archive, bundle_root, None).await
+}
+
+async fn import_bundle(
+    pool: &DbPool,
+    archive: Vec<u8>,
+    bundle_root: &Path,
+    publication: Option<&review::Publication>,
+) -> Result<LocalRepositoryImport, AddonError> {
     if !unverified_sources_enabled(pool).await? {
+        if publication.is_some() {
+            return Err(AddonError::UnknownSourcesDisabled);
+        }
         return Err(AddonError::Trust(
             "enable unknown sources before installing a local repository bundle".to_owned(),
         ));
@@ -1322,8 +1393,7 @@ pub async fn install_local_repository_bundle(
             "repository bundle is empty or too large".to_owned(),
         ));
     }
-    let bundle_root = addon_repository_bundles_folder();
-    tokio::fs::create_dir_all(&bundle_root)
+    tokio::fs::create_dir_all(bundle_root)
         .await
         .map_err(package_io_error)?;
     let staging = bundle_root.join(format!(".staging-{}", Uuid::new_v4()));
@@ -1338,6 +1408,7 @@ pub async fn install_local_repository_bundle(
     let result = async {
         extraction?;
         let manifest = read_local_repository_manifest(&staging).await?;
+        let _owner = lock_bundle_storage(bundle_root)?;
         let existing =
             sqlx::query(r#"SELECT "Kind", "RootPath" FROM "AddonSource" WHERE "Id" = ?"#)
                 .bind(&manifest.id)
@@ -1348,7 +1419,7 @@ pub async fn install_local_repository_bundle(
             let kind: String = row.try_get("Kind").repository().map_err(repository_error)?;
             if kind != "bundle" {
                 return Err(AddonError::Trust(
-                    "a checkout already owns this local repository identity".to_owned(),
+                    "a different source already owns this local repository identity".to_owned(),
                 ));
             }
             Some(PathBuf::from(
@@ -1361,7 +1432,9 @@ pub async fn install_local_repository_bundle(
         };
         let digest = hash_addon_tree(staging.clone()).await?;
         let destination = bundle_root.join(&manifest.id).join(&digest[..16]);
-        if destination.exists() {
+        let reused = destination.exists();
+        if reused {
+            verify_addon_content_path(&destination, &digest).await?;
             tokio::fs::remove_dir_all(&staging)
                 .await
                 .map_err(package_io_error)?;
@@ -1375,7 +1448,16 @@ pub async fn install_local_repository_bundle(
                 .await
                 .map_err(package_io_error)?;
         }
-        let receipt = scan_local_repository_root(pool, &destination, "bundle").await?;
+        let receipt =
+            match store_scanned_repository(pool, &destination, "bundle", publication).await {
+                Ok(receipt) => receipt,
+                Err(error) => {
+                    if !reused {
+                        let _ = tokio::fs::remove_dir_all(&destination).await;
+                    }
+                    return Err(error);
+                }
+            };
         if let Some(previous_root) = previous_root.filter(|path| path != &destination) {
             if let Err(error) = tokio::fs::remove_dir_all(&previous_root).await {
                 tracing::warn!(
@@ -1392,6 +1474,23 @@ pub async fn install_local_repository_bundle(
         let _ = tokio::fs::remove_dir_all(&staging).await;
     }
     result
+}
+
+// A second import/remove must not reuse a digest path while its previous
+// owner is retiring that path after publication.
+fn lock_bundle_storage(root: &Path) -> Result<std::fs::File, AddonError> {
+    let owner = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(root.join(".import.lock"))
+        .map_err(package_io_error)?;
+    match owner.try_lock() {
+        Ok(()) => Ok(owner),
+        Err(std::fs::TryLockError::WouldBlock) => Err(AddonError::FileReviewBusy),
+        Err(std::fs::TryLockError::Error(error)) => Err(package_io_error(error)),
+    }
 }
 
 /// Remove one uploaded offline repository bundle without uninstalling package snapshots.
@@ -1446,6 +1545,7 @@ async fn remove_local_repository_bundle_from(
     tokio::fs::create_dir_all(bundle_root)
         .await
         .map_err(package_io_error)?;
+    let _owner = lock_bundle_storage(bundle_root)?;
     let tombstone = bundle_root.join(format!(".removing-{}", Uuid::new_v4()));
     let root_exists = tokio::fs::try_exists(&removable_root)
         .await
@@ -1537,7 +1637,7 @@ async fn remove_empty_bundle_parent(removed_root: &Path, bundle_root: &Path) {
 
 /// Install or update one exact offer from a local source snapshot.
 ///
-/// `adopt_legacy` is the only path that may replace a catalog-owned package or
+/// `adopt_legacy` is the only path that may adopt an unlinked source installation or
 /// accept the same semantic version. Settings and the existing data namespace
 /// are preserved in that explicit transition.
 ///
@@ -1550,18 +1650,16 @@ pub async fn install_addon_from_local_source(
     source_id: &str,
     addon_id: &str,
     adopt_legacy: bool,
+    review_token: &str,
     runtime: &AddonRuntimeContext,
 ) -> Result<InstalledAddon, AddonError> {
-    if !unverified_sources_enabled(pool).await? {
-        return Err(AddonError::Trust(
-            "enable unknown sources before installing from a local repository".to_owned(),
-        ));
-    }
     let row = sqlx::query(
-        r#"SELECT source."RootPath", source."StateRevision", offer."ManifestJson",
+        r#"SELECT source."RootPath", source."StateRevision", source."Kind", official."Generation" AS "OfficialGeneration",
+                  official."Enabled" AS "OfficialEnabled",
                   offer."RelativePath", offer."ContentSha256"
            FROM "AddonSourceOffer" AS offer
            JOIN "AddonSource" AS source ON source."Id" = offer."SourceId"
+           LEFT JOIN "OfficialAddonSource" official ON source."Kind" = 'official' AND official."Id" = 1
            WHERE offer."SourceId" = ? AND offer."AddonId" = ?"#,
     )
     .bind(source_id)
@@ -1569,7 +1667,25 @@ pub async fn install_addon_from_local_source(
     .fetch_optional(pool)
     .await
     .map_err(database_error)?
-    .ok_or_else(|| AddonError::NotFound("add-on is not offered by this local source".to_owned()))?;
+    .ok_or(AddonError::OfferChanged)?;
+    let kind: String = row.try_get("Kind").map_err(database_error)?;
+    let official_generation: Option<i64> =
+        row.try_get("OfficialGeneration").map_err(database_error)?;
+    if kind == "official" {
+        if row
+            .try_get::<Option<bool>, _>("OfficialEnabled")
+            .map_err(database_error)?
+            != Some(true)
+        {
+            return Err(AddonError::Trust(
+                "the official repository is disabled".to_owned(),
+            ));
+        }
+    } else if !unverified_sources_enabled(pool).await? {
+        return Err(AddonError::Trust(
+            "enable unknown sources before installing from a local repository".to_owned(),
+        ));
+    }
     let root = PathBuf::from(
         row.try_get::<String, _>("RootPath")
             .repository()
@@ -1587,7 +1703,48 @@ pub async fn install_addon_from_local_source(
         .try_get("ContentSha256")
         .repository()
         .map_err(repository_error)?;
-    let addon_root = root.join(relative);
+    if local_offer_review_token(
+        &kind,
+        source_revision,
+        official_generation,
+        &expected_digest,
+    ) != review_token
+    {
+        return Err(AddonError::OfferChanged);
+    }
+    let (staged, previous) = stage_reviewed_local_offer(
+        pool,
+        root.join(relative),
+        source_id,
+        addon_id,
+        &expected_digest,
+        adopt_legacy,
+    )
+    .await?;
+    persist_local_addon(
+        pool,
+        source_id,
+        source_revision,
+        official_generation,
+        previous.as_ref(),
+        &staged,
+    )
+    .await?;
+    restore_enabled_after_update(pool, addon_id, previous.as_ref(), &staged.manifest, runtime)
+        .await;
+    load_installed_addon(pool, addon_id)
+        .await?
+        .ok_or_else(|| AddonError::Database("local add-on was not persisted".to_owned()))
+}
+
+async fn stage_reviewed_local_offer(
+    pool: &DbPool,
+    addon_root: PathBuf,
+    source_id: &str,
+    addon_id: &str,
+    expected_digest: &str,
+    adopt_legacy: bool,
+) -> Result<(StagedAddonPackage, Option<InstalledAddon>), AddonError> {
     let manifest = validate_extracted_manifest(&addon_root, current_rid()?).await?;
     if manifest.id != addon_id {
         return Err(AddonError::Trust(
@@ -1607,13 +1764,14 @@ pub async fn install_addon_from_local_source(
     }
     let previous = load_installed_addon(pool, addon_id).await?;
     if let Some(previous) = &previous {
-        let legacy = previous.source_id.is_none() && previous.repository_id.is_some();
-        if legacy && !adopt_legacy {
+        let needs_adoption = previous.requires_source_adoption();
+        if needs_adoption && !adopt_legacy {
             return Err(AddonError::Trust(
-                "confirm adoption before replacing a legacy catalog installation".to_owned(),
+                "confirm adoption before replacing an installation whose source was removed"
+                    .to_owned(),
             ));
         }
-        if !legacy && previous.source_id.as_deref() != Some(source_id) {
+        if !needs_adoption && previous.source_id.as_deref() != Some(source_id) {
             return Err(AddonError::Trust(
                 "installed add-on belongs to a different source".to_owned(),
             ));
@@ -1623,7 +1781,7 @@ pub async fn install_addon_from_local_source(
                 "local source would downgrade the installed add-on".to_owned(),
             ));
         }
-        if manifest.version == previous.version && !legacy {
+        if manifest.version == previous.version && !needs_adoption {
             return Err(AddonError::Validation(
                 "this add-on version is already installed".to_owned(),
             ));
@@ -1632,12 +1790,7 @@ pub async fn install_addon_from_local_source(
     let archive = archive_local_addon(addon_root).await?;
     let package_sha256 = sha256_hex(&archive);
     let staged = stage_sideload_package(current_rid()?, archive, package_sha256).await?;
-    persist_local_addon(pool, source_id, source_revision, previous.as_ref(), &staged).await?;
-    restore_enabled_after_update(pool, addon_id, previous.as_ref(), &staged.manifest, runtime)
-        .await;
-    load_installed_addon(pool, addon_id)
-        .await?
-        .ok_or_else(|| AddonError::Database("local add-on was not persisted".to_owned()))
+    Ok((staged, previous))
 }
 
 async fn scan_local_repository_root(
@@ -1645,27 +1798,20 @@ async fn scan_local_repository_root(
     root: &Path,
     kind: &str,
 ) -> Result<LocalRepositoryImport, AddonError> {
-    let manifest = read_local_repository_manifest(root).await?;
-    let canonical_root = canonicalize_addon_path(root)
-        .await
-        .map_err(package_io_error)?;
-    let offers = collect_local_offers(&canonical_root).await?;
-    let manifest_json = serde_json::to_string(&manifest).map_err(|_| {
-        AddonError::Validation("repository manifest could not be stored".to_owned())
-    })?;
-    let mut fingerprint = Sha256::new();
-    fingerprint.update(manifest_json.as_bytes());
-    for (addon, _, digest) in &offers {
-        fingerprint.update(addon.id.as_bytes());
-        fingerprint.update(digest.as_bytes());
-    }
-    let content_sha256 = hex_digest(fingerprint.finalize());
-    let root_path = canonical_root.to_string_lossy().into_owned();
-    let now = Utc::now().to_rfc3339();
+    store_scanned_repository(pool, root, kind, None).await
+}
+
+async fn store_scanned_repository(
+    pool: &DbPool,
+    root: &Path,
+    kind: &str,
+    publication: Option<&review::Publication>,
+) -> Result<LocalRepositoryImport, AddonError> {
+    let snapshot = SourceSnapshot::read(root).await?;
     let mut transaction = crate::db::begin_write(pool).await.map_err(database_error)?;
     let existing_kind =
         sqlx::query_scalar::<_, String>(r#"SELECT "Kind" FROM "AddonSource" WHERE "Id" = ?"#)
-            .bind(&manifest.id)
+            .bind(&snapshot.manifest.id)
             .fetch_optional(&mut *transaction)
             .await
             .map_err(database_error)?;
@@ -1677,58 +1823,110 @@ async fn scan_local_repository_root(
             "another local source kind already owns this repository identity".to_owned(),
         ));
     }
-    sqlx::query(
-        r#"INSERT INTO "AddonSource" (
+    if let Some(publication) = publication {
+        publication
+            .consume(&mut transaction, &snapshot.manifest.id, false)
+            .await?;
+    }
+    let receipt = snapshot.store(&mut transaction, kind).await?;
+    transaction.commit().await.map_err(database_error)?;
+    Ok(receipt)
+}
+
+struct SourceSnapshot {
+    manifest: LocalRepositoryManifest,
+    root: PathBuf,
+    offers: Vec<(AddonManifest, String, String)>,
+}
+
+impl SourceSnapshot {
+    async fn read(root: &Path) -> Result<Self, AddonError> {
+        let root = canonicalize_addon_path(root)
+            .await
+            .map_err(package_io_error)?;
+        let manifest = read_local_repository_manifest(&root).await?;
+        let offers = collect_local_offers(&root).await?;
+        Ok(Self {
+            manifest,
+            root,
+            offers,
+        })
+    }
+
+    async fn store(
+        self,
+        transaction: &mut Transaction<'_, crate::db::Db>,
+        kind: &str,
+    ) -> Result<LocalRepositoryImport, AddonError> {
+        let Self {
+            manifest,
+            root,
+            offers,
+        } = self;
+        let manifest_json = serde_json::to_string(&manifest).map_err(|_| {
+            AddonError::Validation("repository manifest could not be stored".to_owned())
+        })?;
+        let mut fingerprint = Sha256::new();
+        fingerprint.update(manifest_json.as_bytes());
+        for (addon, _, digest) in &offers {
+            fingerprint.update(addon.id.as_bytes());
+            fingerprint.update(digest.as_bytes());
+        }
+        let content_sha256 = hex_digest(fingerprint.finalize());
+        let root_path = root.to_string_lossy().into_owned();
+        let now = Utc::now().to_rfc3339();
+        sqlx::query(
+            r#"INSERT INTO "AddonSource" (
                "Id", "Name", "Kind", "RootPath", "ManifestJson", "ContentSha256",
                "LastScan", "LastError", "StateRevision"
            ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 1)
            ON CONFLICT("Id") DO UPDATE SET
-               "Name" = excluded."Name", "RootPath" = excluded."RootPath",
+               "Name" = excluded."Name", "Kind" = excluded."Kind", "RootPath" = excluded."RootPath",
                "ManifestJson" = excluded."ManifestJson",
                "ContentSha256" = excluded."ContentSha256", "LastScan" = excluded."LastScan",
                "LastError" = NULL, "StateRevision" = "AddonSource"."StateRevision" + 1"#,
-    )
-    .bind(&manifest.id)
-    .bind(&manifest.name)
-    .bind(kind)
-    .bind(root_path)
-    .bind(manifest_json)
-    .bind(content_sha256)
-    .bind(now)
-    .execute(&mut *transaction)
-    .await
-    .map_err(database_error)?;
-    sqlx::query(r#"DELETE FROM "AddonSourceOffer" WHERE "SourceId" = ?"#)
-        .bind(&manifest.id)
-        .execute(&mut *transaction)
-        .await
-        .map_err(database_error)?;
-    let available_count = offers.len();
-    for (addon, relative, digest) in offers {
-        let addon_json = serde_json::to_string(&addon).map_err(|_| {
-            AddonError::Validation("add-on manifest could not be stored".to_owned())
-        })?;
-        sqlx::query(
-            r#"INSERT INTO "AddonSourceOffer" (
-                   "SourceId", "AddonId", "Version", "ManifestJson", "RelativePath", "ContentSha256"
-               ) VALUES (?, ?, ?, ?, ?, ?)"#,
         )
         .bind(&manifest.id)
-        .bind(&addon.id)
-        .bind(addon.version.to_string())
-        .bind(addon_json)
-        .bind(relative)
-        .bind(digest)
-        .execute(&mut *transaction)
+        .bind(&manifest.name)
+        .bind(kind)
+        .bind(root_path)
+        .bind(manifest_json)
+        .bind(content_sha256)
+        .bind(now)
+        .execute(&mut **transaction)
         .await
         .map_err(database_error)?;
+        sqlx::query(r#"DELETE FROM "AddonSourceOffer" WHERE "SourceId" = ?"#)
+            .bind(&manifest.id)
+            .execute(&mut **transaction)
+            .await
+            .map_err(database_error)?;
+        let available_count = offers.len();
+        for (addon, relative, digest) in offers {
+            let addon_json = serde_json::to_string(&addon).map_err(|_| {
+                AddonError::Validation("add-on manifest could not be stored".to_owned())
+            })?;
+            sqlx::query(
+                r#"INSERT INTO "AddonSourceOffer" (
+                   "SourceId", "AddonId", "Version", "ManifestJson", "RelativePath", "ContentSha256"
+               ) VALUES (?, ?, ?, ?, ?, ?)"#,
+            )
+            .bind(&manifest.id)
+            .bind(&addon.id)
+            .bind(addon.version.to_string())
+            .bind(addon_json)
+            .bind(relative)
+            .bind(digest)
+            .execute(&mut **transaction)
+            .await
+            .map_err(database_error)?;
+        }
+        Ok(LocalRepositoryImport {
+            id: manifest.id,
+            name: manifest.name,
+            available_count,
+        })
     }
-    transaction.commit().await.map_err(database_error)?;
-    Ok(LocalRepositoryImport {
-        id: manifest.id,
-        name: manifest.name,
-        available_count,
-    })
 }
 
 async fn collect_local_offers(
@@ -1788,51 +1986,73 @@ async fn read_local_repository_manifest(
 }
 
 async fn record_local_source_scan_error(pool: &DbPool, path: &Path, error: &AddonError) {
-    let _ = sqlx::query(r#"UPDATE "AddonSource" SET "LastError" = ? WHERE "RootPath" = ?"#)
-        .bind(bounded_text(&error.to_string(), 1_024))
-        .bind(path.to_string_lossy().into_owned())
-        .execute(pool)
-        .await;
+    let _ = sqlx::query(
+        r#"UPDATE "AddonSource" SET "LastError" = ? WHERE "Kind" = 'checkout' AND "RootPath" = ?"#,
+    )
+    .bind(bounded_text(&error.to_string(), 1_024))
+    .bind(path.to_string_lossy().into_owned())
+    .execute(pool)
+    .await;
 }
 
 async fn reconcile_missing_checkout_sources(
     pool: &DbPool,
     discovered_roots: &BTreeSet<String>,
 ) -> Result<(), AddonError> {
-    let rows =
-        sqlx::query(r#"SELECT "Id", "RootPath" FROM "AddonSource" WHERE "Kind" = 'checkout'"#)
-            .fetch_all(pool)
-            .await
-            .map_err(database_error)?;
-    for row in rows {
-        let source_id: String = row.try_get("Id").repository().map_err(repository_error)?;
-        let root_path: String = row
-            .try_get("RootPath")
-            .repository()
-            .map_err(repository_error)?;
-        if discovered_roots.contains(&root_path) {
-            continue;
+    let checkouts: Vec<(String, String, i64)> = sqlx::query_as(
+        r#"SELECT "Id", "RootPath", "StateRevision" FROM "AddonSource" WHERE "Kind" = 'checkout'"#,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(database_error)?;
+    for (id, root, revision) in checkouts {
+        if !discovered_roots.contains(&root) {
+            mark_missing_checkout(pool, &id, &root, revision).await?;
         }
-        let mut transaction = crate::db::begin_write(pool).await.map_err(database_error)?;
-        sqlx::query(r#"DELETE FROM "AddonSourceOffer" WHERE "SourceId" = ?"#)
-            .bind(&source_id)
-            .execute(&mut *transaction)
-            .await
-            .map_err(database_error)?;
-        sqlx::query(
-            r#"UPDATE "AddonSource"
-               SET "LastError" = 'checkout directory is missing',
-                   "StateRevision" = "StateRevision" + 1
-               WHERE "Id" = ? AND "RootPath" = ?"#,
-        )
-        .bind(&source_id)
-        .bind(&root_path)
-        .execute(&mut *transaction)
-        .await
-        .map_err(database_error)?;
-        transaction.commit().await.map_err(database_error)?;
     }
     Ok(())
+}
+
+async fn mark_missing_checkout(
+    pool: &DbPool,
+    source_id: &str,
+    root_path: &str,
+    observed_revision: i64,
+) -> Result<(), AddonError> {
+    let mut tx = crate::db::begin_write(pool).await.map_err(database_error)?;
+    let changed = sqlx::query(
+        r#"UPDATE "AddonSource"
+           SET "LastError" = 'checkout directory is missing', "StateRevision" = "StateRevision" + 1
+           WHERE "Id" = ? AND "Kind" = 'checkout' AND "RootPath" = ? AND "StateRevision" = ?"#,
+    )
+    .bind(source_id)
+    .bind(root_path)
+    .bind(observed_revision)
+    .execute(&mut *tx)
+    .await
+    .map_err(database_error)?;
+    if changed.rows_affected() == 1 {
+        sqlx::query(r#"DELETE FROM "AddonSourceOffer" WHERE "SourceId" = ?"#)
+            .bind(source_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(database_error)?;
+    }
+    tx.commit().await.map_err(database_error)
+}
+
+// A review identifies both the package bytes and their source ownership. The
+// final installation write also fences edits made after the request starts.
+fn local_offer_review_token(
+    kind: &str,
+    revision: i64,
+    generation: Option<i64>,
+    digest: &str,
+) -> String {
+    format!(
+        "{kind}:{revision}:{}:{digest}",
+        generation.unwrap_or_default()
+    )
 }
 
 fn catalog_view_from_manifest(manifest: &AddonManifest, rid: &str, digest: &str) -> CatalogAddon {
@@ -1938,6 +2158,7 @@ async fn persist_local_addon(
     pool: &DbPool,
     source_id: &str,
     source_revision: i64,
+    official_generation: Option<i64>,
     previous: Option<&InstalledAddon>,
     staged: &StagedAddonPackage,
 ) -> Result<(), AddonError> {
@@ -1949,6 +2170,21 @@ async fn persist_local_addon(
     let data_namespace = previous.map_or(source_id, |item| item.data_namespace.as_str());
     let mut transaction = crate::db::begin_write(pool).await.map_err(database_error)?;
     lock_addon_lifecycle(&mut transaction).await?;
+    // A remove/reimport can restart source revision numbering. Bind the staged
+    // tree to the current offer and recheck trust under the same writer fence.
+    let permitted: bool = sqlx::query_scalar(
+        r#"SELECT EXISTS (SELECT 1 FROM "AddonSource" s JOIN "AddonSourceOffer" o ON o."SourceId" = s."Id"
+           WHERE s."Id" = ? AND s."StateRevision" = ? AND o."AddonId" = ? AND o."ContentSha256" = ?
+             AND CASE WHEN s."Kind" = 'official' THEN EXISTS (
+                 SELECT 1 FROM "OfficialAddonSource" WHERE "State" = 'active' AND "Enabled" = 1 AND "Generation" = ?)
+             ELSE ? IS NULL AND EXISTS (SELECT 1 FROM "ConfigElement" WHERE "Key" = ? AND lower(trim("Value")) IN ('1','true','yes')) END)"#,
+    )
+    .bind(source_id).bind(source_revision).bind(&staged.manifest.id).bind(&staged.content_sha256)
+    .bind(official_generation).bind(official_generation).bind(ALLOW_UNVERIFIED_SOURCES_KEY)
+    .fetch_one(&mut *transaction).await.map_err(database_error)?;
+    if !permitted {
+        return Err(AddonError::OfferChanged);
+    }
     let changed = if let Some(previous) = previous {
         sqlx::query(
             r#"UPDATE "AddonInstallation"
@@ -1958,7 +2194,7 @@ async fn persist_local_addon(
                    "DataNamespace" = ?, "UpdatedAt" = ?, "StateRevision" = ?,
                    "LastCheckCode" = NULL, "LastCheckMessage" = NULL,
                    "LastCheckStatus" = NULL, "LastCheckAt" = NULL, "LastCheckToolUpdateJson" = NULL
-               WHERE "AddonId" = ? AND "StateRevision" = ?
+               WHERE "AddonId" = ? AND "StateRevision" = ? AND "SourceId" IS ?
                  AND EXISTS (SELECT 1 FROM "AddonSource" WHERE "Id" = ? AND "StateRevision" = ?)"#,
         )
         .bind(source_id)
@@ -1972,6 +2208,7 @@ async fn persist_local_addon(
         .bind(&state_revision)
         .bind(&staged.manifest.id)
         .bind(&previous.state_revision)
+        .bind(previous.source_id.as_deref())
         .bind(source_id)
         .bind(source_revision)
         .execute(&mut *transaction)
@@ -2030,7 +2267,19 @@ pub async fn install_addon_from_package(
     archive: Vec<u8>,
     runtime: &AddonRuntimeContext,
 ) -> Result<InstalledAddon, AddonError> {
+    install_sideload(pool, archive, runtime, None).await
+}
+
+async fn install_sideload(
+    pool: &DbPool,
+    archive: Vec<u8>,
+    runtime: &AddonRuntimeContext,
+    publication: Option<&review::Publication>,
+) -> Result<InstalledAddon, AddonError> {
     if !unverified_sources_enabled(pool).await? {
+        if publication.is_some() {
+            return Err(AddonError::UnknownSourcesDisabled);
+        }
         return Err(AddonError::Trust(
             "enable unverified sources before installing a local add-on package".to_owned(),
         ));
@@ -2061,7 +2310,7 @@ pub async fn install_addon_from_package(
             ));
         }
     }
-    persist_sideloaded_addon(pool, previous.as_ref(), &staged).await?;
+    persist_sideloaded_addon(pool, previous.as_ref(), &staged, publication).await?;
     restore_enabled_after_update(
         pool,
         &staged.manifest.id,
@@ -2468,6 +2717,7 @@ async fn persist_sideloaded_addon(
     pool: &DbPool,
     previous_installation: Option<&InstalledAddon>,
     staged: &StagedAddonPackage,
+    publication: Option<&review::Publication>,
 ) -> Result<(), AddonError> {
     let now = Utc::now().to_rfc3339();
     let manifest_json = serde_json::to_string(&staged.manifest)
@@ -2485,6 +2735,11 @@ async fn persist_sideloaded_addon(
             staged.manifest.id,
             enabled_dependents.join(", ")
         )));
+    }
+    if let Some(publication) = publication {
+        publication
+            .consume(&mut transaction, &staged.manifest.id, true)
+            .await?;
     }
     let changed = if let Some(previous) = previous_installation {
         sqlx::query(
@@ -2761,8 +3016,12 @@ pub async fn save_addon_setting(
     addon_id: &str,
     setting: &AddonSettingValue,
 ) -> Result<(), AddonError> {
-    let installation = load_installed_addon(pool, addon_id)
-        .await?
+    let mut transaction = crate::db::begin_write(pool).await.map_err(database_error)?;
+    lock_addon_lifecycle(&mut transaction).await?;
+    let installed = list_installed_addons_in_transaction(&mut transaction).await?;
+    let installation = installed
+        .iter()
+        .find(|item| item.addon_id == addon_id)
         .ok_or_else(|| AddonError::NotFound("add-on is not installed".to_owned()))?;
     let definition = installation
         .manifest
@@ -2771,16 +3030,29 @@ pub async fn save_addon_setting(
         .find(|item| item.key == setting.key)
         .ok_or_else(|| AddonError::Validation("setting is not declared by manifest".to_owned()))?;
     let clear_setting = should_clear_optional_setting(&installation.manifest, definition, setting);
+    let host_cooldown = installation
+        .manifest
+        .is_jukebox_cooldown_setting(&setting.key);
+    if host_cooldown
+        && setting
+            .value
+            .as_deref()
+            .and_then(ersatzrs_addon_contract::parse_jukebox_cooldown_minutes)
+            .is_none()
+    {
+        return Err(AddonError::Validation(format!(
+            "{} requires whole minutes between 0 and {}",
+            setting.key,
+            ersatzrs_addon_contract::MAX_JUKEBOX_COOLDOWN_MINUTES
+        )));
+    }
     if !clear_setting {
         validate_setting_value(definition, setting)?;
         validate_storage_path_override(&installation.manifest, setting)?;
     }
 
-    let mut transaction = crate::db::begin_write(pool).await.map_err(database_error)?;
-    lock_addon_lifecycle(&mut transaction).await?;
-    let installed = list_installed_addons_in_transaction(&mut transaction).await?;
     let enabled_dependents = dependent_addon_ids_from_installations(&installed, addon_id, true);
-    if !enabled_dependents.is_empty() {
+    if !host_cooldown && !enabled_dependents.is_empty() {
         return Err(AddonError::Validation(format!(
             "disable dependent add-on(s) before changing {} settings: {}",
             addon_id,
@@ -2795,33 +3067,24 @@ pub async fn save_addon_setting(
             .await
             .map_err(database_error)?;
     } else {
-        let updated = sqlx::query(
-            r#"UPDATE "AddonSetting" SET "Value" = ?, "ReferenceKind" = ?, "Reference" = ?
-               WHERE "AddonId" = ? AND "Key" = ?"#,
+        sqlx::query(
+            r#"INSERT INTO "AddonSetting" ("AddonId", "Key", "Value", "ReferenceKind", "Reference")
+               VALUES (?, ?, ?, ?, ?) ON CONFLICT ("AddonId", "Key") DO UPDATE SET
+               "Value"=excluded."Value", "ReferenceKind"=excluded."ReferenceKind", "Reference"=excluded."Reference""#,
         )
+        .bind(addon_id)
+        .bind(&setting.key)
         .bind(&setting.value)
         .bind(setting.reference_kind.map(AddonSecretReferenceKind::as_str))
         .bind(&setting.reference)
-        .bind(addon_id)
-        .bind(&setting.key)
         .execute(&mut *transaction)
         .await
         .map_err(database_error)?;
-        if updated.rows_affected() == 0 {
-            sqlx::query(
-                r#"INSERT INTO "AddonSetting" (
-                       "AddonId", "Key", "Value", "ReferenceKind", "Reference"
-                   ) VALUES (?, ?, ?, ?, ?)"#,
-            )
-            .bind(addon_id)
-            .bind(&setting.key)
-            .bind(&setting.value)
-            .bind(setting.reference_kind.map(AddonSecretReferenceKind::as_str))
-            .bind(&setting.reference)
-            .execute(&mut *transaction)
-            .await
-            .map_err(database_error)?;
-        }
+    }
+    if host_cooldown {
+        // Only the scheduler reads these values. Executable inputs and readiness stay current.
+        transaction.commit().await.map_err(database_error)?;
+        return Ok(());
     }
     let now = Utc::now().to_rfc3339();
     let next_revision = Uuid::new_v4().to_string();
@@ -3414,6 +3677,13 @@ async fn complete_addon_command(
         runtime,
     )?;
     check_resolution_fence(fence)?;
+    if operation == "pages"
+        && installation
+            .manifest
+            .has_capability(ersatzrs_addon_contract::CAPABILITY_JUKEBOX_TELETEXT_CATALOG_V1)
+    {
+        environment.insert("ERSATZRS_ADDON_JUKEBOX_CATALOG".into(), "1".into());
+    }
     let (program, mut args) = platform_command(kind, &executable)?;
     args.push(operation.to_owned());
     let tool_paths = if fence.is_some() {
@@ -3489,7 +3759,10 @@ async fn resolve_verified_entrypoint(
 fn validate_supported_operation(capability: &str, operation: &str) -> Result<(), AddonError> {
     let supported = matches!(
         (capability, operation),
-        (CAPABILITY_TOOL_UPDATE_V1, "update")
+        (
+            ersatzrs_addon_contract::CAPABILITY_JUKEBOX_VIEWER_V1,
+            "viewer"
+        ) | (CAPABILITY_TOOL_UPDATE_V1, "update")
             | (
                 CAPABILITY_ADDON_CHECK_V1 | CAPABILITY_MEDIA_LIST_SOURCE_CHECK_V1,
                 "check",
@@ -4440,6 +4713,9 @@ fn resolve_setting_environment(
         ),
     ]);
     for definition in &manifest.settings {
+        if manifest.is_jukebox_cooldown_setting(&definition.key) {
+            continue;
+        }
         let setting = configured.get(definition.key.as_str()).copied();
         if definition.kind == AddonSettingKind::SecretReference {
             let Some(setting) = setting else {
@@ -5124,7 +5400,7 @@ fn validate_catalog(
     if expires_at <= now {
         return Err(AddonError::Trust("signed catalog has expired".to_owned()));
     }
-    if generated_at > now + chrono::Duration::hours(24) || expires_at <= generated_at {
+    if generated_at > now + ersatzrs_time::Duration::hours(24) || expires_at <= generated_at {
         return Err(AddonError::Validation(
             "catalog validity interval is invalid".to_owned(),
         ));
@@ -5621,7 +5897,7 @@ printf '%s' '{"status":"warning","code":"tool-update-failed-stale","message":"St
         assert!(installation.last_check_code.is_none());
     }
 
-    fn fixture_manifest(id: &str) -> AddonManifest {
+    pub(super) fn fixture_manifest(id: &str) -> AddonManifest {
         AddonManifest {
             manifest_version: ADDON_MANIFEST_VERSION,
             id: id.to_owned(),
@@ -5652,7 +5928,11 @@ printf '%s' '{"status":"warning","code":"tool-update-failed-stale","message":"St
         }
     }
 
-    async fn insert_fixture_installation(pool: &DbPool, manifest: &AddonManifest, enabled: bool) {
+    pub(super) async fn insert_fixture_installation(
+        pool: &DbPool,
+        manifest: &AddonManifest,
+        enabled: bool,
+    ) {
         let manifest_json = serde_json::to_string(manifest).expect("serialize fixture manifest");
         sqlx::query(
             r#"INSERT INTO "AddonInstallation" (
@@ -6661,7 +6941,7 @@ printf '%s' '{"status":"warning","code":"tool-update-failed-stale","message":"St
             destination: install_path,
         };
 
-        persist_sideloaded_addon(&pool, None, &staged)
+        persist_sideloaded_addon(&pool, None, &staged, None)
             .await
             .expect("persist sideload");
         let installed = load_installed_addon(&pool, &manifest.id)
@@ -7026,6 +7306,64 @@ printf '%s' '{"status":"warning","code":"tool-update-failed-stale","message":"St
     }
 
     #[tokio::test]
+    async fn jukebox_cooldown_save_rejects_bad_defaults_without_disabling_the_viewer() {
+        use ersatzrs_addon_contract::{
+            AddonSettingDefinition, CAPABILITY_JUKEBOX_VIEWER_V1, VIDEO_COOLDOWN_MINUTES_KEY,
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let db = format!("sqlite:{}", temp.path().join("settings.db").display());
+        let pool = crate::db::init(&db).await.unwrap();
+        let mut manifest = fixture_manifest("org.ersatzrs.addon.fixture");
+        manifest.capabilities.push(AddonCapability {
+            id: CAPABILITY_JUKEBOX_VIEWER_V1.into(),
+            options: Vec::new(),
+        });
+        manifest.settings.push(AddonSettingDefinition {
+            key: VIDEO_COOLDOWN_MINUTES_KEY.into(),
+            label: localized("Same video"),
+            kind: AddonSettingKind::Integer,
+            required: true,
+            default: Some("60".into()),
+            options: Vec::new(),
+            suggested_reference: None,
+        });
+        insert_fixture_installation(&pool, &manifest, true).await;
+        let mut edit = AddonSettingValue {
+            key: VIDEO_COOLDOWN_MINUTES_KEY.into(),
+            value: Some("180".into()),
+            reference_kind: None,
+            reference: None,
+        };
+        save_addon_setting(&pool, &manifest.id, &edit)
+            .await
+            .unwrap();
+        for bad in ["-1", "1.5", "2147483648", ""] {
+            edit.value = Some(bad.into());
+            assert!(matches!(
+                save_addon_setting(&pool, &manifest.id, &edit).await,
+                Err(AddonError::Validation(_))
+            ));
+        }
+        let stored = load_addon_settings(&pool, &manifest.id).await.unwrap();
+        assert_eq!(stored[0].value.as_deref(), Some("180"));
+        assert!(
+            load_installed_addon(&pool, &manifest.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .enabled
+        );
+        let env = resolve_setting_environment(
+            &manifest,
+            "fixture",
+            &stored,
+            &AddonRuntimeContext::default(),
+        )
+        .unwrap();
+        assert!(!env.contains_key("ERSATZRS_ADDON_SETTING_VIDEO_COOLDOWN_MINUTES"));
+    }
+
+    #[tokio::test]
     async fn optional_secret_reference_can_be_cleared() {
         let temp = tempfile::tempdir().expect("temp directory");
         let database_url = format!("sqlite:{}", temp.path().join("addons.db").display());
@@ -7207,8 +7545,8 @@ printf '%s' '{"status":"warning","code":"tool-update-failed-stale","message":"St
             repository_id: repository_id.to_owned(),
             repository_name: "Fixture add-ons".to_owned(),
             sequence: 7,
-            generated_at: (now - chrono::Duration::minutes(1)).to_rfc3339(),
-            expires_at: (now + chrono::Duration::days(1)).to_rfc3339(),
+            generated_at: (now - ersatzrs_time::Duration::minutes(1)).to_rfc3339(),
+            expires_at: (now + ersatzrs_time::Duration::days(1)).to_rfc3339(),
             addons: Vec::new(),
         };
         let raw_json = serde_json::to_string(&index).expect("serialize catalog");

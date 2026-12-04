@@ -2,12 +2,12 @@
 
 use super::{PlayoutExecution, Result, PLAYOUT_PUBLICATION_OPERATION};
 use crate::repositories::SqlitePlayoutRepository;
-use chrono::{DateTime, Duration, Utc};
 use ersatzrs_core::{
     repositories::RepositoryError,
     scheduling::{SchedulingError, SchedulingResult},
 };
 use ersatzrs_domain::Playout;
+use ersatzrs_time::{DateTime, Duration, Utc};
 
 #[path = "finalization.rs"]
 mod finalization;
@@ -18,6 +18,43 @@ pub(super) struct Notifications<'a> {
 }
 
 pub(super) async fn publish_build(
+    repository: &SqlitePlayoutRepository,
+    result: &SchedulingResult,
+    playout: &Playout,
+    max_playout_offset: Duration,
+    execution: PlayoutExecution<'_>,
+    now: DateTime<Utc>,
+    hold: ersatzrs_core::locking::PlayoutBuildHold,
+) -> Result<Vec<i64>> {
+    let published = publish_once(
+        repository,
+        result,
+        playout,
+        max_playout_offset,
+        execution,
+        now,
+        hold,
+    )
+    .await;
+    if let Err(error) = &published {
+        if !error.is_jukebox_cooldown_conflict()
+            && !matches!(
+                error,
+                super::MaintenanceError::Scheduling(SchedulingError::Cancelled)
+            )
+        {
+            crate::repositories::jukebox::retry::after_publication_failure(
+                &repository.0,
+                result,
+                Utc::now(),
+            )
+            .await?;
+        }
+    }
+    published
+}
+
+async fn publish_once(
     repository: &SqlitePlayoutRepository,
     result: &SchedulingResult,
     playout: &Playout,

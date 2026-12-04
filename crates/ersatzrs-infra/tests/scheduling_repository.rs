@@ -1,5 +1,7 @@
 #[path = "scheduling_repository/block_continuation.rs"]
 mod block_continuation;
+#[path = "scheduling_repository/build_loads.rs"]
+mod build_loads;
 #[path = "scheduling_repository/candidate_overlay_preparation.rs"]
 mod candidate_overlay_preparation;
 #[path = "scheduling_repository/classic_duration.rs"]
@@ -28,7 +30,6 @@ mod scripted_sources;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{Duration, TimeZone, Utc};
 use ersatzrs_core::content_variants;
 use ersatzrs_core::repositories::{
     AdminMediaRepository, AdminSearchKind, AdminSearchRepository, CollectionRepository,
@@ -50,6 +51,7 @@ use ersatzrs_domain::{
     CONFIG_KEY_PLAYOUT_SKIP_MISSING_ITEMS,
 };
 use ersatzrs_infra::repositories::{make_repositories, Repositories};
+use ersatzrs_time::{Duration, TimeZone, Utc};
 use sqlx::{Executor, SqlitePool};
 
 fn persisted_smart_shuffle_policy() -> SchedulingSmartShufflePolicy {

@@ -594,6 +594,12 @@ crates, backend modules, new non-interface files, the application shell or
 build inputs. The follow-up therefore makes page-scoped admin changes fast; it
 does not make broad changes fast, and no cohort mean is claimed for it.
 
+Closure (maintainer decision, 2026-12-01): milestone `dci-browser-evidence` is
+complete. The cancelled PR CI of #139/#143 is replaced by the selector
+regression suites, the replays and the weekly full run. PR #201 is the first
+real page-scoped observation: 11 Playwright minutes for a general subset, no
+teletext or Next jobs, CI ok after 73 minutes.
+
 ## 13. Server functions and the application shell (maintainer task, 2026-11-10)
 
 After section 12 the maintainer asked whether the backend, the foundation

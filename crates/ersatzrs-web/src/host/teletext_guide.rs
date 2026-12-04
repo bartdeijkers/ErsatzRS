@@ -5,7 +5,6 @@
 
 use std::{fmt, num::NonZeroU8, time::Instant};
 
-use chrono::{DateTime, Utc};
 use ersatzrs_app::{
     teletext_guide::{
         build_request_for_schema, SuppliedTeletextGuideContext, TeletextGuideChannel,
@@ -26,6 +25,7 @@ use ersatzrs_infra::{
         GUIDE_SNAPSHOT_DIGEST_VERSION,
     },
 };
+use ersatzrs_time::{DateTime, Utc};
 
 use super::teletext_channel_documents::{
     prepare_channel_teletext_document_candidate, ChannelTeletextDocumentEncodingError,
@@ -75,6 +75,7 @@ pub struct CapturedTeletextGuide {
     captured_at: DateTime<Utc>,
     deadline: Instant,
     guide_source: Option<TeletextGuideSourceFence>,
+    jukebox: Option<ersatzrs_core::repositories::JukeboxTeletextSource>,
 }
 
 impl CapturedTeletextGuide {
@@ -175,16 +176,24 @@ impl CapturedTeletextGuide {
             .iter()
             .map(ersatzrs_infra::xmltv::CapturedGuideChannel::id)
             .collect();
-        let current = capture_teletext_guide(
+        let clock = ProgrammeClock::system().map_err(|_| TeletextGuideCaptureError::Clock)?;
+        let current = capture_with_output_clock(
             &self.pool,
-            &channel_ids,
+            GuideChannels {
+                ids: &channel_ids,
+                output: self.jukebox.as_ref().map(|j| j.channel_id),
+            },
             self.captured_at,
             budget,
             self.deadline,
+            &clock,
         )
         .await?;
         let comparison = self.snapshot.compare_context(&current.snapshot);
-        if self.locale != current.locale || self.timezone != current.timezone {
+        if self.locale != current.locale
+            || self.timezone != current.timezone
+            || self.jukebox != current.jukebox
+        {
             return Err(TeletextGuideCaptureError::SourceChanged { channel_id: None });
         }
         match comparison {
@@ -220,6 +229,7 @@ impl CapturedTeletextGuide {
         locales: &'a [&'a str],
     ) -> SuppliedTeletextGuideContext<'a> {
         SuppliedTeletextGuideContext {
+            page_layout: None,
             generation,
             locale: self.locale,
             supported_locales: locales,
@@ -239,6 +249,12 @@ impl fmt::Debug for CapturedTeletextGuide {
             .field("timezone", &self.timezone)
             .finish_non_exhaustive()
     }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct GuideChannels<'a> {
+    pub ids: &'a [i64],
+    pub output: Option<i64>,
 }
 
 /// Capture a complete selected-channel guide using the actual named host clock.
@@ -276,7 +292,43 @@ pub async fn capture_source_bound_teletext_guide(
     let guard = super::teletext_work::begin(application, Some(deadline)).await?;
     capture_source_bound_teletext_guide_with_hold(
         pool,
-        channel_ids,
+        GuideChannels {
+            ids: channel_ids,
+            output: None,
+        },
+        captured_at,
+        budget,
+        deadline,
+        digest_limits,
+        guard.hold_work(),
+    )
+    .await
+}
+
+/// Capture the guide inputs and an independently selected output-channel page source.
+/// # Errors
+/// Returns guide capture, bounds and deadline failures.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The output channel is independent of the guide channel selection and shares the same capture deadline and budgets."
+)]
+pub async fn capture_source_bound_teletext_guide_for_channel(
+    application: &ersatzrs_app::ApplicationServices,
+    pool: &DbPool,
+    output_channel_id: i64,
+    channel_ids: &[i64],
+    captured_at: DateTime<Utc>,
+    budget: &mut GuideReadBudget,
+    deadline: Instant,
+    digest_limits: GuideSnapshotDigestLimits,
+) -> Result<CapturedTeletextGuide, TeletextGuideCaptureError> {
+    let guard = super::teletext_work::begin(application, Some(deadline)).await?;
+    capture_source_bound_teletext_guide_with_hold(
+        pool,
+        GuideChannels {
+            ids: channel_ids,
+            output: Some(output_channel_id),
+        },
         captured_at,
         budget,
         deadline,
@@ -290,14 +342,16 @@ pub async fn capture_source_bound_teletext_guide(
 /// fingerprint worker retains this hold if its awaiting caller is cancelled.
 pub(super) async fn capture_source_bound_teletext_guide_with_hold(
     pool: &DbPool,
-    channel_ids: &[i64],
+    channels: GuideChannels<'_>,
     captured_at: DateTime<Utc>,
     budget: &mut GuideReadBudget,
     deadline: Instant,
     digest_limits: GuideSnapshotDigestLimits,
     hold: ersatzrs_core::locking::TeletextWorkHold,
 ) -> Result<CapturedTeletextGuide, TeletextGuideCaptureError> {
-    let captured = capture_teletext_guide(pool, channel_ids, captured_at, budget, deadline).await?;
+    let clock = ProgrammeClock::system().map_err(|_| TeletextGuideCaptureError::Clock)?;
+    let captured =
+        capture_with_output_clock(pool, channels, captured_at, budget, deadline, &clock).await?;
     let captured = tokio::time::timeout_at(
         tokio::time::Instant::from_std(deadline),
         super::teletext_work::spawn_blocking(hold, move || {
@@ -305,6 +359,7 @@ pub(super) async fn capture_source_bound_teletext_guide_with_hold(
             let context_digest = captured.snapshot.context_digest(digest_limits)?;
             let source = TeletextGuideSourceFence {
                 version: TELETEXT_GUIDE_SOURCE_FENCE_VERSION,
+                jukebox: captured.jukebox.clone(),
                 context_digest_version: GUIDE_SNAPSHOT_DIGEST_VERSION,
                 context_digest,
                 channel_ids: captured
@@ -344,6 +399,29 @@ async fn capture_with_clock(
     deadline: Instant,
     clock: &ProgrammeClock,
 ) -> Result<CapturedTeletextGuide, TeletextGuideCaptureError> {
+    capture_with_output_clock(
+        pool,
+        GuideChannels {
+            ids: channel_ids,
+            output: None,
+        },
+        captured_at,
+        budget,
+        deadline,
+        clock,
+    )
+    .await
+}
+
+async fn capture_with_output_clock(
+    pool: &DbPool,
+    channels: GuideChannels<'_>,
+    captured_at: DateTime<Utc>,
+    budget: &mut GuideReadBudget,
+    deadline: Instant,
+    clock: &ProgrammeClock,
+) -> Result<CapturedTeletextGuide, TeletextGuideCaptureError> {
+    let channel_ids = channels.ids;
     check_deadline(deadline)?;
     if channel_ids.len() > ersatzrs_addon_contract::MAX_TELETEXT_PAGES_CHANNELS {
         return Err(TeletextGuideCaptureError::ChannelLimit);
@@ -364,6 +442,13 @@ async fn capture_with_clock(
         let snapshot =
             capture_guide_snapshot(&mut transaction, channel_ids, start, finish, budget).await?;
         let locale = resolve_locale(snapshot.page_language())?;
+        let jukebox = if let Some(channel) = channels.output {
+            ersatzrs_infra::jukebox_viewer::teletext_source(&mut transaction, channel, captured_at)
+                .await
+                .map_err(|_| TeletextGuideCaptureError::Database)?
+        } else {
+            None
+        };
         transaction
             .rollback()
             .await
@@ -376,6 +461,7 @@ async fn capture_with_clock(
             captured_at,
             deadline,
             guide_source: None,
+            jukebox,
         })
     })
     .await

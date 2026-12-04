@@ -59,6 +59,12 @@ async fn profile(fixture: &Fixture, name: &str, entries: &[(&str, &str)]) -> Tel
 }
 
 async fn installed_fixture() -> Fixture {
+    let (fixture, source) = repository_fixture().await;
+    install_guide(&fixture, &source).await;
+    fixture
+}
+
+async fn repository_fixture() -> (Fixture, String) {
     let zip = super::client_capture::selected("ERSATZRS_TVGUIDE_CANDIDATE_ZIP");
     for key in ["ERSATZRS_APP_STATE_DIR", "ERSATZRS_APP_DATA_DIR"] {
         let value = super::client_capture::selected(key);
@@ -75,11 +81,26 @@ async fn installed_fixture() -> Fixture {
         install_local_repository_bundle(&fixture.state.pool, std::fs::read(zip).unwrap())
             .await
             .unwrap();
+    (fixture, imported.id)
+}
+
+async fn reviewed_offer(fixture: &Fixture, source: &str, addon: &str) -> String {
+    ersatzrs_infra::addons::list_local_available_addons(&fixture.state.pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|offer| offer.repository_id == source && offer.addon.id == addon)
+        .and_then(|offer| offer.review_token)
+        .expect("fixture must review an available offer")
+}
+
+async fn install_guide(fixture: &Fixture, source: &str) {
     let installed = install_addon_from_local_source(
         &fixture.state.pool,
-        &imported.id,
+        source,
         TVGUIDE,
         false,
+        &reviewed_offer(fixture, source, TVGUIDE).await,
         &AddonRuntimeContext::default(),
     )
     .await
@@ -96,7 +117,6 @@ async fn installed_fixture() -> Fixture {
         .enable_addon(TVGUIDE.to_owned())
         .await
         .unwrap();
-    fixture
 }
 
 fn assert_candidate(
@@ -165,7 +185,7 @@ async fn production_tvguide_profiles_install_validate_and_encode_without_publica
     let day_binding = fixture.bind(1, &day, None).await;
     let night_binding = fixture.bind(2, &night, None).await;
     let start = Utc.with_ymd_and_hms(2026, 3, 28, 11, 55, 0).unwrap();
-    let finish = start + chrono::Duration::minutes(35);
+    let finish = start + ersatzrs_time::Duration::minutes(35);
     let programmes = [ProgrammeOccurrence {
         playout_id: 1,
         first_item_id: 1,
@@ -182,7 +202,7 @@ async fn production_tvguide_profiles_install_validate_and_encode_without_publica
             media_item_id: Some(1),
             start,
             finish,
-            in_point: chrono::Duration::zero(),
+            in_point: ersatzrs_time::Duration::zero(),
             out_point: finish - start,
         }],
     }];

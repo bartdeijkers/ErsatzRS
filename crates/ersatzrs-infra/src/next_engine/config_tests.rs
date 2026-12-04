@@ -476,8 +476,8 @@ async fn mirrored_output_frame_rate_samples_source_playout_with_requested_profil
             id: 3,
             playout_id: 1,
             media_item_id: 11,
-            start: start + chrono::Duration::minutes(2),
-            finish: start + chrono::Duration::minutes(3),
+            start: start + ersatzrs_time::Duration::minutes(2),
+            finish: start + ersatzrs_time::Duration::minutes(3),
             ..Default::default()
         })
         .await
@@ -517,7 +517,10 @@ async fn mirrored_output_frame_rate_samples_source_playout_with_requested_profil
             .unwrap(),
         Vec::<String>::new()
     );
-    for offset in [chrono::Duration::hours(1), -chrono::Duration::hours(1)] {
+    for offset in [
+        ersatzrs_time::Duration::hours(1),
+        -ersatzrs_time::Duration::hours(1),
+    ] {
         mirror.playout_offset = Some(offset);
         assert_eq!(
             channel_frame_rate(&pool, &mirror, &requested)
@@ -641,8 +644,8 @@ async fn output_frame_rate_omits_mixed_target_rejected_by_packaged_next_integer_
             id: 3,
             playout_id: 1,
             media_item_id: 11,
-            start: start + chrono::Duration::minutes(2),
-            finish: start + chrono::Duration::minutes(3),
+            start: start + ersatzrs_time::Duration::minutes(2),
+            finish: start + ersatzrs_time::Duration::minutes(3),
             ..Default::default()
         })
         .await
@@ -691,4 +694,34 @@ fn output_frame_rate_unknown_source_sentinel_is_ranked_but_never_emitted() {
         target_frame_rate(vec!["invalid".into(), "25".into()]).is_err(),
         "other malformed metadata must retain the existing error contract"
     );
+}
+
+#[test]
+fn row296_cache_is_optional_typed_and_selects_the_real_schema() {
+    let mut config = config(&profile()).unwrap();
+    assert!(serde_json::to_value(&config)
+        .unwrap()
+        .get("cache")
+        .is_none());
+    let before = serde_json::to_value(&config).unwrap();
+    assert_eq!(
+        configure_shared_cache(&mut config, Path::new("")),
+        Err(ConfigError::RuntimePath)
+    );
+    assert_eq!(serde_json::to_value(&config).unwrap(), before);
+    configure_shared_cache(&mut config, Path::new("owned/next-cache")).unwrap();
+    assert_eq!(config.version.as_deref(), Some(wire::CHANNEL_CACHE_VERSION));
+    assert_eq!(
+        serde_json::to_value(&config).unwrap()["cache"],
+        json!({"folder":"owned/next-cache","max_unused_days":30})
+    );
+    config.playout.layout = Some(super::super::publication::indexed::INDEX_VERSION.into());
+    configure_shared_cache(&mut config, Path::new("owned/next-cache")).unwrap();
+    assert_eq!(
+        config.version.as_deref(),
+        Some(wire::CHANNEL_INDEXED_VERSION)
+    );
+    assert!(serde_json::from_value::<wire::Cache>(json!({"max_unused_days":0})).is_err());
+    assert!(serde_json::from_value::<wire::Cache>(json!({"max_unused_days":-1})).is_err());
+    assert!(serde_json::from_value::<wire::Cache>(json!({})).is_ok());
 }

@@ -24,31 +24,31 @@ struct Anchor {
     #[serde(default, alias = "cooldown")]
     smart_shuffle: SchedulingSmartShuffleState,
     #[serde(default)]
-    history_start: Option<chrono::DateTime<chrono::Utc>>,
+    history_start: Option<ersatzrs_time::DateTime<ersatzrs_time::Utc>>,
 }
 
-fn ready(start: &str, context: Option<&str>, details: Option<&str>) -> bool {
+fn checkpoint_required(start: &str, context: Option<&str>) -> Option<bool> {
     if let Some(context) = context {
         let Ok(anchor) = serde_json::from_str::<Anchor>(context) else {
-            return false;
+            return None;
         };
         if anchor.version.is_some_and(|version| version != 1)
             || anchor.smart_shuffle.version != SchedulingSmartShuffleState::default().version
         {
-            return false;
+            return None;
         }
         if let Some(floor) = anchor.history_start {
             let Ok(start) = decode_datetime("Block programme start", start) else {
-                return false;
+                return None;
             };
             // Explicit Reset keeps the old programme but starts fresh state at
             // its end. Retained pre-Reset rows are not restoration checkpoints.
             if start < floor {
-                return true;
+                return Some(false);
             }
         }
     }
-    details.is_some_and(|value| validate_block_history_checkpoint(value).is_ok())
+    Some(true)
 }
 
 #[async_trait]
@@ -60,7 +60,7 @@ impl HealthCheck for BlockPlayoutStateHealthCheck {
     async fn check(&self) -> Result<HealthCheckResult> {
         let rows = sqlx::query(
             r#"
-            SELECT p."Id", c."Number", c."Name", i."Start", h."Details", a."Context"
+            SELECT p."Id", c."Number", c."Name", i."Start", i."Finish", h."Details", a."Context"
             FROM "Playout" p JOIN "Channel" c ON c."Id" = p."ChannelId"
             JOIN "PlayoutItem" i ON i."PlayoutId" = p."Id"
             LEFT JOIN "PlayoutAnchor" a ON a."PlayoutId" = p."Id"
@@ -79,6 +79,8 @@ impl HealthCheck for BlockPlayoutStateHealthCheck {
         .await
         .map_err(sqlx_error)?;
         let mut failures = BTreeMap::new();
+        let now = ersatzrs_time::Utc::now();
+        let mut recovered = std::collections::BTreeSet::new();
         for row in rows {
             let id: i64 = row.try_get("Id").map_err(sqlx_error)?;
             if failures.contains_key(&id) {
@@ -87,7 +89,58 @@ impl HealthCheck for BlockPlayoutStateHealthCheck {
             let start: String = row.try_get("Start").map_err(sqlx_error)?;
             let context: Option<String> = row.try_get("Context").map_err(sqlx_error)?;
             let details: Option<String> = row.try_get("Details").map_err(sqlx_error)?;
-            if !ready(&start, context.as_deref(), details.as_deref()) {
+            let required = checkpoint_required(&start, context.as_deref());
+            if required == Some(false) {
+                continue;
+            }
+            if required == Some(true) {
+                match details {
+                    Some(details) if validate_block_history_checkpoint(&details).is_ok() => {
+                        continue
+                    }
+                    None if decode_datetime(
+                        "Block finish",
+                        row.try_get("Finish").map_err(sqlx_error)?,
+                    )
+                    .is_ok_and(|finish| finish <= now) =>
+                    {
+                        if recovered.contains(&id) {
+                            continue;
+                        }
+                        // Older databases may already have pruned the checkpoint for
+                        // an aired row. Run the scheduler's source validation once for
+                        // this playout before recommending a destructive Reset.
+                        let reference =
+                            crate::repositories::SqliteSchedulingContentRepository::new(
+                                self.pool.clone(),
+                            )
+                            .block_reference_data(id, now, 1, ersatzrs_time::Duration::zero())
+                            .await
+                            .map_err(|error| {
+                                super::super::HealthCheckError::Database(error.to_string())
+                            })?;
+                        let boundary = reference
+                            .existing_items
+                            .iter()
+                            .find(|i| i.start <= now && now < i.finish)
+                            .map_or(now, |i| i.finish);
+                        let floor = context
+                            .as_deref()
+                            .and_then(|c| serde_json::from_str::<Anchor>(c).ok())
+                            .and_then(|a| a.history_start);
+                        if ersatzrs_core::scheduling::validate_block_history_through(
+                            &reference, boundary, floor,
+                        )
+                        .is_ok()
+                        {
+                            recovered.insert(id);
+                            continue;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            {
                 let number: Option<String> = row.try_get("Number").map_err(sqlx_error)?;
                 let name: Option<String> = row.try_get("Name").map_err(sqlx_error)?;
                 failures.insert(id, format!("{} - {} (playout {id}): missing or incompatible Block boundary checkpoint; Refresh is unsafe. Use an explicit Reset to create compatible state.", number.unwrap_or_default(), name.unwrap_or_default()));

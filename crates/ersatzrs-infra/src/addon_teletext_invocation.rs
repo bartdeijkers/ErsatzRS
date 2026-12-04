@@ -30,6 +30,7 @@ use super::{
     AddonError, AddonRuntimeContext, ResolvedAddonCommand,
 };
 use crate::db::DbPool;
+use crate::repositories::{AtlasGuideSettings, SqliteTeletextProfileRepository};
 
 const EXECUTION_TIMEOUT: Duration = Duration::from_secs(30);
 const RESOLUTION_SETTLEMENT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -95,9 +96,64 @@ pub async fn invoke_effective_profile_with_deadline_and_hold(
     deadline: std::time::Instant,
     hold: TeletextWorkHold,
 ) -> Result<TeletextEffectiveProfileInvocationReceipt, TeletextInvocationError> {
+    invoke_effective_with_host_membership(
+        pool,
+        selection,
+        addon_id,
+        runtime,
+        input,
+        (deadline, hold),
+        EffectiveHostMembership::Current,
+    )
+    .await
+}
+
+/// Invoke one published guide member while retaining canonical host membership.
+/// Every real add-on, Scripted origin/boundary, pinned installation and setting
+/// remains exact at resolution and prelaunch. No publication authority is granted.
+/// # Errors
+/// Returns the same bounded admission/request/deadline/cleanup failures as fresh invocation.
+pub async fn invoke_published_effective_profile_with_deadline_and_hold(
+    pool: DbPool,
+    selection: Arc<TeletextEffectiveChannelSelectionSnapshot>,
+    addon_id: String,
+    runtime: AddonRuntimeContext,
+    input: Vec<u8>,
+    deadline: std::time::Instant,
+    hold: TeletextWorkHold,
+) -> Result<TeletextEffectiveProfileInvocationReceipt, TeletextInvocationError> {
+    invoke_effective_with_host_membership(
+        pool,
+        selection,
+        addon_id,
+        runtime,
+        input,
+        (deadline, hold),
+        EffectiveHostMembership::Published,
+    )
+    .await
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EffectiveHostMembership {
+    Current,
+    Published,
+}
+
+async fn invoke_effective_with_host_membership(
+    pool: DbPool,
+    selection: Arc<TeletextEffectiveChannelSelectionSnapshot>,
+    addon_id: String,
+    runtime: AddonRuntimeContext,
+    input: Vec<u8>,
+    admission: (std::time::Instant, TeletextWorkHold),
+    host_membership: EffectiveHostMembership,
+) -> Result<TeletextEffectiveProfileInvocationReceipt, TeletextInvocationError> {
+    let (deadline, hold) = admission;
     let fence = effective_fence(&selection, deadline)?;
     let receipt = invoke_with_fence(
         Invocation {
+            draft: None,
             pool,
             addon_id: addon_id.clone(),
             runtime,
@@ -105,6 +161,7 @@ pub async fn invoke_effective_profile_with_deadline_and_hold(
             cancellation: None,
             selection: None,
             effective_selection: Some(Arc::clone(&selection)),
+            effective_host_membership: host_membership,
             hold: Some(hold),
         },
         fence,
@@ -127,7 +184,7 @@ fn effective_fence(
     let now = Instant::now();
     let mut deadline = Instant::from_std(deadline).min(now + EXECUTION_TIMEOUT);
     if let Some(boundary) = selection.valid_until {
-        let remaining = (boundary - chrono::Utc::now())
+        let remaining = (boundary - ersatzrs_time::Utc::now())
             .to_std()
             .map_err(|_| TeletextInvocationError::TimedOut)?;
         deadline = deadline.min(now + remaining.min(EXECUTION_TIMEOUT));
@@ -203,6 +260,7 @@ pub async fn invoke(
     let fence = ResolutionFence::new(Instant::now() + EXECUTION_TIMEOUT);
     invoke_with_fence(
         Invocation {
+            draft: None,
             pool,
             addon_id,
             runtime,
@@ -210,6 +268,7 @@ pub async fn invoke(
             cancellation,
             selection: None,
             effective_selection: None,
+            effective_host_membership: EffectiveHostMembership::Current,
             hold: None,
         },
         fence,
@@ -314,6 +373,7 @@ async fn invoke_profile_before_owned(
         ResolutionFence::new(Instant::from_std(deadline).min(Instant::now() + EXECUTION_TIMEOUT));
     let receipt = invoke_with_fence(
         Invocation {
+            draft: None,
             pool,
             addon_id: selection.addon_id.clone(),
             runtime,
@@ -321,6 +381,7 @@ async fn invoke_profile_before_owned(
             cancellation,
             selection: Some(selection),
             effective_selection: None,
+            effective_host_membership: EffectiveHostMembership::Current,
             hold,
         },
         fence,
@@ -336,7 +397,50 @@ async fn invoke_profile_before_owned(
     })
 }
 
+/// Render the installed TV guide with the channel's prospective settings.
+/// No binding or publication receipt is created.
+/// # Errors
+/// Fails if settings change, the package fails admission, or the work deadline expires.
+pub async fn preview_atlas_guide(
+    pool: DbPool,
+    channel: i64,
+    runtime: AddonRuntimeContext,
+    input: Vec<u8>,
+    deadline: std::time::Instant,
+    hold: TeletextWorkHold,
+) -> Result<Vec<u8>, TeletextInvocationError> {
+    let until = Instant::from_std(deadline).min(Instant::now() + EXECUTION_TIMEOUT);
+    let settings = tokio::time::timeout_at(
+        until,
+        SqliteTeletextProfileRepository(pool.clone()).atlas_guide_settings(channel),
+    )
+    .await
+    .map_err(|_| TeletextInvocationError::TimedOut)?
+    .map_err(|_| TeletextInvocationError::AdmissionRejected)?
+    .ok_or(TeletextInvocationError::AdmissionRejected)?;
+    let invocation = Invocation {
+        pool,
+        addon_id: settings.installation.addon_id.clone(),
+        runtime,
+        input,
+        draft: Some(settings),
+        cancellation: None,
+        selection: None,
+        effective_selection: None,
+        effective_host_membership: EffectiveHostMembership::Current,
+        hold: Some(hold),
+    };
+    Ok(invoke_with_fence(
+        invocation,
+        ResolutionFence::new(until),
+        RESOLUTION_SETTLEMENT_TIMEOUT,
+    )
+    .await?
+    .stdout)
+}
+
 struct Invocation {
+    draft: Option<AtlasGuideSettings>,
     pool: DbPool,
     addon_id: String,
     runtime: AddonRuntimeContext,
@@ -344,6 +448,7 @@ struct Invocation {
     cancellation: Option<oneshot::Receiver<()>>,
     selection: Option<TeletextSelectionSnapshot>,
     effective_selection: Option<Arc<TeletextEffectiveChannelSelectionSnapshot>>,
+    effective_host_membership: EffectiveHostMembership,
     hold: Option<TeletextWorkHold>,
 }
 
@@ -354,22 +459,34 @@ async fn invoke_with_fence(
     fence: ResolutionFence,
     settlement_timeout: Duration,
 ) -> Result<InvocationReceipt, TeletextInvocationError> {
+    if invocation.effective_host_membership == EffectiveHostMembership::Published
+        && invocation.effective_selection.is_none()
+    {
+        return Err(TeletextInvocationError::AdmissionRejected);
+    }
     if invocation.input.len() > MAX_TELETEXT_PAGES_INPUT_BYTES {
         return Err(TeletextInvocationError::InvalidRequest);
     }
-    let contract = match (&invocation.selection, &invocation.effective_selection) {
-        (Some(_), Some(_)) => return Err(TeletextInvocationError::AdmissionRejected),
-        (_, Some(selection)) => effective_binding(selection, &invocation.addon_id)
-            .and_then(binding_contract)
-            .map_err(|_| TeletextInvocationError::AdmissionRejected)?,
-        (selection, None) => selection
-            .as_ref()
-            .map_or(TeletextPageContract::V1, |s| s.contract),
+    let contract = if invocation.draft.is_some() {
+        TeletextPageContract::V3
+    } else {
+        match (&invocation.selection, &invocation.effective_selection) {
+            (Some(_), Some(_)) => return Err(TeletextInvocationError::AdmissionRejected),
+            (_, Some(selection)) => effective_binding(selection, &invocation.addon_id)
+                .and_then(binding_contract)
+                .map_err(|_| TeletextInvocationError::AdmissionRejected)?,
+            (selection, None) => selection
+                .as_ref()
+                .map_or(TeletextPageContract::V1, |s| s.contract),
+        }
     };
-    let generation =
+    let request =
         TeletextPagesRequest::from_json_for_schema(&invocation.input, contract.schema_version())
-            .map_err(|_| TeletextInvocationError::InvalidRequest)?
-            .generation;
+            .map_err(|_| TeletextInvocationError::InvalidRequest)?;
+    if request.jukebox_catalog.is_some() {
+        return Err(TeletextInvocationError::InvalidRequest);
+    }
+    let generation = request.generation;
     let (response, result) = oneshot::channel();
     tokio::spawn(async move {
         #[cfg(test)]
@@ -484,14 +601,27 @@ async fn invoke_owned(
     if fence.check().is_err() {
         return Err(TeletextInvocationError::TimedOut);
     }
-    let resolution = resolve_invocation_for_launch(
-        &invocation.pool,
-        &invocation.addon_id,
-        &invocation.runtime,
-        invocation.selection.as_ref(),
-        invocation.effective_selection.as_deref(),
-        &fence,
-    );
+    let resolution = async {
+        if let Some(draft) = invocation.draft.as_ref() {
+            return resolve_selected_for_launch(
+                &invocation.pool,
+                ProfileAuthority::Atlas(draft),
+                &invocation.runtime,
+                &fence,
+            )
+            .await;
+        }
+        resolve_invocation_for_launch(
+            &invocation.pool,
+            &invocation.addon_id,
+            &invocation.runtime,
+            invocation.selection.as_ref(),
+            invocation.effective_selection.as_deref(),
+            invocation.effective_host_membership,
+            &fence,
+        )
+        .await
+    };
     tokio::pin!(resolution);
     let selected = tokio::select! {
         biased;
@@ -535,6 +665,12 @@ async fn invoke_owned(
     };
     // The resolution future borrows only read-only inputs; its complete result
     // is retained before moving the raw request into the command owner.
+    if command
+        .environment
+        .contains_key("ERSATZRS_ADDON_JUKEBOX_CATALOG")
+    {
+        invocation.input = jukebox_page_input(&invocation, fence.deadline).await?;
+    }
     let outcome = execute(
         command,
         invocation.input,
@@ -562,6 +698,44 @@ async fn invoke_owned(
     })
 }
 
+// A present null value describes a channel without a current collection.
+#[derive(serde::Serialize)]
+struct JukeboxPageInput<'a> {
+    #[serde(flatten)]
+    guide: &'a TeletextPagesRequest,
+    jukebox_catalog: Option<ersatzrs_addon_contract::TeletextJukeboxCatalog>,
+}
+
+async fn jukebox_page_input(
+    invocation: &Invocation,
+    deadline: Instant,
+) -> Result<Vec<u8>, TeletextInvocationError> {
+    let channel = invocation
+        .effective_selection
+        .as_ref()
+        .map(|s| s.channel_id)
+        .or_else(|| invocation.selection.as_ref().map(|s| s.channel_id))
+        .ok_or(TeletextInvocationError::AdmissionRejected)?;
+    let guide = TeletextPagesRequest::from_json_for_schema(&invocation.input, 3)
+        .map_err(|_| TeletextInvocationError::InvalidRequest)?;
+    let jukebox_catalog = tokio::time::timeout_at(
+        deadline,
+        crate::jukebox_viewer::teletext_catalog(&invocation.pool, channel, guide.captured_at),
+    )
+    .await
+    .map_err(|_| TeletextInvocationError::TimedOut)?
+    .map_err(|_| TeletextInvocationError::AdmissionRejected)?;
+    let bytes = serde_json::to_vec(&JukeboxPageInput {
+        guide: &guide,
+        jukebox_catalog,
+    })
+    .map_err(|_| TeletextInvocationError::InvalidRequest)?;
+    if bytes.len() > MAX_TELETEXT_PAGES_INPUT_BYTES {
+        return Err(TeletextInvocationError::InvalidRequest);
+    }
+    Ok(bytes)
+}
+
 fn retain_resolution_cleanup(
     hold: Option<&TeletextWorkHold>,
     result: &Result<ResolvedAddonCommand, AddonError>,
@@ -584,6 +758,7 @@ async fn resolve_invocation_for_launch(
     runtime: &AddonRuntimeContext,
     selection: Option<&TeletextSelectionSnapshot>,
     effective: Option<&TeletextEffectiveChannelSelectionSnapshot>,
+    host_membership: EffectiveHostMembership,
     fence: &ResolutionFence,
 ) -> Result<ResolvedAddonCommand, AddonError> {
     if let Some(selection) = effective {
@@ -592,6 +767,7 @@ async fn resolve_invocation_for_launch(
             ProfileAuthority::Effective {
                 selection,
                 addon_id,
+                host_membership,
             },
             runtime,
             fence,
@@ -672,10 +848,12 @@ fn binding_contract(
 }
 
 enum ProfileAuthority<'a> {
+    Atlas(&'a AtlasGuideSettings),
     Base(&'a TeletextSelectionSnapshot),
     Effective {
         selection: &'a TeletextEffectiveChannelSelectionSnapshot,
         addon_id: &'a str,
+        host_membership: EffectiveHostMembership,
     },
 }
 
@@ -689,22 +867,51 @@ struct ProfileData<'a> {
 impl ProfileAuthority<'_> {
     async fn check(&self, pool: &DbPool, fence: &ResolutionFence) -> Result<(), AddonError> {
         match self {
+            Self::Atlas(expected) => {
+                fence.check()?;
+                let current = SqliteTeletextProfileRepository(pool.clone())
+                    .atlas_guide_settings(expected.channel)
+                    .await
+                    .map_err(|_| AddonError::Database("guide settings unavailable".into()))?;
+                fence.check()?;
+                if current.as_ref() != Some(*expected) {
+                    return Err(AddonError::Validation("guide settings changed".into()));
+                }
+                Ok(())
+            }
             Self::Base(selection) => check_selection(pool, selection, fence).await,
             Self::Effective {
                 selection,
                 addon_id,
+                host_membership,
             } => {
                 fence.check()?;
                 effective_binding(selection, addon_id)?;
-                let current = crate::repositories::SqliteTeletextProfileRepository(pool.clone())
-                    .recheck_effective_channel_snapshot(selection, chrono::Utc::now())
-                    .await
-                    .map_err(|_| {
-                        AddonError::Database("effective profile unavailable".to_owned())
-                    })?;
+                let profiles = crate::repositories::SqliteTeletextProfileRepository(pool.clone());
+                let current = match host_membership {
+                    EffectiveHostMembership::Current => {
+                        profiles
+                            .recheck_effective_channel_snapshot(
+                                selection,
+                                ersatzrs_time::Utc::now(),
+                            )
+                            .await
+                    }
+                    EffectiveHostMembership::Published => {
+                        profiles
+                            .published_effective_channel_dependencies(
+                                selection.channel_id,
+                                ersatzrs_time::Utc::now(),
+                            )
+                            .await
+                    }
+                }
+                .map_err(|_| AddonError::Database("effective profile unavailable".to_owned()))?;
                 fence.check()?;
-                if !matches!(current, TeletextProfileMutation::Saved(current) if current == **selection)
-                {
+                if !matches!(current, TeletextProfileMutation::Saved(current) if match host_membership {
+                    EffectiveHostMembership::Current => current == **selection,
+                    EffectiveHostMembership::Published => ersatzrs_domain::teletext_published_effective_selection_matches(&current, selection),
+                }) {
                     return Err(AddonError::Validation(
                         "effective selection changed".to_owned(),
                     ));
@@ -716,6 +923,12 @@ impl ProfileAuthority<'_> {
 
     fn data(&self) -> Result<ProfileData<'_>, AddonError> {
         match self {
+            Self::Atlas(draft) => Ok(ProfileData {
+                addon_id: &draft.installation.addon_id,
+                contract: TeletextPageContract::V3,
+                installation: &draft.installation,
+                settings: &draft.settings,
+            }),
             Self::Base(base) => Ok(ProfileData {
                 addon_id: &base.addon_id,
                 contract: base.contract,
@@ -725,6 +938,7 @@ impl ProfileAuthority<'_> {
             Self::Effective {
                 selection,
                 addon_id,
+                ..
             } => match effective_binding(selection, addon_id)? {
                 TeletextEffectiveBindingSnapshot::Base(base) => Ok(ProfileData {
                     addon_id: &base.addon_id,
