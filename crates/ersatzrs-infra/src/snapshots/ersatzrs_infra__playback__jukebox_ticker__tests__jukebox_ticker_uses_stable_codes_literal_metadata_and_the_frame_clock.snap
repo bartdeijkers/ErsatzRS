@@ -1,10 +1,11 @@
 ---
 source: crates/ersatzrs-infra/src/playback_jukebox_ticker_tests.rs
-expression: "format!(\"{events}\\n{input}\")"
+expression: "format!(\"{events}\\n{with_notice}\")"
 ---
-Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-Dialogue: 1,0:00:00.00,0:00:08.00,Code,,0,0,0,,{\an4\pos(30,32)}019
-Dialogue: 0,0:00:00.00,0:00:08.00,Title,,0,0,0,,{\an4\clip(155,0,1280,64)\move(260,32,155,32,0,7200)}As ｛seen｝  —  Artist
-Dialogue: 1,0:00:08.00,0:00:16.00,Code,,0,0,0,,{\an4\pos(30,32)}006
-Dialogue: 0,0:00:08.00,0:00:16.00,Title,,0,0,0,,{\an4\clip(155,0,1280,64)\move(260,32,155,32,0,7200)}Deux ＼N
-color=c=0x11151c@0.9:s=1920x78:r=30000/1001,format=rgba,settb=AVTB,setpts='mod(PTS+3500*1000,16/TB)',subtitles=jukebox-ticker.ass:fontsdir=fonts:alpha=1,setpts=N/(FRAME_RATE*TB)
+Dialogue: 0,0:00:00.00,0:00:09.47,Crawl,,0,0,0,,{\an4\move(0,32,-568,32)}019  ARTIST - AS ｛SEEN｝   •
+Dialogue: 0,0:00:00.00,0:00:15.17,Crawl,,0,0,0,,{\an4\move(910,32,0,32)}019  ARTIST - AS ｛SEEN｝   •
+Dialogue: 0,0:00:09.00,0:00:15.17,Crawl,,0,0,0,,{\an4\move(1280,32,910,32)}019  ARTIST - AS ｛SEEN｝   •
+Dialogue: 0,0:00:00.00,0:00:15.17,Crawl,,0,0,0,,{\an4\move(568,32,-342,32)}006  DEUX ＼N   •
+Dialogue: 0,0:00:03.30,0:00:15.17,Crawl,,0,0,0,,{\an4\move(1280,32,568,32)}006  DEUX ＼N   •
+
+color=c=black@0:s=1920x78:r=30000/1001,format=rgba,settb=AVTB,setpts='mod(PTS+3500*1000,15170*1000)',subtitles=jukebox-ticker.ass:fontsdir=fonts:alpha=1,setpts=N/(FRAME_RATE*TB),format=gbrap[crawl];color=c=black@0:s=1920x78:r=30000/1001,format=rgba,drawtext=fontfile=fonts/Roboto-Regular.ttf:textfile=jukebox-on-air-code.txt:reload=1:expansion=none:fontsize=max(1\,h*0.66):x=if(gt(tw\,0)\,0\,-2*w):y=0:fontcolor=0xffcc00:text_align=C+M:box=1:boxcolor=black:boxborderw=0:boxw=1920:boxh=78,split[matte][text];[matte]alphaextract,mergeplanes=format=gbrap[mask];[text]colorkey=0x000000:0.01:0,format=gbrap[code];[crawl][code][mask]maskedmerge,format=rgba

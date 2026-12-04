@@ -65,6 +65,12 @@ entrypoints, configuration and package tests. It also owns the standalone API
 example. ErsatzRS owns the operator screens, edition storage, schedule and
 playback decisions, and the host contracts that invoke installed packages.
 
+The viewer add-on installation seeds a standard editable subtitle graphics
+element for its on-air crawl. A stable link identifies the element after a
+rename, update or reinstall. Existing installations are backfilled. Deleting
+the element stops the crawl while the public catalogue stays available.
+Reinstalling the add-on can seed a missing element again.
+
 ## Consequences
 
 An editor can publish once and attach multiple channels. Updating membership

@@ -22,10 +22,7 @@ fn read<T>(
     )
 }
 
-pub(crate) fn workspace(
-    selected: Option<i64>,
-    edit_clip: Option<i64>,
-) -> Result<Workspace, String> {
+pub(crate) fn workspace(selected: Option<i64>) -> Result<Workspace, String> {
     let state = expect_context::<AppState>();
     let locale = use_i18n().code();
     read(async {
@@ -79,7 +76,7 @@ pub(crate) fn workspace(
                     .collect();
                 let policy = ersatzrs_infra::jukebox_cooldowns::for_editor(&state.pool, id).await?;
                 Some(codes::Edition {
-                    cooldowns: cooldowns::Editor::from_policy(&policy, edit_clip),
+                    cooldowns: cooldowns::Editor::from_policy(&policy),
                     generation: doc.generation,
                     clips: doc
                         .entries
@@ -140,7 +137,7 @@ pub(crate) fn channel(id: i64, after: i64) -> Result<Option<ChannelDesk>, String
             .collect::<Vec<_>>();
         collections.sort_by(|a, b| a.1.cmp(&b.1));
         let binding = viewer::binding(&state.pool, id).await?;
-        let viewer_url = if binding.is_some() && viewer::ticker_enabled(&state.pool, id).await? {
+        let viewer_url = if binding.is_some() && viewer::viewer_available(&state.pool, id).await? {
             let path = format!("/jukebox/watch/{id}");
             let separate = crate::host::config::streaming_listen_addr().ok().flatten();
             let url = match (separate, state.streaming_http_addr.get(), authority) {

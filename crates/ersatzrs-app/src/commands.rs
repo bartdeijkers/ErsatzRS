@@ -285,6 +285,7 @@ pub struct BlockItemAdminForm {
     pub playback_order: i32,
     pub smart_shuffle: ersatzrs_core::scheduling::SchedulingSmartShufflePolicy,
     pub inherited_legacy_smart_shuffle: bool,
+    pub smart_shuffle_preset_id: Option<EntityId>,
     pub include_in_program_guide: bool,
     pub disable_watermarks: bool,
     pub collection_name: String,
@@ -2016,8 +2017,9 @@ fn block_item_from_admin(form: BlockItemAdminForm) -> crate::Result<BlockItemAdm
         &form.graphics_element_variables,
     )?;
     validate_schedule_smart_shuffle(&form.smart_shuffle)?;
-    let smart_shuffle = if form.inherited_legacy_smart_shuffle
-        && form.smart_shuffle.preset == SchedulingSmartShufflePreset::Off
+    let smart_shuffle = if form.smart_shuffle_preset_id.is_some()
+        || form.inherited_legacy_smart_shuffle
+            && form.smart_shuffle.preset == SchedulingSmartShufflePreset::Off
     {
         None
     } else {
@@ -2035,6 +2037,7 @@ fn block_item_from_admin(form: BlockItemAdminForm) -> crate::Result<BlockItemAdm
         search_query: normalize_optional_string(form.search_query),
         playback_order: parse_block_playback_order(form.playback_order)?,
         smart_shuffle,
+        smart_shuffle_preset_id: form.smart_shuffle_preset_id,
         include_in_program_guide: form.include_in_program_guide,
         disable_watermarks: form.disable_watermarks,
         collection_name: form.collection_name,
@@ -10844,6 +10847,7 @@ mod tests {
             search_query: Some("title:news".to_owned()),
             playback_order: 2,
             smart_shuffle: ersatzrs_core::scheduling::SchedulingSmartShufflePolicy::default(),
+            smart_shuffle_preset_id: None,
             inherited_legacy_smart_shuffle: true,
             include_in_program_guide: true,
             disable_watermarks: false,

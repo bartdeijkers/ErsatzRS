@@ -150,7 +150,7 @@ impl Default for DrawtextGraphicsConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct SubtitleGraphicsConfig {
-    /// Path to the `.ass` subtitle template.
+    /// Inline ASS document starting with `[Script Info]`, or a path to an ASS template.
     pub template: Option<String>,
 }
 

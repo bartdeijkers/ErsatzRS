@@ -311,6 +311,7 @@ fn jukebox_refresh_claims_next_free_clip_inside_a_partially_pruned_block() {
         let now = start + Duration::minutes(7);
         reference.existing_history.remove(0);
         reference.jukebox = Some(std::sync::Arc::new(JukeboxRotation {
+            collections: BTreeMap::new(),
             not_before: now,
             requests: vec![RotationRequest {
                 id: 77,
@@ -350,5 +351,47 @@ fn jukebox_refresh_claims_next_free_clip_inside_a_partially_pruned_block() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn ordinary_jukebox_rotation_applies_item_cooldown_without_requests() {
+    use crate::scheduling::jukebox::{CollectionRotation, JukeboxCooldowns, JukeboxRotation};
+    let now = utc("2026-04-15T12:00:00Z");
+    let reference = randomized_reference(now, PlaybackOrder::Chronological);
+    let initial = schedule(reference.clone(), now, Duration::hours(1), 100, 127);
+    let first = initial.added_items[0].media_item_id;
+    for (minutes, all_cooling, expect_first) in
+        [(31, false, false), (30, false, true), (31, true, true)]
+    {
+        let mut reference = reference.clone();
+        let prior = now - Duration::minutes(30);
+        let mut prior_starts = BTreeMap::from([(first, prior)]);
+        if all_cooling {
+            prior_starts.extend(
+                reference.media_by_key["series"]
+                    .iter()
+                    .map(|m| (m.id, prior)),
+            );
+        }
+        let policy = CollectionRotation {
+            defaults: JukeboxCooldowns {
+                video_minutes: 60,
+                artist_minutes: 0,
+            },
+            video_minutes: BTreeMap::from([(first, minutes)]),
+        };
+        reference.jukebox = Some(std::sync::Arc::new(JukeboxRotation {
+            collections: BTreeMap::from([(10, policy)]),
+            not_before: now,
+            requests: vec![],
+            prior_starts,
+            prior_artist_starts: BTreeMap::new(),
+            artist_keys: BTreeMap::new(),
+        }));
+        let rebuilt = schedule(reference, now, Duration::hours(1), 100, 127);
+        assert_eq!(rebuilt.added_items[0].media_item_id == first, expect_first);
+        assert_eq!(rebuilt.added_items[0].start, now);
+        assert_eq!(rebuilt.added_items[0].jukebox_request_id, None);
     }
 }

@@ -79,7 +79,7 @@ pub(super) fn editor(
             <label class=style::checkbox_label><input name="swap" type="checkbox" value="true"/> " "{tr(TextKey::JukeboxSwap)}</label>
             <button class=btn_class(ButtonVariant::Primary) type="submit">{tr(TextKey::Save)}</button>
         </form>})}
-        {selected.zip(edition.cooldowns.item_video).map(|((clip,_,title,_), field)|cooldowns::item_form(id, &generation, *clip, title, field, cooldown_result))}
+        {selected.map(|(clip,_,title,_)|cooldowns::item_form(id, &generation, *clip, title, edition.cooldowns.item(*clip), cooldown_result))}
         {if edition.clips.is_empty(){view!{<p>{tr(TextKey::JukeboxNoEligible)}</p>}.into_any()}else{
             view!{<p>{tr(TextKey::JukeboxBulk)}</p>
             <p><a href=select_url>{tr(TextKey::JukeboxSelectAll)}</a>" · "<a href=clear_url>{tr(TextKey::ClearSelection)}</a></p>
@@ -87,10 +87,13 @@ pub(super) fn editor(
                 {identity(id,&generation)}
                 <ul>{edition.clips.into_iter().map(|(clip,code,title,artist)|{
                     let edit_url=format!("/collections/jukebox?collection_id={id}&clip={clip}#edit-clip");
+                    let cooldown_url=format!("/collections/jukebox?collection_id={id}&clip={clip}#item-cooldown");
+                    let cooldown_label=format!("{} · {}", tr(TextKey::JukeboxCooldowns), edition.cooldowns.item(clip).description());
+                    let cooldown_name=format!("{cooldown_label} · {title}");
                     let edit_name=format!("{} · {title}",tr(TextKey::Edit));
                     view!{<li><label><input type="checkbox" name="media_id" value=clip.to_string() checked=all/>" "
-                        <code>{code}</code>" · "{title}" "{artist}</label>" "
-                        <a href=edit_url aria-label=edit_name>{tr(TextKey::Edit)}</a></li>}
+                        <code>{code}</code>" · "{title.clone()}" "{artist}</label>" "
+                        <a href=edit_url aria-label=edit_name>{tr(TextKey::Edit)}</a>" · "<a href=cooldown_url aria-label=cooldown_name>{cooldown_label}</a></li>}
                 }).collect_view()}</ul>
                 {number("start",TextKey::JukeboxStart,String::new(),false)}
                 <button class=style::btn_primary type="submit">{tr(TextKey::JukeboxAssign)}</button>
@@ -142,6 +145,8 @@ mod tests {
         );
         assert!(html.contains("200–249 · Classics"));
         assert!(html.contains("Begincode"));
+        assert!(html.contains("clip=98#item-cooldown"));
+        assert!(html.contains("3 min ("));
         let collection = html
             .split_once("id=\"collection-cooldowns\"")
             .unwrap()

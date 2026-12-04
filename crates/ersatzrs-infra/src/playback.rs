@@ -2753,6 +2753,34 @@ fn graphics_startup_error(value: &'static str) -> RepositoryError {
     }
 }
 
+fn graphics_variable_context(context: &PlaybackGraphicsRenderContext) -> GraphicsTemplateContext {
+    GraphicsTemplateContext {
+        channel_id: context.channel_id,
+        channel_number: context.channel_number.clone(),
+        render_time: context.render_time,
+        playout_item_id: context.playout_item_id,
+        media: context.media.clone(),
+        media_path: context.media_path.clone(),
+        channel_start_time: context.channel_start_time,
+        content_start_time: context.content_start_time,
+        content_finish_time: context.content_finish_time,
+        stream_seek_seconds: context.stream_seek_seconds,
+        duration_seconds: context.duration_seconds,
+        frame_width: context.frame_size.width,
+        frame_height: context.frame_size.height,
+        scaled_frame_width: context.square_pixel_frame_size.width,
+        scaled_frame_height: context.square_pixel_frame_size.height,
+        r_frame_rate: context
+            .frame_rate
+            .as_ref()
+            .map(ersatzrs_ffmpeg::GraphicsFrameRate::r_frame_rate),
+        frame_rate: context
+            .frame_rate
+            .as_ref()
+            .map(ersatzrs_ffmpeg::GraphicsFrameRate::parsed),
+    }
+}
+
 #[allow(clippy::too_many_lines)]
 async fn render_playback_graphics_overlays_inner(
     pool: &DbPool,
@@ -2770,38 +2798,21 @@ async fn render_playback_graphics_overlays_inner(
         if let Some(startup) = startup.as_deref_mut() {
             startup.check()?;
         }
-        let ticker = jukebox_ticker::render(pool, context, &output_dir);
+        let ticker = jukebox_ticker::render(pool, context, &output_dir, graphics);
         let ticker = match startup.as_deref_mut() {
             Some(startup) => startup.child_free(ticker).await??,
             None => ticker.await?,
         };
-        artifacts.overlays.extend(ticker);
-        for resolved in graphics {
-            let variable_context = GraphicsTemplateContext {
-                channel_id: context.channel_id,
-                channel_number: context.channel_number.clone(),
-                render_time: context.render_time,
-                playout_item_id: context.playout_item_id,
-                media: context.media.clone(),
-                media_path: context.media_path.clone(),
-                channel_start_time: context.channel_start_time,
-                content_start_time: context.content_start_time,
-                content_finish_time: context.content_finish_time,
-                stream_seek_seconds: context.stream_seek_seconds,
-                duration_seconds: context.duration_seconds,
-                frame_width: context.frame_size.width,
-                frame_height: context.frame_size.height,
-                scaled_frame_width: context.square_pixel_frame_size.width,
-                scaled_frame_height: context.square_pixel_frame_size.height,
-                r_frame_rate: context
-                    .frame_rate
-                    .as_ref()
-                    .map(ersatzrs_ffmpeg::GraphicsFrameRate::r_frame_rate),
-                frame_rate: context
-                    .frame_rate
-                    .as_ref()
-                    .map(ersatzrs_ffmpeg::GraphicsFrameRate::parsed),
-            };
+        let rendered_ticker = ticker.map(|ticker| {
+            artifacts.overlays.push(ticker.overlay);
+            artifacts.dynamic_text_controllers.extend(ticker.notice);
+            ticker.id
+        });
+        for resolved in graphics
+            .iter()
+            .filter(|g| Some(g.element.id) != rendered_ticker)
+        {
+            let variable_context = graphics_variable_context(context);
             let variables = graphics_template_variables(
                 pool,
                 &variable_context,
@@ -3116,8 +3127,14 @@ pub(crate) fn render_graphics_element_templates(
             GraphicsElementConfig::Text(config)
         }
         GraphicsElementConfig::Subtitle(mut config) => {
-            config.template =
-                render_optional_graphics_template(config.template.as_deref(), variables)?;
+            if !config
+                .template
+                .as_deref()
+                .is_some_and(|s| s.trim_start().starts_with("[Script Info]"))
+            {
+                config.template =
+                    render_optional_graphics_template(config.template.as_deref(), variables)?;
+            }
             GraphicsElementConfig::Subtitle(config)
         }
         GraphicsElementConfig::Motion(mut config) => {

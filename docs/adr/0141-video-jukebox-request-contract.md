@@ -48,8 +48,12 @@ On admission create a Pending request. On approval assign a monotonically
 increasing channel position and move it to Accepted. Automatic approval applies
 the same policy in the submit transaction. Serve Accepted requests in approval
 order, with equal priority across sources. A pending request does not reserve
-airtime. Reject a second outstanding request for the same video on the same
-channel. Record stable reason codes for moderation and policy decisions.
+airtime. The 2026-12-04 amendment accepts distinct viewers’ votes for the same
+video. Each requester can have one outstanding vote per source, channel and
+video. Each vote has its own receipt. One approved vote can reserve an airing
+and other approvals join that occurrence. Confirmed completion fulfils the
+outstanding votes for that channel and video, including pending votes submitted
+before the airing ended. Rejected, cancelled and expired votes stay terminal. Record stable reason codes for moderation and policy decisions.
 
 Defaults per channel are a 60-minute video cooldown, a 15-minute
 artist cooldown and a 24-hour lifetime from submission for Pending and

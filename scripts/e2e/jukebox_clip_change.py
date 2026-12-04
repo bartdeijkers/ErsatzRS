@@ -14,6 +14,7 @@ import socket
 import sqlite3
 import subprocess
 import tempfile
+from threading import Timer
 import time
 from urllib.parse import urlencode
 from urllib.request import build_opener, HTTPCookieProcessor
@@ -90,6 +91,7 @@ def seed(db, clips, start, mode):
 
 
 def bind_fixture(conn, clips):
+    conn.execute("UPDATE Collection SET IsJukebox=1 WHERE Id=10")
     entries = [
         dict(code=f"{i:03d}", media_item_id=media, artist="", title=title)
         for i, (media, title, _, _) in enumerate(clips, 1)
@@ -97,24 +99,24 @@ def bind_fixture(conn, clips):
     document = dict(generation="test", title="Fixture jukebox", prompt="Choose", entries=entries)
     manifest = dict(
         manifest_version=6,
-        id="fixture",
+        id="org.ersatzrs.fixture",
         version="1.0.0",
         license="Zlib",
         name={"en-US": "Fixture"},
         summary={"en-US": "Synthetic jukebox"},
         host_version="*",
         source_url="https://example.test/fixture",
-        capabilities=[{"id": "jukebox.viewer.v1"}],
-        entrypoints={},
+        capabilities=[{"id": "addon.check.v1"}, {"id": "jukebox.viewer.v1"}],
+        entrypoints={"linux-x64": {"path": "addon.sh", "kind": "posix_shell"}},
     )
     conn.execute(
         "INSERT INTO AddonInstallation(AddonId,Version,Enabled,PackageSha256,ContentSha256,ManifestJson,InstallPath,InstalledAt,UpdatedAt) "
-        "VALUES('fixture','1.0.0',1,'digest','digest',?,'fixture','2026-01-01','2026-01-01')",
+        "VALUES('org.ersatzrs.fixture','1.0.0',1,'digest','digest',?,'fixture','2026-01-01','2026-01-01')",
         (json.dumps(manifest),),
     )
     conn.execute(
         "INSERT INTO JukeboxEdition(CollectionId,AddonId,ContentSha256,Generation,Document,VideoCooldownMinutes,ArtistCooldownMinutes) "
-        "VALUES(10,'fixture','digest','test',?,0,0)",
+        "VALUES(10,'org.ersatzrs.fixture','digest','test',?,0,0)",
         (json.dumps(document),),
     )
     conn.execute("INSERT INTO JukeboxChannel(ChannelId,CollectionId) VALUES(1,10)")
@@ -171,6 +173,82 @@ def colors(ffmpeg, url, seconds, root, name, *, read_to_eof=False):
     return order
 
 
+def gold_pixels(strip):
+    return {
+        offset // 3
+        for offset in range(0, len(strip), 3)
+        if strip[offset] > 155 and strip[offset + 1] > 120 and strip[offset + 2] < 120
+    }
+
+
+def expected_code_pixels(ffmpeg, code, width, band):
+    font_dir = Path(__file__).resolve().parents[2] / "assets/fonts"
+    pixels = subprocess.check_output(
+        [
+            ffmpeg, "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+            f"color=black:s={width}x{band},format=rgba,"
+            f"drawtext=fontfile=Roboto-Regular.ttf:text={code}:fontsize={band * 0.66}:"
+            f"fontcolor=0xffcc00:box=1:boxcolor=black:boxw={width}:boxh={band}:text_align=C+M",
+            "-frames:v", "1", "-threads", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
+        ],
+        cwd=font_dir,
+        timeout=10,
+    )
+    return gold_pixels(pixels)
+
+
+def check_on_air_code(ffmpeg, url, vote, root):
+    """Decode one continuous viewer connection across ticker, code and ticker."""
+    width, height, band, rate = 640, 360, 26, 10
+    wanted = expected_code_pixels(ffmpeg, "005", width, band)
+    control = expected_code_pixels(ffmpeg, "003", width, band)
+    assert wanted and wanted != control
+    with (root / "notice-decoder.log").open("wb") as log, subprocess.Popen(
+        [
+            ffmpeg, "-nostdin", "-v", "error", "-rw_timeout", "35000000",
+            *(("-live_start_index", "-1") if ".m3u8" in url else ()),
+            "-threads", "1", "-i", url, "-an", "-vf", f"fps={rate}",
+            "-threads", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=log,
+    ) as decoder:
+        watchdog = Timer(85, decoder.kill)
+        watchdog.start()
+        try:
+            samples = []
+            started = False
+            matched = 0
+            for _ in range(50 * rate):
+                frame = decoder.stdout.read(width * height * 3)
+                assert len(frame) == width * height * 3, "the current clip stopped during the notice"
+                middle = (width * (height // 2) + width // 2) * 3
+                assert frame[middle] > 170 and frame[middle + 1] < 65, "red clip was interrupted"
+                strip = frame[-width * band * 3 :]
+                gold = gold_pixels(strip)
+                if gold and any(abs(pixel % width - width // 2) > 24 for pixel in gold):
+                    samples.append("crawl")
+                    if not started:
+                        vote()
+                        started = True
+                    elif matched >= 5:
+                        break
+                elif len(gold) >= 8:
+                    if len(gold & wanted) > max(len(wanted) * 0.6, len(gold & control)):
+                        matched += 1
+                    samples.append("code")
+                else:
+                    samples.append("blank")
+            assert started, samples
+            assert samples[-1] == "crawl" and matched >= 5, (matched, len(samples))
+            visible = samples.count("code") / rate
+            assert 2.2 <= visible <= 3.8, (visible, samples)
+            print(f"Decoded crawl, centered 005 ({visible:.1f}s), then crawl over uninterrupted red video.")
+        finally:
+            watchdog.cancel()
+            decoder.kill()
+
+
 def exercise(args, root):
     root.mkdir(exist_ok=True)
     with closing(socket.socket()) as sock:
@@ -194,7 +272,7 @@ def exercise(args, root):
         ErsatzRS_FFPROBE__PATH=str(args.ffmpeg.with_name("ffprobe")),
         ERSATZRS_DISABLE_HDHR_DISCOVERY="1",
         TZ="UTC",
-        RUST_LOG="warn,ersatzrs_web::transport::iptv::stream=info",
+        RUST_LOG=os.environ.get("RUST_LOG", "warn,ersatzrs_web::transport::iptv::stream=info"),
     )
     env.pop("ERSATZRS_STREAMING_ADDR", None)
     if args.next_folder:
@@ -269,6 +347,11 @@ def exercise(args, root):
     seed(db, clips, start, args.mode)
     with sqlite3.connect(db) as conn:
         conn.execute("DELETE FROM ConfigElement WHERE Key='maintenance.loop.playout.last_run'")
+        if args.on_air_code:
+            conn.execute(
+                "UPDATE Resolution SET Width=640,Height=360 WHERE Id=(SELECT p.ResolutionId FROM "
+                "FFmpegProfile p JOIN Channel c ON c.FFmpegProfileId=p.Id WHERE c.Id=1)"
+            )
     viewer = build_opener(HTTPCookieProcessor(CookieJar()))
     form_url = origin + "/jukebox/watch/1"
     direct = origin + "/iptv/hls-direct/1.ts"
@@ -303,23 +386,73 @@ def exercise(args, root):
         transport = direct if args.mode == "direct" else hls
         assert colors(args.ffmpeg, transport, 1, root, "before") == ["A"]
         if args.mode == "next":
-            version = json.loads((args.next_folder / "origin.json").read_text())[
-                "distribution_version"
-            ]
-            assert f'Next engine version version="{version}"' in (root / "server.log").read_text()
-        page = viewer.open(form_url, timeout=10).read().decode()
-        nonce = re.search(r'name="nonce" value="([^"]+)"', page)[1]
-        assert (timestamp(seam) - now()).total_seconds() > 175, "fixture lacks publication time"
+            identity = (
+                args.next_folder / "origin.json"
+                if args.next_folder else
+                Path(__file__).resolve().parents[2] / "scripts/release/next-patches/manifest.json"
+            )
+            version = json.loads(identity.read_text())["distribution_version"]
+            assert (
+                f'Next engine version version="{version}"'
+                in (root / "server.log").read_text()
+            )
+
+        def vote(session):
+            page = session.open(form_url, timeout=10).read().decode()
+            nonce = re.search(r'name="nonce" value="([^"]+)"', page)[1]
+            response = session.open(
+                form_url,
+                urlencode(dict(generation="test", nonce=nonce, code="005")).encode(),
+                timeout=10,
+            )
+            assert "request=" in response.geturl() and ">B<" in response.read().decode()
+            return response.geturl()
+
+        if args.on_air_code:
+            check_on_air_code(args.ffmpeg, transport, lambda: vote(viewer), root)
+            assert rows("SELECT Code FROM JukeboxOnAirRequest") == [("005",)]
+            return
+
+        if args.votes:
+            settings = build_opener()
+            codes = (
+                settings.open(origin + "/collections/jukebox?collection_id=10")
+                .read()
+                .decode()
+            )
+            assert "clip=15#item-cooldown" in codes
+            settings.open(
+                origin + "/admin-api/collections/jukebox/item-cooldown",
+                urlencode(
+                    dict(
+                        collection_id=10,
+                        generation="test",
+                        media_id=15,
+                        expected_video_minutes="",
+                        video_minutes="4",
+                    )
+                ).encode(),
+            ).read()
+            assert rows(
+                "SELECT VideoCooldownMinutes FROM JukeboxItemCooldown WHERE CollectionId=10 AND MediaItemId=15"
+            ) == [(4,)]
+        assert (
+            timestamp(seam) - now()
+        ).total_seconds() > 175, "fixture lacks publication time"
         assert active()[0][0] == 12, "A must still be playing at submission"
-        response = viewer.open(
-            form_url,
-            urlencode(dict(generation="test", nonce=nonce, code="005")).encode(),
-            timeout=10,
-        )
-        receipt = response.geturl()
-        assert "request=" in receipt and ">B<" in response.read().decode()
+        receipt = vote(viewer)
         linked = jukebox.wait_for(claim, 45, "next eligible reservation")
         assert len(linked) == 1 and linked[0][1] == seam, (linked, seam)
+        if args.votes:
+            second = build_opener(HTTPCookieProcessor(CookieJar()))
+            second_receipt = vote(second)
+            assert receipt != second_receipt
+            assert (
+                rows(
+                    "SELECT State,PlayoutItemId FROM JukeboxRequest WHERE MediaItemId=15 ORDER BY Id"
+                )
+                == [("Queued", linked[0][0])] * 2
+            )
         assert timestamp(seam).isoformat() in viewer.open(receipt).read().decode()
         print(f"{args.mode}: reserved {seam} inside the running hour", flush=True)
     with host():
@@ -332,7 +465,9 @@ def exercise(args, root):
         assert "result=saved" in saved.geturl(), saved.geturl()
         saved.read()
         jukebox.wait_for(
-            lambda: not rows("SELECT 1 FROM ScanPlayoutRefreshIntent WHERE PlayoutId=10"),
+            lambda: not rows(
+                "SELECT 1 FROM ScanPlayoutRefreshIntent WHERE PlayoutId=10"
+            ),
             60,
             "post-restart refresh",
         )
@@ -350,8 +485,13 @@ def exercise(args, root):
             observed = []
             for title in ["A", "C", "B"] if args.protected else ["A", "B"]:
                 current = active()[0]
-                assert current[0] == {"A": 12, "C": 13, "B": 15}[title], (title, current)
-                duration = max(1, int((timestamp(current[2]) - now()).total_seconds()) + 2)
+                assert current[0] == {"A": 12, "C": 13, "B": 15}[title], (
+                    title,
+                    current,
+                )
+                duration = max(
+                    1, int((timestamp(current[2]) - now()).total_seconds()) + 2
+                )
                 # A direct response is finite. Sample each ordinary clip while it is on air,
                 # and read the complete requested clip so its delivery can be confirmed.
                 observed.extend(
@@ -366,23 +506,92 @@ def exercise(args, root):
                 )
                 if title != "B":
                     jukebox.wait_for(
-                        lambda: now() >= timestamp(current[2]), duration + 5, "direct clip change"
+                        lambda: now() >= timestamp(current[2]),
+                        duration + 5,
+                        "direct clip change",
                     )
             return observed
 
         with ThreadPoolExecutor(2) as clients:
             orders = list(clients.map(watch, range(2)))
         expected = ["A", "C", "B"] if args.protected else ["A", "B"]
-        assert all(order[: len(expected)] == expected for order in orders), (expected, orders)
+        assert all(order[: len(expected)] == expected for order in orders), (
+            expected,
+            orders,
+        )
         jukebox.wait_for(
-            lambda: rows("SELECT State FROM JukeboxRequest WHERE MediaItemId=15") == [("Played",)],
+            lambda: rows("SELECT State FROM JukeboxRequest WHERE MediaItemId=15")
+            == [("Played",)] * (2 if args.votes else 1),
             25,
             "confirmed transmission",
         )
         assert rows(
             "SELECT State,count(*) FROM JukeboxEvent WHERE State IN ('Queued','Playing','Played') GROUP BY State ORDER BY State"
-        ) == [("Played", 1), ("Playing", 1), ("Queued", 1)]
+        ) == [
+            (state, 2 if args.votes else 1) for state in ("Played", "Playing", "Queued")
+        ]
         assert claim() == linked and "Played" in viewer.open(receipt).read().decode()
+        if args.votes:
+            assert "Played" in second.open(second_receipt).read().decode()
+            if not args.protected:
+                # The chronological draw after yellow would be green again. With no
+                # outstanding request the ordinary rotation must skip it for white.
+                following = rows(
+                    "SELECT MediaItemId,JukeboxRequestId FROM PlayoutItem "
+                    "WHERE PlayoutId=10 AND julianday(Start)>=julianday(?) ORDER BY Start LIMIT 2",
+                    (linked[0][2],),
+                )
+                assert following == [(14, None), (11, None)], following
+            third = build_opener(HTTPCookieProcessor(CookieJar()))
+            vote(third)
+            cutoff = timestamp(seam) + dt.timedelta(minutes=4)
+
+            def cooldown_observed():
+                state, scheduled = rows(
+                    "SELECT State,ScheduledStart FROM JukeboxRequest ORDER BY Id DESC LIMIT 1"
+                )[0]
+                return state == "Queued" and scheduled
+
+            next_start = jukebox.wait_for(
+                cooldown_observed, 65, "next request beyond the item cooldown"
+            )
+            assert timestamp(next_start) >= cutoff, (seam, next_start)
+            repeats = rows(
+                "SELECT Start FROM PlayoutItem WHERE MediaItemId=15 AND PlayoutId=10 AND julianday(Start)>julianday(?) AND julianday(Start)<julianday(?)",
+                (seam, cutoff.isoformat()),
+            )
+            assert not repeats, repeats
+            with sqlite3.connect(db) as conn:
+                # Two unscheduled blocks allow editing shared rules while the channel keeps running.
+                for block in (21, 22):
+                    conn.execute(
+                        "INSERT INTO Block(Id,BlockGroupId,Name,DateUpdated,Minutes,StopScheduling) SELECT ?,BlockGroupId,?,DateUpdated,Minutes,StopScheduling FROM Block WHERE Id=10",
+                        (block, f"Spacing fixture {block}"),
+                    )
+                    conn.execute(
+                        'INSERT INTO BlockItem("Index",BlockId,CollectionType,CollectionId,PlaybackOrder,IncludeInProgramGuide) VALUES(0,?,0,10,3,1)',
+                        (block,),
+                    )
+                graphic_id = conn.execute(
+                    "SELECT GraphicsElementId FROM JukeboxTickerGraphic WHERE AddonId='org.ersatzrs.fixture'"
+                ).fetchone()[0]
+            subprocess.run(
+                [
+                    "node",
+                    str(Path(__file__).with_name("jukebox_rotation_admin.cjs")),
+                    origin,
+                    str(graphic_id),
+                ],
+                check=True,
+                timeout=120,
+            )
+            assert rows(
+                "SELECT count(*),count(DISTINCT b.SmartShufflePresetId),min(json_extract(p.Policy,'$.after_items')) FROM BlockItem b JOIN SmartShufflePreset p ON p.Id=b.SmartShufflePresetId WHERE b.BlockId IN (21,22)"
+            ) == [(2, 1, 7)]
+            print(
+                f"{args.mode}: both votes fulfilled by one airing, next request {next_start} after cooldown from {seam}",
+                flush=True,
+            )
         print(
             f"{args.mode}: both viewers decoded {expected}, receipt and exactly one completion verified",
             flush=True,
@@ -392,12 +601,23 @@ def exercise(args, root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for argument in ("server", "ffmpeg", "site"):
-        parser.add_argument("--" + argument, type=lambda v: Path(v).resolve(), required=True)
+        parser.add_argument(
+            "--" + argument, type=lambda v: Path(v).resolve(), required=True
+        )
     parser.add_argument("--mode", choices=("direct", "hls", "next"), required=True)
     parser.add_argument("--next-folder", type=lambda v: Path(v).resolve())
+    parser.add_argument(
+        "--votes",
+        action="store_true",
+        help="verify distinct viewer votes and per-clip cooldown through the host",
+    )
     parser.add_argument("--protected", action="store_true")
+    parser.add_argument(
+        "--on-air-code", action="store_true",
+        help="decode one ongoing synthetic clip around a real request and verify its on-air notice",
+    )
     args = parser.parse_args()
-    if args.mode == "next" and args.next_folder is None:
+    if args.mode == "next" and args.next_folder is None and not args.on_air_code:
         parser.error("--mode next requires --next-folder for the qualified worker")
     with tempfile.TemporaryDirectory(prefix="ersatzrs-clip-change-") as work:
         exercise(args, Path(work))

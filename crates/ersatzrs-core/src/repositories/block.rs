@@ -29,8 +29,17 @@ pub struct BlockEditorOptionAdmin {
     pub name: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamedSmartShufflePreset {
+    pub id: EntityId,
+    pub name: String,
+    pub policy: SchedulingSmartShufflePolicy,
+    pub revision: i64,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BlockEditorOptionsAdmin {
+    pub spacing_presets: Vec<NamedSmartShufflePreset>,
     pub jukebox_collection_ids: std::collections::BTreeSet<EntityId>,
     pub collections: Vec<BlockEditorOptionAdmin>,
     pub shows: Vec<BlockEditorOptionAdmin>,
@@ -53,6 +62,7 @@ pub struct BlockItemAdmin {
     pub search_title: Option<String>,
     pub search_query: Option<String>,
     pub playback_order: PlaybackOrder,
+    pub smart_shuffle_preset_id: Option<EntityId>,
     pub smart_shuffle: Option<SchedulingSmartShufflePolicy>,
     pub include_in_program_guide: bool,
     pub disable_watermarks: bool,
@@ -106,5 +116,12 @@ pub trait BlockRepository: Send + Sync {
     ) -> Result<Vec<BlockEditorOptionAdmin>>;
     async fn search_shows_admin(&self, prefix: &str) -> Result<Vec<BlockEditorOptionAdmin>>;
     async fn search_seasons_admin(&self, prefix: &str) -> Result<Vec<BlockEditorOptionAdmin>>;
+    async fn spacing_presets(&self) -> Result<Vec<NamedSmartShufflePreset>>;
+    async fn save_spacing_preset(
+        &self,
+        name: &str,
+        policy: &SchedulingSmartShufflePolicy,
+        previous: Option<(EntityId, i64)>,
+    ) -> Result<EntityId>;
     async fn editor_options_admin(&self) -> Result<BlockEditorOptionsAdmin>;
 }

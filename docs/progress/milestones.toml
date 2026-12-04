@@ -20414,6 +20414,74 @@ hydration and progress checks passed, as did the paired Leptos build.
 '''
 
 [[milestone]]
+id         = 'p10b-06'
+phase      = 'Phase 10B — Video jukebox'
+title      = 'Operator-controlled rotation and shared viewer votes'
+status     = 'Complete'
+feature    = 'video-jukebox-addon-api'
+depends_on = ['p10b-05']
+acceptance = """
+1. Show effective repeat intervals next to selection codes. A clip override applies
+   to requests and ordinary rotation on a jukebox Block channel. An empty override
+   inherits, zero disables the interval and a fully cooling repertoire can stay on air.
+2. Installing the viewer add-on supplies an editable Graphics element with the
+   prototype's continuous code and title crawl. Existing installations acquire
+   the element and package updates preserve operator edits.
+3. Save a named Smart Shuffle preset and link two block items to it. Editing its
+   rules affects the next build for both. Existing local and inherited policies
+   retain their semantics.
+4. Use synthetic media in an isolated WSL host and database. Submit distinct
+   votes for the same clip, confirm one shared airing and a Played receipt for
+   each viewer. Verify the following request and rotation respect the item interval.
+"""
+evidence = """
+The focused scheduling fixture exercises a cooling clip, the exact expiration
+boundary and the ordinary fallback. A SQLite upgrade and reinstall trial preserved
+the renamed ticker element. In the WSL2 direct MPEG-TS trial, two independent
+viewer sessions reserved one playout item. After restart both decoded red then
+green and each receipt recorded one Queued, Playing and Played transition.
+Green started at 14:04:42 UTC. The ordinary rotation skipped the cooling green
+clip after yellow and continued with white. A new request for green scheduled
+at 14:12:08 with a four-minute clip override. A second fresh database repeated
+the trial with starts of 14:14:04 and 14:20:52 UTC. Playwright saved a seven-minute
+override, edited the installed ticker style, and updated one named preset from
+three to seven intervening items across two linked blocks. Reproduce with
+scripts/e2e/jukebox_clip_change.py --votes --mode direct (scripts/e2e/README.md).
+The 37 focused Rust tests passed, including joining votes during playback,
+one completion event per viewer, ordinary rotation at expiry, copying a linked
+Block preset and native/Next ticker rendering with FFmpeg 9.
+"""
+
+[[milestone]]
+id         = 'p10b-07'
+phase      = 'Phase 10B — Video jukebox'
+title      = 'Show approved request codes on air'
+status     = 'Complete'
+feature    = 'video-jukebox-addon-api'
+depends_on = ['p10b-06']
+acceptance = """
+While a synthetic clip is on air, request another clip. Decode the same public
+stream before, during and after the notice. The crawl yields to the requested
+three-digit code for about three seconds, then returns without interrupting
+the underlying video. Prove approval, channel and collection scope,
+idempotency, and expiry. Exercise native direct MPEG-TS, native HLS and the
+Next canvas path.
+"""
+evidence = """
+The isolated WSL2 host used five generated clips, FFmpeg 9.0.0, and a fresh
+SQLite database for each delivery mode. Native direct MPEG-TS, native HLS and
+managed Next HLS (0.2.9-e9c1a7be-ersatzrs.1) each decoded the moving crawl,
+centered code 005 for 3.0 seconds and the restored crawl on one continuous
+connection. The red source remained visible throughout. The HLS decoder
+started at the newest available segment and sampled across the normal
+publication delay. Reproduce with scripts/e2e/jukebox_clip_change.py --on-air-code.
+The general streaming smoke and all 93 TSDuck playback checks passed.
+All 26 focused Rust tests and strict infra Clippy passed. The new tests
+cover approval, idempotency, exact expiry and the channel and repertoire
+boundary. The reviewed FFmpeg snapshot includes the live switch filter.
+"""
+
+[[milestone]]
 id         = 'oad-01'
 phase      = 'Post-Phase 10 — Official add-on distribution and Sources UX'
 title      = 'Start new profiles with a bundled official add-on repository'

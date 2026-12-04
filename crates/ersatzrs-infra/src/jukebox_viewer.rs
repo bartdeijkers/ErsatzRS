@@ -412,7 +412,8 @@ pub async fn unbind(pool: &DbPool, channel: i64) -> Result<()> {
 // An unrelated current Block source has no viewer edition. Before a first item
 // exists, operators can inspect the channel's configured default.
 macro_rules! active_edition_query {
-    ($projection:literal, $suffix:literal) => { concat!($projection, " FROM PublishedJukeboxViewer v WHERE v.ChannelId=?1 AND v.CollectionId=COALESCE((
+    ($projection:literal, $suffix:literal) => { active_edition_query!($projection, "", $suffix) };
+    ($projection:literal, $joins:literal, $suffix:literal) => { concat!($projection, " FROM PublishedJukeboxViewer v ", $joins, " WHERE v.ChannelId=?1 AND v.CollectionId=COALESCE((
     SELECT CASE WHEN pi.FillerKind=0 AND json_valid(pi.CollectionKey) THEN
         CASE WHEN json_extract(pi.CollectionKey,'$.CollectionType')=0 THEN COALESCE(json_extract(pi.CollectionKey,'$.CollectionId'),-1) ELSE -1 END ELSE -1 END
     FROM PlayoutItem pi JOIN Playout p ON p.Id=pi.PlayoutId
@@ -523,13 +524,72 @@ pub async fn ticker_enabled_at_connection(
     channel: i64,
     at: ersatzrs_time::DateTime<ersatzrs_time::Utc>,
 ) -> Result<bool> {
-    let sql = active_edition_query!("SELECT EXISTS(SELECT 1", ")");
+    let sql = active_edition_query!(
+        "SELECT EXISTS(SELECT 1",
+        "JOIN JukeboxEditionTicker g ON g.CollectionId=v.CollectionId",
+        ")"
+    );
     Ok(sqlx::query_scalar(sql)
         .bind(channel)
         .bind(crate::repositories::common::encode_datetime(at))
         .fetch_one(db)
         .await?)
 }
+pub(crate) struct TickerSource {
+    pub collection_id: i64,
+    pub edition: ViewerEdition,
+    pub element_id: i64,
+    pub template: String,
+    pub z_index: i32,
+}
+
+/// Read the editable overlay and its active catalogue in one `SQLite` snapshot.
+pub(crate) async fn ticker_source(
+    pool: &DbPool,
+    channel: i64,
+    at: ersatzrs_time::DateTime<ersatzrs_time::Utc>,
+) -> Result<Option<TickerSource>> {
+    let sql = active_edition_query!(
+        "SELECT v.CollectionId,v.Document,g.Id,g.Template,g.ZIndex",
+        "JOIN JukeboxEditionTicker g ON g.CollectionId=v.CollectionId",
+        ""
+    );
+    let row: Option<(i64, String, i64, String, i32)> = sqlx::query_as(sql)
+        .bind(channel)
+        .bind(crate::repositories::common::encode_datetime(at))
+        .fetch_optional(pool)
+        .await?;
+    row.map(|(collection_id, doc, element_id, template, z_index)| {
+        Ok(TickerSource {
+            collection_id,
+            edition: serde_json::from_str(&doc)?,
+            element_id,
+            template,
+            z_index,
+        })
+    })
+    .transpose()
+}
+
+pub(crate) async fn on_air_code(
+    pool: &DbPool,
+    channel_id: i64,
+    collection_id: i64,
+    now_ms: i64,
+) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT n.Code FROM JukeboxOnAirRequest n JOIN JukeboxRequest r ON r.Id=n.RequestId
+         WHERE n.ChannelId=?1 AND n.CollectionId=?2 AND n.StartMs>?3-3000 AND n.StartMs<=?3
+             AND r.State NOT IN ('Cancelled','Rejected','Expired')
+         ORDER BY n.StartMs DESC LIMIT 1",
+    )
+    .bind(channel_id)
+    .bind(collection_id)
+    .bind(now_ms)
+    .fetch_optional(pool)
+    .await?)
+}
+
 /// Check ticker availability on the channel now.
 ///
 /// # Errors
@@ -565,6 +625,22 @@ pub async fn published_catalog_at(
         .map(|(_, _, doc)| serde_json::from_str(&doc))
         .transpose()?)
 }
+/// Check whether the channel has an active published viewer edition.
+///
+/// # Errors
+/// Returns a storage error if the active occurrence cannot be resolved.
+pub async fn viewer_available(pool: &DbPool, channel: i64) -> Result<bool> {
+    Ok(
+        sqlx::query_scalar(active_edition_query!("SELECT EXISTS(SELECT 1", ")"))
+            .bind(channel)
+            .bind(crate::repositories::common::encode_datetime(
+                ersatzrs_time::Utc::now(),
+            ))
+            .fetch_one(pool)
+            .await?,
+    )
+}
+
 /// Read the edition currently available to viewers.
 ///
 /// # Errors

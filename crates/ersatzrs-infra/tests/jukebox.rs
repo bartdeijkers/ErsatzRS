@@ -58,6 +58,77 @@ fn recorded(outcome: SubmitOutcome) -> VideoRequest {
 }
 
 #[tokio::test]
+async fn jukebox_on_air_requests_queue_on_first_approval() {
+    let pool = common::test_db().await;
+    seed_catalog(&pool).await;
+    sqlx::raw_sql(
+        r#"UPDATE FFmpegProfile SET TranscodeVideo=1,VideoFormat=1;
+           INSERT INTO AddonInstallation(AddonId,Version,Enabled,PackageSha256,ContentSha256,ManifestJson,InstallPath,InstalledAt,UpdatedAt)
+           VALUES ('viewer','1',1,'digest','digest','{"capabilities":[{"id":"jukebox.viewer.v1"}]}','fixture','2026-01-01','2026-01-01');
+           INSERT INTO JukeboxEdition(CollectionId,AddonId,ContentSha256,Generation,Document)
+           VALUES(1,'viewer','digest','test','{"entries":[{"media_item_id":1,"code":"003"},{"media_item_id":11,"code":"005"}]}');
+           INSERT INTO JukeboxViewerBinding VALUES(1,1,1);"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let repo = make_repositories(pool.clone()).jukebox;
+    let now = common::fixed_time();
+    let pending = recorded(
+        repo.submit(&submission("manual", 1), Admission::Moderate, now)
+            .await
+            .unwrap(),
+    );
+    let announcements = || {
+        sqlx::query_as::<_, (i64, i64, String, i64)>(
+            "SELECT ChannelId,CollectionId,Code,StartMs FROM JukeboxOnAirRequest ORDER BY StartMs",
+        )
+        .fetch_all(&pool)
+    };
+    assert!(announcements().await.unwrap().is_empty());
+    let approved = submission("automatic", 11);
+    for _ in 0..2 {
+        repo.submit(&approved, Admission::AutoApprove, now)
+            .await
+            .unwrap();
+    }
+    let rejected = recorded(
+        repo.submit(&submission("duplicate", 11), Admission::AutoApprove, now)
+            .await
+            .unwrap(),
+    );
+    assert_eq!(rejected.state, RequestState::Rejected);
+    repo.review(
+        1,
+        pending.id,
+        RequestActor::Operator,
+        Review::Approve,
+        now + Duration::seconds(1),
+    )
+    .await
+    .unwrap();
+    let start = now.timestamp_millis();
+    assert_eq!(
+        announcements().await.unwrap(),
+        [
+            (1, 1, "005".to_owned(), start),
+            (1, 1, "003".to_owned(), start + 3000)
+        ]
+    );
+    let later = Submission {
+        requester_id: "another viewer".into(),
+        ..submission("new vote", 11)
+    };
+    repo.submit(&later, Admission::AutoApprove, now + Duration::seconds(10))
+        .await
+        .unwrap();
+    assert_eq!(
+        announcements().await.unwrap(),
+        [(1, 1, "005".to_owned(), start + 10_000)]
+    );
+}
+
+#[tokio::test]
 async fn jukebox_migration_concurrent_replay_survives_restart() {
     let dir = tempfile::tempdir().unwrap();
     let url = format!("sqlite://{}", dir.path().join("jukebox.db").display());
@@ -110,7 +181,7 @@ async fn jukebox_duplicate_quota_and_expiry_are_scoped() {
             .unwrap(),
     );
     let duplicate = Submission {
-        source_id: "two".into(),
+        idempotency_key: "second-attempt".into(),
         ..original.clone()
     };
     let rejected = recorded(
@@ -139,7 +210,7 @@ async fn jukebox_duplicate_quota_and_expiry_are_scoped() {
         )
         .await
         .is_err());
-    for media in 2..=10 {
+    for media in 2..=9 {
         let sub = submission(&media.to_string(), media);
         assert_eq!(
             recorded(repo.submit(&sub, Admission::Moderate, now).await.unwrap()).state,
@@ -221,6 +292,89 @@ async fn jukebox_deleted_media_fails_unclaimed_requests_once_and_preserves_histo
             1
         );
     }
+}
+
+#[tokio::test]
+async fn jukebox_votes_before_and_during_playback_share_one_confirmation() {
+    use ersatzrs_domain::jukebox::PlaybackObservation;
+    let pool = common::test_db().await;
+    seed_catalog(&pool).await;
+    sqlx::query("INSERT INTO Playout(Id,ChannelId,ScheduleKind,Seed) VALUES(1,1,1,0)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let repo = make_repositories(pool.clone()).jukebox;
+    let now = ersatzrs_time::Utc::now();
+    let vote = |who: &str| Submission {
+        requester_id: who.to_owned(),
+        ..submission(who, 1)
+    };
+    let lead = recorded(
+        repo.submit(&vote("one"), Admission::AutoApprove, now)
+            .await
+            .unwrap(),
+    );
+    let early = recorded(
+        repo.submit(&vote("two"), Admission::AutoApprove, now)
+            .await
+            .unwrap(),
+    );
+    let pending = recorded(
+        repo.submit(&vote("pending"), Admission::Moderate, now)
+            .await
+            .unwrap(),
+    );
+    let cancelled = recorded(
+        repo.submit(&vote("cancelled"), Admission::Moderate, now)
+            .await
+            .unwrap(),
+    );
+    repo.review(1, cancelled.id, RequestActor::Operator, Review::Cancel, now)
+        .await
+        .unwrap();
+    let item = sqlx::query("INSERT INTO PlayoutItem(PlayoutId,MediaItemId,Start,Finish,OutPoint,InPoint,GuideGroup,FillerKind,DisableWatermarks,JukeboxRequestId)
+       VALUES(1,1,?,?,'00:03:00','00:00:00',1,0,0,?)").bind(now.to_rfc3339()).bind((now+Duration::minutes(3)).to_rfc3339())
+       .bind(lead.id).execute(&pool).await.unwrap().last_insert_rowid();
+    repo.recover(now).await.unwrap();
+    repo.observe(item, PlaybackObservation::Completed, now)
+        .await
+        .unwrap();
+    let state = |id| {
+        sqlx::query_scalar::<_, String>("SELECT State FROM JukeboxRequest WHERE Id=?")
+            .bind(id)
+            .fetch_one(&pool)
+    };
+    assert_eq!(state(early.id).await.unwrap(), "Queued");
+    repo.observe(item, PlaybackObservation::Started, now)
+        .await
+        .unwrap();
+    let late = recorded(
+        repo.submit(&vote("late"), Admission::AutoApprove, now)
+            .await
+            .unwrap(),
+    );
+    assert_eq!(late.state, RequestState::Playing);
+    for _ in 0..2 {
+        repo.observe(
+            item,
+            PlaybackObservation::Completed,
+            now + Duration::minutes(3),
+        )
+        .await
+        .unwrap();
+    }
+    for id in [lead.id, early.id, late.id, pending.id] {
+        assert_eq!(state(id).await.unwrap(), "Played");
+        let events: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM JukeboxEvent WHERE RequestId=? AND State='Played'",
+        )
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(events, 1);
+    }
+    assert_eq!(state(cancelled.id).await.unwrap(), "Cancelled");
 }
 
 #[tokio::test]

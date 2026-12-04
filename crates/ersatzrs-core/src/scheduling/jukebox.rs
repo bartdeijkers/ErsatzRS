@@ -71,12 +71,20 @@ pub struct RotationRequest {
     pub deferred: Vec<Range<DateTime<Utc>>>,
 }
 
+/// Repeat rules for ordinary rotation in one published jukebox collection.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CollectionRotation {
+    pub defaults: JukeboxCooldowns,
+    pub video_minutes: BTreeMap<EntityId, u32>,
+}
+
 /// Snapshot for one build. The publication transaction independently checks
 /// eligibility, expiry, cancellation and ownership before committing each item.
 #[derive(Clone, Debug, PartialEq)]
 pub struct JukeboxRotation {
     pub not_before: DateTime<Utc>,
     pub requests: Vec<RotationRequest>,
+    pub collections: BTreeMap<EntityId, CollectionRotation>,
     pub artist_keys: BTreeMap<EntityId, BTreeSet<String>>,
     pub prior_starts: BTreeMap<EntityId, DateTime<Utc>>,
     pub prior_artist_starts: BTreeMap<String, DateTime<Utc>>,
@@ -109,7 +117,7 @@ impl JukeboxRotation {
                 || result
                     .added_items
                     .iter()
-                    .any(|i| i.jukebox_request_id == Some(request.id))
+                    .any(|i| i.jukebox_request_id.is_some() && i.media_item_id == request.media_id)
             {
                 continue;
             }
@@ -127,6 +135,26 @@ impl JukeboxRotation {
             }
         }
         None
+    }
+
+    pub(super) fn ordinary_permitted(
+        &self,
+        policy: &CollectionRotation,
+        video: EntityId,
+        start: DateTime<Utc>,
+        existing: &[PlayoutItem],
+        result: &SchedulingResult,
+    ) -> bool {
+        let intervals = JukeboxCooldowns {
+            video_minutes: policy
+                .video_minutes
+                .get(&video)
+                .copied()
+                .unwrap_or(policy.defaults.video_minutes),
+            ..policy.defaults
+        };
+        let (last_video, last_artist) = self.last_starts(video, start, existing, result, None);
+        intervals.permits(start, last_video, last_artist)
     }
 
     fn last_starts(

@@ -25,7 +25,7 @@ impl JukeboxMonitoring for SqliteJukeboxRepository {
                   AND v."CollectionId"=b."CollectionId")) AS unavailable_viewers,
             (SELECT COUNT(*) FROM "JukeboxRequest" r WHERE r."State" IN ('Queued','Playing') AND
                 (julianday(r."ScheduledFinish")<julianday(?1) OR NOT EXISTS
-                (SELECT 1 FROM "PlayoutItem" p WHERE p."JukeboxRequestId"=r."Id"))) AS stalled,
+                (SELECT 1 FROM "PlayoutItem" p WHERE p."Id"=r."PlayoutItemId" AND p."JukeboxRequestId" IS NOT NULL AND p."MediaItemId"=r."MediaItemId"))) AS stalled,
             (SELECT COUNT(*) FROM "JukeboxRequest" WHERE "State"='Failed' AND "UpdatedAt">?2 AND
                 "Reason" IN ('scheduling_retries_exhausted','playback_failed','completion_unconfirmed')) AS failed"#,
         )

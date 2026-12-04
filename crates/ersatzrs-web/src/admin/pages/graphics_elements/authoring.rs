@@ -239,14 +239,13 @@ pub(super) fn html(
                 "text",
                 "",
             ),
-            "Subtitle" => input(
+            "Subtitle" => textarea(
                 &mut html,
                 &fields,
                 language,
                 "template",
                 TextKey::Template,
-                "text",
-                "",
+                r#"rows="12""#,
             ),
             "Motion" => {
                 input(
