@@ -63,6 +63,14 @@ source/runtime identities, failed history and acceptance receipts.
 """
 
 [[debt]]
+id = 'ucu19-vulkan-accel'
+description = 'Port upstream Vulkan hardware acceleration (row 318, 933ca885): the Vulkan acceleration kind, Next channel configuration, describe/probe hardware checks, H.264/HEVC profile validation and Health, together with the Next release that carries it.'
+discovered = '2026-12-04'
+adr = '0135'
+evidence = 'Upstream 933ca885 targets the unreleased Next build v0.2.10-29418428-develop. Maintainer decision 2026-12-04: wait for the upstream Next release (v0.2.10 or later) and port Vulkan in that release round, not against a develop build.'
+resolved = false
+
+[[debt]]
 id = 'ucu18-next-probe-error-health'
 description = 'Check whether ErsatzRS Health includes the Next accel/encoder probe error in software-encode warnings, as upstream HardwareAccelerationHealthCheck does since 575e83b5, and port the message detail if it is missing.'
 discovered = '2026-12-02'
