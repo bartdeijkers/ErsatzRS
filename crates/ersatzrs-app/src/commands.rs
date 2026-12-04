@@ -404,6 +404,8 @@ pub struct SaveDecoTemplate {
 pub struct SaveCollection {
     pub id: EntityId,
     pub name: String,
+    /// Explicitly designate the collection as a jukebox repertoire.
+    pub prepare_jukebox: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2772,7 +2774,7 @@ pub async fn save_collection(
         return validation_error("name", "Collection name must be unique");
     }
     repository
-        .save_admin(command.id, name)
+        .save_admin(command.id, name, command.prepare_jukebox)
         .await
         .map_err(Into::into)
 }
@@ -8054,6 +8056,7 @@ mod tests {
             &self,
             id: EntityId,
             name: &str,
+            _prepare_jukebox: bool,
         ) -> ersatzrs_core::repositories::Result<EntityId> {
             self.saved
                 .lock()
@@ -9647,6 +9650,7 @@ mod tests {
 
         let result = save_collection(
             SaveCollection {
+                prepare_jukebox: false,
                 id: 0,
                 name: "  Existing  ".to_owned(),
             },

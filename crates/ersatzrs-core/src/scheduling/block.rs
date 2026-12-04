@@ -4,6 +4,7 @@ mod preservation_tests;
 
 #[path = "block_preservation.rs"]
 mod preservation;
+pub use preservation::validate_block_history_through;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -509,6 +510,11 @@ fn schedule_block_items(
     let block_finish = block.start + block.duration;
     let mut current_time = next_block_boundary(request, block, result);
 
+    if request.mode == super::PlayoutBuildMode::Refresh
+        && request.reference_data.preservation == super::PlayoutPreservation::KeepCurrent
+    {
+        current_time = current_time.max(request.start);
+    }
     for block_item in &block.items {
         if current_time >= block_finish {
             break;

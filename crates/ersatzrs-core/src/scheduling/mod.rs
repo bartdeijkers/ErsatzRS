@@ -25,9 +25,9 @@ use serde::{Deserialize, Serialize};
 use crate::repositories::Result as RepositoryResult;
 
 pub use block::{
-    BlockDefinition, BlockKey, BlockSchedulingEngine, BlockTemplate, BlockTemplateItem,
-    BlockTemplateSchedule, EffectiveBlock, EffectiveBlockItem, EffectiveBreakContent,
-    EffectiveDeco, EffectiveDecoSelection, EffectiveDecoTemplateItem,
+    validate_block_history_through, BlockDefinition, BlockKey, BlockSchedulingEngine,
+    BlockTemplate, BlockTemplateItem, BlockTemplateSchedule, EffectiveBlock, EffectiveBlockItem,
+    EffectiveBreakContent, EffectiveDeco, EffectiveDecoSelection, EffectiveDecoTemplateItem,
 };
 pub use classic::{
     audit_classic_refresh_checkpoint, audit_classic_runtime_state,

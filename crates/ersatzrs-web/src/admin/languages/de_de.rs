@@ -299,7 +299,7 @@ impl LanguageStrings for GermanStrings {
         )
     }
 
-    fn added_items_to_collection(&self, count: usize) -> String {
+    fn added_items_to_collection(&self, count: u64) -> String {
         format!("{count} Elemente zur Sammlung hinzugefügt")
     }
 
@@ -667,6 +667,7 @@ pub fn text(key: TextKey) -> &'static str {
             "Optionen konnten nicht gespeichert oder geladen werden. Entwurf, Auswahl oder Paketschema wurden möglicherweise geändert. Laden Sie den Editor neu und versuchen Sie es erneut."
         }
         TextKey::AddonOptionsNone => "Dieses Paket definiert keine Optionen.",
+        TextKey::JukeboxPrepareCollection => "Als Jukebox-Sammlung vorbereiten",
         TextKey::JukeboxCollections => "Jukebox-Sammlungen",
         TextKey::JukeboxChannel => "Kanal-Jukebox",
         TextKey::JukeboxPublish => "Clipcodes veröffentlichen",

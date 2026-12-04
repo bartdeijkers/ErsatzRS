@@ -5560,3 +5560,53 @@ discovered  = '2026-10-09'
 adr         = '0118'
 resolved    = true
 evidence    = 'Retired by maintainer scope decision on 2026-12-02. OAD-04 records the completed trials and unverified package and workspace coverage. The separate proof obligation was withdrawn.'
+
+[[debt]]
+feature     = 'video-jukebox-addon-api'
+id          = 'jukebox-artist-add-expands-music-videos'
+description = '''
+When the operator adds one or more artists to an explicitly selected jukebox
+collection, store their current music videos as individual members. All other
+collection and playlist types must preserve their existing add behavior.
+Compatibility with earlier jukebox collections that store artist memberships
+is outside scope. The maintainer will recreate the test collection after
+implementation.
+
+Use a newly created jukebox collection to verify a single artist, overlapping
+artist selections and a repeated add. Edit individual clip memberships before
+the first publication. Scan another video by the same artist and add the artist
+again to include it.
+After explicit publication, verify one code per eligible clip and the same
+assignments on the viewer page and ticker for the active collection.
+An existing direct member must retain its playback settings and an identical
+default membership must occur once. Removing one added clip must leave its
+siblings available. Compare the same artist-add action for a regular
+collection and a playlist against their current membership behavior.
+'''
+discovered  = '2026-12-03'
+evidence    = '''
+Windows v1.5.0-beta.1 stored artists as collection members, while publication
+read direct clips. Adding clips individually grew the catalogue from 4 to 748.
+On Linux x64, the artist_membership SQLite regression verified a prepared
+collection before publication, a repeated add, newly scanned clips, individual
+removal, existing playback settings and ordinary collection and playlist adds.
+The jukebox_viewer.py browser trial installed the official video-jukebox
+0.2.0 package built from ErsatzRS-addons 2231a45c85960319fc8236d5b8775cf0b8873d40.
+It created a repertoire, added its artist twice from artist detail and
+published two unique clip codes on the public viewer.
+The same trial verified daypart selection, shared editions and private receipts.
+The viewer and ticker read the same active edition via published_catalog_at.
+The graphics regression verifies the edition code and title in the native
+ticker artifact and its qualified Next projection.
+'''
+adr         = '0142'
+resolved    = true
+
+[[debt]]
+feature     = 'video-jukebox-addon-api'
+id          = 'jukebox-request-waits-across-clip-changes'
+description = 'An approved request can remain unscheduled while ordinary clips continue. Reserve the first eligible clip change inside a running Block and expose the committed start or reason for waiting.'
+discovered  = '2026-12-03'
+evidence    = 'Completed under p10b-05. Both viewers saw A then B or protected A, C, B on all three public transports. Reservations survived restart and refresh with pruned history, receipts matched the scheduled change and each request completed once.'
+adr         = '0141'
+resolved    = true

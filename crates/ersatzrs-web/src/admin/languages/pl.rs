@@ -290,7 +290,7 @@ impl LanguageStrings for PolishStrings {
         format!("Wybierz playlistę, do której dodać {count} zaznaczonych elementów")
     }
 
-    fn added_items_to_collection(&self, count: usize) -> String {
+    fn added_items_to_collection(&self, count: u64) -> String {
         format!("Dodano {count} elementów do kolekcji")
     }
 
@@ -1400,6 +1400,7 @@ pub fn text(key: TextKey) -> &'static str {
             "Nie można zapisać lub załadować opcji. Wersja robocza, wybór lub schemat pakietu mogły się zmienić. Odśwież edytor i spróbuj ponownie."
         }
         TextKey::AddonOptionsNone => "Ten pakiet nie definiuje opcji.",
+        TextKey::JukeboxPrepareCollection => "Przygotuj jako kolekcję szafy grającej",
         TextKey::JukeboxCollections => "Kolekcje szafy grającej",
         TextKey::JukeboxChannel => "Szafa grająca kanału",
         TextKey::JukeboxPublish => "Opublikuj kody teledysków",

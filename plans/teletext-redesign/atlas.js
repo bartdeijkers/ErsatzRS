@@ -1,5 +1,5 @@
 // Offline controls for the design prototype. Only the fictional channel is stored.
-(() => {
+(async () => {
   const byId = id => document.getElementById(id);
   // The live admin selects its theme server-side. The offline review defaults
   // to the observed dark shell and accepts ?theme=light for the other palette.
@@ -85,10 +85,14 @@
     return shown.length ? shown : [builtIn[0]];
   }
 
+  function defaultSubpageTitle(item, period, rangeOverride) {
+    return item.template === 'guide' && (rangeOverride || period === 'late') ? periods[period] : item.title;
+  }
+
   function subpageValues(item, key) {
     const saved = item.subpages?.[key] ?? {};
     const period = saved.period ?? (key === 'late' || item.period === 'late' ? 'late' : 'early');
-    const title = saved.title ?? (key === 'late' ? periods.late : item.title);
+    const title = saved.title ?? defaultSubpageTitle(item, period, saved.period !== undefined);
     const label = saved.title ?? (item.template === 'guide' ? periods[period] : title);
     return {title, label, period, source: saved.source ?? item.source, message: saved.message ?? item.message};
   }
@@ -145,7 +149,7 @@
       }
       if (Object.keys(links).length) record.colourLinks = links;
     }
-    if (item.subpages) record.subpages = readSubpages(item);
+    if (item.subpages && Object.keys(item.subpages).length) record.subpages = readSubpages(item);
     return record;
   }
 
@@ -179,8 +183,40 @@
   const pageInput = byId('page-number');
   const guideToggle = byId('guide-enabled');
   const saveStatus = byId('save-status');
+  const saveButton = byId('channel-settings').querySelector('button');
   const saveHint = saveStatus.textContent;
   const storageKey = 'ersatzrs.design.page-atlas.northline.pages.v2';
+
+  function openChannelDatabase() {
+    return new Promise((resolve, reject) => {
+      const request = indexedDB.open('ersatzrs.design.page-atlas', 1);
+      request.onupgradeneeded = () => request.result.createObjectStore('channels');
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onversionchange = () => db.close();
+        resolve(db);
+      };
+    });
+  }
+
+  function withStoredChannel(db, mode, action) {
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction('channels', mode);
+      const store = transaction.objectStore('channels');
+      const read = store.get(storageKey);
+      let result;
+      read.onsuccess = () => {
+        try { result = action(read.result ?? null, store); }
+        catch (error) {
+          transaction.abort();
+          reject(error);
+        }
+      };
+      transaction.oncomplete = () => resolve(result);
+      transaction.onabort = () => reject(transaction.error);
+    });
+  }
   const initial = {
     guideEnabled: true, selectedGuideEnabled: true,
     pages: {200: 'Guide index', 201: 'Today', 202: 'Today', 310: 'Station notes'}, revision: 8,
@@ -188,6 +224,7 @@
   };
   // Older local drafts store just the title; the catalog key was their page number.
   function readPages(records) {
+    if (!records || typeof records !== 'object' || Array.isArray(records)) throw new Error('Invalid local page set');
     const pages = {};
     const numbers = new Set();
     for (const [id, record] of Object.entries(records)) {
@@ -206,21 +243,40 @@
     }
     return pages;
   }
-  let model = { ...initial, pages: readPages(initial.pages), selectedPages: readPages(initial.selectedPages) };
-  let storedChannel = null;
-  try {
-    storedChannel = localStorage.getItem(storageKey);
-    const saved = JSON.parse(storedChannel);
-    if (saved && [saved.revision, saved.generation, saved.selectedRevision].every(Number.isSafeInteger)
-        && saved.pages && saved.selectedPages) {
-      model = {
-        guideEnabled: saved.guideEnabled !== false, selectedGuideEnabled: saved.selectedGuideEnabled !== false,
-        revision: saved.revision, pages: readPages(saved.pages), theme: readTheme(saved.theme),
-        generation: saved.generation, selectedRevision: saved.selectedRevision,
-        selectedPages: readPages(saved.selectedPages), selectedTheme: readTheme(saved.selectedTheme),
-      };
+  function decodeChannel(raw) {
+    const saved = raw === null ? initial : JSON.parse(raw);
+    if (!saved || ![saved.revision, saved.generation, saved.selectedRevision].every(Number.isSafeInteger)) {
+      throw new Error('Invalid stored channel');
     }
-  } catch { /* Private browsing may restrict storage for local files. */ }
+    return {
+      guideEnabled: saved.guideEnabled !== false, selectedGuideEnabled: saved.selectedGuideEnabled !== false,
+      revision: saved.revision, pages: readPages(saved.pages), theme: readTheme(saved.theme),
+      generation: saved.generation, selectedRevision: saved.selectedRevision,
+      selectedPages: readPages(saved.selectedPages), selectedTheme: readTheme(saved.selectedTheme),
+    };
+  }
+  let model = decodeChannel(null);
+  let storedChannel = null;
+  let channelDatabase = null;
+  let legacy = null;
+  try { legacy = localStorage.getItem(storageKey); } catch { /* Optional legacy edition. */ }
+  try {
+    channelDatabase = await openChannelDatabase();
+    const loaded = await withStoredChannel(channelDatabase, 'readwrite', (stored, store) => {
+      const raw = stored ?? legacy;
+      const channel = decodeChannel(raw);
+      if (stored === null && raw !== null) store.put(raw, storageKey);
+      return {raw, channel};
+    });
+    model = loaded.channel;
+    storedChannel = loaded.raw;
+  } catch {
+    channelDatabase?.close();
+    channelDatabase = null;
+    try { model = decodeChannel(legacy); } catch { /* Keep the starter draft editable. */ }
+  }
+  // Inspecting a newer edition must preserve the draft's model and compare-and-save token.
+  let publication = channelDatabase ? model : null;
 
   let lastPage = '#p200';
   let published = false;
@@ -231,9 +287,22 @@
   let guideEnabled = model.guideEnabled;
   guideToggle.disabled = false;
   const pendingNumbers = new Map();
-  const dirtyDraft = () => guideEnabled !== model.guideEnabled || pendingNumbers.size > 0 || JSON.stringify(model.pages) !== JSON.stringify(working)
+  function sameSettings(left, right, field) {
+    if (left === right) return true;
+    if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false;
+    const keys = Object.keys(left);
+    const otherKeys = Object.keys(right);
+    if (keys.length !== otherKeys.length) return false;
+    if (field === 'subpages') {
+      const extras = keys.filter(key => key.startsWith('extra'));
+      const otherExtras = otherKeys.filter(key => key.startsWith('extra'));
+      if (extras.some((key, index) => key !== otherExtras[index])) return false;
+    }
+    return keys.every(key => Object.hasOwn(right, key) && sameSettings(left[key], right[key], key));
+  }
+  const dirtyDraft = () => guideEnabled !== model.guideEnabled || pendingNumbers.size > 0 || !sameSettings(model.pages, working)
     || (Object.values(working).some(item => templates[item.template].owner === 'TV guide add-on')
-      && JSON.stringify(readTheme(model.theme)) !== JSON.stringify(libraryTheme));
+      && !sameSettings(model.theme, libraryTheme));
   const rows = new Map();
   const cycleButton = byId('cycle-preview');
   const progressLine = byId('cycle-progress');
@@ -245,28 +314,36 @@
   let operation = '';
   let editing = '';
   const pad = value => String(value).padStart(2, '0');
-  function visiblePages() {
-    if (!published) return working;
-    if (model.selectedGuideEnabled) return model.selectedPages;
-    return Object.fromEntries(Object.entries(model.selectedPages).filter(([, item]) => !isGuidePage(item)));
+  function publishedPages() {
+    if (!publication) return {};
+    if (publication.selectedGuideEnabled) return publication.selectedPages;
+    return Object.fromEntries(Object.entries(publication.selectedPages).filter(([, item]) => !isGuidePage(item)));
   }
+  const visiblePages = () => published ? publishedPages() : working;
   const pageHash = (id, part = 1) =>
-    '#' + (published ? 'g' : 'p') + (published ? model.selectedPages : working)[id].number + (part > 1 ? '-' + part : '');
+    '#' + (published ? 'g' : 'p') + (published ? publication.selectedPages : working)[id].number + (part > 1 ? '-' + part : '');
   const orderedIds = pages => Object.keys(pages).sort((a, b) => Number(pages[a].number) - Number(pages[b].number));
   const lookup = (pages, number) => Object.keys(pages).find(id => pages[id].number === number);
 
-  function persist(next) {
+  async function persist(next) {
+    if (!channelDatabase) {
+      saveStatus.textContent = 'Publiceren mislukt. Sta IndexedDB-opslag toe en herlaad de pagina.';
+      return false;
+    }
     try {
-      if (localStorage.getItem(storageKey) !== storedChannel) {
+      const snapshot = next === model ? storedChannel : JSON.stringify(next);
+      const accepted = await withStoredChannel(channelDatabase, 'readwrite', (stored, store) => {
+        if (stored !== storedChannel) return false;
+        if (snapshot !== stored) store.put(snapshot, storageKey);
+        return true;
+      });
+      if (!accepted) {
         saveStatus.textContent = 'Het kanaal is in een ander tabblad gewijzigd. Herlaad de pagina om de nieuwste editie te openen.';
         return false;
       }
-      if (next !== model) {
-        const snapshot = JSON.stringify(next);
-        localStorage.setItem(storageKey, snapshot);
-        storedChannel = snapshot;
-        model = next;
-      }
+      storedChannel = snapshot;
+      model = next;
+      publication = next;
       return true;
     } catch {
       saveStatus.textContent = 'Publiceren mislukt. Sta lokale browseropslag toe en probeer opnieuw.';
@@ -276,6 +353,21 @@
 
   function go(hash) {
     if (location.hash !== hash) history.pushState(null, '', hash);
+    renderLocation();
+  }
+
+  let navigation = 0;
+  async function renderLocation() {
+    const visit = ++navigation;
+    const hash = location.hash === '#home' ? lastPage : location.hash;
+    if (hash.startsWith('#g') && channelDatabase) {
+      stopPreviewCycle();
+      let latest = null;
+      try { latest = await withStoredChannel(channelDatabase, 'readonly', decodeChannel); }
+      catch { /* The inspector shows the unavailable state when storage cannot be read. */ }
+      if (navigation !== visit) return;
+      publication = latest;
+    }
     render();
   }
 
@@ -343,9 +435,9 @@
     if (nextPage !== lastPage) setReveal(false);
     lastPage = nextPage;
     byId('add-pages').hidden = published;
-    byId('working-pages').hidden = !published;
     byId('empty-reader').hidden = Boolean(page);
-    byId('empty-reader').textContent = published ? 'No pages in the published channel edition.' : 'No pages in this channel draft.';
+    byId('empty-reader').textContent = !published ? 'No pages in this channel draft.'
+      : publication ? 'No pages in the published channel edition.' : 'Published edition unavailable. Check browser storage and reload.';
     byId('guide-off').hidden = published || guideEnabled || !item || !isGuidePage(item);
     document.querySelector('.teletext-page').hidden = !page;
     document.querySelector('.screen figcaption').hidden = !page;
@@ -356,7 +448,7 @@
     const late = item?.template === 'guide' && content.period === 'late';
     const screen = document.querySelector('.teletext-page');
     const themed = template?.owner === 'TV guide add-on';
-    const theme = themed ? (published ? readTheme(model.selectedTheme) : libraryTheme) : defaultTheme;
+    const theme = themed ? (published ? publication.selectedTheme : libraryTheme) : defaultTheme;
     screen.classList.toggle('guide-themed', themed);
     paintTheme(screen, theme);
     screen.querySelector('.tx-mast span').textContent = themed ? theme.banner : 'TEXT';
@@ -372,7 +464,7 @@
         sheet.querySelectorAll('.tx-time').forEach((line, i) => {
           const [time, programme] = listings[i];
           const clock = line.querySelector('b');
-          clock.textContent = published && model.selectedRevision === 7 && content.source === '01' && time === '20:15' ? '20:00' : time;
+          clock.textContent = published && publication?.selectedRevision === 7 && content.source === '01' && time === '20:15' ? '20:00' : time;
           line.replaceChildren(clock, ' ' + programme);
         });
         for (const el of sheet.querySelectorAll('h3,hr,.tx-entry')) el.hidden = !multiple;
@@ -462,11 +554,12 @@
     progressLine.hidden = !multiple;
     if (multiple) byId('cycle-delay').textContent = item.cycleSeconds + ' s';
     if (!published && dirtyDraft()) byId('edition-label').textContent = 'Working draft · unsaved';
+    else if (!publication) byId('edition-label').textContent = 'Working draft';
     else if (!byId('guide-off').hidden) byId('edition-label').textContent = 'Page preview';
-    else if (published || model.revision === model.selectedRevision) byId('edition-label').textContent = 'Published G' + pad(model.generation);
+    else if (published || (model.revision === publication.selectedRevision && model.generation === publication.generation)) byId('edition-label').textContent = 'Published G' + pad(publication.generation);
     else byId('edition-label').textContent = 'Draft R' + pad(model.revision);
     for (const time of document.querySelectorAll('#p200 [data-night]')) {
-      time.textContent = published && model.selectedRevision === 7 ? '20:00' : '20:15';
+      time.textContent = published && publication?.selectedRevision === 7 ? '20:00' : '20:15';
     }
     pageInput.value = number;
     freshEntry = true;
@@ -488,12 +581,20 @@
       if (active) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
     }
-    ensureRows({...model.selectedPages, ...working});
+    ensureRows({...publication?.selectedPages, ...working});
     if (tab === '#home') updateReader(hash === '#home' ? lastPage : hash);
     if (tab === '#sources') renderSourceOverview();
     guideToggle.checked = guideEnabled;
     byId('guide-off-help').hidden = guideEnabled;
-    byId('working-pages').setAttribute('href', '#p' + (working['200']?.number ?? working[orderedIds(working)[0]]?.number ?? '200'));
+    const viewingPublication = tab === '#home' && published;
+    saveButton.hidden = viewingPublication;
+    saveStatus.hidden = viewingPublication;
+    byId('working-pages').hidden = !viewingPublication;
+    byId('published-pages').hidden = viewingPublication;
+    const target = viewingPublication ? working : publishedPages();
+    const first = target['200'] ?? target[orderedIds(target)[0]];
+    const link = byId(viewingPublication ? 'working-pages' : 'published-pages');
+    link.href = (viewingPublication ? '#p' : '#g') + (first?.number ?? '200');
   }
 
   function showCycleAction(playing) {
@@ -640,7 +741,8 @@
   }
 
   function updateSaveHint() {
-    saveStatus.textContent = dirtyDraft() ? 'Niet-opgeslagen wijzigingen' : saveHint;
+    saveStatus.textContent = !channelDatabase ? 'Gepubliceerde editie niet beschikbaar. Controleer de browseropslag en herlaad de pagina.'
+      : dirtyDraft() ? 'Niet-opgeslagen wijzigingen' : saveHint;
   }
 
   function openOperation(kind, id = '') {
@@ -924,11 +1026,15 @@
     byId('subpage-heading').textContent = (addingChild ? 'Add subpage ' : 'Edit subpage ') + item.number + ' · ' + address;
     byId('apply-subpage').textContent = addingChild ? 'Add subpage' : 'Apply change';
     controls.title.value = saved.title ?? '';
-    controls.title.placeholder = defaults.title;
     controls.source.replaceChildren(new Option('Use page source · ' + (channels[item.source]?.name ?? ''), ''));
     fillChannelOptions(controls.source);
     controls.source.value = saved.source ?? '';
     controls.period.value = saved.period ?? defaults.period;
+    const updateTitleHint = () => {
+      controls.title.placeholder = defaultSubpageTitle(item, controls.period.value, controls.period.value !== defaults.period);
+    };
+    controls.period.onchange = updateTitleHint;
+    updateTitleHint();
     controls.message.value = saved.message ?? '';
     controls.message.placeholder = item.message ?? '';
     for (const name of ['source', 'period', 'message']) {
@@ -943,7 +1049,7 @@
   function saveChild(id, key, record) {
     const item = working[id];
     const subpages = {...item.subpages};
-    if (Object.keys(record).length || key.startsWith('extra')) subpages[key] = record;
+    if (record && (Object.keys(record).length || key.startsWith('extra'))) subpages[key] = record;
     else delete subpages[key];
     working[id] = {...item};
     if (Object.keys(subpages).length) working[id].subpages = subpages;
@@ -1226,10 +1332,7 @@
     } else if (operation === 'remove-subpage') {
       const item = working[editing];
       const selected = subpageKeys(item)[subpage - 1];
-      const subpages = {...item.subpages};
-      if (childKey.startsWith('extra')) delete subpages[childKey];
-      else subpages[childKey] = {removed: true};
-      working[editing] = {...item, subpages};
+      saveChild(editing, childKey, childKey.startsWith('extra') ? null : {removed: true});
       if (page === editing) {
         const remaining = subpageKeys(working[editing]);
         const target = remaining.includes(selected) ? remaining.indexOf(selected) + 1 : Math.min(subpage, remaining.length);
@@ -1284,8 +1387,9 @@
     guideEnabled = guideToggle.checked;
     changed();
   });
-  byId('channel-settings').addEventListener('submit', event => {
+  byId('channel-settings').addEventListener('submit', async event => {
     event.preventDefault();
+    if (saveButton.disabled || saveButton.hidden) return;
     if (pendingNumbers.size) {
       const [id] = pendingNumbers.keys();
       go('#p' + working[id].number);
@@ -1316,23 +1420,31 @@
       selectedPages: pages, selectedGuideEnabled: guideEnabled, selectedTheme: libraryTheme, selectedRevision: revision,
       generation: model.generation + 1,
     };
-    if (!persist(next)) return;
-    saveStatus.textContent = current
-      ? 'Deze editie is al gepubliceerd.'
-      : 'Opgeslagen en gepubliceerd · editie ' + pad(next.generation) + '.';
-    render();
+    saveButton.disabled = true;
+    try {
+      if (!await persist(next)) return;
+      saveStatus.textContent = current
+        ? 'Deze editie is al gepubliceerd.'
+        : 'Opgeslagen en gepubliceerd · editie ' + pad(next.generation) + '.';
+      if (dirtyDraft()) updateSaveHint();
+      render();
+    } finally {
+      saveButton.disabled = false;
+    }
   });
   document.addEventListener('click', event => {
     const link = event.target.closest('a[href^="#"]');
-    if (!link || link.classList.contains('skip') || event.button || event.ctrlKey ||
+    if (!link || event.button || event.ctrlKey ||
         event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    go(link.hash);
+    if (link.classList.contains('skip')) byId('main').focus();
+    else go(link.hash);
   });
-  window.addEventListener('hashchange', render);
-  window.addEventListener('popstate', render);
+  window.addEventListener('hashchange', renderLocation);
+  window.addEventListener('popstate', renderLocation);
   byId('remote').hidden = false;
-  byId('channel-settings').querySelector('button').disabled = false;
+  saveButton.disabled = !channelDatabase;
+  updateSaveHint();
   setupDrawer();
   setupTemplateLibrary();
   index.replaceChildren(byId('index-heading'));

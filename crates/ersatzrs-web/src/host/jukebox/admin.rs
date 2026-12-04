@@ -43,6 +43,14 @@ pub(super) fn routes() -> Router<AppState> {
             "/admin-api/collections/jukebox/item-cooldown",
             post(cooldowns::save_item),
         )
+        .route(
+            "/admin-api/collections/jukebox/create",
+            post(create_collection),
+        )
+        .route(
+            "/admin-api/collections/jukebox/prepare",
+            post(prepare_collection),
+        )
         .route("/admin-api/collections/jukebox/publish", post(publish))
         .route("/admin-api/channels/{id}/jukebox/save", post(save))
         .route("/admin-api/channels/{id}/jukebox/disable", post(disable))
@@ -81,6 +89,48 @@ fn origin_matches(headers: &HeaderMap) -> bool {
                 .and_then(|v| v.to_str().ok())
                 .is_some_and(|h| a.as_str().eq_ignore_ascii_case(h))
         })
+}
+
+#[derive(Deserialize)]
+struct NewRepertoire {
+    name: String,
+}
+
+async fn create_collection(
+    State(state): State<AppState>,
+    Form(input): Form<NewRepertoire>,
+) -> Redirect {
+    let saved = state
+        .application
+        .save_collection(ersatzrs_app::commands::SaveCollection {
+            id: 0,
+            name: input.name,
+            prepare_jukebox: true,
+        })
+        .await;
+    match saved {
+        Ok(id) => Redirect::to(&format!("/media/collections/{id}")),
+        Err(_) => Redirect::to("/collections/jukebox?result=invalid"),
+    }
+}
+
+#[derive(Deserialize)]
+struct Repertoire {
+    collection_id: i64,
+}
+
+async fn prepare_collection(
+    State(state): State<AppState>,
+    Form(input): Form<Repertoire>,
+) -> Redirect {
+    let id = input.collection_id;
+    match viewer::prepare_collection(&state.pool, id).await {
+        Ok(()) => Redirect::to(&format!("/media/collections/{id}")),
+        Err(error) => Redirect::to(&format!(
+            "/collections/jukebox?result={}",
+            outcome(Err(error))
+        )),
+    }
 }
 
 #[derive(Deserialize)]

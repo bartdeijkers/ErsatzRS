@@ -35,7 +35,7 @@ fn decode_state(name: &str) -> Result<RequestState> {
     })
 }
 
-fn decode(row: &DbRow) -> Result<VideoRequest> {
+pub(crate) fn decode(row: &DbRow) -> Result<VideoRequest> {
     let state = decode_state(row.try_get("State").repository()?)?;
     let timestamp = |field| decode_datetime(field, row.try_get(field).repository()?);
     Ok(VideoRequest {
@@ -67,7 +67,7 @@ async fn expire(db: &mut SqliteConnection, channel: i64, now: &str) -> Result<()
 
 /// Polling a healthy channel should use a reader. Acquire a writer only when
 /// there are unclaimed requests whose expiry must produce an event.
-async fn expire_due(pool: &DbPool, channel: i64, now: DateTime<Utc>) -> Result<()> {
+pub(crate) async fn expire_due(pool: &DbPool, channel: i64, now: DateTime<Utc>) -> Result<()> {
     let now = encode_datetime(now);
     let due: bool = sqlx::query_scalar(
         r#"SELECT EXISTS(SELECT 1 FROM "JukeboxRequest"

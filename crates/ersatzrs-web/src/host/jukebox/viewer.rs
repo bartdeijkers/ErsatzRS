@@ -9,9 +9,7 @@ use axum::{
     Router,
 };
 use base64::Engine as _;
-use ersatzrs_core::repositories::jukebox::{
-    JukeboxRepository, RequestActor, RequestQuery, SubmitOutcome,
-};
+use ersatzrs_core::repositories::jukebox::SubmitOutcome;
 use ersatzrs_infra::jukebox_viewer::{self as viewer, ViewerError};
 use leptos::prelude::*;
 use serde::Deserialize;
@@ -82,28 +80,22 @@ async fn page(
     let existing = session(&headers);
     let token = existing.unwrap_or_else(Uuid::new_v4);
     let receipt = if let Some(id) = query.request {
-        match viewer::owns_request(&state.pool, channel, id, &requester(token)).await {
-            Ok(true) => {}
-            Ok(false) => return StatusCode::NOT_FOUND.into_response(),
+        let receipt = match viewer::receipt(&state.pool, channel, id, &requester(token)).await {
+            Ok(Some(receipt)) => receipt,
+            Ok(None) => return StatusCode::NOT_FOUND.into_response(),
             Err(e) => return failure(&e),
-        }
-        let row = match state
-            .repositories
-            .jukebox
-            .requests(
-                channel,
-                RequestActor::Source(viewer::VIEWER_SOURCE),
-                RequestQuery::ById(id),
-                ersatzrs_time::Utc::now(),
-            )
-            .await
-        {
-            Ok(mut rows) => rows.pop(),
-            Err(e) => return super::failure(&e),
         };
-        row.map(|r|view!{<section aria-labelledby="receipt"><h2 id="receipt">"Your request"</h2>
-            <p>{format!("Request {} · {:?}",r.id,r.state)}</p>{r.reason.map(|reason|view!{<p>{reason.replace('_'," ")}</p>})}
-            <a href=format!("?request={id}")>"Refresh status"</a></section>})
+        let row = receipt.request;
+        Some(
+            view! {<section aria-labelledby="receipt"><h2 id="receipt">"Your request"</h2>
+            <p>{format!("Request {} · {:?}",row.id,row.state)}</p>
+            <p><strong>{receipt.title}</strong></p>
+            {receipt.scheduled_start.map(|start|view!{<p>"Scheduled for "<time datetime=start.to_rfc3339()>{start.with_timezone(&ersatzrs_time::Local).format("%Y-%m-%d %H:%M:%S %:z").to_string()}</time></p>})}
+            {receipt.retrying.then(||view!{<p>"Scheduling was delayed. The channel will retry automatically."</p>})}
+            {receipt.cooling.then(||view!{<p>"Waiting for the video or artist repeat interval."</p>})}
+            {row.reason.map(|reason|view!{<p>{reason.replace('_'," ")}</p>})}
+            <a href=format!("?request={id}")>"Refresh status"</a></section>},
+        )
     } else {
         None
     };

@@ -10,8 +10,15 @@ slot and report actual playback. Native direct MPEG-TS, native HLS and Next
 HLS passed the two-source host restart trial. The qualified Next candidate is
 selected explicitly. Milestones p10a-01 through p10b-02 own the original phase evidence.
 ADR 0142 extends this with operator-authored collection codes, Block dayparts
-and two optional installed packages in ErsatzRS-addons. Milestone p10b-04 verifies editable
-video and artist repeat intervals, inheritance and safe scheduling under ADR 0143.
+and two optional installed packages in ErsatzRS-addons. An editor can prepare
+a new repertoire, add artists as individual editable clips and publish unique
+codes before attaching its first channel.
+Milestone p10b-04 verifies editable video and artist repeat intervals,
+inheritance and safe scheduling under ADR 0143.
+Milestone p10b-05 verifies in-block requests with partially pruned history.
+Two viewers decoded the same next eligible clip on direct MPEG-TS, native HLS
+and qualified Next HLS after restart and refresh. The private receipt reports
+the committed start, cooldown or scheduling delay.
 '''
 
 [[debt]]

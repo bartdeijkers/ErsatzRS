@@ -330,6 +330,7 @@ pub enum TextKey {
     JukeboxChanged,
     JukeboxSelectAll,
     JukeboxCollections,
+    JukeboxPrepareCollection,
     JukeboxChannel,
     JukeboxPublish,
     JukeboxAutoApproval,
@@ -3183,6 +3184,7 @@ pub const ALL_TEXT_KEYS: &[TextKey] = &[
     TextKey::JukeboxChanged,
     TextKey::JukeboxSelectAll,
     TextKey::JukeboxCollections,
+    TextKey::JukeboxPrepareCollection,
     TextKey::JukeboxChannel,
     TextKey::JukeboxPublish,
     TextKey::JukeboxAutoApproval,
@@ -6174,7 +6176,7 @@ pub fn select_playlist_to_add_selected_items(count: usize) -> String {
     languages_for(use_i18n()).select_playlist_to_add_selected_items(count)
 }
 
-pub fn added_items_to_collection(count: usize) -> String {
+pub fn added_items_to_collection(count: u64) -> String {
     languages_for(use_i18n()).added_items_to_collection(count)
 }
 
@@ -7390,7 +7392,7 @@ pub trait LanguageStrings: Sync {
     fn emptied_trash_count(&self, count: u64) -> String;
     fn select_collection_to_add_selected_items(&self, count: usize) -> String;
     fn select_playlist_to_add_selected_items(&self, count: usize) -> String;
-    fn added_items_to_collection(&self, count: usize) -> String;
+    fn added_items_to_collection(&self, count: u64) -> String;
     fn added_items_to_playlist(&self, count: usize) -> String;
     fn add_to_collection_failed(&self, error: &dyn std::fmt::Display) -> String;
     fn add_to_playlist_failed(&self, error: &dyn std::fmt::Display) -> String;

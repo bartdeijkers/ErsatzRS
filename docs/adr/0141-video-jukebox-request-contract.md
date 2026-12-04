@@ -6,7 +6,10 @@ Accepted by the maintainer on 2026-12-01.
 
 ## Implementation
 
-Implemented. The request ledger, catalogue, atomic playout writer, Block scheduling and
+Implemented. Milestone p10b-05 verifies the next eligible clip change inside
+a running Block, restoration with pruned history and the private viewer receipt
+across direct MPEG-TS, native HLS and qualified Next HLS.
+The request ledger, catalogue, atomic playout writer, Block scheduling and
 authenticated add-on protocol are implemented. Native direct MPEG-TS, native
 HLS and Next HLS verified the full request lifecycle for two sources after
 restart. Milestone p10b-02 records the phase-wide verification. The qualified Next successor
@@ -61,14 +64,14 @@ across restarts.
 
 ### Scheduling, cancellation and recovery
 
-At the next full programme boundary on the opted-in channel, a request takes
-the place of an ordinary rotation choice. Keep the playing item and its
-attached filler intact. Honour fixed starts, previously committed requests
-and duration constraints. Only choose a video that fits before the next hard
-boundary. If none fits, use the normal schedule and filler rules and try at
-the next eligible boundary. Refresh can rebuild the unstarted rotation after
-the current programme and its filler. Recheck the boundary under the playout
-writer before publishing. Viewers joining the channel share its schedule.
+A request replaces an ordinary rotation choice at the first eligible clip
+change, including inside the current guide block. Finish the playing clip and
+its attached filler. Preserve clips already owned by a producer, committed
+requests, the guide interval and fixed starts. Choose a request that fits the
+remaining airtime and repeat intervals. When none qualifies, continue ordinary
+rotation and check again at the next clip. Restore each source from its latest
+verified draw before the change. Recheck the claim and timing when the playout
+writer publishes the shared channel schedule.
 
 Claim the oldest eligible Accepted request and materialize its playout item,
 request link, Queued transition and event in one SQLite transaction. Enforce

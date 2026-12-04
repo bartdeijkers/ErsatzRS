@@ -270,6 +270,10 @@ body:has(#p310:target) :is([data-address="310"],[data-sheet="p310"]) { display: 
     .reader-side { width: min(100%,24rem); }
     .two { grid-template-columns: minmax(0,1fr); }
     .teletext-page { min-height: max(13rem, 64cqi); }
+    .screen:has(#cycle-preview:not([hidden])) .teletext-page {
+        block-size: max(19rem, 64cqi);
+    }
+    .screen:has(#cycle-preview:not([hidden])) .sheet { overflow-y: auto; }
 }
 @media (max-width: 38rem) { .theme-layout { grid-template-columns: minmax(0,1fr); } }
 @media (forced-colors: active) {

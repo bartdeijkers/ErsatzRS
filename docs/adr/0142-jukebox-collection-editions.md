@@ -6,9 +6,10 @@ Proposed. The maintainer selected a collection-owned repertoire with codes 001 t
 
 ## Implementation
 
-Partial. Edition publication currently selects directly added music videos.
-Artist expansion when adding to a jukebox collection remains open in the
-video-jukebox parity record.
+Implemented. An editor can create or prepare a jukebox collection before its
+first publication. Adding an artist stores their current clips as individual
+members. The SQLite membership regression and the browser trial with the
+installed producer verify repeated additions and per-clip publication.
 
 ## Context
 

@@ -877,5 +877,9 @@ async fn jukebox_monitoring_reports_queue_age_access_and_unavailable_media() {
     );
 }
 
+#[path = "jukebox/artist_membership.rs"]
+mod artist_membership;
+#[path = "jukebox/clip_boundary.rs"]
+mod clip_boundary;
 #[path = "jukebox/cooldowns.rs"]
 mod cooldowns;

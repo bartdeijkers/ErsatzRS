@@ -68,6 +68,21 @@ release section when tagging a release.
 
 ### Fixed
 
+- In the offline Atlas teletext prototype, opening the read-only inspector shows the
+  latest publication from any tab or reports a storage failure. A corrected
+  legacy edition can be imported on reload. Restoring subpage settings preserves
+  the edition number. Guide headings follow the selected programme range, and
+  mobile playback controls stay in place as subpages advance.
+
+- Jukebox requests can take the next eligible clip change inside a running
+  Block. The viewer receipt shows the requested title, a known scheduling delay
+  and the local start time once the channel reserves the clip. Direct MPEG-TS
+  can display the jukebox ticker on clips with copy-compatible video.
+
+- Adding an artist to a prepared jukebox collection adds its current clips as
+  individually editable members, including before the first edition. Adding
+  the artist again picks up newly scanned clips and preserves existing settings.
+
 - Cancelling an ARM release build stops its compiler container on the runner.
   If the runner loses its connection and exits during the build, its next ARM
   build clears the old compiler before starting.

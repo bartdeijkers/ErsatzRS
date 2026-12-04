@@ -83,7 +83,7 @@ async fn collection_admin_repository_preserves_crud_and_default_item_idempotence
 
     let id = repos
         .collection
-        .save_admin(0, "Manual Collection")
+        .save_admin(0, "Manual Collection", false)
         .await
         .expect("create collection");
     assert!(id > 0);
