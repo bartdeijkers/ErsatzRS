@@ -2,6 +2,16 @@
 
 Open [Page atlas](atlas.html) in a browser or view the [3840 × 2160 desktop preview](previews/atlas-4k.webp). The offline prototype uses the fictional Northline channel and keeps demo settings and publication state in browser storage.
 
+## Run the offline regression tests
+
+From the repository root, with the project’s Playwright dependencies and browser binaries installed, run:
+
+```sh
+npx --no-install playwright test -c plans/teletext-redesign/playwright.config.ts
+```
+
+The tests load the bundled Atlas files in Chromium and Firefox and use isolated browser storage. They run independently of the ErsatzRS server.
+
 ## Visual reference for implementation
 
 The default [dark Atlas](atlas.html) matches the live Dutch admin shell reviewed on 2026-11-25. A [light preview](atlas.html?theme=light) uses the admin's light palette. The artwork and fonts are bundled for offline review. The drawer toggle, drawer groups and Teletext elements shortcut work locally. Other application destinations and global search are shown as context.
@@ -42,7 +52,7 @@ Review the [page settings](previews/atlas-page-settings-4k.webp) and [theme edit
 
 The existing live `/teletext-elements` route lists uploaded elements, whose field bindings are defined in the [domain model](../../crates/ersatzrs-domain/src/teletext/elements.rs). In the inspected installation the list was empty. The TV guide producer generates pages separately. The prototype uses a small offline example catalog. In the proposed production design the existing upload flow remains the entry for user templates. Enabling the TV guide add-on should expose its reusable template definitions in this same catalog, identified by add-on and template ID. Re-enabling or updating the add-on should preserve the user's shared theme. A page instance stores its template identity and its own field values. Channel assignment and publication remain explicit.
 
-**Teletext opslaan** on either **Pages** or **Sources** validates the whole draft and publishes it in one action. Changes on either tab show **Niet-opgeslagen wijzigingen** beside the save button. The confirmation identifies the published edition. Use **Open published edition** beside the save status to inspect it, and **Open working draft** to return to editing. A duplicate page number takes the operator back to the field. An empty index takes them to **Voeg pagina(s) toe**. A failed check or storage write preserves the previous edition and leaves the draft editable. Saving the same edition again keeps its generation number. Atlas imports an existing local-storage edition the first time it opens the channel in IndexedDB. Concurrent saves check and publish in a single IndexedDB transaction. The first changed draft to publish advances the generation. A tab with an older draft keeps its edits and reports the conflict. If IndexedDB is unavailable, the prototype keeps the draft editable and explains how to enable publication.
+**Teletext opslaan** on either **Pages** or **Sources** validates the whole draft and publishes it in one action. Changes on either tab show **Niet-opgeslagen wijzigingen** beside the save button. The confirmation identifies the published edition. Use **Open published edition** beside the save status to inspect it. The read-only inspector retrieves the latest publication, including changes saved in another tab. Choose **Open working draft** to edit or publish. A duplicate page number takes the operator back to the field. An empty index takes them to **Voeg pagina(s) toe**. A failed check or storage write preserves the previous edition and leaves the draft editable. Saving the same edition again keeps its generation number. Atlas validates a legacy local-storage edition before importing it into IndexedDB. A rejected import can be corrected in local storage and retried on reload. Concurrent saves check and publish in a single IndexedDB transaction. The first changed draft to publish advances the generation. A tab with an older draft keeps its edits and reports the conflict. If the published record cannot be read, the inspector reports that the edition is unavailable. The draft stays editable. Restore browser storage access and reload to see the last publication.
 
 ## Why these tabs
 

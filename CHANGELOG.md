@@ -256,6 +256,12 @@ release section when tagging a release.
 
 ### Fixed
 
+- In the offline Atlas teletext prototype, opening the read-only inspector shows the
+  latest publication from any tab or reports a storage failure. A corrected
+  legacy edition can be imported on reload. Restoring subpage settings preserves
+  the edition number. Guide headings follow the selected programme range, and
+  mobile playback controls stay in place as subpages advance.
+
 - Invalid Classic chapter filler expressions now keep the whole programme
   without internal breaks and retain its clock-aligned padding. Unknown
   variables are errors; a diagnostic names the filler preset and schedule item
