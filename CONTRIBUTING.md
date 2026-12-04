@@ -126,6 +126,20 @@ Preferred scopes:
 - `deps`
 - `release`
 - `status`
+- `addons`
+- `e2e`
+- `hls`
+- `jukebox`
+- `next`
+- `plans`
+- `porting`
+- `progress`
+- `scheduling`
+- `teletext`
+- `upstream`
+
+`commitlint.config.cjs` enforces exactly this list; add a scope to both files
+in the same change.
 
 Examples:
 
