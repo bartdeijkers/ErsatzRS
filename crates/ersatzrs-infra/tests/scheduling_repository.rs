@@ -1627,6 +1627,70 @@ async fn disabled_block_item_policy_overrides_legacy_playout_policy() {
 }
 
 #[tokio::test]
+async fn named_block_spacing_preset_survives_copy_and_resolves_current_rules() {
+    use ersatzrs_core::repositories::BlockRepository;
+    let pool = common::test_db().await;
+    let repos = make_repositories(pool.clone());
+    seed_scheduling_fixture(&pool).await;
+    common::seed_profile_and_channel(&repos, 900).await;
+    seed_block_scheduling_fixture(&pool).await;
+    let first = SchedulingSmartShufflePolicy::for_preset(SchedulingSmartShufflePreset::Light);
+    let revised = SchedulingSmartShufflePolicy::for_preset(SchedulingSmartShufflePreset::Balanced);
+    let id = repos
+        .block
+        .save_spacing_preset("Music", &first, None)
+        .await
+        .unwrap();
+    assert!(repos
+        .block
+        .save_spacing_preset("music", &first, None)
+        .await
+        .is_err());
+    sqlx::query(
+        "UPDATE BlockItem SET SmartShufflePresetId=?,CollectionType=0,PlaybackOrder=3 WHERE Id=711",
+    )
+    .bind(id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let copy = repos.block.copy_admin(710, 71, "Music copy").await.unwrap();
+    assert_eq!(
+        repos.block.list_items_admin(copy).await.unwrap()[0].smart_shuffle_preset_id,
+        Some(id)
+    );
+    let at = Utc.with_ymd_and_hms(2026, 4, 15, 8, 0, 0).unwrap();
+    let reference = || {
+        repos
+            .scheduling
+            .block_reference_data(900, at, 1, Duration::hours(1))
+    };
+    assert_eq!(
+        reference()
+            .await
+            .unwrap()
+            .smart_shuffle_policy_for_unit("711"),
+        &first
+    );
+    repos
+        .block
+        .save_spacing_preset("Music", &revised, Some((id, 1)))
+        .await
+        .unwrap();
+    assert!(repos
+        .block
+        .save_spacing_preset("Music", &first, Some((id, 1)))
+        .await
+        .is_err());
+    assert_eq!(
+        reference()
+            .await
+            .unwrap()
+            .smart_shuffle_policy_for_unit("711"),
+        &revised
+    );
+}
+
+#[tokio::test]
 async fn scheduling_repository_loads_classic_reference_data_from_sql() {
     let pool = common::test_db().await;
     let repos = make_repositories(pool.clone());

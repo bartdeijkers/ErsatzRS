@@ -775,7 +775,9 @@ pub async fn get_block_items(
             search_title: item.search_title,
             search_query: item.search_query,
             playback_order: playback_order_value(item.playback_order),
-            inherited_legacy_smart_shuffle: item.smart_shuffle.is_none(),
+            smart_shuffle_preset_id: item.smart_shuffle_preset_id,
+            inherited_legacy_smart_shuffle: item.smart_shuffle.is_none()
+                && item.smart_shuffle_preset_id.is_none(),
             smart_shuffle: item.smart_shuffle.unwrap_or_default(),
             include_in_program_guide: item.include_in_program_guide,
             disable_watermarks: item.disable_watermarks,

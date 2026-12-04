@@ -3,6 +3,23 @@
 For the two-airing channel 1 test with audio switching and rendered DVB
 subtitles, follow [Test channel 1 playback in VLC](../../docs/how-to/test-channel-one-vlc.md).
 
+## Jukebox requests, repeat intervals and shared votes
+
+From the repository root in WSL, use the server and site from the same
+`cargo leptos build`, an FFmpeg 9 installation with the matching ffprobe, and
+the repository's Playwright Chromium installation.
+
+```bash
+python3 scripts/e2e/jukebox_clip_change.py --votes --mode direct \
+  --server "$test_server" --site "$test_site" --ffmpeg "$test_ffmpeg"
+```
+
+The test starts a loopback host with a fresh SQLite database and five generated
+clips. Two viewers vote for the same clip, reconnect after a host restart and
+decode the public stream. The test checks both receipts, the following regular
+rotation and a new request during cooldown. Chromium also edits the clip's
+cooldown, the installed ticker template and a spacing preset shared by two blocks.
+
 ## Protected DRCS editor dependency trial
 
 Use the same pinned QTM1.0/cac2167 binary, image, Qt6.10.2 SDK and visible X11

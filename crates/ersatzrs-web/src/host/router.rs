@@ -203,6 +203,10 @@ pub fn build_app(app_state: AppState) -> Router {
                 get(api::addons::source_icon),
             )
             .route(
+                "/admin-api/blocks/spacing-presets/save",
+                post(api::blocks::save_spacing_preset),
+            )
+            .route(
                 "/admin-api/blocks/items/save",
                 post(api::blocks::save_block_items_form),
             )

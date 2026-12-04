@@ -68,7 +68,7 @@ pub fn JukeboxCollectionsPage() -> impl IntoView {
     let select_all = q.get("select").as_deref() == Some("all");
     let cooldown_result = q.get("cooldown_result").unwrap_or_default();
     #[cfg(feature = "ssr")]
-    let data = load::workspace(selected, edit_clip);
+    let data = load::workspace(selected);
     #[cfg(not(feature = "ssr"))]
     let data = Ok::<_, String>(Workspace::default());
     admin_result_view(data, move |data| {

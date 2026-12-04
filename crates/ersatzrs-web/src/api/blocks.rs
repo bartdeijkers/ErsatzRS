@@ -10,6 +10,64 @@ use crate::{
     host::state::AppState,
 };
 
+pub async fn save_spacing_preset(State(state): State<AppState>, body: Bytes) -> Redirect {
+    let body = String::from_utf8_lossy(&body);
+    let fields = body
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(k, v)| (k, decode_form_value(v)))
+        .collect::<Vec<_>>();
+    let field = |key| {
+        fields
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| v.as_str())
+    };
+    let Some(block) = field("block")
+        .and_then(|s| s.parse::<i64>().ok())
+        .filter(|id| *id > 0)
+    else {
+        return Redirect::to("/blocks");
+    };
+    let id = field("id").and_then(|s| s.parse::<i64>().ok());
+    let revision = field("revision").and_then(|s| s.parse::<i64>().ok());
+    let saved = async {
+        let form = SmartShuffleForm {
+            preset: "custom".into(),
+            scope: field("scope")?.into(),
+            after_items: field("after_items")?.parse().ok()?,
+            after_duration_minutes: field("minutes")?.parse().ok()?,
+            include_filler: field("filler").is_some(),
+            rules: fields
+                .iter()
+                .filter(|(k, _)| *k == "rule")
+                .map(|(_, v)| v.clone())
+                .collect(),
+            filter_rules: field("filter_rules").unwrap_or_default().into(),
+            inherited_legacy: false,
+        };
+        if field("id").is_some() != id.is_some() || id.is_some() != revision.is_some() {
+            return None;
+        }
+        let policy = crate::admin::server_fns::schedules::smart_shuffle_policy_from_form(&form);
+        match state
+            .application
+            .save_block_spacing_preset(field("name")?, &policy, id.zip(revision))
+            .await
+        {
+            Ok(saved) => Some(saved),
+            Err(error) => {
+                tracing::warn!(%error, block, "could not save shared Smart Shuffle preset");
+                None
+            }
+        }
+    }
+    .await;
+    let target = saved.or(id).map_or_else(|| "new".into(), |n| n.to_string());
+    let status = if saved.is_some() { "" } else { "&error=save" };
+    Redirect::to(&format!("/blocks/{block}?spacing={target}{status}"))
+}
+
 #[derive(Debug, Default, Deserialize)]
 pub struct BlockItemsSaveForm {
     block_id: i64,

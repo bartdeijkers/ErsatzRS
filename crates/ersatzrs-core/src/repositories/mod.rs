@@ -92,7 +92,7 @@ pub use admin_settings::{
 pub use artwork::{ArtworkReference, ArtworkRepository};
 pub use block::{
     BlockAdminRow, BlockEditorOptionAdmin, BlockEditorOptionsAdmin, BlockGroupAdminRow,
-    BlockItemAdmin, BlockRepository,
+    BlockItemAdmin, BlockRepository, NamedSmartShufflePreset,
 };
 pub use channel::{
     ChannelAdminListRow, ChannelEditorForm, ChannelEditorOptions, ChannelEditorState,

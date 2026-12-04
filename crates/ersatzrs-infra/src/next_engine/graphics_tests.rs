@@ -562,7 +562,8 @@ async fn jukebox_ticker_published_for_native_and_next_only_with_enabled_binding(
     let artifacts = native().await.unwrap();
     assert_eq!(artifacts.overlays.len(), 1);
     let script = std::fs::read_to_string(dir.path().join("jukebox-ticker.ass")).unwrap();
-    assert!(script.contains("}614\n") && script.contains("}On Air  —  Band"));
+    assert!(script.contains("}614  BAND - ON AIR"));
+    edit_ticker_and_verify_upgrade(&pool, now).await;
     // A second edition takes over at the exact start of the next Block item.
     let second = &items.items[1];
     let mut late = ctx.clone();
@@ -573,7 +574,8 @@ async fn jukebox_ticker_published_for_native_and_next_only_with_enabled_binding(
         .unwrap();
     assert_eq!(artifacts.overlays.len(), 1);
     let script = std::fs::read_to_string(dir.path().join("jukebox-ticker.ass")).unwrap();
-    assert!(script.contains("}231\n") && !script.contains("}614\n"));
+    assert!(script.contains("&H00FF0000"));
+    assert!(script.contains("}231  BAND - OTHER VIDEO") && !script.contains("}614  "));
     assert!(ticker_projection(&pool, &channel, second, &profile)
         .await
         .is_some());
@@ -614,6 +616,52 @@ async fn jukebox_ticker_published_for_native_and_next_only_with_enabled_binding(
         .is_none());
 }
 
+async fn edit_ticker_and_verify_upgrade(pool: &DbPool, now: DateTime<Utc>) {
+    // A package update or reinstall preserves the edited element, even after a rename.
+    use ersatzrs_core::repositories::{GraphicsRenderPreviewRequest, GraphicsRepository};
+    let repo = crate::repositories::make_repositories(pool.clone()).graphics;
+    let mut element = repo
+        .list_elements()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|e| e.name == "Jukebox ticker")
+        .unwrap();
+    let GraphicsElementConfig::Subtitle(config) = &mut element.config else {
+        panic!("expected an editable subtitle element")
+    };
+    config.template = config
+        .template
+        .as_ref()
+        .map(|t| t.replace("&H0000CCFF", "&H00FF0000"));
+    element.name = "Music crawl".into();
+    repo.validate_authoring(&GraphicsRenderPreviewRequest {
+        element: element.clone(),
+        channel_id: None,
+        seek_seconds: 0.0,
+        render_time: now,
+        width: 640,
+        height: 360,
+        variables: None,
+    })
+    .await
+    .unwrap();
+    repo.upsert_element(&element).await.unwrap();
+    sqlx::query(
+        "UPDATE AddonInstallation SET ManifestJson=ManifestJson WHERE AddonId='test-viewer'",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM GraphicsElement WHERE Name IN ('Music crawl','Jukebox ticker')",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(count, 1);
+}
+
 async fn ticker_projection(
     pool: &DbPool,
     channel: &Channel,
@@ -638,7 +686,7 @@ async fn seed_ticker_editions(pool: &DbPool) {
     sqlx::raw_sql(r#"UPDATE FFmpegProfile SET TranscodeVideo=1, VideoFormat=1 WHERE Id=1;
         INSERT INTO Collection (Id,Name,UseCustomPlaybackOrder) VALUES (700,'music',0),(701,'late music',0);
         INSERT INTO AddonInstallation(AddonId,Version,Enabled,PackageSha256,ContentSha256,ManifestJson,InstallPath,InstalledAt,UpdatedAt)
-        VALUES ('test-viewer','1',1,'digest','digest','{}','fixture','2026-01-01','2026-01-01');
+        VALUES ('test-viewer','1',1,'digest','digest','{"capabilities":[{"id":"jukebox.viewer.v1"}]}','fixture','2026-01-01','2026-01-01');
         INSERT INTO JukeboxChannel VALUES (1,700);
         UPDATE Playout SET ScheduleKind=2 WHERE Id=1;
         UPDATE PlayoutItem SET CollectionKey='{"CollectionType":0,"CollectionId":700}' WHERE Id=1;

@@ -90,6 +90,7 @@ def seed(db, clips, start, mode):
 
 
 def bind_fixture(conn, clips):
+    conn.execute("UPDATE Collection SET IsJukebox=1 WHERE Id=10")
     entries = [
         dict(code=f"{i:03d}", media_item_id=media, artist="", title=title)
         for i, (media, title, _, _) in enumerate(clips, 1)
@@ -97,24 +98,24 @@ def bind_fixture(conn, clips):
     document = dict(generation="test", title="Fixture jukebox", prompt="Choose", entries=entries)
     manifest = dict(
         manifest_version=6,
-        id="fixture",
+        id="org.ersatzrs.fixture",
         version="1.0.0",
         license="Zlib",
         name={"en-US": "Fixture"},
         summary={"en-US": "Synthetic jukebox"},
         host_version="*",
         source_url="https://example.test/fixture",
-        capabilities=[{"id": "jukebox.viewer.v1"}],
-        entrypoints={},
+        capabilities=[{"id": "addon.check.v1"}, {"id": "jukebox.viewer.v1"}],
+        entrypoints={"linux-x64": {"path": "addon.sh", "kind": "posix_shell"}},
     )
     conn.execute(
         "INSERT INTO AddonInstallation(AddonId,Version,Enabled,PackageSha256,ContentSha256,ManifestJson,InstallPath,InstalledAt,UpdatedAt) "
-        "VALUES('fixture','1.0.0',1,'digest','digest',?,'fixture','2026-01-01','2026-01-01')",
+        "VALUES('org.ersatzrs.fixture','1.0.0',1,'digest','digest',?,'fixture','2026-01-01','2026-01-01')",
         (json.dumps(manifest),),
     )
     conn.execute(
         "INSERT INTO JukeboxEdition(CollectionId,AddonId,ContentSha256,Generation,Document,VideoCooldownMinutes,ArtistCooldownMinutes) "
-        "VALUES(10,'fixture','digest','test',?,0,0)",
+        "VALUES(10,'org.ersatzrs.fixture','digest','test',?,0,0)",
         (json.dumps(document),),
     )
     conn.execute("INSERT INTO JukeboxChannel(ChannelId,CollectionId) VALUES(1,10)")
@@ -306,20 +307,62 @@ def exercise(args, root):
             version = json.loads((args.next_folder / "origin.json").read_text())[
                 "distribution_version"
             ]
-            assert f'Next engine version version="{version}"' in (root / "server.log").read_text()
-        page = viewer.open(form_url, timeout=10).read().decode()
-        nonce = re.search(r'name="nonce" value="([^"]+)"', page)[1]
-        assert (timestamp(seam) - now()).total_seconds() > 175, "fixture lacks publication time"
+            assert (
+                f'Next engine version version="{version}"'
+                in (root / "server.log").read_text()
+            )
+
+        def vote(session):
+            page = session.open(form_url, timeout=10).read().decode()
+            nonce = re.search(r'name="nonce" value="([^"]+)"', page)[1]
+            response = session.open(
+                form_url,
+                urlencode(dict(generation="test", nonce=nonce, code="005")).encode(),
+                timeout=10,
+            )
+            assert "request=" in response.geturl() and ">B<" in response.read().decode()
+            return response.geturl()
+
+        if args.votes:
+            settings = build_opener()
+            codes = (
+                settings.open(origin + "/collections/jukebox?collection_id=10")
+                .read()
+                .decode()
+            )
+            assert "clip=15#item-cooldown" in codes
+            settings.open(
+                origin + "/admin-api/collections/jukebox/item-cooldown",
+                urlencode(
+                    dict(
+                        collection_id=10,
+                        generation="test",
+                        media_id=15,
+                        expected_video_minutes="",
+                        video_minutes="4",
+                    )
+                ).encode(),
+            ).read()
+            assert rows(
+                "SELECT VideoCooldownMinutes FROM JukeboxItemCooldown WHERE CollectionId=10 AND MediaItemId=15"
+            ) == [(4,)]
+        assert (
+            timestamp(seam) - now()
+        ).total_seconds() > 175, "fixture lacks publication time"
         assert active()[0][0] == 12, "A must still be playing at submission"
-        response = viewer.open(
-            form_url,
-            urlencode(dict(generation="test", nonce=nonce, code="005")).encode(),
-            timeout=10,
-        )
-        receipt = response.geturl()
-        assert "request=" in receipt and ">B<" in response.read().decode()
+        receipt = vote(viewer)
         linked = jukebox.wait_for(claim, 45, "next eligible reservation")
         assert len(linked) == 1 and linked[0][1] == seam, (linked, seam)
+        if args.votes:
+            second = build_opener(HTTPCookieProcessor(CookieJar()))
+            second_receipt = vote(second)
+            assert receipt != second_receipt
+            assert (
+                rows(
+                    "SELECT State,PlayoutItemId FROM JukeboxRequest WHERE MediaItemId=15 ORDER BY Id"
+                )
+                == [("Queued", linked[0][0])] * 2
+            )
         assert timestamp(seam).isoformat() in viewer.open(receipt).read().decode()
         print(f"{args.mode}: reserved {seam} inside the running hour", flush=True)
     with host():
@@ -332,7 +375,9 @@ def exercise(args, root):
         assert "result=saved" in saved.geturl(), saved.geturl()
         saved.read()
         jukebox.wait_for(
-            lambda: not rows("SELECT 1 FROM ScanPlayoutRefreshIntent WHERE PlayoutId=10"),
+            lambda: not rows(
+                "SELECT 1 FROM ScanPlayoutRefreshIntent WHERE PlayoutId=10"
+            ),
             60,
             "post-restart refresh",
         )
@@ -350,8 +395,13 @@ def exercise(args, root):
             observed = []
             for title in ["A", "C", "B"] if args.protected else ["A", "B"]:
                 current = active()[0]
-                assert current[0] == {"A": 12, "C": 13, "B": 15}[title], (title, current)
-                duration = max(1, int((timestamp(current[2]) - now()).total_seconds()) + 2)
+                assert current[0] == {"A": 12, "C": 13, "B": 15}[title], (
+                    title,
+                    current,
+                )
+                duration = max(
+                    1, int((timestamp(current[2]) - now()).total_seconds()) + 2
+                )
                 # A direct response is finite. Sample each ordinary clip while it is on air,
                 # and read the complete requested clip so its delivery can be confirmed.
                 observed.extend(
@@ -366,23 +416,92 @@ def exercise(args, root):
                 )
                 if title != "B":
                     jukebox.wait_for(
-                        lambda: now() >= timestamp(current[2]), duration + 5, "direct clip change"
+                        lambda: now() >= timestamp(current[2]),
+                        duration + 5,
+                        "direct clip change",
                     )
             return observed
 
         with ThreadPoolExecutor(2) as clients:
             orders = list(clients.map(watch, range(2)))
         expected = ["A", "C", "B"] if args.protected else ["A", "B"]
-        assert all(order[: len(expected)] == expected for order in orders), (expected, orders)
+        assert all(order[: len(expected)] == expected for order in orders), (
+            expected,
+            orders,
+        )
         jukebox.wait_for(
-            lambda: rows("SELECT State FROM JukeboxRequest WHERE MediaItemId=15") == [("Played",)],
+            lambda: rows("SELECT State FROM JukeboxRequest WHERE MediaItemId=15")
+            == [("Played",)] * (2 if args.votes else 1),
             25,
             "confirmed transmission",
         )
         assert rows(
             "SELECT State,count(*) FROM JukeboxEvent WHERE State IN ('Queued','Playing','Played') GROUP BY State ORDER BY State"
-        ) == [("Played", 1), ("Playing", 1), ("Queued", 1)]
+        ) == [
+            (state, 2 if args.votes else 1) for state in ("Played", "Playing", "Queued")
+        ]
         assert claim() == linked and "Played" in viewer.open(receipt).read().decode()
+        if args.votes:
+            assert "Played" in second.open(second_receipt).read().decode()
+            if not args.protected:
+                # The chronological draw after yellow would be green again. With no
+                # outstanding request the ordinary rotation must skip it for white.
+                following = rows(
+                    "SELECT MediaItemId,JukeboxRequestId FROM PlayoutItem "
+                    "WHERE PlayoutId=10 AND julianday(Start)>=julianday(?) ORDER BY Start LIMIT 2",
+                    (linked[0][2],),
+                )
+                assert following == [(14, None), (11, None)], following
+            third = build_opener(HTTPCookieProcessor(CookieJar()))
+            vote(third)
+            cutoff = timestamp(seam) + dt.timedelta(minutes=4)
+
+            def cooldown_observed():
+                state, scheduled = rows(
+                    "SELECT State,ScheduledStart FROM JukeboxRequest ORDER BY Id DESC LIMIT 1"
+                )[0]
+                return state == "Queued" and scheduled
+
+            next_start = jukebox.wait_for(
+                cooldown_observed, 65, "next request beyond the item cooldown"
+            )
+            assert timestamp(next_start) >= cutoff, (seam, next_start)
+            repeats = rows(
+                "SELECT Start FROM PlayoutItem WHERE MediaItemId=15 AND PlayoutId=10 AND julianday(Start)>julianday(?) AND julianday(Start)<julianday(?)",
+                (seam, cutoff.isoformat()),
+            )
+            assert not repeats, repeats
+            with sqlite3.connect(db) as conn:
+                # Two unscheduled blocks allow editing shared rules while the channel keeps running.
+                for block in (21, 22):
+                    conn.execute(
+                        "INSERT INTO Block(Id,BlockGroupId,Name,DateUpdated,Minutes,StopScheduling) SELECT ?,BlockGroupId,?,DateUpdated,Minutes,StopScheduling FROM Block WHERE Id=10",
+                        (block, f"Spacing fixture {block}"),
+                    )
+                    conn.execute(
+                        'INSERT INTO BlockItem("Index",BlockId,CollectionType,CollectionId,PlaybackOrder,IncludeInProgramGuide) VALUES(0,?,0,10,3,1)',
+                        (block,),
+                    )
+                graphic_id = conn.execute(
+                    "SELECT GraphicsElementId FROM JukeboxTickerGraphic WHERE AddonId='org.ersatzrs.fixture'"
+                ).fetchone()[0]
+            subprocess.run(
+                [
+                    "node",
+                    str(Path(__file__).with_name("jukebox_rotation_admin.cjs")),
+                    origin,
+                    str(graphic_id),
+                ],
+                check=True,
+                timeout=120,
+            )
+            assert rows(
+                "SELECT count(*),count(DISTINCT b.SmartShufflePresetId),min(json_extract(p.Policy,'$.after_items')) FROM BlockItem b JOIN SmartShufflePreset p ON p.Id=b.SmartShufflePresetId WHERE b.BlockId IN (21,22)"
+            ) == [(2, 1, 7)]
+            print(
+                f"{args.mode}: both votes fulfilled by one airing, next request {next_start} after cooldown from {seam}",
+                flush=True,
+            )
         print(
             f"{args.mode}: both viewers decoded {expected}, receipt and exactly one completion verified",
             flush=True,
@@ -392,9 +511,16 @@ def exercise(args, root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for argument in ("server", "ffmpeg", "site"):
-        parser.add_argument("--" + argument, type=lambda v: Path(v).resolve(), required=True)
+        parser.add_argument(
+            "--" + argument, type=lambda v: Path(v).resolve(), required=True
+        )
     parser.add_argument("--mode", choices=("direct", "hls", "next"), required=True)
     parser.add_argument("--next-folder", type=lambda v: Path(v).resolve())
+    parser.add_argument(
+        "--votes",
+        action="store_true",
+        help="verify distinct viewer votes and per-clip cooldown through the host",
+    )
     parser.add_argument("--protected", action="store_true")
     args = parser.parse_args()
     if args.mode == "next" and args.next_folder is None:

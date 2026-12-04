@@ -851,6 +851,10 @@ impl SqliteSchedulingContentRepository {
         let legacy_policy = self
             .load_smart_shuffle_policy(&legacy_playout_cooldown_config_key(playout_id))
             .await?;
+        let linked_rows: Vec<(i64,String)> = sqlx::query_as("SELECT bi.Id,p.Policy FROM BlockItem bi JOIN SmartShufflePreset p ON p.Id=bi.SmartShufflePresetId WHERE bi.Id IN (SELECT value FROM json_each(?))")
+            .bind(serde_json::json!(reference_data.effective_blocks.iter().flat_map(|b| b.items.iter().map(|i| i.id)).collect::<BTreeSet<_>>()).to_string())
+            .fetch_all(&self.0).await.repository()?;
+        let linked: BTreeMap<_, _> = linked_rows.into_iter().collect();
         let mut policies = BTreeMap::new();
         let mut target_ids = BTreeMap::new();
         let mut seen = BTreeSet::new();
@@ -861,10 +865,16 @@ impl SqliteSchedulingContentRepository {
             .filter(|item| seen.insert(item.id))
         {
             let unit_key = item.id.to_string();
-            let policy = self
-                .load_optional_smart_shuffle_policy(&block_item_smart_shuffle_config_key(item.id))
+            let policy = if let Some(json) = linked.get(&item.id) {
+                serde_json::from_str(json)
+                    .map_err(|e| decode_message("Smart Shuffle preset", &e.to_string()))?
+            } else {
+                self.load_optional_smart_shuffle_policy(&block_item_smart_shuffle_config_key(
+                    item.id,
+                ))
                 .await?
-                .unwrap_or_else(|| legacy_policy.clone());
+                .unwrap_or_else(|| legacy_policy.clone())
+            };
             policies.insert(unit_key.clone(), policy);
             target_ids.insert(
                 unit_key,

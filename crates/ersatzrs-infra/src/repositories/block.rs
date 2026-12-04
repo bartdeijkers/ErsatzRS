@@ -480,8 +480,52 @@ impl BlockRepository for SqliteBlockRepository {
             .collect()
     }
 
+    async fn save_spacing_preset(
+        &self,
+        name: &str,
+        policy: &SchedulingSmartShufflePolicy,
+        previous: Option<(EntityId, i64)>,
+    ) -> Result<EntityId> {
+        let json = serde_json::to_string(policy).map_err(|e| RepositoryError::Decode {
+            kind: "Smart Shuffle preset",
+            value: e.to_string(),
+        })?;
+        let saved: Option<i64> = match previous {
+            Some((id, revision)) => sqlx::query_scalar("UPDATE SmartShufflePreset SET Name=?,Policy=?,Revision=Revision+1 WHERE Id=? AND Revision=? RETURNING Id")
+                .bind(name).bind(&json).bind(id).bind(revision).fetch_optional(&self.0).await.repository()?,
+            None => sqlx::query_scalar("INSERT INTO SmartShufflePreset(Name,Policy) VALUES (?,?) ON CONFLICT(Name) DO NOTHING RETURNING Id")
+                .bind(name).bind(&json).fetch_optional(&self.0).await.repository()?,
+        };
+        saved.ok_or_else(|| RepositoryError::Conflict("spacing-preset-conflict".into()))
+    }
+
+    async fn spacing_presets(
+        &self,
+    ) -> Result<Vec<ersatzrs_core::repositories::NamedSmartShufflePreset>> {
+        let rows: Vec<(i64, String, String, i64)> = sqlx::query_as(
+            "SELECT Id,Name,Policy,Revision FROM SmartShufflePreset ORDER BY Name,Id",
+        )
+        .fetch_all(&self.0)
+        .await
+        .repository()?;
+        rows.into_iter()
+            .map(|(id, name, json, revision)| {
+                let policy = serde_json::from_str(&json).map_err(|e| RepositoryError::Decode {
+                    kind: "Smart Shuffle preset",
+                    value: e.to_string(),
+                })?;
+                Ok(ersatzrs_core::repositories::NamedSmartShufflePreset {
+                    id,
+                    name,
+                    policy,
+                    revision,
+                })
+            })
+            .collect()
+    }
     async fn editor_options_admin(&self) -> Result<BlockEditorOptionsAdmin> {
         Ok(BlockEditorOptionsAdmin {
+            spacing_presets: self.spacing_presets().await?,
             jukebox_collection_ids: sqlx::query_scalar::<_, i64>(
                 r#"SELECT "CollectionId" FROM "JukeboxEdition""#,
             )
@@ -530,7 +574,7 @@ impl BlockRepository for SqliteBlockRepository {
 }
 
 const BLOCK_ITEM_ADMIN_SQL: &str = r#"
-    SELECT bi."Id", bi."Index", bi."CollectionType", bi."CollectionId",
+    SELECT bi."Id", bi."SmartShufflePresetId", bi."Index", bi."CollectionType", bi."CollectionId",
            bi."MultiCollectionId", bi."SmartCollectionId", bi."MediaItemId",
            bi."SearchTitle", bi."SearchQuery", bi."PlaybackOrder",
            bi."IncludeInProgramGuide", bi."DisableWatermarks", s."SeasonNumber",
@@ -610,6 +654,7 @@ async fn map_block_item_admin(pool: &Pool<Db>, row: &DbRow) -> Result<BlockItemA
             })
             .transpose()?;
     Ok(BlockItemAdmin {
+        smart_shuffle_preset_id: row.try_get("SmartShufflePresetId").repository()?,
         id,
         index: row.try_get("Index").repository()?,
         collection_type,
@@ -655,7 +700,7 @@ async fn copy_admin_items(
     let rows = sqlx::query(
         r#"SELECT "Id", "Index", "CollectionType", "CollectionId", "MultiCollectionId",
                   "SmartCollectionId", "MediaItemId", "SearchTitle", "SearchQuery",
-                  "PlaybackOrder", "IncludeInProgramGuide", "DisableWatermarks"
+                  "SmartShufflePresetId", "PlaybackOrder", "IncludeInProgramGuide", "DisableWatermarks"
            FROM "BlockItem" WHERE "BlockId" = ? ORDER BY "Index", "Id""#,
     )
     .bind(old_block_id)
@@ -668,8 +713,8 @@ async fn copy_admin_items(
             r#"INSERT INTO "BlockItem"
                ("BlockId", "Index", "CollectionType", "CollectionId", "MultiCollectionId",
                 "SmartCollectionId", "MediaItemId", "SearchTitle", "SearchQuery",
-                "PlaybackOrder", "IncludeInProgramGuide", "DisableWatermarks")
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+                "SmartShufflePresetId", "PlaybackOrder", "IncludeInProgramGuide", "DisableWatermarks")
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
         )
         .bind(new_block_id)
         .bind(row.try_get::<i32, _>("Index").repository()?)
@@ -698,6 +743,7 @@ async fn copy_admin_items(
             row.try_get::<Option<String>, _>("SearchQuery")
                 .repository()?,
         )
+        .bind(row.try_get::<Option<i64>, _>("SmartShufflePresetId").repository()?)
         .bind(row.try_get::<i32, _>("PlaybackOrder").repository()?)
         .bind(
             row.try_get::<bool, _>("IncludeInProgramGuide")
@@ -757,8 +803,8 @@ async fn insert_admin_item(
         r#"INSERT INTO "BlockItem"
            ("BlockId", "Index", "CollectionType", "CollectionId", "MultiCollectionId",
             "SmartCollectionId", "MediaItemId", "SearchTitle", "SearchQuery",
-            "PlaybackOrder", "IncludeInProgramGuide", "DisableWatermarks")
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+            "SmartShufflePresetId", "PlaybackOrder", "IncludeInProgramGuide", "DisableWatermarks")
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
     )
     .bind(block_id)
     .bind(item.index)
@@ -769,6 +815,7 @@ async fn insert_admin_item(
     .bind(item.media_item_id)
     .bind(&item.search_title)
     .bind(&item.search_query)
+    .bind(item.smart_shuffle_preset_id)
     .bind(encode_enum(item.playback_order))
     .bind(item.include_in_program_guide)
     .bind(item.disable_watermarks)

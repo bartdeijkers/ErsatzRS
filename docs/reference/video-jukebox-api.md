@@ -58,18 +58,32 @@ and can take a fitting slot in that repertoire. The configured channel
 collection remains the default before the first block is materialized and
 for external adapters using the v1 catalogue endpoint.
 
-### Set repeat intervals for requests
+Different viewers can vote for the same clip. Each has a receipt. The first
+eligible approval reserves one slot. When the channel completes that airing,
+each outstanding vote for the clip shows **Played**.
+
+### Customize the on-air ticker
+
+Installing the Video Jukebox add-on creates **Jukebox ticker** under **Graphics
+elements**. Open it to edit the ASS template. The `Crawl` style sets the text
+colour, font and outline. Keep `{{ JukeboxCrawl }}` in the Events section for
+the moving selection codes and titles. Each scheduled repertoire supplies its
+own codes. Add-on updates preserve the saved element.
+
+### Set repeat intervals for rotation and requests
 
 In **Settings → Add-ons → Video jukebox**, set **Same video (minutes)** and
 **Same artist (minutes)**. Their initial values are 60 and 15. In **Collections
 → Jukebox collections**, open a published repertoire to override either value.
-Open a clip to override its video interval. Each field shows the effective
+Select the repeat interval next to a clip’s code to override it. Each field shows the effective
 number of minutes and where it comes from. A clip keeps its override when its
 code changes.
 
 Leave a collection or item override empty to inherit. Enter `0` to turn off
 that interval. Use whole minutes from 0 to 2,147,483,647. Saving applies to the
-next scheduling decision for an unclaimed request. A shared collection uses
+next scheduling decision. Ordinary rotation prefers a fitting clip whose video
+and artist intervals have elapsed. If every choice is cooling down, the channel
+continues with its ordinary playback order. A shared collection uses
 the same policy on all its channels. Each channel tracks its own starts.
 
 A viewer can submit a request while the clip is cooling down. The request keeps

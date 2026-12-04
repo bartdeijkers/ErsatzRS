@@ -2,8 +2,8 @@ use super::*;
 
 #[test]
 fn jukebox_ticker_uses_stable_codes_literal_metadata_and_the_frame_clock() {
-    let ass = script([("019", "As {seen}", "Artist"), ("006", "Deux\n\\N", "")].into_iter());
-    let events = ass.split_once("[Events]").unwrap().1.trim();
+    let (events, cycle) =
+        crawl([("019", "As {seen}", "Artist"), ("006", "Deux\n\\N", "")].into_iter()).unwrap();
     let geometry = region(FrameSize::new(1920, 1080));
     let input = lavfi_input(
         Path::new("jukebox-ticker.ass"),
@@ -11,9 +11,29 @@ fn jukebox_ticker_uses_stable_codes_literal_metadata_and_the_frame_clock() {
         geometry,
         "30000/1001",
         3500,
-        16,
+        i64::from(cycle) * 10,
     );
     insta::assert_snapshot!(format!("{events}\n{input}"));
+}
+
+async fn starter_script(entries: &[(&str, &str, &str)]) -> (String, i64) {
+    // Exercise the same template that a new installation puts in the editor.
+    let pool = crate::db::init("sqlite::memory:").await.unwrap();
+    sqlx::query("INSERT INTO JukeboxTickerGraphic(AddonId) VALUES ('viewer')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let template: String = sqlx::query_scalar(
+        "SELECT json_extract(Config,'$.template') FROM GraphicsElement WHERE Name='Jukebox ticker'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let (events, cycle) = crawl(entries.iter().copied()).unwrap();
+    (
+        template.replace("{{ JukeboxCrawl }}", &events),
+        i64::from(cycle) * 10,
+    )
 }
 
 #[tokio::test]
@@ -21,15 +41,19 @@ fn jukebox_ticker_uses_stable_codes_literal_metadata_and_the_frame_clock() {
 async fn jukebox_ticker_renders_distinct_code_glyphs_and_repeats_on_frame_time() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("ticker.ass");
-    let text = script([("001", "First", ""), ("999", "Second", "")].into_iter());
+    let (text, period) = starter_script(&[("001", "First", ""), ("999", "Second", "")]).await;
     std::fs::write(&path, text).unwrap();
     let filter = lavfi_input(
         &path,
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts"),
         region(FrameSize::new(1280, 896)),
-        "2",
+        "100",
         0,
-        16,
+        period,
+    );
+    let selection = format!(
+        "crop=150:64:0:0,select='eq(n,0)+eq(n,100)+eq(n,{})'",
+        period / 10
     );
     let pixels = ffmpeg(&[
         "-v",
@@ -40,7 +64,7 @@ async fn jukebox_ticker_renders_distinct_code_glyphs_and_repeats_on_frame_time()
         "-i",
         &filter,
         "-vf",
-        "crop=150:64:0:0,select='eq(n,0)+eq(n,16)+eq(n,32)'",
+        &selection,
         "-fps_mode",
         "passthrough",
         "-frames:v",
@@ -79,11 +103,8 @@ async fn jukebox_ticker_survives_native_transport_and_next_region_encoding() {
 
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("ticker.ass");
-    std::fs::write(
-        &file,
-        script([("391", "Music video", "Artist")].into_iter()),
-    )
-    .unwrap();
+    let (script, period) = starter_script(&[("391", "Music video", "Artist")]).await;
+    std::fs::write(&file, script).unwrap();
     let frame = FrameSize::new(1280, 896);
     let band = region(frame);
     let input = lavfi_input(
@@ -92,7 +113,7 @@ async fn jukebox_ticker_survives_native_transport_and_next_region_encoding() {
         band,
         "10",
         0,
-        8,
+        period,
     );
     let duration = Duration::from_secs(1);
     let mut desired = DesiredVideoState::h264_1080p();
@@ -105,7 +126,9 @@ async fn jukebox_ticker_survives_native_transport_and_next_region_encoding() {
     native.state.thread_count = Some(2);
     native.state.report_progress = false;
     native.state.output_format = OutputFormat::MpegTs;
-    native.graphics_overlays.push(overlay(input.clone()));
+    native
+        .graphics_overlays
+        .push(overlay(input.clone(), i32::MAX));
     let native = build_pipeline_command(HardwareAccelerationKind::None, native).unwrap();
 
     let next = build_canvas_region_command(
@@ -115,7 +138,7 @@ async fn jukebox_ticker_survives_native_transport_and_next_region_encoding() {
             frame_rate: GraphicsFrameRate::parse("10").unwrap(),
             duration,
             opacity_clock: ersatzrs_ffmpeg::WatermarkOpacityClock::default(),
-            overlays: vec![overlay(input)],
+            overlays: vec![overlay(input, i32::MAX)],
         },
         band,
     )
@@ -125,14 +148,18 @@ async fn jukebox_ticker_survives_native_transport_and_next_region_encoding() {
         let encoded = ffmpeg(&command.arguments).await;
         let path = dir.path().join(name);
         std::fs::write(&path, encoded).unwrap();
-        let crop = format!("crop=150:64:0:{y}");
+        // The native transport already contains the picture. Composite the Next
+        // canvas over that same black picture before comparing antialiased glyphs.
+        let composite = format!("color=c=black:s=150x64:r=10[bg];[0:v]crop=150:64:0:{y}[strip];[bg][strip]overlay=format=rgb[v]");
         let pixels = ffmpeg(&[
             "-v",
             "error",
             "-i",
             path.to_str().unwrap(),
-            "-vf",
-            &crop,
+            "-filter_complex",
+            &composite,
+            "-map",
+            "[v]",
             "-frames:v",
             "1",
             "-pix_fmt",
@@ -161,7 +188,7 @@ async fn jukebox_ticker_survives_native_transport_and_next_region_encoding() {
     }
     assert!(
         matched * 4 > union * 3,
-        "native and Next must render the same request code at the signed location"
+        "native and Next must render the same request code at the signed location ({matched}/{union} matching pixels)"
     );
 }
 

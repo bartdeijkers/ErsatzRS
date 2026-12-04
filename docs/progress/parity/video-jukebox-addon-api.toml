@@ -14,7 +14,11 @@ and two optional installed packages in ErsatzRS-addons. An editor can prepare
 a new repertoire, add artists as individual editable clips and publish unique
 codes before attaching its first channel.
 Milestone p10b-04 verifies editable video and artist repeat intervals,
-inheritance and safe scheduling under ADR 0143.
+inheritance and safe scheduling under ADR 0143. Item cooldowns are visible
+beside selection codes and also guide ordinary Block rotation. The viewer
+installation owns an editable ASS graphics element for its on-air crawl.
+Milestone p10b-06 verified one direct MPEG-TS airing for two independent votes,
+individual completion receipts, and a new request after the item interval on WSL2.
 Milestone p10b-05 verifies in-block requests with partially pruned history.
 Two viewers decoded the same next eligible clip on direct MPEG-TS, native HLS
 and qualified Next HLS after restart and refresh. The private receipt reports

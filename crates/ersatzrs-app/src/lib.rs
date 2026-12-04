@@ -1391,6 +1391,32 @@ impl ApplicationServices {
         queries::load_block_editor_options(self.ports.blocks()).await
     }
 
+    pub async fn block_spacing_presets(
+        &self,
+    ) -> Result<Vec<ersatzrs_core::repositories::NamedSmartShufflePreset>> {
+        Ok(self.ports.blocks().spacing_presets().await?)
+    }
+
+    /// Create a shared Block spacing policy or update the revision shown in its editor.
+    pub async fn save_block_spacing_preset(
+        &self,
+        name: &str,
+        policy: &ersatzrs_core::scheduling::SchedulingSmartShufflePolicy,
+        previous: Option<(i64, i64)>,
+    ) -> Result<i64> {
+        if !policy.is_active() || name.trim().is_empty() || name.trim().chars().count() > 100 {
+            return Err(ApplicationError::Validation {
+                field: "smart_shuffle",
+                message: "Invalid preset name or spacing rules".into(),
+            });
+        }
+        Ok(self
+            .ports
+            .blocks()
+            .save_spacing_preset(name.trim(), policy, previous)
+            .await?)
+    }
+
     /// Validate and atomically replace one block item graph.
     pub async fn save_block(&self, command: commands::SaveBlock) -> Result<()> {
         commands::save_block(command, self.ports.blocks()).await

@@ -20414,6 +20414,45 @@ hydration and progress checks passed, as did the paired Leptos build.
 '''
 
 [[milestone]]
+id         = 'p10b-06'
+phase      = 'Phase 10B — Video jukebox'
+title      = 'Operator-controlled rotation and shared viewer votes'
+status     = 'Complete'
+feature    = 'video-jukebox-addon-api'
+depends_on = ['p10b-05']
+acceptance = """
+1. Show effective repeat intervals next to selection codes. A clip override applies
+   to requests and ordinary rotation on a jukebox Block channel. An empty override
+   inherits, zero disables the interval and a fully cooling repertoire can stay on air.
+2. Installing the viewer add-on supplies an editable Graphics element with the
+   prototype's continuous code and title crawl. Existing installations acquire
+   the element and package updates preserve operator edits.
+3. Save a named Smart Shuffle preset and link two block items to it. Editing its
+   rules affects the next build for both. Existing local and inherited policies
+   retain their semantics.
+4. Use synthetic media in an isolated WSL host and database. Submit distinct
+   votes for the same clip, confirm one shared airing and a Played receipt for
+   each viewer. Verify the following request and rotation respect the item interval.
+"""
+evidence = """
+The focused scheduling fixture exercises a cooling clip, the exact expiration
+boundary and the ordinary fallback. A SQLite upgrade and reinstall trial preserved
+the renamed ticker element. In the WSL2 direct MPEG-TS trial, two independent
+viewer sessions reserved one playout item. After restart both decoded red then
+green and each receipt recorded one Queued, Playing and Played transition.
+Green started at 14:04:42 UTC. The ordinary rotation skipped the cooling green
+clip after yellow and continued with white. A new request for green scheduled
+at 14:12:08 with a four-minute clip override. A second fresh database repeated
+the trial with starts of 14:14:04 and 14:20:52 UTC. Playwright saved a seven-minute
+override, edited the installed ticker style, and updated one named preset from
+three to seven intervening items across two linked blocks. Reproduce with
+scripts/e2e/jukebox_clip_change.py --votes --mode direct (scripts/e2e/README.md).
+The 37 focused Rust tests passed, including joining votes during playback,
+one completion event per viewer, ordinary rotation at expiry, copying a linked
+Block preset and native/Next ticker rendering with FFmpeg 9.
+"""
+
+[[milestone]]
 id         = 'oad-01'
 phase      = 'Post-Phase 10 — Official add-on distribution and Sources UX'
 title      = 'Start new profiles with a bundled official add-on repository'
