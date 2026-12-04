@@ -496,7 +496,10 @@ test.describe('settings i18n parity', () => {
         if (route.settingsSave !== false) {
           await expect(page.getByRole('button', { name: language.save }).first()).toBeVisible();
         }
-        await expect(page.locator(ERROR_SURFACE_SELECTOR)).toHaveCount(0);
+        // Count only rendered alerts: pages keep a stable DOM shape and park
+        // inactive alert slots behind `hidden` (for example the official
+        // add-on source panel), which are not error surfaces.
+        await expect(page.locator(ERROR_SURFACE_SELECTOR).filter({ visible: true })).toHaveCount(0);
 
         if (route.path === '/settings/ffmpeg') {
           await expect(
