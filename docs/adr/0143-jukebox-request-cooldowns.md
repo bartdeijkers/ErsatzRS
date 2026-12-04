@@ -55,6 +55,13 @@ For example, with a collection artist interval of 20 minutes and an item
 video interval of 5 minutes, a clip starting at 14:00 can first repeat at
 14:20 if there are no intervening plays by that artist.
 
+The maintainer extended the policy to ordinary Block rotation on 2026-12-04.
+For a published repertoire on a bound jukebox channel, select an eligible
+request first and otherwise prefer a fitting ordinary clip whose intervals
+have elapsed. Keep the existing playback order as the tie-breaker. When the
+whole repertoire is cooling down, continue ordinary playback and keep pending
+requests queued. A shorter interval makes a clip eligible sooner.
+
 A cooling request keeps its queue position. Saving an edit applies it to the
 next unclaimed scheduling decision without republishing the viewer catalogue.
 The scheduler and transactional playout writer must resolve the same rules

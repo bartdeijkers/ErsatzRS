@@ -14,14 +14,13 @@ pub(crate) struct Field {
 pub(crate) struct Editor {
     video: Field,
     artist: Field,
-    pub(super) item_video: Option<Field>,
+    overrides: std::collections::BTreeMap<i64, u32>,
 }
 
 #[cfg(feature = "ssr")]
 impl Editor {
     pub(crate) fn from_policy(
         policy: &ersatzrs_infra::jukebox_cooldowns::CollectionCooldowns,
-        edit_clip: Option<i64>,
     ) -> Self {
         let collection = policy.effective(None);
         let collection_field = |saved: Option<u32>, addon: Option<u32>, effective| Field {
@@ -45,23 +44,34 @@ impl Editor {
             policy.addon_artist,
             collection.artist_minutes,
         );
-        let item_video = edit_clip.map(|id| {
-            let saved = policy.items.get(&id).copied();
-            Field {
-                saved,
-                effective: policy.effective(Some(id)).video_minutes,
-                source: if saved.is_some() {
-                    TextKey::ItemOverride
-                } else {
-                    video.source
-                },
-            }
-        });
         Self {
             video,
             artist,
-            item_video,
+            overrides: policy.items.clone(),
         }
+    }
+}
+
+impl Editor {
+    pub(super) fn item(&self, id: i64) -> Field {
+        let saved = self.overrides.get(&id).copied();
+        Field {
+            saved,
+            effective: saved.unwrap_or(self.video.effective),
+            source: if saved.is_some() {
+                TextKey::ItemOverride
+            } else {
+                self.video.source
+            },
+        }
+    }
+}
+
+impl Field {
+    pub(super) fn description(self) -> String {
+        tr(TextKey::JukeboxCooldownEffective)
+            .replace("{minutes}", &self.effective.to_string())
+            .replace("{source}", tr(self.source))
     }
 }
 
@@ -78,9 +88,7 @@ fn field(
 ) -> impl IntoView {
     let description_id = format!("{id}-effective");
     let described_by = format!("{hint_id} {description_id}");
-    let effective = tr(TextKey::JukeboxCooldownEffective)
-        .replace("{minutes}", &value.effective.to_string())
-        .replace("{source}", tr(value.source));
+    let effective = value.description();
     view! {
         <div class=style::field>
             <label class=style::label for=id>{tr(label)}</label>
@@ -161,11 +169,7 @@ impl Editor {
                 effective: 15,
                 source: TextKey::Addon,
             },
-            item_video: Some(Field {
-                saved: None,
-                effective: 12,
-                source: TextKey::Collection,
-            }),
+            overrides: [(98, 3)].into_iter().collect(),
         }
     }
 }

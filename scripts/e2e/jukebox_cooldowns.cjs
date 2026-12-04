@@ -100,7 +100,7 @@ async function verifyCooldowns(browser, admin, db, baseURL, hydrated) {
     await save(other, otherCollection, { video: "9" }, true);
     await current(otherCollection, "artist", 0, "Collection");
 
-    await page.locator('a[href*="clip=11#edit-clip"]').click();
+    await page.locator('a[href*="clip=11#item-cooldown"]').click();
     await expect(item.locator('[name="artist_minutes"]')).toHaveCount(0);
     await expect(interval(item, "video")).toHaveValue("");
     await current(item, "video", 200, "Collection");
@@ -118,7 +118,7 @@ async function verifyCooldowns(browser, admin, db, baseURL, hydrated) {
     await current(otherCollection, "artist", 45, "Add-on");
 
     await save(page, collection, { video: "" });
-    await page.locator('a[href*="clip=11#edit-clip"]').click();
+    await page.locator('a[href*="clip=11#item-cooldown"]').click();
     await current(item, "video", 130, "Add-on");
     // Restore the original installation settings through the same controls.
     // The following refresh also verifies that inheritance follows later edits.

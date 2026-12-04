@@ -181,6 +181,7 @@ async fn block_admin_repository_round_trips_and_copies_complete_item_graph() {
                 stop_scheduling: BlockStopScheduling::BeforeDurationEnd,
             },
             &[BlockItemAdmin {
+                smart_shuffle_preset_id: None,
                 id: 0,
                 index: 0,
                 collection_type: CollectionType::SearchQuery,

@@ -2,7 +2,7 @@ feature    = 'The Box video-jukebox request queue and add-on API'
 etv_source = 'ErsatzRS product extension inspired by interactive music-video request channels; no pinned ErsatzTV equivalent'
 rs_target  = '`crates/ersatzrs-domain`, `crates/ersatzrs-core`, `crates/ersatzrs-app`, `crates/ersatzrs-infra`, `crates/ersatzrs-scheduler`, `crates/ersatzrs-web`'
 status     = 'Ported'
-adr        = ['0141', '0142', '0143']
+adr        = ['0141', '0142', '0143', '0145']
 summary    = '''
 ADR 0141 defines this ErsatzRS extension. Block channels accept moderated,
 idempotent requests from independent adapters, reserve a fitting rotation
@@ -14,7 +14,11 @@ and two optional installed packages in ErsatzRS-addons. An editor can prepare
 a new repertoire, add artists as individual editable clips and publish unique
 codes before attaching its first channel.
 Milestone p10b-04 verifies editable video and artist repeat intervals,
-inheritance and safe scheduling under ADR 0143.
+inheritance and safe scheduling under ADR 0143. Item cooldowns are visible
+beside selection codes and also guide ordinary Block rotation. The viewer
+installation owns an editable ASS graphics element for its on-air crawl.
+Milestone p10b-06 verified one direct MPEG-TS airing for two independent votes,
+individual completion receipts, and a new request after the item interval on WSL2.
 Milestone p10b-05 verifies in-block requests with partially pruned history.
 Two viewers decoded the same next eligible clip on direct MPEG-TS, native HLS
 and qualified Next HLS after restart and refresh. The private receipt reports
@@ -51,4 +55,13 @@ description = 'No authenticated/versioned add-on command API, status feed, rate 
 discovered  = '2026-07-21'
 evidence    = 'p10b-01 verified the authenticated protocol and adapters. p10b-02 verified independent sources, policy, health, exactly-once scheduling and terminal metrics across restart on three public playback paths. Workspace, build and playback gates passed.'
 adr         = '0141'
+resolved    = true
+
+
+[[debt]]
+id          = 'jukebox-on-air-request-acknowledgement'
+description = 'Verify the three-second approved request code in decoded video across native direct MPEG-TS, native HLS and the Next canvas.'
+discovered  = '2026-12-04'
+evidence    = 'Milestone p10b-07 records three seconds of code 005 in uninterrupted native MPEG-TS, native HLS and managed Next video.'
+adr         = '0145'
 resolved    = true

@@ -552,8 +552,9 @@ fn schedule_block_items(
         let Some((claim, media_item)) = select_rotation_item(
             request,
             block_item,
-            &source,
+            &mut source,
             current_time..block_finish,
+            block.stop_scheduling,
             result,
         ) else {
             break;
@@ -615,8 +616,9 @@ fn schedule_block_items(
 fn select_rotation_item(
     request: &SchedulingRequest,
     item: &EffectiveBlockItem,
-    source: &super::block_sources::BlockSource,
+    source: &mut super::block_sources::BlockSource,
     window: std::ops::Range<DateTime<Utc>>,
+    stop: BlockStopScheduling,
     result: &SchedulingResult,
 ) -> Option<(Option<EntityId>, SchedulingMediaItem)> {
     if let Some(rotation) = request.reference_data.jukebox.as_ref().filter(|_| {
@@ -632,6 +634,31 @@ fn select_rotation_item(
             result,
         ) {
             return Some((Some(id), video.clone()));
+        }
+        if let Some(policy) = item
+            .collection_key
+            .collection_id
+            .and_then(|id| rotation.collections.get(&id))
+        {
+            let enumerator = &mut source.enumerator;
+            let first = enumerator.current_index();
+            let mut candidates = (first..enumerator.items.len()).chain(0..first);
+            if let Some(index) = candidates.find(|&index| {
+                let video = &enumerator.items[index];
+                video.duration > Duration::zero()
+                    && (stop != BlockStopScheduling::BeforeDurationEnd
+                        || video.duration <= window.end - window.start)
+                    && rotation.ordinary_permitted(
+                        policy,
+                        video.id,
+                        window.start,
+                        &request.reference_data.existing_items,
+                        result,
+                    )
+            }) {
+                enumerator.set_index(index);
+            }
+            // With no eligible alternative, keep the original draw to keep the channel on air.
         }
     }
     source

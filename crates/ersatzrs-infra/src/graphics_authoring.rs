@@ -126,15 +126,13 @@ async fn prepare(
             .await?;
         }
         Config::Subtitle(config) => {
-            require_file(
-                config.template.as_deref(),
-                "graphics-authoring-missing-media",
-            )
-            .await?;
             let path = config
                 .template
                 .as_deref()
                 .ok_or_else(|| invalid("graphics-authoring-missing-media"))?;
+            if !path.trim_start().starts_with("[Script Info]") {
+                require_file(Some(path), "graphics-authoring-missing-media").await?;
+            }
             crate::graphics_template::render_subtitle_graphics_source(path, &variables).await?;
         }
         Config::Text(config) if config.renderer == TextGraphicsRenderer::Drawtext => {

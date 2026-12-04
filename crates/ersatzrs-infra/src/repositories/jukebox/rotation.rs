@@ -1,6 +1,6 @@
 use super::{decode_datetime, encode_datetime, DbPool, SqlxResultExt};
 use ersatzrs_core::repositories::Result;
-use ersatzrs_core::scheduling::jukebox::{JukeboxRotation, RotationRequest};
+use ersatzrs_core::scheduling::jukebox::{CollectionRotation, JukeboxRotation, RotationRequest};
 use ersatzrs_time::{DateTime, Utc};
 use sqlx::Row;
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,7 +15,20 @@ pub(crate) async fn load(
     // Read-only transaction: Queue order and cooldowns must come from the same scheduling snapshot.
     let mut tx = pool.begin().await.repository()?;
     let requests = accepted_requests(&mut tx, channel, now).await?;
-    let Some(lookback) = requests.iter().map(|r| r.cooldowns.lookback()).max() else {
+    let collections = collection_policies(&mut tx, channel, reference).await?;
+    let intervals = collections.values().map(|policy| {
+        let minutes = policy.video_minutes.values().copied().max().unwrap_or(0);
+        policy
+            .defaults
+            .lookback()
+            .max(ersatzrs_time::Duration::minutes(i64::from(minutes)))
+    });
+    let Some(lookback) = requests
+        .iter()
+        .map(|r| r.cooldowns.lookback())
+        .chain(intervals)
+        .max()
+    else {
         return Ok(None);
     };
     let since = encode_datetime(
@@ -64,6 +77,65 @@ pub(crate) async fn load(
         .into_iter()
         .map(|(key, at)| Ok((key, decode_datetime("last scheduled artist", &at)?)))
         .collect::<Result<BTreeMap<_, _>>>()?;
+    let artist_keys = artist_credits(&mut tx, reference, &requests).await?;
+    tx.commit().await.repository()?;
+    Ok(Some(JukeboxRotation {
+        not_before: now,
+        collections,
+        requests,
+        prior_starts,
+        prior_artist_starts,
+        artist_keys,
+    }))
+}
+
+async fn collection_policies(
+    db: &mut sqlx::SqliteConnection,
+    channel: i64,
+    reference: &ersatzrs_core::scheduling::SchedulingReferenceData,
+) -> Result<BTreeMap<i64, CollectionRotation>> {
+    let mut collections = BTreeMap::new();
+    let block_collections: BTreeSet<_> = reference
+        .effective_blocks
+        .iter()
+        .flat_map(|block| &block.items)
+        .filter(|item| {
+            item.include_in_program_guide
+                && item.collection_key.collection_type
+                    == ersatzrs_domain::CollectionType::Collection
+        })
+        .filter_map(|item| item.collection_key.collection_id)
+        .collect();
+    if !block_collections.is_empty() {
+        let published: Vec<i64> = sqlx::query_scalar(
+            "SELECT DISTINCT CollectionId FROM PublishedJukeboxViewer WHERE ChannelId=?",
+        )
+        .bind(channel)
+        .fetch_all(&mut *db)
+        .await
+        .repository()?;
+        for id in published
+            .into_iter()
+            .filter(|id| block_collections.contains(id))
+        {
+            let policy = crate::jukebox_cooldowns::load(db, id).await.repository()?;
+            collections.insert(
+                id,
+                CollectionRotation {
+                    defaults: policy.effective(None),
+                    video_minutes: policy.items,
+                },
+            );
+        }
+    }
+    Ok(collections)
+}
+
+async fn artist_credits(
+    db: &mut sqlx::SqliteConnection,
+    reference: &ersatzrs_core::scheduling::SchedulingReferenceData,
+    requests: &[RotationRequest],
+) -> Result<BTreeMap<i64, BTreeSet<String>>> {
     // Include actual loaded sources: decorations and global gap filler may use
     // tracks outside the regular block collection.
     let ids: BTreeSet<_> = reference
@@ -98,21 +170,14 @@ pub(crate) async fn load(
            WHERE c."MediaItemId" IN (SELECT value FROM json_each(?)) AND c."ArtistKey" IS NOT NULL"#,
     )
     .bind(ids)
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut *db)
     .await
     .repository()?;
     let mut artist_keys = BTreeMap::<i64, BTreeSet<String>>::new();
     for (id, key) in credits {
         artist_keys.entry(id).or_default().insert(key);
     }
-    tx.commit().await.repository()?;
-    Ok(Some(JukeboxRotation {
-        not_before: now,
-        requests,
-        prior_starts,
-        prior_artist_starts,
-        artist_keys,
-    }))
+    Ok(artist_keys)
 }
 
 async fn accepted_requests(
@@ -124,6 +189,7 @@ async fn accepted_requests(
         r#"SELECT r."Id",r."MediaItemId",r."ExpiresAt",c."CollectionId" FROM "JukeboxRequest" r
         JOIN "JukeboxRequestCatalog" c ON c."RequestId"=r."Id"
         WHERE r."State"='Accepted' AND r."ChannelId"=? AND r."ExpiresAt">?2
+            AND NOT EXISTS (SELECT 1 FROM JukeboxActiveReservation slot WHERE slot.ChannelId=r.ChannelId AND slot.MediaItemId=r.MediaItemId)
             AND (r."RetryAfter" IS NULL OR r."RetryAfter"<=?2) ORDER BY r."QueuePosition""#,
     )
     .bind(channel)

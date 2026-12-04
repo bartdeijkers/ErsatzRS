@@ -115,6 +115,26 @@ pub(crate) async fn request_refresh(
     .repository()
 }
 
+// A vote approved after publication shares the existing occurrence, including a
+// clip already on air. The writer lock serializes approval with completion.
+async fn join_reservation(db: &mut SqliteConnection, id: i64, now: &str) -> Result<bool> {
+    let result = sqlx::query(
+        "UPDATE JukeboxRequest AS vote SET
+        (State,PlayoutItemId,ScheduledStart,ScheduledFinish,RetryAfter,UpdatedAt)=
+        (slot.State,slot.PlayoutItemId,slot.ScheduledStart,slot.ScheduledFinish,NULL,?2)
+        FROM JukeboxActiveReservation slot WHERE vote.Id=?1 AND vote.State='Accepted'
+        AND slot.ChannelId=vote.ChannelId AND slot.MediaItemId=vote.MediaItemId
+        AND julianday(slot.ScheduledFinish)>julianday(?2)
+        AND julianday(vote.ExpiresAt)>julianday(slot.ScheduledStart)",
+    )
+    .bind(id)
+    .bind(now)
+    .execute(db)
+    .await
+    .repository()?;
+    Ok(result.rows_affected() != 0)
+}
+
 pub(crate) async fn submit_in_transaction(
     tx: &mut sqlx::Transaction<'_, crate::db::Db>,
     s: &Submission,
@@ -169,8 +189,8 @@ pub(crate) async fn submit_in_transaction(
     }
 
     let duplicate: bool = sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "JukeboxRequest"
-            WHERE "ChannelId"=? AND "MediaItemId"=? AND "State" IN ('Pending','Accepted','Queued','Playing'))"#)
-            .bind(s.channel_id).bind(s.media_item_id).fetch_one(&mut **tx).await.repository()?;
+            WHERE "ChannelId"=? AND "MediaItemId"=? AND "SourceId"=? AND "RequesterId"=? AND "State" IN ('Pending','Accepted','Queued','Playing'))"#)
+            .bind(s.channel_id).bind(s.media_item_id).bind(&s.source_id).bind(&s.requester_id).fetch_one(&mut **tx).await.repository()?;
     let eligible = if let Some(id) = collection {
         let duration: Option<String> = sqlx::query_scalar(
             "SELECT Duration FROM JukeboxCollectionCatalog WHERE CollectionId=? AND MediaItemId=?",
@@ -203,7 +223,9 @@ pub(crate) async fn submit_in_transaction(
             .execute(&mut **tx)
             .await
             .repository()?;
-        request_refresh(tx, s.channel_id).await?;
+        if !join_reservation(tx, id, &time).await? {
+            request_refresh(tx, s.channel_id).await?;
+        }
     }
     let req = read_request(tx, id).await?;
     Ok(SubmitOutcome::Recorded(req))
@@ -284,12 +306,14 @@ impl JukeboxRepository for SqliteJukeboxRepository {
         )
         .bind(new)
         .bind(reason)
-        .bind(time)
+        .bind(&time)
         .bind(id)
         .execute(&mut *tx)
         .await
         .repository()?;
-        if new == "Accepted" || current.state == RequestState::Accepted {
+        if (new == "Accepted" && !join_reservation(&mut tx, id, &time).await?)
+            || current.state == RequestState::Accepted
+        {
             request_refresh(&mut tx, channel_id).await?;
         }
         let updated = read_request(&mut tx, id).await?;
@@ -380,7 +404,7 @@ impl JukeboxRepository for SqliteJukeboxRepository {
             WHERE "State" IN ('Queued','Playing') AND
             (julianday("ScheduledFinish")<=julianday(?) OR NOT EXISTS
               (SELECT 1 FROM "PlayoutItem" p WHERE p."Id"="JukeboxRequest"."PlayoutItemId"
-               AND p."JukeboxRequestId"="JukeboxRequest"."Id"))"#)
+               AND p."JukeboxRequestId" IS NOT NULL AND p."MediaItemId"="JukeboxRequest"."MediaItemId"))"#)
             .bind(&now).bind(&now).execute(&mut *tx).await.repository()?;
         tx.commit().await.repository()
     }

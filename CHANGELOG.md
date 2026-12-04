@@ -15,6 +15,9 @@ release section when tagging a release.
 
 ### Added
 
+- Show a newly approved jukebox request's three-digit code in the live video
+  for three seconds, then resume the channel's scrolling catalogue.
+
 - Browse the official add-on catalog offline on first start, with Unknown sources
   turned off. The bundled v0.13.2 catalog includes Internet Archive, TV Guide
   Teletext, X-Ray Trivia and yt-dlp. Existing profiles can adopt the repository
@@ -23,6 +26,10 @@ release section when tagging a release.
   Use one file picker in Sources to review an individual add-on or a repository
   bundle before confirming installation or import. Separate qualification of
   packaged startup and upgrades was withdrawn for this milestone.
+
+- Save named Smart Shuffle spacing presets in the Block editor and link them
+  to multiple block items. Editing a shared preset applies its rules on the
+  next scheduling build.
 
 - Add an opt-in video jukebox for Block channels. Adapters can search a music-video
   collection, submit requests and follow their status. Operators can moderate requests
@@ -34,9 +41,13 @@ release section when tagging a release.
   teletext edition in Atlas picks up edited codes even when its layout is
   unchanged. Set repeat intervals for videos and artists in the Video Jukebox
   add-on, override either for a collection, or give one clip its own video
-  interval. Each channel keeps its own history across scheduled collections.
+  interval beside its selection code. These intervals also guide ordinary
+  jukebox rotation. Installation adds an editable **Jukebox ticker** graphics
+  element with the prototype’s continuous yellow crawl. Each channel keeps
+  its own history across scheduled collections.
   Approved requests take a fitting rotation slot and retain their reservation
-  across refreshes. [Jukebox API](docs/reference/video-jukebox-api.md)
+  across refreshes. Multiple viewers can vote for one clip and each receipt
+  follows the same airing to completion. [Jukebox API](docs/reference/video-jukebox-api.md)
 
 - Add a repeatable channel 1 playback test with a fresh SQLite database, two
   AC-3 tones and timed DVB teletext page 888. It checks both the served

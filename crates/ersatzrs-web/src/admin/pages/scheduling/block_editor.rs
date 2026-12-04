@@ -55,9 +55,22 @@ pub fn BlockEditorPage() -> impl IntoView {
             .unwrap_or_default()
     });
     let initial_data = load_block_editor_no_script_data(block_id_value);
+    let query = leptos_router::hooks::use_query_map();
+    if let Some(selected) = query.with_untracked(|q| q.get("spacing")) {
+        if let Some((_, _, options)) = &initial_data {
+            let error = query.with_untracked(|q| q.get("error").is_some());
+            return spacing_presets::editor(
+                block_id_value,
+                &selected,
+                &options.spacing_presets,
+                error,
+            );
+        }
+    }
     let no_script_html = block_editor_no_script_html(initial_data.clone());
 
     view! {
+        <a href=format!("/blocks/{block_id_value}?spacing=new") rel="external">{tr(TextKey::SharedSpacingPresets)}</a>
         <style>".block-editor-noscript { display: none; }"</style>
         <noscript>
             <style>".block-editor-noscript { display: block; } .block-editor-js { display: none; }"</style>
@@ -77,7 +90,7 @@ pub fn BlockEditorPage() -> impl IntoView {
                 }.into_any(),
             }}
         </div>
-    }
+    }.into_any()
 }
 
 // ---------------------------------------------------------------------------
@@ -702,7 +715,7 @@ fn block_item_fallback_row_html(
         r#"<tr><td><input type="hidden" name="item_index" value="{item_index}"><input type="hidden" name="item_id" value="{id}">{smart_shuffle_hidden}{collection_type}</td><td>{collection}{multi_collection}{smart_collection}<input type="hidden" name="item_playlist_id" value="{playlist_id}">{media_item}<input class="{input}" name="item_search_title" placeholder="{search_title_label}" value="{search_title}"><input class="{input}" name="item_search_query" placeholder="{search_query_label}" value="{search_query}"><input type="hidden" name="item_collection_name" value="{collection_name}"></td><td>{playback}</td><td><label class="{check}"><input type="checkbox" name="item_include_in_program_guide_index" value="{item_index}" {epg_checked}>{show_in_epg}</label><label class="{check}"><input type="checkbox" name="item_disable_watermarks_index" value="{item_index}" {watermark_checked}>{disable_watermarks}</label><input class="{input}" name="item_watermark_ids" placeholder="{watermark_ids_label}" value="{watermark_ids}"><input class="{input}" name="item_graphics_element_ids" placeholder="{graphics_ids_label}" value="{graphics_ids}">{variables_html}</td><td><div class="{row_actions}"><button class="{icon_btn}" type="submit" name="action" value="copy:{index}">{copy}</button><button class="{icon_btn}" type="submit" name="action" value="move-up:{index}" {move_up_disabled}>{up}</button><button class="{icon_btn}" type="submit" name="action" value="move-down:{index}">{down}</button><button class="{icon_btn}" type="submit" name="action" value="delete:{index}">{delete}</button></div></td></tr>"#,
         item_index = item.index,
         id = item.id,
-        smart_shuffle_hidden = smart_shuffle_hidden_fields_html(item),
+        smart_shuffle_hidden = spacing_presets::fallback_selection(item, options),
         collection_type = select_html(
             "item_collection_type",
             item.collection_type,
@@ -805,7 +818,10 @@ fn block_graphics_variables_html(item: &BlockItemForm) -> String {
     )
 }
 
-fn smart_shuffle_hidden_fields_html(item: &BlockItemForm) -> String {
+#[path = "block_spacing_presets.rs"]
+mod spacing_presets;
+
+fn smart_shuffle_hidden_fields_html(item: &BlockItemForm, include_preset: bool) -> String {
     [
         (
             "item_smart_shuffle_preset",
@@ -838,6 +854,7 @@ fn smart_shuffle_hidden_fields_html(item: &BlockItemForm) -> String {
         ),
     ]
     .into_iter()
+    .filter(|(name, _)| include_preset || *name != "item_smart_shuffle_preset")
     .fold(String::new(), |mut html, (name, value)| {
         let _ = write!(
             html,
@@ -1331,7 +1348,7 @@ fn ItemEditor(
                     }).collect_view()}
                 </select>
             </div>
-            {block_item_smart_shuffle_editor(idx, &item.smart_shuffle, pb_order.get(), items)}
+            {block_item_smart_shuffle_editor(idx, &item.smart_shuffle, pb_order.get(), items, &options.spacing_presets)}
             {multi_select_i64(tr(TextKey::Watermarks), &item.watermark_ids, options.watermarks.clone(), move |values| {
                 update_item(items, idx, |item| item.watermark_ids = values);
             })}
@@ -1360,6 +1377,7 @@ fn block_item_smart_shuffle_editor(
     form: &SmartShuffleForm,
     playback_order: i32,
     items: RwSignal<Vec<BlockItemForm>>,
+    presets: &[crate::admin::server_fns::blocks::SpacingPresetForm],
 ) -> AnyView {
     let form = form.clone();
     let supported = matches!(playback_order, 2 | 3 | 4 | 7);
@@ -1386,13 +1404,14 @@ fn block_item_smart_shuffle_editor(
                             item.smart_shuffle.inherited_legacy = false;
                         });
                     }>
-                        <option value="off">{tr(TextKey::Off)}</option>
-                        <option value="light">{tr(TextKey::Light)}</option>
-                        <option value="balanced">{tr(TextKey::Balanced)}</option>
-                        <option value="custom">{tr(TextKey::Custom)}</option>
+                        <option value="off" selected=form.preset=="off">{tr(TextKey::Off)}</option>
+                        <option value="light" selected=form.preset=="light">{tr(TextKey::Light)}</option>
+                        <option value="balanced" selected=form.preset=="balanced">{tr(TextKey::Balanced)}</option>
+                        <option value="custom" selected=form.preset=="custom">{tr(TextKey::Custom)}</option>
+                        {presets.iter().map(|p| view! { <option value=format!("named:{}",p.id) selected=form.preset==format!("named:{}",p.id)>{p.name.clone()}</option> }).collect_view()}
                     </select>
                 </label>
-                <div style:display=if form.preset == "off" { "none" } else { "contents" }>
+                <div style:display=if form.preset == "off" || form.preset.starts_with("named:") { "none" } else { "contents" }>
                     <div class=style::field>
                         <label class=style::label>{tr(TextKey::SmartShuffleScope)}</label>
                         <select class=style::select prop:value=form.scope.clone() on:change=move |event| {
@@ -1469,19 +1488,27 @@ fn block_number_field(
     .into_any()
 }
 
+const SPACING_RULES: [(&str, TextKey); 12] = [
+    ("artist", TextKey::Artist),
+    ("album_artist", TextKey::AlbumArtist),
+    ("show", TextKey::Show),
+    ("season", TextKey::Season),
+    ("content_parent", TextKey::ContentParent),
+    ("collection", TextKey::Collection),
+    ("content_rating", TextKey::ContentRatings),
+    ("language", TextKey::Languages),
+    ("music_label", TextKey::MusicLabels),
+    ("tag", TextKey::Tags),
+    ("genre", TextKey::Genres),
+    ("studio", TextKey::Studios),
+];
+
 fn block_smart_shuffle_rules(
     idx: usize,
     items: RwSignal<Vec<BlockItemForm>>,
     selected: &[String],
 ) -> AnyView {
-    [
-        ("artist", TextKey::Artist), ("album_artist", TextKey::AlbumArtist),
-        ("show", TextKey::Show), ("season", TextKey::Season),
-        ("content_parent", TextKey::ContentParent), ("collection", TextKey::Collection),
-        ("content_rating", TextKey::ContentRatings), ("language", TextKey::Languages),
-        ("music_label", TextKey::MusicLabels),
-        ("tag", TextKey::Tags), ("genre", TextKey::Genres), ("studio", TextKey::Studios),
-    ].into_iter().map(|(rule, label)| {
+    SPACING_RULES.into_iter().map(|(rule, label)| {
         let checked = selected.iter().any(|value| value == rule);
         view! { <label class=style::rule_option><input type="checkbox" checked=checked on:change=move |event| {
             let checked = event_target_checked(&event);
@@ -1598,7 +1625,7 @@ mod tests {
         let mut item = BlockItemForm::default();
         item.smart_shuffle.inherited_legacy = true;
 
-        let html = smart_shuffle_hidden_fields_html(&item);
+        let html = smart_shuffle_hidden_fields_html(&item, true);
 
         assert!(html.contains(r#"name="item_smart_shuffle_inherited_legacy" value="true""#));
     }

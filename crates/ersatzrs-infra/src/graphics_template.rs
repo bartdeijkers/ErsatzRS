@@ -69,6 +69,8 @@ pub async fn graphics_template_variables(
 ) -> Result<Value> {
     let mut root = Map::new();
     insert_common_variables(&mut root, context);
+    // Standalone subtitle elements have no published jukebox catalogue.
+    root.insert("JukeboxCrawl".into(), Value::String(String::new()));
     let media = match &context.media {
         GraphicsMedia::Persisted(id) => load_media_item_template_data(pool, *id).await?,
         GraphicsMedia::Transient(data) => Some(data.clone()),
@@ -252,6 +254,9 @@ pub(crate) async fn render_subtitle_graphics_source(
         kind: "graphics subtitle template",
         value: "source is missing, unreadable or outside the 256 KiB limit".into(),
     };
+    if path.trim_start().starts_with("[Script Info]") && path.len() <= 256 * 1024 {
+        return render_graphics_template(path, variables);
+    }
     let mut file = tokio::fs::File::open(path)
         .await
         .map_err(error)?

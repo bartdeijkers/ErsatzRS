@@ -134,8 +134,18 @@ pub struct BlockEditorOption {
     pub name: String,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SpacingPresetForm {
+    pub id: i64,
+    pub name: String,
+    pub rules: SmartShuffleForm,
+    pub revision: i64,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct BlockEditorOptions {
+    #[serde(default)]
+    pub spacing_presets: Vec<SpacingPresetForm>,
     #[serde(default)]
     pub jukebox_collection_ids: std::collections::BTreeSet<i64>,
     pub collections: Vec<BlockEditorOption>,
@@ -191,6 +201,11 @@ pub(crate) fn block_form_into_command(
                 search_title: item.search_title,
                 search_query: item.search_query,
                 playback_order: item.playback_order,
+                smart_shuffle_preset_id: item
+                    .smart_shuffle
+                    .preset
+                    .strip_prefix("named:")
+                    .and_then(|id| id.parse().ok()),
                 smart_shuffle: smart_shuffle_policy_from_form(&item.smart_shuffle),
                 inherited_legacy_smart_shuffle: item.smart_shuffle.inherited_legacy,
                 include_in_program_guide: item.include_in_program_guide,
@@ -225,6 +240,9 @@ pub(crate) fn block_item_form_from_admin(
     let inherited = item.inherited_legacy_smart_shuffle;
     let mut smart_shuffle = smart_shuffle_form_from_policy(&item.smart_shuffle);
     smart_shuffle.inherited_legacy = inherited;
+    if let Some(id) = item.smart_shuffle_preset_id {
+        smart_shuffle.preset = format!("named:{id}");
+    }
     BlockItemForm {
         id: item.id,
         index: item.index,
@@ -252,6 +270,16 @@ pub(crate) fn block_editor_options_from_admin(
     options: ersatzrs_core::repositories::BlockEditorOptionsAdmin,
 ) -> BlockEditorOptions {
     BlockEditorOptions {
+        spacing_presets: options
+            .spacing_presets
+            .into_iter()
+            .map(|p| SpacingPresetForm {
+                id: p.id,
+                name: p.name,
+                rules: smart_shuffle_form_from_policy(&p.policy),
+                revision: p.revision,
+            })
+            .collect(),
         jukebox_collection_ids: options.jukebox_collection_ids,
         collections: map_block_editor_options(options.collections),
         shows: map_block_editor_options(options.shows),
@@ -771,36 +799,7 @@ pub async fn get_block_items(block_id: i64) -> Result<Vec<BlockItemForm>, Server
         .application
         .get_block_items(block_id)
         .await
-        .map(|items| {
-            items
-                .into_iter()
-                .map(|item| {
-                    let inherited = item.inherited_legacy_smart_shuffle;
-                    let mut smart_shuffle = smart_shuffle_form_from_policy(&item.smart_shuffle);
-                    smart_shuffle.inherited_legacy = inherited;
-                    BlockItemForm {
-                        id: item.id,
-                        index: item.index,
-                        collection_type: item.collection_type,
-                        collection_id: item.collection_id,
-                        multi_collection_id: item.multi_collection_id,
-                        smart_collection_id: item.smart_collection_id,
-                        playlist_id: item.playlist_id,
-                        media_item_id: item.media_item_id,
-                        search_title: item.search_title,
-                        search_query: item.search_query,
-                        playback_order: item.playback_order,
-                        smart_shuffle,
-                        include_in_program_guide: item.include_in_program_guide,
-                        disable_watermarks: item.disable_watermarks,
-                        collection_name: item.collection_name,
-                        watermark_ids: item.watermark_ids,
-                        graphics_element_ids: item.graphics_element_ids,
-                        graphics_element_variables: item.graphics_element_variables,
-                    }
-                })
-                .collect()
-        })
+        .map(|items| items.into_iter().map(block_item_form_from_admin).collect())
         .map_err(ServerFnError::new)
 }
 
@@ -1045,6 +1044,28 @@ pub async fn preview_block_playout(
     use crate::host::state::AppState;
 
     let state = expect_context::<AppState>();
+    let mut form = form;
+    if form
+        .items
+        .iter()
+        .any(|i| i.smart_shuffle.preset.starts_with("named:"))
+    {
+        let presets = state
+            .application
+            .block_spacing_presets()
+            .await
+            .map_err(ServerFnError::new)?;
+        for item in &mut form.items {
+            if let Some(id) = item.smart_shuffle.preset.strip_prefix("named:") {
+                let id = id.parse::<i64>().map_err(ServerFnError::new)?;
+                let preset = presets
+                    .iter()
+                    .find(|p| p.id == id)
+                    .ok_or_else(|| ServerFnError::new("Unknown spacing preset"))?;
+                item.smart_shuffle = smart_shuffle_form_from_policy(&preset.policy);
+            }
+        }
+    }
     let query = block_preview_query(form)?;
     let rows = state
         .application
@@ -1340,6 +1361,7 @@ pub async fn load_block_editor_options_with_pool(
     pool: &DbPool,
 ) -> Result<BlockEditorOptions, ServerFnError> {
     Ok(BlockEditorOptions {
+        spacing_presets: Vec::new(),
         jukebox_collection_ids: sqlx::query_scalar::<_, i64>(r#"SELECT "CollectionId" FROM "JukeboxEdition""#)
             .fetch_all(pool).await?.into_iter().collect(),
         collections: load_block_options(
