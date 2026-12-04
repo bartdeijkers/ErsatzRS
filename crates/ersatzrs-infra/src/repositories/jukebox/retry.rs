@@ -5,7 +5,7 @@ use crate::db::{begin_write, DbPool};
 use crate::repositories::common::{decode_datetime, encode_datetime};
 use crate::repositories::SqlxResultExt;
 use ersatzrs_core::repositories::Result;
-use ersatzrs_core::scheduling::SchedulingResult;
+use ersatzrs_core::scheduling::{PlayoutPublicationGuard, SchedulingResult};
 use ersatzrs_domain::ScanPlayoutRefreshReason;
 use ersatzrs_time::{DateTime, Duration, Utc};
 
@@ -21,7 +21,15 @@ pub(crate) fn after_publication_failure(
         .iter()
         .filter_map(|item| item.jukebox_request_id)
         .collect();
-    let guard = result.publication_guard.clone();
+    after_scheduling_failure(pool, candidates, result.publication_guard.clone(), now)
+}
+
+pub(crate) fn after_scheduling_failure(
+    pool: &DbPool,
+    candidates: Vec<i64>,
+    guard: Option<PlayoutPublicationGuard>,
+    now: DateTime<Utc>,
+) -> futures_util::future::BoxFuture<'static, Result<()>> {
     let pool = pool.clone();
     Box::pin(async move {
         let Some(guard) = guard else {

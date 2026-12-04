@@ -296,7 +296,7 @@ impl LanguageStrings for LatinAmericanSpanishStrings {
         )
     }
 
-    fn added_items_to_collection(&self, count: usize) -> String {
+    fn added_items_to_collection(&self, count: u64) -> String {
         format!("Se han añadido {count} elementos a la colección")
     }
 
@@ -665,6 +665,7 @@ pub fn text(key: TextKey) -> &'static str {
             "No se pudieron guardar o cargar las opciones. El borrador, la selección o el esquema del paquete pueden haber cambiado. Vuelve a cargar el editor e inténtalo de nuevo."
         }
         TextKey::AddonOptionsNone => "Este paquete no define opciones.",
+        TextKey::JukeboxPrepareCollection => "Preparar como colección de la rocola",
         TextKey::JukeboxCollections => "Colecciones de la rocola",
         TextKey::JukeboxChannel => "Rocola del canal",
         TextKey::JukeboxPublish => "Publicar códigos de videoclips",

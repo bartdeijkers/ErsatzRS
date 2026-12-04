@@ -294,7 +294,7 @@ impl LanguageStrings for EnglishStrings {
         format!("Select the playlist to add the {count} selected items")
     }
 
-    fn added_items_to_collection(&self, count: usize) -> String {
+    fn added_items_to_collection(&self, count: u64) -> String {
         format!("Added {count} items to collection")
     }
 
@@ -661,6 +661,7 @@ pub fn text(key: TextKey) -> &'static str {
             "Options could not be saved or loaded. The draft, selection, or package schema may have changed. Reload the editor and try again."
         }
         TextKey::AddonOptionsNone => "This package does not declare options.",
+        TextKey::JukeboxPrepareCollection => "Prepare as jukebox collection",
         TextKey::JukeboxCollections => "Jukebox collections",
         TextKey::JukeboxChannel => "Channel jukebox",
         TextKey::JukeboxPublish => "Publish clip codes",

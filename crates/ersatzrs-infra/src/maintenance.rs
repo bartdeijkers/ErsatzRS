@@ -994,6 +994,53 @@ async fn load_scheduling_reference_data(
     Ok(reference)
 }
 
+async fn build_candidate(
+    pool: &Pool<Db>,
+    request: SchedulingRequest,
+    execution: PlayoutExecution<'_>,
+    handover: Option<handover::Window>,
+    started: std::time::Instant,
+    publication_guard: ersatzrs_core::scheduling::PlayoutPublicationGuard,
+) -> Result<SchedulingResult> {
+    let now = request.start;
+    let mode = request.mode;
+    let waiting = request.reference_data.jukebox.clone();
+    let candidate = generate_playout(
+        pool,
+        request,
+        execution.cancelled,
+        execution.scripted_teletext,
+    )
+    .await
+    .and_then(|mut result| {
+        result.publication_deadline = handover::build_deadline(handover, &result, now, started)?;
+        Ok(result)
+    });
+    let mut result = match candidate {
+        Ok(result) => result,
+        Err(error) => {
+            if let Some(rotation) = waiting.filter(|_| {
+                mode == PlayoutBuildMode::Refresh
+                    && !matches!(
+                        error,
+                        MaintenanceError::Scheduling(SchedulingError::Cancelled)
+                    )
+            }) {
+                crate::repositories::jukebox::retry::after_scheduling_failure(
+                    pool,
+                    rotation.requests.iter().map(|request| request.id).collect(),
+                    Some(publication_guard),
+                    Utc::now(),
+                )
+                .await?;
+            }
+            return Err(error);
+        }
+    };
+    result.publication_guard = Some(publication_guard);
+    Ok(result)
+}
+
 async fn build_playout(
     pool: &Pool<Db>,
     mut build_request: PlayoutBuildRequest,
@@ -1002,10 +1049,8 @@ async fn build_playout(
     started: std::time::Instant,
     guard: &mut PlayoutLockGuard,
 ) -> Result<()> {
-    let hls_sessions = execution.hls_sessions;
-    let cancelled = execution.cancelled;
     let playout_id = build_request.playout_id;
-    if cancelled.is_some_and(|check| check()) {
+    if execution.cancelled.is_some_and(|check| check()) {
         return Err(SchedulingError::Cancelled.into());
     }
     let repository = SqlitePlayoutRepository(pool.clone());
@@ -1033,8 +1078,8 @@ async fn build_playout(
                 now,
                 started,
             },
-            hls_sessions,
-            cancelled,
+            execution.hls_sessions,
+            execution.cancelled,
             guard,
         )
         .await?
@@ -1077,10 +1122,15 @@ async fn build_playout(
         mode: build_request.mode,
         reference_data,
     };
-    let mut result =
-        generate_playout(pool, request, cancelled, execution.scripted_teletext).await?;
-    result.publication_guard = Some(publication_guard);
-    result.publication_deadline = handover::build_deadline(handover, &result, now, started)?;
+    let result = build_candidate(
+        pool,
+        request,
+        execution,
+        handover,
+        started,
+        publication_guard,
+    )
+    .await?;
     let published_next = Box::pin(publication::publish_build(
         &repository,
         &result,
@@ -1104,7 +1154,7 @@ async fn build_playout(
         &result,
         channel_info.playout_mode,
         publication::Notifications {
-            sessions: hls_sessions,
+            sessions: execution.hls_sessions,
             published_next: &published_next,
         },
     )

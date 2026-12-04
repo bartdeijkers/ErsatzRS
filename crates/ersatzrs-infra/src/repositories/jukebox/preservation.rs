@@ -83,6 +83,31 @@ pub(crate) async fn validate_cooldown(
     item: &ersatzrs_domain::PlayoutItem,
     cooldowns: ersatzrs_core::scheduling::jukebox::JukeboxCooldowns,
 ) -> Result<()> {
+    if !cooldown_permits(
+        db,
+        channel,
+        item.media_item_id,
+        item.jukebox_request_id,
+        item.start,
+        cooldowns,
+    )
+    .await?
+    {
+        return Err(ersatzrs_core::repositories::RepositoryError::Conflict(
+            COOLDOWN_CHANGED.into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) async fn cooldown_permits(
+    db: &mut SqliteConnection,
+    channel: i64,
+    media_id: i64,
+    request_id: Option<i64>,
+    start: DateTime<Utc>,
+    cooldowns: ersatzrs_core::scheduling::jukebox::JukeboxCooldowns,
+) -> Result<bool> {
     let (video, artist): (Option<String>, Option<String>) = sqlx::query_as(
         r#"WITH recent AS (
             SELECT pi."Start" AS start, pi."MediaItemId" AS media FROM "PlayoutItem" pi
@@ -103,10 +128,10 @@ pub(crate) async fn validate_cooldown(
         SELECT (SELECT MAX(start) FROM video_starts), (SELECT MAX(start) FROM artist_starts)"#,
     )
     .bind(channel)
-    .bind(encode_datetime(item.start.checked_sub_signed(cooldowns.lookback()).unwrap_or(DateTime::MIN_UTC)))
-    .bind(encode_datetime(item.start))
-    .bind(item.jukebox_request_id)
-    .bind(item.media_item_id)
+    .bind(encode_datetime(start.checked_sub_signed(cooldowns.lookback()).unwrap_or(DateTime::MIN_UTC)))
+    .bind(encode_datetime(start))
+    .bind(request_id)
+    .bind(media_id)
     .fetch_one(db)
     .await
     .repository()?;
@@ -116,10 +141,5 @@ pub(crate) async fn validate_cooldown(
             .map(|s| decode_datetime("jukebox cooldown start", s))
             .transpose()
     };
-    if !cooldowns.permits(item.start, timestamp(video)?, timestamp(artist)?) {
-        return Err(ersatzrs_core::repositories::RepositoryError::Conflict(
-            COOLDOWN_CHANGED.into(),
-        ));
-    }
-    Ok(())
+    Ok(cooldowns.permits(start, timestamp(video)?, timestamp(artist)?))
 }

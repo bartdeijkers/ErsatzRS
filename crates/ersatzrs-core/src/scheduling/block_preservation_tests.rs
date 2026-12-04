@@ -280,3 +280,75 @@ fn block_incompatible_anchor_is_refused_and_explicit_reset_recovers() {
         assert_eq!(reset.retain_through, initial.added_items[0].guide_finish);
     }
 }
+
+#[test]
+fn jukebox_refresh_claims_next_free_clip_inside_a_partially_pruned_block() {
+    use crate::scheduling::jukebox::{JukeboxCooldowns, JukeboxRotation, RotationRequest};
+    for order in [PlaybackOrder::Shuffle, PlaybackOrder::Chronological] {
+        let start = utc("2026-04-15T12:00:00Z");
+        let mut reference = randomized_reference(start, order);
+        reference.effective_blocks.truncate(1);
+        let block = &mut reference.effective_blocks[0];
+        block.duration = Duration::hours(1);
+        let source = block.items[0].clone();
+        block.items = (1..=12)
+            .map(|id| EffectiveBlockItem {
+                id,
+                ..source.clone()
+            })
+            .collect();
+        for video in reference.media_by_key.get_mut("series").unwrap() {
+            video.duration =
+                Duration::minutes(if video.id == 4 && order == PlaybackOrder::Chronological {
+                    4
+                } else {
+                    5
+                });
+        }
+        let full = schedule(reference.clone(), start, Duration::hours(1), 100, 127);
+        publish(&mut reference, &full);
+        reference.preservation = PlayoutPreservation::KeepCurrent;
+        let now = start + Duration::minutes(7);
+        reference.existing_history.remove(0);
+        reference.jukebox = Some(std::sync::Arc::new(JukeboxRotation {
+            not_before: now,
+            requests: vec![RotationRequest {
+                id: 77,
+                collection_id: 10,
+                media_id: 4,
+                expires_at: start + Duration::days(1),
+                cooldowns: JukeboxCooldowns {
+                    video_minutes: 0,
+                    artist_minutes: 0,
+                },
+                deferred: Vec::new(),
+            }],
+            prior_starts: BTreeMap::new(),
+            prior_artist_starts: BTreeMap::new(),
+            artist_keys: BTreeMap::new(),
+        }));
+        for (floor, next_index) in [(now, 2), (start + Duration::minutes(12), 3)] {
+            reference.preservation_not_before = Some(floor);
+            let rebuilt = BlockSchedulingEngine
+                .schedule(request(reference.clone(), now, PlayoutBuildMode::Refresh))
+                .unwrap();
+            let claimed = &rebuilt.added_items[0];
+            let expected = &full.added_items[next_index];
+            assert_eq!(rebuilt.retain_through, Some(expected.start));
+            assert_eq!(claimed.start, expected.start);
+            assert_eq!(claimed.media_item_id, 4);
+            assert_eq!(claimed.jukebox_request_id, Some(77));
+            assert_eq!(claimed.guide_start, Some(start));
+            assert_eq!(claimed.guide_finish, Some(start + Duration::hours(1)));
+            assert_eq!(claimed.scheduling_context, expected.scheduling_context);
+            assert_eq!(rebuilt.added_items.len(), 12 - next_index);
+            if order == PlaybackOrder::Chronological {
+                assert_eq!(rebuilt.added_items[1].start, claimed.finish);
+                assert_eq!(
+                    rebuilt.added_items[1].media_item_id,
+                    full.added_items[next_index + 1].media_item_id
+                );
+            }
+        }
+    }
+}

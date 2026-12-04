@@ -23,9 +23,18 @@ struct Checkpoint {
 #[serde(rename_all = "PascalCase")]
 struct SourceHistory {
     #[serde(flatten)]
-    media: HistoryDetails,
+    ordered: OrderedHistory,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     block_checkpoint: Option<Checkpoint>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct OrderedHistory {
+    #[serde(flatten)]
+    media: HistoryDetails,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    displaced_media_item_id: Option<i64>,
 }
 
 pub(super) struct BlockSource {
@@ -103,9 +112,20 @@ impl BlockSource {
         ) {
             super::sort_media_items_for_playback_order(&mut source.enumerator.items, order);
             if let Some(entry) = previous {
-                source.enumerator.apply_history(entry);
-                if order == PlaybackOrder::SeasonEpisode {
-                    source.enumerator.move_after_history_details(&entry.details);
+                let next_index = usize::try_from(entry.index.saturating_add(1)).unwrap_or_default();
+                source.enumerator.set_index(next_index);
+                if let Ok(history) = serde_json::from_str::<OrderedHistory>(&entry.details) {
+                    let previous = match history.displaced_media_item_id {
+                        Some(id) => source
+                            .enumerator
+                            .items
+                            .iter()
+                            .position(|item| item.id == id),
+                        None => source.enumerator.index_for_details(&history.media),
+                    };
+                    if let Some(previous) = previous {
+                        source.enumerator.set_index(previous.saturating_add(1));
+                    }
                 }
             }
             return Ok(source);
@@ -179,6 +199,17 @@ impl BlockSource {
             .checked_add(1)
             .ok_or_else(|| invalid("draw counter overflow"))?;
         let order = self.enumerator.playback_order;
+        let displaced_media_item_id = self
+            .enumerator
+            .current()
+            .filter(|draw| {
+                draw.id != media.id
+                    && matches!(
+                        order,
+                        PlaybackOrder::Chronological | PlaybackOrder::SeasonEpisode
+                    )
+            })
+            .map(|draw| draw.id);
         if order == PlaybackOrder::Random {
             self.select_random();
         } else {
@@ -194,12 +225,15 @@ impl BlockSource {
             }
         }
         serde_json::to_string(&SourceHistory {
-            media: HistoryDetails {
-                media_item_id: Some(media.id),
-                release_date: media.release_date,
-                season_number: media.season,
-                episode_number: media.episode,
-                ..HistoryDetails::default()
+            ordered: OrderedHistory {
+                displaced_media_item_id,
+                media: HistoryDetails {
+                    media_item_id: Some(media.id),
+                    release_date: media.release_date,
+                    season_number: media.season,
+                    episode_number: media.episode,
+                    ..HistoryDetails::default()
+                },
             },
             block_checkpoint: Some(Checkpoint {
                 version: 1,

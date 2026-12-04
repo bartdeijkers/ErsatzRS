@@ -1,0 +1,403 @@
+#!/usr/bin/env python3
+"""Verify a viewer's requested clip on two public outputs inside one running Block."""
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+import datetime as dt
+from http.cookiejar import CookieJar
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import sqlite3
+import subprocess
+import tempfile
+import time
+from urllib.parse import urlencode
+from urllib.request import build_opener, HTTPCookieProcessor
+
+import jukebox
+
+
+def now():
+    return dt.datetime.now(dt.timezone.utc)
+
+
+def timestamp(value):
+    return dt.datetime.fromisoformat(value).replace(tzinfo=dt.timezone.utc)
+
+
+def seed(db, clips, start, mode):
+    jukebox.seed(db, clips[0][3], start, clips[0][2])
+    with sqlite3.connect(db) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("UPDATE Block SET Minutes=60 WHERE Id=10")
+        conn.execute("UPDATE MediaVersion SET RFrameRate='25/1' WHERE Id=11")
+        conn.execute(
+            "UPDATE FFmpegProfile SET ThreadCount=2 WHERE Id=(SELECT FFmpegProfileId FROM Channel WHERE Id=1)"
+        )
+        conn.execute(
+            "UPDATE Channel SET StreamingMode=?,StreamingEngine=? WHERE Id=1",
+            (2 if mode == "direct" else 4, int(mode == "next")),
+        )
+        for index, (media, title, seconds, path) in enumerate(clips):
+            if index:
+                conn.execute(
+                    "INSERT INTO MediaItem(Id,LibraryPathId,State) VALUES(?,10,0)", (media,)
+                )
+                conn.execute("INSERT INTO MusicVideo(Id,ArtistId) VALUES(?,10)", (media,))
+                conn.execute(
+                    "INSERT INTO MusicVideoMetadata(MusicVideoId,Title,DateAdded,DateUpdated,MetadataKind) "
+                    "VALUES(?,?,'2026-01-01','2026-01-01',0)",
+                    (media, title),
+                )
+                duration = str(dt.timedelta(seconds=seconds))
+                conn.execute(
+                    "INSERT INTO MediaVersion(Id,MusicVideoId,DateAdded,DateUpdated,Duration,Width,Height,RFrameRate,VideoScanKind) "
+                    "SELECT ?,?,DateAdded,DateUpdated,?,Width,Height,RFrameRate,VideoScanKind FROM MediaVersion WHERE Id=11",
+                    (media, media, duration),
+                )
+                conn.execute(
+                    "INSERT INTO MediaFile(MediaVersionId,Path,PathHash) VALUES (?,?,?)",
+                    (media, str(path), title),
+                )
+                conn.execute(
+                    'INSERT INTO MediaStream("Index",Codec,MediaStreamKind,Language,Channels,"Default",Forced,MediaVersionId,PixelFormat) '
+                    'SELECT "Index",Codec,MediaStreamKind,Language,Channels,"Default",Forced,?,PixelFormat FROM MediaStream WHERE MediaVersionId=11',
+                    (media,),
+                )
+                conn.execute(
+                    "INSERT INTO CollectionItem(CollectionId,MediaItemId) VALUES(10,?)", (media,)
+                )
+            conn.execute(
+                "UPDATE MusicVideoMetadata SET Title=?,ReleaseDate=? WHERE MusicVideoId=?",
+                (title, f"2026-01-{index+1:02d}", media),
+            )
+        # One configured source slot per draw, populated well beyond this seam.
+        for slot in range(1, 30):
+            conn.execute(
+                'INSERT INTO BlockItem(Id,"Index",BlockId,CollectionType,CollectionId,PlaybackOrder,IncludeInProgramGuide) '
+                "VALUES(?,?,10,'Collection',10,'Chronological',1)",
+                (10 + slot, slot),
+            )
+        # Keep encoding the simultaneous fixture outputs lightweight.
+        conn.execute(
+            "UPDATE Resolution SET Width=320,Height=180 WHERE Id=(SELECT p.ResolutionId FROM "
+            "FFmpegProfile p JOIN Channel c ON c.FFmpegProfileId=p.Id WHERE c.Id=1)"
+        )
+
+
+def bind_fixture(conn, clips):
+    entries = [
+        dict(code=f"{i:03d}", media_item_id=media, artist="", title=title)
+        for i, (media, title, _, _) in enumerate(clips, 1)
+    ]
+    document = dict(generation="test", title="Fixture jukebox", prompt="Choose", entries=entries)
+    manifest = dict(
+        manifest_version=6,
+        id="fixture",
+        version="1.0.0",
+        license="Zlib",
+        name={"en-US": "Fixture"},
+        summary={"en-US": "Synthetic jukebox"},
+        host_version="*",
+        source_url="https://example.test/fixture",
+        capabilities=[{"id": "jukebox.viewer.v1"}],
+        entrypoints={},
+    )
+    conn.execute(
+        "INSERT INTO AddonInstallation(AddonId,Version,Enabled,PackageSha256,ContentSha256,ManifestJson,InstallPath,InstalledAt,UpdatedAt) "
+        "VALUES('fixture','1.0.0',1,'digest','digest',?,'fixture','2026-01-01','2026-01-01')",
+        (json.dumps(manifest),),
+    )
+    conn.execute(
+        "INSERT INTO JukeboxEdition(CollectionId,AddonId,ContentSha256,Generation,Document,VideoCooldownMinutes,ArtistCooldownMinutes) "
+        "VALUES(10,'fixture','digest','test',?,0,0)",
+        (json.dumps(document),),
+    )
+    conn.execute("INSERT INTO JukeboxChannel(ChannelId,CollectionId) VALUES(1,10)")
+    conn.execute(
+        "INSERT INTO JukeboxViewerBinding(ChannelId,CollectionId,AutomaticApproval) VALUES(1,10,1)"
+    )
+
+
+def colors(ffmpeg, url, seconds, root, name, *, read_to_eof=False):
+    # Decode the middle of the picture, away from the real on-air ticker.
+    command = [
+        ffmpeg,
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel",
+        "info",
+        "-rw_timeout",
+        "65000000",
+        "-analyzeduration",
+        "15000000",
+        "-probesize",
+        "24000000",
+        "-threads",
+        "1",
+        "-i",
+        url,
+        "-map",
+        "0:v:0",
+        "-an",
+        *([] if read_to_eof else ["-t", str(seconds)]),
+        "-vf",
+        "fps=1,crop=8:8:(iw-8)/2:(ih-8)/2,scale=1:1,format=rgb24",
+        "-threads",
+        "1",
+        "-f",
+        "rawvideo",
+        "pipe:1",
+    ]
+    with (root / f"{name}.log").open("ab") as log:
+        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=log, timeout=seconds + 85)
+    if result.returncode:
+        raise RuntimeError(
+            f"{name} could not decode the fixture: {(root/f'{name}.log').read_text()[-2400:]}"
+        )
+    output = result.stdout
+    order = []
+    for i in range(0, len(output) - 2, 3):
+        pixel = output[i : i + 3]
+        if max(pixel) < 70 or max(pixel) - min(pixel) < 55:
+            continue
+        label = "Other" if min(pixel[:2]) > 120 else ("A", "B", "C")[pixel.index(max(pixel))]
+        if not order or order[-1] != label:
+            order.append(label)
+    return order
+
+
+def exercise(args, root):
+    root.mkdir(exist_ok=True)
+    with closing(socket.socket()) as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    origin = f"http://127.0.0.1:{port}"
+    db = root / "gate.db"
+    env = dict(
+        os.environ,
+        TOKIO_WORKER_THREADS="2",
+        ERSATZRS_APP_STATE_DIR=str(root / "state"),
+        ERSATZRS_APP_DATA_DIR=str(root / "data"),
+        LEPTOS_SITE_ADDR=f"127.0.0.1:{port}",
+        LEPTOS_SITE_ROOT=str(args.site),
+        TMPDIR=str(root),
+        CARGO_MANIFEST_DIR=str(Path(__file__).resolve().parents[2] / "crates/ersatzrs-web"),
+        DATABASE_URL=f"sqlite:{db}",
+        ErsatzRS_DATABASE__URL=f"sqlite:{db}",
+        ERSATZRS_DATABASE__URL=f"sqlite:{db}",
+        ErsatzRS_FFMPEG__PATH=str(args.ffmpeg),
+        ErsatzRS_FFPROBE__PATH=str(args.ffmpeg.with_name("ffprobe")),
+        ERSATZRS_DISABLE_HDHR_DISCOVERY="1",
+        TZ="UTC",
+        RUST_LOG="warn,ersatzrs_web::transport::iptv::stream=info",
+    )
+    env.pop("ERSATZRS_STREAMING_ADDR", None)
+    if args.next_folder:
+        env["ETV_NEXT_FOLDER"] = str(args.next_folder)
+    (root / "state").mkdir(mode=0o700)
+    (root / "clips").mkdir()
+    start = now().replace(second=0, microsecond=0) - dt.timedelta(minutes=1)
+    elapsed = int((now() - start).total_seconds())
+    clips = []
+    for media, title, seconds, color in [
+        (11, "Intro", 12, "white"),
+        (12, "A", elapsed + (145 if args.protected else 275), "red"),
+        (13, "C", 235, "blue"),
+        (14, "Other", 20, "yellow"),
+        (15, "B", 24, "lime"),
+    ]:
+        path = root / "clips" / f"{media}.mp4"
+        subprocess.run(
+            [
+                args.ffmpeg,
+                "-nostdin",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                f"color={color}:s=320x180:r=25",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:sample_rate=48000",
+                "-t",
+                str(seconds),
+                "-c:v",
+                "libx264",
+                "-threads",
+                "1",
+                "-preset",
+                "ultrafast",
+                "-c:a",
+                "aac",
+                "-ac",
+                "2",
+                str(path),
+            ],
+            check=True,
+        )
+        clips.append((media, title, seconds, path))
+
+    def rows(sql, params=()):
+        with closing(sqlite3.connect(db)) as conn:
+            return conn.execute(sql, params).fetchall()
+
+    active_sql = "SELECT MediaItemId,Start,Finish FROM PlayoutItem WHERE PlayoutId=10 AND Start<=? AND Finish>?"
+
+    def active():
+        at = now().strftime("%Y-%m-%d %H:%M:%S")
+        return rows(active_sql, (at, at))
+
+    def claim():
+        return rows(
+            "SELECT i.Id,i.Start,i.Finish FROM PlayoutItem i JOIN JukeboxRequest r ON i.JukeboxRequestId=r.Id "
+            "WHERE i.PlayoutId=10 AND i.MediaItemId=15 AND r.PlayoutItemId=i.Id"
+        )
+
+    def host():
+        return jukebox.host(args.server, env, root, port)
+
+    # Bootstrap the schema, then let the ordinary scheduler materialize the hour.
+    with host():
+        pass
+    seed(db, clips, start, args.mode)
+    with sqlite3.connect(db) as conn:
+        conn.execute("DELETE FROM ConfigElement WHERE Key='maintenance.loop.playout.last_run'")
+    viewer = build_opener(HTTPCookieProcessor(CookieJar()))
+    form_url = origin + "/jukebox/watch/1"
+    direct = origin + "/iptv/hls-direct/1.ts"
+    hls = origin + "/iptv/channel/1.m3u8?mode=segmenter"
+    with host():
+        jukebox.wait_for(
+            lambda: active() and active()[0][0] == 12, 30, "materialized A in current Block"
+        )
+        with sqlite3.connect(db) as conn:
+            bind_fixture(conn, clips)
+            intro = conn.execute(
+                "SELECT Start, Finish FROM PlayoutItem WHERE PlayoutId=10 AND MediaItemId=11 AND Finish<=? ORDER BY Finish DESC LIMIT 1",
+                (active()[0][1],),
+            ).fetchone()
+            assert intro is not None, "fixture must retain the aired intro"
+            conn.execute(
+                "DELETE FROM PlayoutHistory WHERE PlayoutId=10 AND [When]=? AND Finish=?", intro
+            )
+            assert not conn.execute(
+                "SELECT 1 FROM PlayoutHistory WHERE PlayoutId=10 AND [When]=?", (intro[0],)
+            ).fetchone()
+        before = active()[0]
+        if args.protected:
+            future = rows(
+                "SELECT MediaItemId,Finish FROM PlayoutItem WHERE PlayoutId=10 AND Start=?",
+                (before[2],),
+            )
+            assert future[0][0] == 13
+            seam = future[0][1]
+        else:
+            seam = before[2]
+        transport = direct if args.mode == "direct" else hls
+        assert colors(args.ffmpeg, transport, 1, root, "before") == ["A"]
+        if args.mode == "next":
+            version = json.loads((args.next_folder / "origin.json").read_text())[
+                "distribution_version"
+            ]
+            assert f'Next engine version version="{version}"' in (root / "server.log").read_text()
+        page = viewer.open(form_url, timeout=10).read().decode()
+        nonce = re.search(r'name="nonce" value="([^"]+)"', page)[1]
+        assert (timestamp(seam) - now()).total_seconds() > 175, "fixture lacks publication time"
+        assert active()[0][0] == 12, "A must still be playing at submission"
+        response = viewer.open(
+            form_url,
+            urlencode(dict(generation="test", nonce=nonce, code="005")).encode(),
+            timeout=10,
+        )
+        receipt = response.geturl()
+        assert "request=" in receipt and ">B<" in response.read().decode()
+        linked = jukebox.wait_for(claim, 45, "next eligible reservation")
+        assert len(linked) == 1 and linked[0][1] == seam, (linked, seam)
+        assert timestamp(seam).isoformat() in viewer.open(receipt).read().decode()
+        print(f"{args.mode}: reserved {seam} inside the running hour", flush=True)
+    with host():
+        # A normal save of the same binding queues another preserving refresh.
+        management = build_opener()
+        saved = management.open(
+            origin + "/admin-api/channels/1/jukebox/save",
+            urlencode(dict(collection_id=10, automatic_approval="true")).encode(),
+        )
+        assert "result=saved" in saved.geturl(), saved.geturl()
+        saved.read()
+        jukebox.wait_for(
+            lambda: not rows("SELECT 1 FROM ScanPlayoutRefreshIntent WHERE PlayoutId=10"),
+            60,
+            "post-restart refresh",
+        )
+        assert claim() == linked
+
+        def watch(index):
+            if args.mode != "direct":
+                return colors(
+                    args.ffmpeg,
+                    hls,
+                    int((timestamp(seam) - now()).total_seconds()) + 29,
+                    root,
+                    f"viewer{index}",
+                )
+            observed = []
+            for title in ["A", "C", "B"] if args.protected else ["A", "B"]:
+                current = active()[0]
+                assert current[0] == {"A": 12, "C": 13, "B": 15}[title], (title, current)
+                duration = max(1, int((timestamp(current[2]) - now()).total_seconds()) + 2)
+                # A direct response is finite. Sample each ordinary clip while it is on air,
+                # and read the complete requested clip so its delivery can be confirmed.
+                observed.extend(
+                    colors(
+                        args.ffmpeg,
+                        direct,
+                        duration if title == "B" else 2,
+                        root,
+                        f"viewer{index}",
+                        read_to_eof=title == "B",
+                    )
+                )
+                if title != "B":
+                    jukebox.wait_for(
+                        lambda: now() >= timestamp(current[2]), duration + 5, "direct clip change"
+                    )
+            return observed
+
+        with ThreadPoolExecutor(2) as clients:
+            orders = list(clients.map(watch, range(2)))
+        expected = ["A", "C", "B"] if args.protected else ["A", "B"]
+        assert all(order[: len(expected)] == expected for order in orders), (expected, orders)
+        jukebox.wait_for(
+            lambda: rows("SELECT State FROM JukeboxRequest WHERE MediaItemId=15") == [("Played",)],
+            25,
+            "confirmed transmission",
+        )
+        assert rows(
+            "SELECT State,count(*) FROM JukeboxEvent WHERE State IN ('Queued','Playing','Played') GROUP BY State ORDER BY State"
+        ) == [("Played", 1), ("Playing", 1), ("Queued", 1)]
+        assert claim() == linked and "Played" in viewer.open(receipt).read().decode()
+        print(
+            f"{args.mode}: both viewers decoded {expected}, receipt and exactly one completion verified",
+            flush=True,
+        )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    for argument in ("server", "ffmpeg", "site"):
+        parser.add_argument("--" + argument, type=lambda v: Path(v).resolve(), required=True)
+    parser.add_argument("--mode", choices=("direct", "hls", "next"), required=True)
+    parser.add_argument("--next-folder", type=lambda v: Path(v).resolve())
+    parser.add_argument("--protected", action="store_true")
+    args = parser.parse_args()
+    if args.mode == "next" and args.next_folder is None:
+        parser.error("--mode next requires --next-folder for the qualified worker")
+    with tempfile.TemporaryDirectory(prefix="ersatzrs-clip-change-") as work:
+        exercise(args, Path(work))

@@ -294,7 +294,7 @@ impl LanguageStrings for FrenchStrings {
         format!("Sélectionnez la liste de lecture où ajouter les {count} éléments sélectionnés")
     }
 
-    fn added_items_to_collection(&self, count: usize) -> String {
+    fn added_items_to_collection(&self, count: u64) -> String {
         format!("{count} éléments ajoutés à la collection")
     }
 
@@ -657,6 +657,7 @@ pub fn text(key: TextKey) -> &'static str {
             "Impossible d’enregistrer ou de charger les options. Le brouillon, la sélection ou le schéma du paquet a peut-être changé. Rechargez l’éditeur et réessayez."
         }
         TextKey::AddonOptionsNone => "Ce paquet ne définit aucune option.",
+        TextKey::JukeboxPrepareCollection => "Préparer comme collection de juke-box",
         TextKey::JukeboxCollections => "Collections du juke-box",
         TextKey::JukeboxChannel => "Juke-box de la chaîne",
         TextKey::JukeboxPublish => "Publier les codes des clips",

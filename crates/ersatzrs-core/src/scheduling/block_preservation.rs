@@ -1,9 +1,13 @@
-use super::{block_anchor_context_version, cleanup_history, BlockAnchorContext};
+use super::{
+    block_anchor_context_version, cleanup_history, history_key_for_block_item, BlockAnchorContext,
+    BlockKey, EffectiveBlock,
+};
 use crate::scheduling::{
     block_sources::checkpoint_smart_shuffle, PlayoutBuildMode, PlayoutPreservation,
     SchedulingError, SchedulingRequest, SchedulingResult, SchedulingSmartShuffleState,
 };
 use ersatzrs_domain::FillerKind;
+use ersatzrs_domain::PlayoutItem;
 use ersatzrs_time::{DateTime, Duration, Utc};
 
 pub(super) struct Preservation {
@@ -74,6 +78,8 @@ impl Preservation {
         request: &mut SchedulingRequest,
         reset: bool,
     ) -> Result<(), SchedulingError> {
+        let mut clip_resume = None;
+        let requested_start = request.start;
         let existing = &request.reference_data.existing_items;
         if self.keep {
             let now = crate::scheduling::programme::preservation_clock(
@@ -99,6 +105,18 @@ impl Preservation {
             };
             request.start =
                 crate::scheduling::programme::preserved_programme_finish(existing, clock)?;
+            if !reset {
+                let safe_after = request
+                    .reference_data
+                    .preservation_not_before
+                    .unwrap_or(requested_start)
+                    .max(requested_start)
+                    .max(now);
+                clip_resume = next_jukebox_slot(request, safe_after, request.start);
+                if let Some(slot) = &clip_resume {
+                    request.start = slot.start;
+                }
+            }
             if let Some(start) = existing
                 .iter()
                 .find(|item| item.start <= clock && item.finish > clock)
@@ -129,7 +147,16 @@ impl Preservation {
             .effective_blocks
             .retain(|block| block.start + block.duration > boundary);
         for block in &mut request.reference_data.effective_blocks {
-            if block.start < boundary {
+            if let Some(slot) = clip_resume.as_ref().filter(|s| {
+                s.guide_start == block.start && s.template_item == block.template_item_id
+            }) {
+                block.items.drain(..slot.item_index);
+                if let Some(deco) = &mut block.deco {
+                    deco.break_content.retain(|entry| {
+                        entry.placement != ersatzrs_domain::DecoBreakPlacement::BlockStart
+                    });
+                }
+            } else if block.start < boundary {
                 block.duration -= boundary - block.start;
                 block.start = boundary;
             }
@@ -163,7 +190,12 @@ impl Preservation {
         }
         result.history_to_remove.extend(cleanup_history(
             &request.reference_data.existing_history,
-            self.original_start,
+            // The writer can retain aired rows through an entire guide block.
+            // Keep their checkpoints until the same rows leave the timeline.
+            result
+                .remove_before
+                .unwrap_or(self.original_start)
+                .min(self.original_start),
             request.reference_data.max_playout_offset,
         ));
         if self.rebuild
@@ -202,31 +234,80 @@ impl Preservation {
     }
 }
 
+struct ClipSlot {
+    start: DateTime<Utc>,
+    guide_start: DateTime<Utc>,
+    template_item: i64,
+    item_index: usize,
+}
+
+#[derive(serde::Deserialize)]
+struct SourceSlot {
+    #[serde(rename = "BlockItemId")]
+    item_id: i64,
+}
+
+fn source_slot<'a>(
+    item: &PlayoutItem,
+    mut blocks: impl Iterator<Item = &'a EffectiveBlock>,
+) -> Option<(&'a EffectiveBlock, usize)> {
+    let key: BlockKey = serde_json::from_str(item.block_key.as_deref()?).ok()?;
+    let slot: SourceSlot = serde_json::from_str(item.scheduling_context.as_deref()?).ok()?;
+    let block = blocks.find(|block| block.block_key.as_ref() == Some(&key))?;
+    Some((
+        block,
+        block.items.iter().position(|i| i.id == slot.item_id)?,
+    ))
+}
+
+fn next_jukebox_slot(
+    request: &SchedulingRequest,
+    clock: DateTime<Utc>,
+    programme_end: DateTime<Utc>,
+) -> Option<ClipSlot> {
+    let reference = &request.reference_data;
+    let rotation = reference.jukebox.as_ref()?;
+    reference
+        .existing_items
+        .iter()
+        .filter(|item| {
+            item.start > clock
+                && item.start < programme_end
+                && item.filler_kind == FillerKind::None
+                && item.jukebox_request_id.is_none()
+        })
+        .filter_map(|item| {
+            let (block, item_index) = source_slot(
+                item,
+                reference.effective_blocks.iter().filter(|block| {
+                    item.guide_start == Some(block.start)
+                        && block.template_item_id == i64::from(item.guide_group)
+                }),
+            )?;
+            let slot = &block.items[item_index];
+            if !slot.include_in_program_guide
+                || !rotation
+                    .requests
+                    .iter()
+                    .any(|r| Some(r.collection_id) == slot.collection_key.collection_id)
+            {
+                return None;
+            }
+            Some(ClipSlot {
+                start: item.start,
+                guide_start: block.start,
+                template_item: block.template_item_id,
+                item_index,
+            })
+        })
+        .min_by_key(|slot| slot.start)
+}
+
 fn restore_boundary_state(
     request: &SchedulingRequest,
     history_start: Option<DateTime<Utc>>,
 ) -> Result<SchedulingSmartShuffleState, SchedulingError> {
-    for item in request.reference_data.existing_items.iter().filter(|item| {
-        item.finish <= request.start
-            && matches!(item.filler_kind, FillerKind::None | FillerKind::GuideMode)
-            && history_start.is_none_or(|floor| item.start >= floor)
-    }) {
-        let entry = request
-            .reference_data
-            .existing_history
-            .iter()
-            .find(|entry| {
-                entry.when == item.start
-                    && entry.finish == Some(item.finish)
-                    && entry.key.contains("\"BlockId\"")
-            })
-            .ok_or_else(|| {
-                SchedulingError::InvalidRebuild(
-                    "missing Block programme history; use an explicit Reset".into(),
-                )
-            })?;
-        checkpoint_smart_shuffle(&entry.details)?;
-    }
+    validate_block_history_through(&request.reference_data, request.start, history_start)?;
     if let Some(entry) = request
         .reference_data
         .existing_history
@@ -237,4 +318,52 @@ fn restore_boundary_state(
         return checkpoint_smart_shuffle(&entry.details);
     }
     Ok(SchedulingSmartShuffleState::default())
+}
+
+/// Verify that each source consumed through the boundary has a retained cursor.
+/// A newer verified draw of the same source covers an older pruned checkpoint.
+///
+/// # Errors
+/// Returns an error when retained state cannot safely resume the programme.
+pub fn validate_block_history_through(
+    reference: &crate::scheduling::SchedulingReferenceData,
+    boundary: DateTime<Utc>,
+    history_start: Option<DateTime<Utc>>,
+) -> Result<(), SchedulingError> {
+    // A later cursor can supersede an earlier draw only if it belongs to a
+    // retained programme. Detached history must never justify a missing row.
+    let mut checkpoints: std::collections::BTreeMap<_, _> = reference
+        .existing_history
+        .iter()
+        .filter(|entry| entry.key.contains("\"BlockId\""))
+        .filter_map(|entry| Some(((entry.when, entry.finish?), entry)))
+        .collect();
+    let mut retained: Vec<_> = reference
+        .existing_items
+        .iter()
+        .filter(|item| {
+            item.finish <= boundary
+                && matches!(item.filler_kind, FillerKind::None | FillerKind::GuideMode)
+                && history_start.is_none_or(|floor| item.start >= floor)
+        })
+        .collect();
+    retained.sort_unstable_by_key(|item| std::cmp::Reverse(item.start));
+    let mut later_sources = std::collections::BTreeSet::new();
+    for item in retained {
+        if let Some(entry) = checkpoints.remove(&(item.start, item.finish)) {
+            checkpoint_smart_shuffle(&entry.details)?;
+            later_sources.insert(entry.key.as_str());
+            continue;
+        }
+        let superseded =
+            source_slot(item, reference.effective_blocks.iter()).is_some_and(|(block, index)| {
+                later_sources.contains(history_key_for_block_item(&block.items[index]).as_str())
+            });
+        if !superseded {
+            return Err(SchedulingError::InvalidRebuild(
+                "missing Block programme history; use an explicit Reset".into(),
+            ));
+        }
+    }
+    Ok(())
 }

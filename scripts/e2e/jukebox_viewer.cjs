@@ -11,7 +11,8 @@ const [baseURL, publicURL, bundle, dbPath] = process.argv.slice(2);
 
 async function hydrated(page, path) {
   assert.equal((await page.goto(path)).status(), 200);
-  await page.waitForFunction(() => window.__ersatzrs_hydrated === true, undefined, { timeout: 30000 });
+  await page.waitForFunction(() => window.__ersatzrs_hydrated === true, undefined, { timeout: 30000 })
+    .catch(error => { throw new Error(`Hydration failed on ${path}: ${error.message}`); });
 }
 
 async function confirm(page, name) {
@@ -20,17 +21,20 @@ async function confirm(page, name) {
 
 async function install(page) {
   await hydrated(page, "/settings/addons?view=sources");
-  await page.getByRole("button", { name: "Enable", exact: true }).click();
-  await confirm(page, "addon-unknown-sources-dialog");
-  const picker = page.getByLabel("Repository package", { exact: true });
-  await expect(picker).toBeEnabled();
-  await picker.setInputFiles(bundle);
-  const uploadResponse = page.waitForResponse(response =>
-    new URL(response.url()).pathname === "/admin-api/addons/repository-bundle");
-  await page.getByRole("button", { name: "Add repository", exact: true }).click();
-  const upload = await uploadResponse;
-  assert.equal(upload.status(), 200, "official repository bundle accepted");
-  const source = (await upload.json()).repository.id;
+  const official = page.locator("#official-source");
+  const remove = official.getByRole("link", { name: "Remove source", exact: true });
+  if (await remove.isVisible()) {
+    await remove.click();
+    await official.getByRole("button", { name: "Remove source", exact: true }).click();
+  }
+  await page.getByTestId("allow-unknown-sources").click();
+  await page.getByTestId("confirm-unknown-sources").click();
+  const picker = page.locator("#install-from-file");
+  await picker.locator("input[type=file]").setInputFiles(bundle);
+  await picker.getByRole("button", { name: "Review file", exact: true }).click();
+  await page.locator('#addon-file-review form[action$="/confirm"] button').click();
+  await expect(picker.locator('a[href*="view=browse"]')).toBeVisible();
+  const source = "org.ersatzrs.repository.official";
   for (const id of [addonId, teletextAddonId]) {
     await hydrated(page, `/settings/addons/${id}?source=${encodeURIComponent(source)}`);
     await page.getByRole("button", { name: "Install", exact: true }).click();
@@ -151,6 +155,39 @@ async function verifyBlockPicker(browser, admin, db) {
     assert.equal(saved.CollectionId, id);
   }
   console.log("The no-JS Block picker offered both published editions. The hydrated editor saved both collection choices.");
+}
+
+async function verifyArtistRepertoire(admin, viewer, db) {
+  // Artist detail requires a metadata record. Add the title after the existing
+  // daypart trials, whose catalogue intentionally has an unnamed artist.
+  db.prepare("INSERT INTO ArtistMetadata (ArtistId,Title,DateAdded,DateUpdated,MetadataKind) VALUES (10,'Fixture artist','2026-01-01','2026-01-01',0)").run();
+  await admin.goto("/collections/jukebox");
+  await admin.locator("summary").filter({ hasText: "Add Collection" }).click();
+  const create = admin.locator('form[action="/admin-api/collections/jukebox/create"]');
+  await create.getByRole("textbox").fill("Artist requests");
+  await create.getByRole("button").click();
+  await expect(admin).toHaveURL(/\/media\/collections\/\d+$/);
+  const id = Number(new URL(admin.url()).pathname.split("/").pop());
+  const members = db.prepare("SELECT MediaItemId FROM CollectionItem WHERE CollectionId=? ORDER BY MediaItemId");
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await hydrated(admin, "/media/music/artists/10");
+    await admin.getByRole("button", { name: "Add To Collection", exact: true }).first().click();
+    const dialog = admin.getByRole("dialog").filter({ visible: true });
+    await dialog.locator("select").selectOption(String(id));
+    await dialog.getByRole("button", { name: "Add To Collection", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    assert.deepEqual(members.all(id).map(row => row.MediaItemId), [11, 12]);
+  }
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM JukeboxEdition WHERE CollectionId=?").get(id).n, 0);
+  await form(admin, "/admin-api/collections/jukebox/publish", { collection_id: String(id), addon_id: addonId }, 303);
+  await form(admin, "/admin-api/channels/2/jukebox/save", { collection_id: String(id) }, 303);
+  const codes = await publishedCodes(viewer, 2);
+  assert.equal(codes.length, 2);
+  assert.ok(codes.some(line => line.includes("Request clip")));
+  assert.ok(codes.some(line => line.includes("Second clip")));
+  assert.equal(new Set(codes.map(line => line.slice(0, 3))).size, 2);
+  console.log("Created a repertoire, added the artist twice before publication and verified a unique public code for each clip.");
 }
 
 async function verifyViewer(browser, admin) {
@@ -281,6 +318,7 @@ async function verifyViewer(browser, admin) {
     assert.equal((await first.request.get(receiptUrl.href)).status(), 404);
     assert.deepEqual(await publishedCodes(second, 2), after);
     console.log("A viewer submitted without JavaScript, retried once and read their moderated receipt. A different session could not read it. Disabling one channel preserved the other.");
+    await verifyArtistRepertoire(admin, second, db);
   } finally {
     await owner.close();
     await stranger.close();

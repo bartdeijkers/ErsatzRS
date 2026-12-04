@@ -2501,7 +2501,12 @@ async fn serve_channel_stream_admitted_inner(
     };
     let channel_start_time = parse_sqlite_utc_timestamp(&active.playout_start).unwrap_or(now);
     let remaining_duration = active.remaining_duration(now);
-    let stream_duration = if effective_streaming_mode == StreamingMode::TransportStream {
+    // A ticker may supply frames indefinitely. A finite direct response must
+    // stop at the scheduled clip end so the viewer receives terminal EOF.
+    let stream_duration = if effective_streaming_mode == StreamingMode::TransportStream
+        || (effective_streaming_mode == StreamingMode::HttpLiveStreamingDirect
+            && !graphics_overlays.is_empty())
+    {
         remaining_duration
     } else {
         None
@@ -5324,7 +5329,12 @@ fn build_stream_request_with_retained_inputs(
         &source_audio_streams,
         audio_selection,
     );
-    let desired_streaming_mode = if needs_hls_direct_mpegts_transcode {
+    // MPEG-TS can carry the original codec, but a rendered overlay needs
+    // decoded frames. Leave a compatible audio stream on the direct copy path.
+    let render_direct_graphics = output_format == OutputFormat::MpegTs
+        && streaming_mode == StreamingMode::HttpLiveStreamingDirect
+        && !graphics_overlays.is_empty();
+    let desired_streaming_mode = if needs_hls_direct_mpegts_transcode || render_direct_graphics {
         StreamingMode::TransportStream
     } else {
         streaming_mode
@@ -5336,14 +5346,16 @@ fn build_stream_request_with_retained_inputs(
         target_frame_rate,
         desired_streaming_mode,
     );
-    if needs_hls_direct_mpegts_transcode {
+    if needs_hls_direct_mpegts_transcode || render_direct_graphics {
         if matches!(
             desired.video_format,
             FFmpegProfileVideoFormat::Copy | FFmpegProfileVideoFormat::None
         ) {
             desired.video_format = FFmpegProfileVideoFormat::H264;
         }
-        if desired.audio_format == FFmpegProfileAudioFormat::Copy {
+        if !needs_hls_direct_mpegts_transcode {
+            desired.audio_format = FFmpegProfileAudioFormat::Copy;
+        } else if desired.audio_format == FFmpegProfileAudioFormat::Copy {
             desired.audio_format = FFmpegProfileAudioFormat::Ac3;
         }
         normalize_hls_direct_mpegts_h264_preset(
@@ -8379,6 +8391,33 @@ mod tests {
             "native_null_audio_direct_copy_retained",
             snapshots.join("\n\n")
         );
+    }
+
+    #[test]
+    fn jukebox_direct_ticker_encodes_filtered_video_and_copies_compatible_audio() {
+        let command = build_stream_command_with_opacity_clock(
+            "/media/clip.mp4",
+            OutputFormat::MpegTs,
+            Duration::ZERO,
+            Some(Duration::from_secs(3)),
+            &playback_profile(),
+            None,
+            StreamingMode::HttpLiveStreamingDirect,
+            OutputMetadata::default(),
+            FfmpegCapabilityReport::default(),
+            Some(source_320p()),
+            vec![SourceAudioStream::new(SourceAudioCodec::Aac).with_index(1)],
+            PlaybackAudioSelection::Automatic,
+            None,
+            Vec::new(),
+            vec![GraphicsPipelineOverlay::Drawtext {
+                z_index: 0,
+                filter: "drawtext=text=001".into(),
+            }],
+            None,
+        )
+        .unwrap();
+        insta::assert_snapshot!("jukebox_direct_ticker", command.arguments.join("\n"));
     }
 
     #[test]

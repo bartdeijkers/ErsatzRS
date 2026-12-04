@@ -102,6 +102,13 @@ backup, rollback, quarantine and expanded administration, not defers them.
 '''
 
 next_steps = '''
+P10B-05 is complete on Linux x64. Direct MPEG-TS, native HLS and qualified
+Next HLS verified the first eligible change and a protected intervening clip
+for two viewers, including pruned history, restart, refresh and receipt timing.
+ADR 0142 artist expansion is implemented. The installed-package browser trial
+created a repertoire, added the same artist twice and published one viewer code
+per clip. The SQLite regression covers edits, new scans and playback variants.
+
 OAD-01 completed offline catalog bootstrap and explicit adoption for existing
 profiles. OAD-02 completed saved-policy refresh, retry and stale-review protection. OAD-03 completed the Sources workflows and matched-browser acceptance.
 No OAD milestone remains actionable. Record any concrete startup defect in the PR where it is observed.

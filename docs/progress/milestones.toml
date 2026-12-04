@@ -20314,6 +20314,106 @@ failures. The extension was verified locally on Linux x64.
 """
 
 [[milestone]]
+id         = 'p10b-05'
+phase      = 'Phase 10B — Video jukebox'
+title      = 'Play approved requests at the next safe clip change'
+status     = 'Complete'
+feature    = 'video-jukebox-addon-api'
+depends_on = ['p10b-02', 'p10b-03', 'p10b-04']
+acceptance = '''
+1. On approval, use the existing Block scheduler and atomic request reservation.
+   Define the jukebox boundary in ADR 0141 at clip granularity. Finish the
+   current clip and attached filler, protect output already owned by a producer
+   and honour committed reservations. At the first safe clip change, select
+   the oldest approved request eligible for the active collection, remaining
+   airtime and repeat intervals. A cooling request keeps its place. Ordinary
+   rotation fills free slots when no request qualifies. Replan the unstarted
+   clips inside the current guide block, preserving its guide hours, source
+   order and fixed boundaries even when the replacement has a different duration.
+2. Resume from a verified checkpoint with the source position and shuffle state
+   required at that boundary. Keep required history through cleanup. Exercise
+   an existing database with older retained clips whose history has already
+   been pruned. A valid boundary checkpoint must permit refresh without Reset.
+   If safe recovery is impossible, surface the cause to the operator and the
+   scheduling delay to the viewer. Retry transient failures through the existing
+   bounded refresh mechanism, including failures before a claim is produced.
+3. The viewer receipt acknowledges the selected title on approval, explains a
+   known wait such as a cooldown, and shows the scheduled local start time once
+   the reservation commits. Playing and Played still require delivery evidence.
+4. On public direct MPEG-TS, native HLS and qualified Next HLS, submit B while
+   A is playing in a populated hour-long Block. With sufficient publication
+   time and no earlier reservation, observe A then B. With C already protected
+   by producer lookahead or a prior reservation, observe A, C, then B at the
+   first eligible change. Verify two viewers share the same order, the start
+   agrees with the receipt on the channel timeline, and B has one reservation
+   and one confirmed completion. Repeat with pruned older history. Exercise a
+   refresh and restart after reservation to prove the slot survives both.
+'''
+evidence = '''
+In the video-jukebox prototype, PlaylistService.queue_request stores the title's
+place and scheduled start on submission. For queues under one hour it appends
+the request. At one hour or more it chooses an insertion point using the
+cooldown. On clip completion, advance_queue selects the remaining head and
+draws a random eligible clip only when the queue is empty. The hour is a
+queue-duration threshold in the prototype. An ErsatzRS guide block lasts
+independently of the request queue and can contain many clip changes.
+
+On 2026-12-03 the Windows host automatically approved the only waiting request.
+The queue-triggered Block refresh failed eight seconds later with "missing
+Block programme history". Over an hour later the request was still Accepted
+with zero recorded scheduling attempts, no linked item and no start time.
+The existing rotation continued. A later read-only check found 13 retained
+ordinary clips without matching history. Cleanup and restoration use different
+history requirements in the reviewed source. The incident log does not identify
+the operation that removed those specific rows.
+
+The configured Block-start trials in p10b-02 remain valid. They did not exercise
+an in-block clip change on this partially pruned timeline. The observed next
+clip started about 146 seconds after submission. The reviewed HLS handover
+path allows at least 151 seconds when applicable, so the incident alone cannot
+establish that this particular change was safe. The local core regression
+jukebox_refresh_claims_next_free_clip_inside_a_partially_pruned_block
+reproduced the history error and passed after the scheduling change. It
+exercises the first free clip and a later handover inside the same hour.
+The SQLite jukebox suite passed 19 cases on Linux x64. The pre-claim
+integration regression successfully reserved the next clip with old history
+pruned. Removing the latest required checkpoint left the request Accepted
+with one recorded attempt and a scheduled retry.
+
+On Linux x64 the two-viewer public output trials decoded A then B on native
+HLS and qualified Next HLS (0.2.8-9d4635cf-ersatzrs.2). With the intervening
+clip protected, both viewers decoded A, C, then B on each engine. Each trial
+submitted through the viewer page with the older intro checkpoint pruned,
+restarted the host after reservation, refreshed the binding and verified the
+same item ID and interval. The receipt matched the channel start, and each
+trial recorded one Queued, one Playing and one Played event for B.
+On direct MPEG-TS the original ticker could feed filtered video to stream copy.
+After selecting the video encoder the protected case decoded A, C and B, but
+the request remained Playing. FFmpeg had no output duration on this finite
+route and its generated ticker kept emitting beyond B. The correction limits
+the direct response to the remaining scheduled duration. On the corrected
+Linux x64 candidate, both direct viewers decoded A then B in the free case
+and A, C, then B in the protected case. Both receipts matched the original
+in-block reservations after restart and refresh. Each request recorded exactly
+one Queued, one Playing and one Played event after video delivery.
+
+scripts/e2e/jukebox_clip_change.py reproduces the six two-viewer cases with
+--mode direct, hls or next, with and without --protected. Next uses the
+explicit qualified worker folder. The SQLite regression also verifies that
+Health passes with a recoverable old checkpoint and fails for a missing
+required one. The private receipt reports an active cooldown, a retry after
+failure or the committed start as appropriate. These are isolated playback
+proofs; the Windows installation from the incident was not changed.
+
+The Linux x64 host used for both direct cases passed the public IPTV/HLS
+smoke test and all 93 checks in the four-mode TSDuck playback gate. Its
+SHA-256 was ae426e5e71acaddf0294f30a9fff2a92ac432087c804e1a4c21a1a279181a4a3.
+Workspace closeout passed all 8,801 selected tests and Cargo doctests (576
+nextest skips). Strict all-target workspace Clippy, formatting, architecture,
+hydration and progress checks passed, as did the paired Leptos build.
+'''
+
+[[milestone]]
 id         = 'oad-01'
 phase      = 'Post-Phase 10 — Official add-on distribution and Sources UX'
 title      = 'Start new profiles with a bundled official add-on repository'

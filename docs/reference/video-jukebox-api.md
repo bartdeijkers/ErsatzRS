@@ -16,10 +16,20 @@ publications. All channels using the edition show the same codes. A collection
 may contain up to 999 eligible videos. Edit its ordinary collection membership
 and publish again to update the repertoire.
 
+To build a repertoire from artists, create the collection on this page or
+choose **Prepare as jukebox collection** for an existing collection. Add artists
+from the media browser. Their current music videos become individual members.
+Remove clips individually or add the artist again after a library scan.
+Existing members keep their playback settings. Publish when the repertoire
+is ready to appear on air.
+
 Attach the published edition to a channel and choose manual or automatic
 approval. Share the viewer link using the reachable streaming listener address
 and `/jukebox/watch/{channel}`. Viewers enter an on-air code and can refresh
-their receipt in the same browser. Each channel has its own moderation queue.
+their receipt in the same browser. It shows the requested title and the local
+start time once the channel reserves the clip. An approved request takes the
+first eligible clip change after the current clip and any protected output.
+Each channel has its own moderation queue.
 An open form from an earlier edition must be refreshed before submission.
 
 ### Edit codes and reserve number ranges

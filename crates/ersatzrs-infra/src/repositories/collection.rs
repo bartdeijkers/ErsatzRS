@@ -234,14 +234,20 @@ impl CollectionRepository for SqliteCollectionRepository {
         Ok(count > 0)
     }
 
-    async fn save_admin(&self, id: EntityId, name: &str) -> Result<EntityId> {
+    async fn save_admin(
+        &self,
+        id: EntityId,
+        name: &str,
+        prepare_jukebox: bool,
+    ) -> Result<EntityId> {
         if id == 0 {
             let mut tx = crate::db::begin_write(&self.0).await.repository()?;
             let result = sqlx::query(
-                r#"INSERT INTO "Collection" ("Name", "UseCustomPlaybackOrder")
-                   VALUES (?, 0)"#,
+                r#"INSERT INTO "Collection" ("Name", "UseCustomPlaybackOrder", "IsJukebox")
+                   VALUES (?, 0, ?)"#,
             )
             .bind(name)
+            .bind(prepare_jukebox)
             .execute(&mut *tx)
             .await
             .repository()?;
@@ -249,8 +255,9 @@ impl CollectionRepository for SqliteCollectionRepository {
             tx.commit().await.repository()?;
             Ok(id)
         } else {
-            let result = sqlx::query(r#"UPDATE "Collection" SET "Name" = ? WHERE "Id" = ?"#)
+            let result = sqlx::query(r#"UPDATE "Collection" SET "Name" = ?, "IsJukebox" = MAX("IsJukebox", ?) WHERE "Id" = ?"#)
                 .bind(name)
+                .bind(prepare_jukebox)
                 .bind(id)
                 .execute(&self.0)
                 .await
@@ -316,25 +323,12 @@ impl CollectionRepository for SqliteCollectionRepository {
         collection_id: EntityId,
         media_item_id: EntityId,
     ) -> Result<()> {
-        sqlx::query(
-            r#"INSERT INTO "CollectionItem" ("CollectionId", "MediaItemId")
-               SELECT ?, ?
-               WHERE NOT EXISTS (
-                   SELECT 1 FROM "CollectionItem"
-                   WHERE "CollectionId" = ? AND "MediaItemId" = ?
-                     AND "PreferredAudioLanguageCode" IS NULL
-                     AND "PreferredAudioTitle" IS NULL
-                     AND "PreferredSubtitleLanguageCode" IS NULL
-                     AND "SubtitleMode" IS NULL
-               )"#,
+        self.add_collection_items_admin(
+            collection_id,
+            &[media_item_id],
+            &PlaybackOverrides::default(),
         )
-        .bind(collection_id)
-        .bind(media_item_id)
-        .bind(collection_id)
-        .bind(media_item_id)
-        .execute(&self.0)
-        .await
-        .repository()?;
+        .await?;
         Ok(())
     }
 
@@ -1399,8 +1393,41 @@ impl CollectionRepository for SqliteCollectionRepository {
         playback: &PlaybackOverrides,
     ) -> Result<u64> {
         let mut tx = crate::db::begin_write(&self.0).await.repository()?;
+        let selected = serde_json::to_string(media_item_ids).map_err(|error| {
+            super::common::decode_message("selected collection members", &error.to_string())
+        })?;
+        let artists: Vec<EntityId> = sqlx::query_scalar(
+            r#"SELECT a."Id" FROM "Artist" a
+               WHERE a."Id" IN (SELECT value FROM json_each(?))
+                 AND EXISTS (SELECT 1 FROM "Collection" WHERE "Id" = ? AND "IsJukebox" = 1)
+               ORDER BY a."Id""#,
+        )
+        .bind(&selected)
+        .bind(collection_id)
+        .fetch_all(&mut *tx)
+        .await
+        .repository()?;
         let mut added = 0;
-        for media_item_id in media_item_ids {
+        if !artists.is_empty() {
+            // MusicVideo.ArtistId is the membership shown on the artist detail page.
+            // Expansion keeps every existing direct member and its playback variants.
+            added = sqlx::query(r#"INSERT INTO "CollectionItem"
+                ("CollectionId", "MediaItemId", "PreferredAudioLanguageCode", "PreferredAudioTitle",
+                 "PreferredSubtitleLanguageCode", "SubtitleMode")
+                SELECT ?1, mv."Id", ?3, ?4, ?5, ?6 FROM "MusicVideo" mv
+                WHERE mv."ArtistId" IN (SELECT value FROM json_each(?2))
+                  AND NOT EXISTS (
+                      SELECT 1 FROM "CollectionItem" ci WHERE ci."CollectionId" = ?1 AND ci."MediaItemId" = mv."Id"
+                  ) ORDER BY mv."ArtistId", mv."Id""#)
+                .bind(collection_id).bind(&selected)
+                .bind(&playback.preferred_audio_language_code).bind(&playback.preferred_audio_title)
+                .bind(&playback.preferred_subtitle_language_code).bind(playback.subtitle_mode)
+                .execute(&mut *tx).await.repository()?.rows_affected();
+        }
+        for media_item_id in media_item_ids
+            .iter()
+            .filter(|id| artists.binary_search(id).is_err())
+        {
             let sql = r#"INSERT INTO "CollectionItem" (
                              "CollectionId", "MediaItemId", "PreferredAudioLanguageCode",
                              "PreferredAudioTitle", "PreferredSubtitleLanguageCode", "SubtitleMode"

@@ -294,7 +294,7 @@ impl LanguageStrings for DutchStrings {
         format!("Selecteer de afspeellijst om {count} geselecteerde items toe te voegen")
     }
 
-    fn added_items_to_collection(&self, count: usize) -> String {
+    fn added_items_to_collection(&self, count: u64) -> String {
         format!("{count} items toegevoegd aan collectie")
     }
 
@@ -1391,6 +1391,7 @@ pub fn text(key: TextKey) -> &'static str {
             "Opties konden niet worden opgeslagen of geladen. Het concept, de selectie of het pakketschema is mogelijk gewijzigd. Laad de editor opnieuw en probeer het nogmaals."
         }
         TextKey::AddonOptionsNone => "Dit pakket definieert geen opties.",
+        TextKey::JukeboxPrepareCollection => "Voorbereiden als jukeboxcollectie",
         TextKey::JukeboxCollections => "Jukeboxcollecties",
         TextKey::JukeboxChannel => "Kanaaljukebox",
         TextKey::JukeboxPublish => "Clipcodes publiceren",

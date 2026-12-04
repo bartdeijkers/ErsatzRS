@@ -74,7 +74,6 @@ pub fn JukeboxCollectionsPage() -> impl IntoView {
     admin_result_view(data, move |data| {
         let chosen = selected.and_then(|id| data.published.iter().find(|c| c.id == id));
         let current_addon = chosen.map(|c| c.addon.clone());
-        let can_publish = !data.collections.is_empty() && !data.addons.is_empty();
         let no_addon = data.addons.is_empty();
         let no_collection = data.collections.is_empty();
         let has_details = chosen.is_some();
@@ -91,21 +90,32 @@ pub fn JukeboxCollectionsPage() -> impl IntoView {
             <section class=style::card>
                 <h2>{tr(TextKey::JukeboxPublish)}</h2>
                 <p>{tr(TextKey::JukeboxPublishHint)}</p>
-                <p><a href="/media/collections/add">{tr(TextKey::AddCollection)}</a></p>
+                <details><summary>{tr(TextKey::AddCollection)}</summary>
+                    <form method="post" action="/admin-api/collections/jukebox/create">
+                        <label class=style::field><span class=style::label>{tr(TextKey::NewCollectionName)}</span>
+                            <input name="name" required maxlength="50"/>
+                        </label>
+                        <button class=style::btn_primary type="submit">{tr(TextKey::AddCollection)}</button>
+                    </form>
+                </details>
                 {no_collection.then(||view!{<p>{tr(TextKey::NoCollections)}</p>})}
                 {no_addon.then(||view!{<p>{tr(TextKey::JukeboxNoAddon)}" "<a href="/settings/addons">{tr(TextKey::Addons)}</a></p>})}
-                {can_publish.then(||view!{
+                {(!no_collection).then(||view!{
                     <form method="post" action="/admin-api/collections/jukebox/publish">
                         <label class=style::field><span class=style::label>{tr(TextKey::Collection)}</span>
                         <select name="collection_id" class=style::select required>
                             <option value="" selected=regular.is_none()>{tr(TextKey::SelectCollection)}</option>
                             {data.collections.iter().map(|(id,name)|view!{<option value=id.to_string() selected={Some(*id)==regular}>{name.clone()}</option>}).collect_view()}
                         </select></label>
+                        <button type="submit" formaction="/admin-api/collections/jukebox/prepare">{tr(TextKey::JukeboxPrepareCollection)}</button>
+                        {(!no_addon).then(||view!{
                         <label class=style::field><span class=style::label>{tr(TextKey::Addon)}</span>
                         <select name="addon_id" class=style::select required>
                             {data.addons.into_iter().map(|(id,name)|{let active=current_addon.as_ref()==Some(&id);view!{<option value=id selected=active>{name}</option>}}).collect_view()}
                         </select></label>
                         <button class=style::btn_primary type="submit">{tr(TextKey::JukeboxPublish)}</button>
+                        })}
+
                     </form>
                 })}
                 {regular.map(|id|view!{<p><a href=format!("/media/collections/{id}")>{tr(TextKey::EditCollection)}</a></p>})}

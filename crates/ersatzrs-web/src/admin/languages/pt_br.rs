@@ -290,7 +290,7 @@ impl LanguageStrings for PortugueseBrazilStrings {
         format!("Selecione a playlist para adicionar {count} itens selecionados")
     }
 
-    fn added_items_to_collection(&self, count: usize) -> String {
+    fn added_items_to_collection(&self, count: u64) -> String {
         format!("{count} itens adicionados à coleção")
     }
 
@@ -1414,6 +1414,7 @@ pub fn text(key: TextKey) -> &'static str {
             "Não foi possível salvar ou carregar as opções. O rascunho, a seleção ou o esquema do pacote pode ter mudado. Recarregue o editor e tente novamente."
         }
         TextKey::AddonOptionsNone => "Este pacote não define opções.",
+        TextKey::JukeboxPrepareCollection => "Preparar como coleção da jukebox",
         TextKey::JukeboxCollections => "Coleções da jukebox",
         TextKey::JukeboxChannel => "Jukebox do canal",
         TextKey::JukeboxPublish => "Publicar códigos dos clipes",

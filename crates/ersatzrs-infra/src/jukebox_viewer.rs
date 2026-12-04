@@ -289,7 +289,26 @@ pub async fn publish_collection(pool: &DbPool, collection: i64, addon_id: &str) 
     for channel in channels {
         jukebox::request_refresh(&mut tx, channel).await?;
     }
+    sqlx::query(r#"UPDATE "Collection" SET "IsJukebox" = 1 WHERE "Id" = ?"#)
+        .bind(collection)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
+    Ok(())
+}
+
+/// Enable jukebox artist additions for an existing repertoire before publication.
+///
+/// # Errors
+/// Returns an error when the collection no longer exists or the write fails.
+pub async fn prepare_collection(pool: &DbPool, collection: i64) -> Result<()> {
+    let result = sqlx::query(r#"UPDATE "Collection" SET "IsJukebox" = 1 WHERE "Id" = ?"#)
+        .bind(collection)
+        .execute(pool)
+        .await?;
+    if result.rows_affected() == 0 {
+        return Err(ViewerError::Invalid("Choose an existing collection."));
+    }
     Ok(())
 }
 
@@ -602,13 +621,77 @@ pub async fn submit_code(
     Ok(outcome)
 }
 
-/// Check the private receipt against its channel, source and viewer session.
+/// Private request details shown to the submitting browser.
+#[derive(Debug)]
+pub struct ViewerReceipt {
+    pub request: ersatzrs_domain::jukebox::VideoRequest,
+    pub title: String,
+    pub scheduled_start: Option<ersatzrs_time::DateTime<ersatzrs_time::Utc>>,
+    pub retrying: bool,
+    pub cooling: bool,
+}
+
+/// Read the requesting browser's receipt and wait reason from a single snapshot.
 ///
 /// # Errors
-/// Returns a storage error if the receipt cannot be checked.
-pub async fn owns_request(pool: &DbPool, channel: i64, id: i64, requester: &str) -> Result<bool> {
-    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM JukeboxRequest WHERE ChannelId=? AND Id=? AND SourceId=? AND RequesterId=?)")
-        .bind(channel).bind(id).bind(VIEWER_SOURCE).bind(requester).fetch_one(pool).await?)
+/// Returns a storage error if the request or its scheduling state cannot be read.
+pub async fn receipt(
+    pool: &DbPool,
+    channel: i64,
+    id: i64,
+    requester: &str,
+) -> Result<Option<ViewerReceipt>> {
+    let now = ersatzrs_time::Utc::now();
+    jukebox::expire_due(pool, channel, now).await?;
+    // Read-only transaction keeps the receipt, edition policy and recent starts consistent.
+    let mut tx = pool.begin().await?;
+    let row = sqlx::query(
+        "SELECT r.*, COALESCE((SELECT NULLIF(m.Title, '') FROM MusicVideoMetadata m
+        WHERE m.MusicVideoId=r.MediaItemId ORDER BY m.Id LIMIT 1), CAST(r.MediaItemId AS TEXT)) AS Title
+        FROM JukeboxRequest r WHERE r.ChannelId=? AND r.Id=? AND r.SourceId=? AND r.RequesterId=?",
+    )
+    .bind(channel)
+    .bind(id)
+    .bind(VIEWER_SOURCE)
+    .bind(requester)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let request = jukebox::decode(&row)?;
+    let scheduled_start = row
+        .try_get::<Option<&str>, _>("ScheduledStart")?
+        .map(|s| crate::repositories::common::decode_datetime("jukebox scheduled start", s))
+        .transpose()?;
+    let accepted = request.state == ersatzrs_domain::jukebox::RequestState::Accepted;
+    let retrying = accepted && row.try_get::<i64, _>("SchedulingAttempts")? > 0;
+    let mut cooling = false;
+    if let Some(collection) = row
+        .try_get::<Option<i64>, _>("JukeboxCollectionId")?
+        .filter(|_| accepted && !retrying)
+    {
+        let policy = crate::jukebox_cooldowns::load(&mut tx, collection)
+            .await?
+            .effective(Some(request.media_item_id));
+        cooling = !jukebox::preservation::cooldown_permits(
+            &mut tx,
+            channel,
+            request.media_item_id,
+            Some(id),
+            now,
+            policy,
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(Some(ViewerReceipt {
+        request,
+        title: row.try_get("Title")?,
+        scheduled_start,
+        retrying,
+        cooling,
+    }))
 }
 
 #[cfg(test)]

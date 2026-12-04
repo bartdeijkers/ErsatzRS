@@ -68,6 +68,15 @@ release section when tagging a release.
 
 ### Fixed
 
+- Jukebox requests can take the next eligible clip change inside a running
+  Block. The viewer receipt shows the requested title, a known scheduling delay
+  and the local start time once the channel reserves the clip. Direct MPEG-TS
+  can display the jukebox ticker on clips with copy-compatible video.
+
+- Adding an artist to a prepared jukebox collection adds its current clips as
+  individually editable members, including before the first edition. Adding
+  the artist again picks up newly scanned clips and preserves existing settings.
+
 - Cancelling an ARM release build stops its compiler container on the runner.
   If the runner loses its connection and exits during the build, its next ARM
   build clears the old compiler before starting.
