@@ -130,6 +130,46 @@ pub struct DynamicTextController {
 }
 
 impl DynamicTextController {
+    /// Drive a producer-owned text file from a live source with a short deadline.
+    pub(crate) fn start_live<F>(
+        element_id: i64,
+        text_file: PathBuf,
+        mut load: impl FnMut() -> F + Send + 'static,
+    ) -> Result<Self, DynamicTextError>
+    where
+        F: std::future::Future<Output = String> + Send,
+    {
+        atomic_replace_if_changed(&text_file, b"\n")?;
+        let (shutdown, mut shutdown_rx) = oneshot::channel();
+        let task_text_file = text_file.clone();
+        let task = tokio::spawn(async move {
+            let mut interval = tokio::time::interval(MIN_REFRESH_INTERVAL);
+            interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = &mut shutdown_rx => break,
+                    _ = interval.tick() => {}
+                }
+                let next = tokio::select! {
+                    biased;
+                    _ = &mut shutdown_rx => break,
+                    next = tokio::time::timeout(MIN_REFRESH_INTERVAL, load()) => next,
+                };
+                let bytes = next.as_deref().map_or(b"\n".as_slice(), str::as_bytes);
+                if let Err(error) = atomic_replace_if_changed(&task_text_file, bytes) {
+                    tracing::debug!(element_id, %error, "could not replace live graphics text");
+                }
+            }
+        });
+        Ok(Self {
+            element_id,
+            text_file,
+            shutdown: Some(shutdown),
+            task: Some(task),
+        })
+    }
+
     /// Validate and render the initial file before starting the refresh task.
     ///
     /// # Errors

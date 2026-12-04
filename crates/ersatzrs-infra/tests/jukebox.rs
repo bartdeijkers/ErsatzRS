@@ -58,6 +58,77 @@ fn recorded(outcome: SubmitOutcome) -> VideoRequest {
 }
 
 #[tokio::test]
+async fn jukebox_on_air_requests_queue_on_first_approval() {
+    let pool = common::test_db().await;
+    seed_catalog(&pool).await;
+    sqlx::raw_sql(
+        r#"UPDATE FFmpegProfile SET TranscodeVideo=1,VideoFormat=1;
+           INSERT INTO AddonInstallation(AddonId,Version,Enabled,PackageSha256,ContentSha256,ManifestJson,InstallPath,InstalledAt,UpdatedAt)
+           VALUES ('viewer','1',1,'digest','digest','{"capabilities":[{"id":"jukebox.viewer.v1"}]}','fixture','2026-01-01','2026-01-01');
+           INSERT INTO JukeboxEdition(CollectionId,AddonId,ContentSha256,Generation,Document)
+           VALUES(1,'viewer','digest','test','{"entries":[{"media_item_id":1,"code":"003"},{"media_item_id":11,"code":"005"}]}');
+           INSERT INTO JukeboxViewerBinding VALUES(1,1,1);"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let repo = make_repositories(pool.clone()).jukebox;
+    let now = common::fixed_time();
+    let pending = recorded(
+        repo.submit(&submission("manual", 1), Admission::Moderate, now)
+            .await
+            .unwrap(),
+    );
+    let announcements = || {
+        sqlx::query_as::<_, (i64, i64, String, i64)>(
+            "SELECT ChannelId,CollectionId,Code,StartMs FROM JukeboxOnAirRequest ORDER BY StartMs",
+        )
+        .fetch_all(&pool)
+    };
+    assert!(announcements().await.unwrap().is_empty());
+    let approved = submission("automatic", 11);
+    for _ in 0..2 {
+        repo.submit(&approved, Admission::AutoApprove, now)
+            .await
+            .unwrap();
+    }
+    let rejected = recorded(
+        repo.submit(&submission("duplicate", 11), Admission::AutoApprove, now)
+            .await
+            .unwrap(),
+    );
+    assert_eq!(rejected.state, RequestState::Rejected);
+    repo.review(
+        1,
+        pending.id,
+        RequestActor::Operator,
+        Review::Approve,
+        now + Duration::seconds(1),
+    )
+    .await
+    .unwrap();
+    let start = now.timestamp_millis();
+    assert_eq!(
+        announcements().await.unwrap(),
+        [
+            (1, 1, "005".to_owned(), start),
+            (1, 1, "003".to_owned(), start + 3000)
+        ]
+    );
+    let later = Submission {
+        requester_id: "another viewer".into(),
+        ..submission("new vote", 11)
+    };
+    repo.submit(&later, Admission::AutoApprove, now + Duration::seconds(10))
+        .await
+        .unwrap();
+    assert_eq!(
+        announcements().await.unwrap(),
+        [(1, 1, "005".to_owned(), start + 10_000)]
+    );
+}
+
+#[tokio::test]
 async fn jukebox_migration_concurrent_replay_survives_restart() {
     let dir = tempfile::tempdir().unwrap();
     let url = format!("sqlite://{}", dir.path().join("jukebox.db").display());

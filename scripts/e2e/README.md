@@ -20,6 +20,12 @@ decode the public stream. The test checks both receipts, the following regular
 rotation and a new request during cooldown. Chromium also edits the clip's
 cooldown, the installed ticker template and a spacing preset shared by two blocks.
 
+Use `--on-air-code` in place of `--votes` to submit code 005 while a red
+synthetic clip is on air. The test decodes one public viewing connection
+across the change and verifies the centered digits, the restored crawl and
+the uninterrupted picture. Run with `--mode direct`, `--mode hls` and
+`--mode next`. The latter uses the pinned managed worker by default.
+
 ## Protected DRCS editor dependency trial
 
 Use the same pinned QTM1.0/cac2167 binary, image, Qt6.10.2 SDK and visible X11

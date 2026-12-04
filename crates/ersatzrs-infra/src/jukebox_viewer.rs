@@ -535,24 +535,59 @@ pub async fn ticker_enabled_at_connection(
         .fetch_one(db)
         .await?)
 }
+pub(crate) struct TickerSource {
+    pub collection_id: i64,
+    pub edition: ViewerEdition,
+    pub element_id: i64,
+    pub template: String,
+    pub z_index: i32,
+}
+
 /// Read the editable overlay and its active catalogue in one `SQLite` snapshot.
 pub(crate) async fn ticker_source(
     pool: &DbPool,
     channel: i64,
     at: ersatzrs_time::DateTime<ersatzrs_time::Utc>,
-) -> Result<Option<(ViewerEdition, i64, String, i32)>> {
+) -> Result<Option<TickerSource>> {
     let sql = active_edition_query!(
-        "SELECT v.Document,g.Id,g.Template,g.ZIndex",
+        "SELECT v.CollectionId,v.Document,g.Id,g.Template,g.ZIndex",
         "JOIN JukeboxEditionTicker g ON g.CollectionId=v.CollectionId",
         ""
     );
-    let row: Option<(String, i64, String, i32)> = sqlx::query_as(sql)
+    let row: Option<(i64, String, i64, String, i32)> = sqlx::query_as(sql)
         .bind(channel)
         .bind(crate::repositories::common::encode_datetime(at))
         .fetch_optional(pool)
         .await?;
-    row.map(|(doc, id, template, z)| Ok((serde_json::from_str(&doc)?, id, template, z)))
-        .transpose()
+    row.map(|(collection_id, doc, element_id, template, z_index)| {
+        Ok(TickerSource {
+            collection_id,
+            edition: serde_json::from_str(&doc)?,
+            element_id,
+            template,
+            z_index,
+        })
+    })
+    .transpose()
+}
+
+pub(crate) async fn on_air_code(
+    pool: &DbPool,
+    channel_id: i64,
+    collection_id: i64,
+    now_ms: i64,
+) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT n.Code FROM JukeboxOnAirRequest n JOIN JukeboxRequest r ON r.Id=n.RequestId
+         WHERE n.ChannelId=?1 AND n.CollectionId=?2 AND n.StartMs>?3-3000 AND n.StartMs<=?3
+             AND r.State NOT IN ('Cancelled','Rejected','Expired')
+         ORDER BY n.StartMs DESC LIMIT 1",
+    )
+    .bind(channel_id)
+    .bind(collection_id)
+    .bind(now_ms)
+    .fetch_optional(pool)
+    .await?)
 }
 
 /// Check ticker availability on the channel now.

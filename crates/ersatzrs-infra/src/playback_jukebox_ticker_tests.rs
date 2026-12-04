@@ -13,7 +13,14 @@ fn jukebox_ticker_uses_stable_codes_literal_metadata_and_the_frame_clock() {
         3500,
         i64::from(cycle) * 10,
     );
-    insta::assert_snapshot!(format!("{events}\n{input}"));
+    let with_notice = notice_input(
+        &input,
+        Path::new("jukebox-on-air-code.txt"),
+        Path::new("fonts"),
+        geometry,
+        "30000/1001",
+    );
+    insta::assert_snapshot!(format!("{events}\n{with_notice}"));
 }
 
 async fn starter_script(entries: &[(&str, &str, &str)]) -> (String, i64) {
@@ -126,9 +133,10 @@ async fn jukebox_ticker_survives_native_transport_and_next_region_encoding() {
     native.state.thread_count = Some(2);
     native.state.report_progress = false;
     native.state.output_format = OutputFormat::MpegTs;
-    native
-        .graphics_overlays
-        .push(overlay(input.clone(), i32::MAX));
+    native.graphics_overlays.push(overlay(
+        InputFile::graphics_subtitle(input.clone()),
+        i32::MAX,
+    ));
     let native = build_pipeline_command(HardwareAccelerationKind::None, native).unwrap();
 
     let next = build_canvas_region_command(
@@ -138,7 +146,7 @@ async fn jukebox_ticker_survives_native_transport_and_next_region_encoding() {
             frame_rate: GraphicsFrameRate::parse("10").unwrap(),
             duration,
             opacity_clock: ersatzrs_ffmpeg::WatermarkOpacityClock::default(),
-            overlays: vec![overlay(input, i32::MAX)],
+            overlays: vec![overlay(InputFile::graphics_subtitle(input), i32::MAX)],
         },
         band,
     )

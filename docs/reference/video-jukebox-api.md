@@ -70,6 +70,12 @@ colour, font and outline. Keep `{{ JukeboxCrawl }}` in the Events section for
 the moving selection codes and titles. Each scheduled repertoire supplies its
 own codes. Add-on updates preserve the saved element.
 
+When a request is approved, the matching channel briefly replaces the moving
+ticker with its three-digit code. The code appears for three seconds within the
+video stream. The crawl then resumes. Automatically approved requests are
+announced on submission. For manually moderated channels, approval starts the
+notice. HLS viewers see it at their normal live playback delay.
+
 ### Set repeat intervals for rotation and requests
 
 In **Settings → Add-ons → Video jukebox**, set **Same video (minutes)** and

@@ -2803,9 +2803,10 @@ async fn render_playback_graphics_overlays_inner(
             Some(startup) => startup.child_free(ticker).await??,
             None => ticker.await?,
         };
-        let rendered_ticker = ticker.map(|(id, overlay)| {
-            artifacts.overlays.push(overlay);
-            id
+        let rendered_ticker = ticker.map(|ticker| {
+            artifacts.overlays.push(ticker.overlay);
+            artifacts.dynamic_text_controllers.extend(ticker.notice);
+            ticker.id
         });
         for resolved in graphics
             .iter()

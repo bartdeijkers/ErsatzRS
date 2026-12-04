@@ -20453,6 +20453,35 @@ Block preset and native/Next ticker rendering with FFmpeg 9.
 """
 
 [[milestone]]
+id         = 'p10b-07'
+phase      = 'Phase 10B — Video jukebox'
+title      = 'Show approved request codes on air'
+status     = 'Complete'
+feature    = 'video-jukebox-addon-api'
+depends_on = ['p10b-06']
+acceptance = """
+While a synthetic clip is on air, request another clip. Decode the same public
+stream before, during and after the notice. The crawl yields to the requested
+three-digit code for about three seconds, then returns without interrupting
+the underlying video. Prove approval, channel and collection scope,
+idempotency, and expiry. Exercise native direct MPEG-TS, native HLS and the
+Next canvas path.
+"""
+evidence = """
+The isolated WSL2 host used five generated clips, FFmpeg 9.0.0, and a fresh
+SQLite database for each delivery mode. Native direct MPEG-TS, native HLS and
+managed Next HLS (0.2.9-e9c1a7be-ersatzrs.1) each decoded the moving crawl,
+centered code 005 for 3.0 seconds and the restored crawl on one continuous
+connection. The red source remained visible throughout. The HLS decoder
+started at the newest available segment and sampled across the normal
+publication delay. Reproduce with scripts/e2e/jukebox_clip_change.py --on-air-code.
+The general streaming smoke and all 93 TSDuck playback checks passed.
+All 26 focused Rust tests and strict infra Clippy passed. The new tests
+cover approval, idempotency, exact expiry and the channel and repertoire
+boundary. The reviewed FFmpeg snapshot includes the live switch filter.
+"""
+
+[[milestone]]
 id         = 'oad-01'
 phase      = 'Post-Phase 10 — Official add-on distribution and Sources UX'
 title      = 'Start new profiles with a bundled official add-on repository'

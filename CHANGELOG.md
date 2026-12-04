@@ -15,6 +15,9 @@ release section when tagging a release.
 
 ### Added
 
+- Show a newly approved jukebox request's three-digit code in the live video
+  for three seconds, then resume the channel's scrolling catalogue.
+
 - Browse the official add-on catalog offline on first start, with Unknown sources
   turned off. The bundled v0.13.2 catalog includes Internet Archive, TV Guide
   Teletext, X-Ray Trivia and yt-dlp. Existing profiles can adopt the repository

@@ -917,11 +917,31 @@ impl HlsSessionWorker {
                     break;
                 }
             };
-            // A live source is never opened at a future work-ahead cursor. Keep
-            // the session responsive to cancellation while waiting for its
-            // scheduled wall-clock boundary, then admit it in realtime.
+            let live_ticker = match self
+                .startup_read(async {
+                    crate::jukebox_viewer::ticker_enabled_at(
+                        &pool,
+                        self.channel_id,
+                        transcode_cursor,
+                    )
+                    .await
+                    .map_err(|error| {
+                        RepositoryError::unavailable("jukebox ticker", error.to_string())
+                    })
+                })
+                .await
+            {
+                Ok(enabled) => enabled,
+                Err(error) => {
+                    tracing::warn!(%error, channel_id = self.channel_id, "could not check live ticker");
+                    break;
+                }
+            };
+            let requires_realtime = live_remote_stream || live_ticker;
+            // Live sources and request graphics depend on the broadcast clock.
+            // Wait for their scheduled wall-clock boundary before encoding.
             if let Some(delay) =
-                live_source_admission_delay(live_remote_stream, transcode_cursor, now)
+                live_source_admission_delay(requires_realtime, transcode_cursor, now)
             {
                 self.set_admission_status(HlsAdmissionStatus::Waiting);
                 self.set_session_state(self.session_state().throttle());
@@ -930,7 +950,7 @@ impl HlsSessionWorker {
                 continue;
             }
             let initial_bootstrap = started_with_initial_reservation && is_first;
-            let force_realtime = realtime_by_buffer || live_remote_stream || initial_bootstrap;
+            let force_realtime = realtime_by_buffer || requires_realtime || initial_bootstrap;
             let recently_accessed = self.was_recently_accessed();
             if idle_timeout.is_some() && !recently_accessed {
                 self.set_admission_status(HlsAdmissionStatus::Waiting);

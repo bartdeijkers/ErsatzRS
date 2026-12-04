@@ -14,6 +14,7 @@ import socket
 import sqlite3
 import subprocess
 import tempfile
+from threading import Timer
 import time
 from urllib.parse import urlencode
 from urllib.request import build_opener, HTTPCookieProcessor
@@ -172,6 +173,82 @@ def colors(ffmpeg, url, seconds, root, name, *, read_to_eof=False):
     return order
 
 
+def gold_pixels(strip):
+    return {
+        offset // 3
+        for offset in range(0, len(strip), 3)
+        if strip[offset] > 155 and strip[offset + 1] > 120 and strip[offset + 2] < 120
+    }
+
+
+def expected_code_pixels(ffmpeg, code, width, band):
+    font_dir = Path(__file__).resolve().parents[2] / "assets/fonts"
+    pixels = subprocess.check_output(
+        [
+            ffmpeg, "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+            f"color=black:s={width}x{band},format=rgba,"
+            f"drawtext=fontfile=Roboto-Regular.ttf:text={code}:fontsize={band * 0.66}:"
+            f"fontcolor=0xffcc00:box=1:boxcolor=black:boxw={width}:boxh={band}:text_align=C+M",
+            "-frames:v", "1", "-threads", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
+        ],
+        cwd=font_dir,
+        timeout=10,
+    )
+    return gold_pixels(pixels)
+
+
+def check_on_air_code(ffmpeg, url, vote, root):
+    """Decode one continuous viewer connection across ticker, code and ticker."""
+    width, height, band, rate = 640, 360, 26, 10
+    wanted = expected_code_pixels(ffmpeg, "005", width, band)
+    control = expected_code_pixels(ffmpeg, "003", width, band)
+    assert wanted and wanted != control
+    with (root / "notice-decoder.log").open("wb") as log, subprocess.Popen(
+        [
+            ffmpeg, "-nostdin", "-v", "error", "-rw_timeout", "35000000",
+            *(("-live_start_index", "-1") if ".m3u8" in url else ()),
+            "-threads", "1", "-i", url, "-an", "-vf", f"fps={rate}",
+            "-threads", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=log,
+    ) as decoder:
+        watchdog = Timer(85, decoder.kill)
+        watchdog.start()
+        try:
+            samples = []
+            started = False
+            matched = 0
+            for _ in range(50 * rate):
+                frame = decoder.stdout.read(width * height * 3)
+                assert len(frame) == width * height * 3, "the current clip stopped during the notice"
+                middle = (width * (height // 2) + width // 2) * 3
+                assert frame[middle] > 170 and frame[middle + 1] < 65, "red clip was interrupted"
+                strip = frame[-width * band * 3 :]
+                gold = gold_pixels(strip)
+                if gold and any(abs(pixel % width - width // 2) > 24 for pixel in gold):
+                    samples.append("crawl")
+                    if not started:
+                        vote()
+                        started = True
+                    elif matched >= 5:
+                        break
+                elif len(gold) >= 8:
+                    if len(gold & wanted) > max(len(wanted) * 0.6, len(gold & control)):
+                        matched += 1
+                    samples.append("code")
+                else:
+                    samples.append("blank")
+            assert started, samples
+            assert samples[-1] == "crawl" and matched >= 5, (matched, len(samples))
+            visible = samples.count("code") / rate
+            assert 2.2 <= visible <= 3.8, (visible, samples)
+            print(f"Decoded crawl, centered 005 ({visible:.1f}s), then crawl over uninterrupted red video.")
+        finally:
+            watchdog.cancel()
+            decoder.kill()
+
+
 def exercise(args, root):
     root.mkdir(exist_ok=True)
     with closing(socket.socket()) as sock:
@@ -195,7 +272,7 @@ def exercise(args, root):
         ErsatzRS_FFPROBE__PATH=str(args.ffmpeg.with_name("ffprobe")),
         ERSATZRS_DISABLE_HDHR_DISCOVERY="1",
         TZ="UTC",
-        RUST_LOG="warn,ersatzrs_web::transport::iptv::stream=info",
+        RUST_LOG=os.environ.get("RUST_LOG", "warn,ersatzrs_web::transport::iptv::stream=info"),
     )
     env.pop("ERSATZRS_STREAMING_ADDR", None)
     if args.next_folder:
@@ -270,6 +347,11 @@ def exercise(args, root):
     seed(db, clips, start, args.mode)
     with sqlite3.connect(db) as conn:
         conn.execute("DELETE FROM ConfigElement WHERE Key='maintenance.loop.playout.last_run'")
+        if args.on_air_code:
+            conn.execute(
+                "UPDATE Resolution SET Width=640,Height=360 WHERE Id=(SELECT p.ResolutionId FROM "
+                "FFmpegProfile p JOIN Channel c ON c.FFmpegProfileId=p.Id WHERE c.Id=1)"
+            )
     viewer = build_opener(HTTPCookieProcessor(CookieJar()))
     form_url = origin + "/jukebox/watch/1"
     direct = origin + "/iptv/hls-direct/1.ts"
@@ -304,9 +386,12 @@ def exercise(args, root):
         transport = direct if args.mode == "direct" else hls
         assert colors(args.ffmpeg, transport, 1, root, "before") == ["A"]
         if args.mode == "next":
-            version = json.loads((args.next_folder / "origin.json").read_text())[
-                "distribution_version"
-            ]
+            identity = (
+                args.next_folder / "origin.json"
+                if args.next_folder else
+                Path(__file__).resolve().parents[2] / "scripts/release/next-patches/manifest.json"
+            )
+            version = json.loads(identity.read_text())["distribution_version"]
             assert (
                 f'Next engine version version="{version}"'
                 in (root / "server.log").read_text()
@@ -322,6 +407,11 @@ def exercise(args, root):
             )
             assert "request=" in response.geturl() and ">B<" in response.read().decode()
             return response.geturl()
+
+        if args.on_air_code:
+            check_on_air_code(args.ffmpeg, transport, lambda: vote(viewer), root)
+            assert rows("SELECT Code FROM JukeboxOnAirRequest") == [("005",)]
+            return
 
         if args.votes:
             settings = build_opener()
@@ -522,8 +612,12 @@ if __name__ == "__main__":
         help="verify distinct viewer votes and per-clip cooldown through the host",
     )
     parser.add_argument("--protected", action="store_true")
+    parser.add_argument(
+        "--on-air-code", action="store_true",
+        help="decode one ongoing synthetic clip around a real request and verify its on-air notice",
+    )
     args = parser.parse_args()
-    if args.mode == "next" and args.next_folder is None:
+    if args.mode == "next" and args.next_folder is None and not args.on_air_code:
         parser.error("--mode next requires --next-folder for the qualified worker")
     with tempfile.TemporaryDirectory(prefix="ersatzrs-clip-change-") as work:
         exercise(args, Path(work))
