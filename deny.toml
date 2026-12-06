@@ -5,6 +5,12 @@ ignore = [
   # Transitive through Leptos 0.7/tachys/either_of. No safe upstream upgrade is
   # available yet; revisit when Leptos moves off paste.
   "RUSTSEC-2024-0436",
+  # ttf-parser is unmaintained (informational, no known vulnerability). The
+  # jukebox ticker in ersatzrs-infra uses it only to measure the bundled
+  # Roboto face for crawl spacing; it never parses user-supplied fonts.
+  # Follow-up: move those metrics to the maintained successor skrifa
+  # (fontations) and drop this ignore.
+  "RUSTSEC-2026-0192",
 ]
 
 [licenses]
