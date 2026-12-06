@@ -626,11 +626,16 @@ mod tests {
         activate(&pool, &archive(), &root, Some(&matching.owner_token))
             .await
             .unwrap();
+        let adopted_offers = list_local_available_addons(&pool).await.unwrap();
+        assert!(!adopted_offers.is_empty());
         // A checkout scan can observe the old owner before this adoption and finish later.
         super::super::mark_missing_checkout(&pool, BUNDLED_REPOSITORY_ID, &old_root, old_revision)
             .await
             .unwrap();
-        assert_eq!(list_local_available_addons(&pool).await.unwrap().len(), 4);
+        assert_eq!(
+            list_local_available_addons(&pool).await.unwrap(),
+            adopted_offers
+        );
         assert_eq!(std::fs::read(addon_manifest).unwrap(), contents);
         let installed = super::super::load_installed_addon(&pool, installed_id)
             .await

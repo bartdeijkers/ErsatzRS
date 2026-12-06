@@ -77,6 +77,16 @@ fn repository_zip() -> Vec<u8> {
     .unwrap()
 }
 
+fn manifest_count(bytes: &[u8]) -> usize {
+    let archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let count = archive
+        .file_names()
+        .filter(|name| name.starts_with("addons/") && name.ends_with("/addon.toml"))
+        .count();
+    assert!(count > 0);
+    count
+}
+
 #[tokio::test]
 async fn preview_reads_real_permissions_and_cancel_removes_bytes_without_installation() {
     let f = Profile::new().await;
@@ -151,9 +161,12 @@ async fn invalid_ambiguous_and_unsafe_files_release_their_slots_and_cannot_be_co
 async fn repository_confirmation_imports_exact_offers_once_and_keeps_upload_untrusted() {
     let mut f = Profile::new().await;
     f.allow(true).await;
-    let review = f.prepare(repository_zip()).await.unwrap();
+    let bytes = repository_zip();
+    let offers_in_archive = manifest_count(&bytes);
+    let review = f.prepare(bytes).await.unwrap();
     assert!(
-        matches!(&review.package, AddonFileKind::Repository{id,offers:4,..} if id == crate::addons::official::BUNDLED_REPOSITORY_ID)
+        matches!(&review.package, AddonFileKind::Repository { id, offers, .. }
+            if id == crate::addons::official::BUNDLED_REPOSITORY_ID && *offers == offers_in_archive)
     );
     assert_eq!(f.count(r#"SELECT COUNT(*) FROM "AddonSource""#).await, 0);
     f.pool.close().await;
@@ -169,7 +182,7 @@ async fn repository_confirmation_imports_exact_offers_once_and_keeps_upload_untr
     );
     assert_eq!(
         f.count(r#"SELECT COUNT(*) FROM "AddonSourceOffer""#).await,
-        4
+        i64::try_from(offers_in_archive).unwrap()
     );
     assert_eq!(
         f.count(r#"SELECT COUNT(*) FROM "AddonInstallation""#).await,
@@ -186,7 +199,9 @@ async fn repository_confirmation_imports_exact_offers_once_and_keeps_upload_untr
 async fn changed_upload_or_repository_after_review_cannot_replace_the_reviewed_file() {
     let f = Profile::new().await;
     f.allow(true).await;
-    let first = f.prepare(repository_zip()).await.unwrap();
+    let bytes = repository_zip();
+    let offers_in_archive = manifest_count(&bytes);
+    let first = f.prepare(bytes).await.unwrap();
     let stale = f.prepare(repository_zip()).await.unwrap();
     f.confirm(&first).await.unwrap();
     assert!(matches!(
@@ -205,7 +220,7 @@ async fn changed_upload_or_repository_after_review_cannot_replace_the_reviewed_f
     ));
     assert_eq!(
         f.count(r#"SELECT COUNT(*) FROM "AddonSourceOffer""#).await,
-        4
+        i64::try_from(offers_in_archive).unwrap()
     );
     assert_eq!(
         f.count(r#"SELECT COUNT(*) FROM "AddonInstallation""#).await,
