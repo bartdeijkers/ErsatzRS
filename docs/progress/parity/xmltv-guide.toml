@@ -62,3 +62,21 @@ absolute path that exactly matches a persisted `Artwork.Path` row. Axum
 percent-decodes the wildcard URL segment exactly once, so absolute paths and
 literal escape-like path components such as `%20` survive unchanged.
 '''
+
+[[debt]]
+id = 'xmltv-channel-block-names'
+discovered = '2026-12-06'
+resolved = false
+description = 'Requested enhancement: let an operator choose block names for one channel’s XMLTV listings, including blocks that draw music videos from ordinary smart collections.'
+evidence = '''
+The live MTV guide listed individual clips from a named block. The global
+XMLTV block setting controls clip timing. Block-name listings already exist
+for jukebox collections (see `docs/reference/video-jukebox-api.md`).
+
+Acceptance: enable the option on a Block channel with clips and bumpers, then
+read `/iptv/xmltv.xml` across a block boundary. Each scheduled block occurrence
+must have exactly one programme with its block name as the title and its
+scheduled start and stop times. Clips and bumpers must have no separate
+listings. Verify that a channel using the default still has its existing guide
+and that clip order, bumper playback and per-clip watermarks are preserved.
+'''
