@@ -4851,6 +4851,7 @@ fn output_ts_offset_option(
     let offset = state
         .output_ts_offset
         .filter(|_| state.output_format != OutputFormat::HlsMp4)
+        .filter(|_| state.output_format != OutputFormat::Hls || state.retained_stream_timestamps)
         .filter(|_| desired.video_format != FFmpegProfileVideoFormat::Copy)?;
 
     Some(PipelineStep::generic(
@@ -5036,7 +5037,15 @@ fn add_output_options(
         }
         OutputFormat::Hls | OutputFormat::HlsMp4 => {
             if let Some(hls) = &state.hls {
-                steps.push(hls_output(state.output_format, hls, desired, acceleration));
+                steps.push(hls_output(
+                    state.output_format,
+                    hls,
+                    desired,
+                    acceleration,
+                    state
+                        .output_ts_offset
+                        .filter(|_| !state.retained_stream_timestamps),
+                ));
             }
         }
     }
@@ -5198,14 +5207,7 @@ fn mpegts_segments_output(
         // AC-3 priming). Copied teletext retains that fractional TS timestamp.
         options.extend(["-enc_time_base:v", "1:90000", "-fps_mode:v", "vfr"].map(str::to_owned));
     }
-    let mut inner_options =
-        mpegts_muxing_options(desired).hls_segment_options(hls.segment_options.as_deref());
-    if let Some(offset) = offset.filter(|_| desired.video_format != FFmpegProfileVideoFormat::Copy)
-    {
-        inner_options.push_str(":output_ts_offset=");
-        inner_options.push_str(&format_duration_seconds(offset));
-        inner_options.push('s');
-    }
+    let inner_options = mpegts_segment_options(hls, desired, offset);
     options.extend([
         "-f".into(),
         "segment".into(),
@@ -5230,11 +5232,30 @@ fn mpegts_segments_output(
     Ok(PipelineStep::generic("native_hls_mpegts_segments", options))
 }
 
+// Offset the inner TS after the outer muxer has accounted for encoder priming.
+// The playlist and each new encoder keep their local zero-based timeline.
+fn mpegts_segment_options(
+    hls: &HlsOutput,
+    desired: &DesiredVideoState,
+    offset: Option<Duration>,
+) -> String {
+    let mut inner_options =
+        mpegts_muxing_options(desired).hls_segment_options(hls.segment_options.as_deref());
+    if let Some(offset) = offset.filter(|_| desired.video_format != FFmpegProfileVideoFormat::Copy)
+    {
+        inner_options.push_str(":output_ts_offset=");
+        inner_options.push_str(&format_duration_seconds(offset));
+        inner_options.push('s');
+    }
+    inner_options
+}
+
 fn hls_output(
     format: OutputFormat,
     hls: &HlsOutput,
     desired: &DesiredVideoState,
     acceleration: HardwareAccelerationKind,
+    offset: Option<Duration>,
 ) -> PipelineStep {
     let mut options = hls_encoding_options(desired, acceleration);
 
@@ -5266,7 +5287,15 @@ fn hls_output(
 
     let segment_options = match format {
         OutputFormat::Hls => {
-            Some(mpegts_muxing_options(desired).hls_segment_options(hls.segment_options.as_deref()))
+            let mut options = mpegts_segment_options(hls, desired, offset);
+            // The append offset already includes the transport clock origin.
+            // Multichannel AC3's mux delay must not add that origin again.
+            if offset.is_some_and(|offset| !offset.is_zero())
+                && desired.video_format != FFmpegProfileVideoFormat::Copy
+            {
+                options.push_str(":mpegts_copyts=1");
+            }
+            Some(options)
         }
         OutputFormat::HlsMp4 => hls.segment_options.clone(),
         OutputFormat::MpegTs | OutputFormat::Mp4 | OutputFormat::Mkv | OutputFormat::Nut => None,
@@ -5512,6 +5541,7 @@ mod tests {
             },
             &desired,
             HardwareAccelerationKind::None,
+            None,
         )
         .output_options()
         .to_vec()

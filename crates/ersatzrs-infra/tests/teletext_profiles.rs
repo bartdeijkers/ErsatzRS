@@ -70,6 +70,7 @@ fn manifest() -> AddonManifest {
             suggested_reference: None,
         }],
         media_list_storage: None,
+        jukebox_graphics: std::collections::BTreeMap::new(),
         default_source_hosts: Vec::new(),
         panels: Vec::new(),
     }

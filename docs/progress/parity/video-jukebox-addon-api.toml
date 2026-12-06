@@ -23,6 +23,12 @@ Milestone p10b-05 verifies in-block requests with partially pruned history.
 Two viewers decoded the same next eligible clip on direct MPEG-TS, native HLS
 and qualified Next HLS after restart and refresh. The private receipt reports
 the committed start, cooldown or scheduling delay.
+Viewer packages can install editable catalogue, request alert and QR elements.
+The channel selects its presentation and uses the add-on's public base URL for
+its request page (ADR 0142, p10b-07). See the milestone for decoded output.
+The request element supports timed text and blank intervals (ADR 0145).
+XMLTV and the admin guide show each dedicated request block under its
+scheduled name and window. The actual clip remains available for song graphics.
 '''
 
 [[debt]]
@@ -62,6 +68,6 @@ resolved    = true
 id          = 'jukebox-on-air-request-acknowledgement'
 description = 'Verify the three-second approved request code in decoded video across native direct MPEG-TS, native HLS and the Next canvas.'
 discovered  = '2026-12-04'
-evidence    = 'Milestone p10b-07 records three seconds of code 005 in uninterrupted native MPEG-TS, native HLS and managed Next video.'
+evidence    = 'Milestone p10b-07 records five seconds of code 005 in uninterrupted native MPEG-TS, native HLS and managed Next video.'
 adr         = '0145'
 resolved    = true

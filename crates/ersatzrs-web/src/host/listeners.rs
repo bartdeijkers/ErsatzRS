@@ -98,6 +98,27 @@ pub(crate) fn local_http_addr(mut address: SocketAddr) -> SocketAddr {
     address
 }
 
+/// Resolve a wildcard listener to the interface the OS uses to reach the LAN.
+/// Connecting this datagram socket asks for a route without sending a packet.
+pub(crate) fn viewer_address(address: SocketAddr) -> Option<SocketAddr> {
+    if !address.ip().is_unspecified() {
+        return Some(address);
+    }
+    let routes = if address.is_ipv4() {
+        ["192.0.2.1:9", "224.0.0.1:9"]
+    } else {
+        ["[2001:db8::1]:9", "[ff02::1]:9"]
+    };
+    let probe = std::net::UdpSocket::bind(SocketAddr::new(address.ip(), 0)).ok()?;
+    routes.into_iter().find_map(|route| {
+        probe.connect(route).ok()?;
+        Some(SocketAddr::new(
+            probe.local_addr().ok()?.ip(),
+            address.port(),
+        ))
+    })
+}
+
 async fn serve_one(
     listener: TcpListener,
     app: Router,

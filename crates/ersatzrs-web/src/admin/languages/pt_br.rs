@@ -1454,6 +1454,8 @@ pub fn text(key: TextKey) -> &'static str {
         TextKey::JukeboxArtistMinutes => "Mesmo artista (minutos)",
         TextKey::JukeboxCooldownHint => "O intervalo se aplica à rotação normal e aos pedidos. Deixe o campo em branco para herdar a configuração. Digite 0 para desativar esse intervalo.",
         TextKey::JukeboxCooldownEffective => "Em uso: {minutes} min ({source})",
+        TextKey::JukeboxRequestGraphic => "Aviso de pedido",
+        TextKey::JukeboxShowRequestQr => "Mostrar código QR para pedidos",
         TextKey::JukeboxBuiltinDefault => "Padrão do sistema",
         TextKey::JukeboxCooldownInvalid => "Digite um número inteiro de minutos de 0 a {max}.",
         TextKey::JukeboxRange => "Os números devem estar entre 001 e 999 e dentro de uma única faixa. Verifique se há sobreposição.",

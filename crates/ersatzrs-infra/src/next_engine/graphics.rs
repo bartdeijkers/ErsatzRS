@@ -166,7 +166,15 @@ pub(super) async fn project(
         _ => Some(frame),
     };
     let region = if ticker && graphics.is_empty() && !has_watermarks {
-        Some(playback::jukebox_ticker::region(frame))
+        // An unpublished candidate can select a different repertoire. A packaged
+        // or channel-selected presentation can occupy any part of the picture.
+        let full: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM JukeboxViewerBinding WHERE ChannelId=? AND (CatalogueGraphicId IS NOT NULL OR RequestGraphicId IS NOT NULL OR ShowRequestQr)) OR EXISTS(SELECT 1 FROM AddonInstallation WHERE Enabled=1 AND json_valid(ManifestJson) AND json_type(ManifestJson,'$.jukebox_graphics')='object') OR EXISTS(SELECT 1 FROM JukeboxTickerGraphic t JOIN GraphicsElement g ON g.Id=t.GraphicsElementId WHERE instr(g.Config->>'$.template','; JukeboxPages:')>0)")
+            .bind(channel.id).fetch_one(pool).await.map_err(|_|unavailable())?;
+        if full {
+            None
+        } else {
+            Some(playback::jukebox_ticker::region(frame))
+        }
     } else if !ticker && graphics.is_empty() {
         region::measure(watermarks, frame, content).await
     } else {

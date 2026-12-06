@@ -20,11 +20,33 @@ decode the public stream. The test checks both receipts, the following regular
 rotation and a new request during cooldown. Chromium also edits the clip's
 cooldown, the installed ticker template and a spacing preset shared by two blocks.
 
+Use `--on-air-sequence --graphics-package <addon.toml>` to verify blank,
+requested code, acknowledgement, blank and returning crawl in decoded video.
+The fixture requests a synthetic clip and measures each phase at 10 fps.
+
 Use `--on-air-code` in place of `--votes` to submit code 005 while a red
 synthetic clip is on air. The test decodes one public viewing connection
 across the change and verifies the centered digits, the restored crawl and
 the uninterrupted picture. Run with `--mode direct`, `--mode hls` and
 `--mode next`. The latter uses the pinned managed worker by default.
+
+To exercise the graphics shipped by ErsatzRS-addons, pass
+`--graphics-package "$addons/addons/org.ersatzrs.addon.video-jukebox/addon.toml"`
+with `--on-air-code`. Set `addons` to the add-ons checkout and install Pillow
+and zxing-cpp in the test Python environment. Chromium verifies the server
+default, saves an override and clears it. The gate decodes the default QR from
+the stream and opens its request form. Direct mode also checks the configured
+cards and catalogue pages in the video. To verify LAN address selection in
+an isolated network namespace, pass `--wildcard-viewer-ip` with that
+namespace's routed IPv4 address.
+
+## Native HLS clip timestamps
+
+Run `python3 scripts/e2e/hls_clip_clock.py --server <ersatzrs-web> --site <site> --ffmpeg <ffmpeg>`.
+The fixture uses a temporary SQLite database and three generated clips with
+different frame rates. It reads the published MPEG-TS segments, checks that
+audio and video packets finish before their successors start (within one
+90 kHz tick of rounding), and checks for gaps across four clip changes.
 
 ## Protected DRCS editor dependency trial
 

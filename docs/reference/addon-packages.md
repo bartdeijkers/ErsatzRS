@@ -87,7 +87,7 @@ every invocation and by health checks.
 
 | Field | Contract |
 |---|---|
-| `manifest_version` | Integer `1` through `6`; version 2 adds the optional `icon` object, version 3 adds safe suggested secret-reference locations and managed media-list storage, version 4 adds `default_source_hosts`, version 5 allows declarative option definitions on a versioned capability, and version 6 adds explicit native-tool self-update permission. |
+| `manifest_version` | Integer `1` through `7`; version 2 adds the optional `icon` object, version 3 adds safe suggested secret-reference locations and managed media-list storage, version 4 adds `default_source_hosts`, version 5 allows declarative option definitions on a versioned capability, version 6 adds explicit native-tool self-update permission, and version 7 lets a viewer package supply editable on-air templates in `jukebox_graphics`. |
 | `id` | Lowercase reverse-DNS identity with at least three components. |
 | `version` | SemVer. |
 | `name`, `summary` | Locale maps with a non-empty `en-US` value. |

@@ -707,6 +707,8 @@ pub fn text(key: TextKey) -> &'static str {
         TextKey::JukeboxArtistMinutes => "Gleicher Interpret (Minuten)",
         TextKey::JukeboxCooldownHint => "Der Abstand gilt für die normale Rotation und für Wünsche. Ein leeres Feld übernimmt die übergeordnete Einstellung. Mit 0 wird der jeweilige Abstand deaktiviert.",
         TextKey::JukeboxCooldownEffective => "Wirksam: {minutes} Min. ({source})",
+        TextKey::JukeboxRequestGraphic => "Wunschmeldung",
+        TextKey::JukeboxShowRequestQr => "QR-Code für Musikwünsche anzeigen",
         TextKey::JukeboxBuiltinDefault => "Integrierter Standardwert",
         TextKey::JukeboxCooldownInvalid => "Geben Sie eine ganze Zahl von 0 bis {max} Minuten ein.",
         TextKey::JukeboxRange => "Die Nummern müssen zwischen 001 und 999 und in einem Bereich liegen. Prüfen Sie die Bereiche auf Überschneidungen.",

@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import datetime as dt
 from http.cookiejar import CookieJar
+from ipaddress import IPv4Address
 import json
 import os
 from pathlib import Path
@@ -16,8 +17,10 @@ import subprocess
 import tempfile
 from threading import Timer
 import time
+import tomllib
 from urllib.parse import urlencode
 from urllib.request import build_opener, HTTPCookieProcessor
+import xml.etree.ElementTree as ET
 
 import jukebox
 
@@ -32,7 +35,7 @@ def timestamp(value):
 
 def seed(db, clips, start, mode):
     jukebox.seed(db, clips[0][3], start, clips[0][2])
-    with sqlite3.connect(db) as conn:
+    with closing(sqlite3.connect(db)) as conn, conn:
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("UPDATE Block SET Minutes=60 WHERE Id=10")
         conn.execute("UPDATE MediaVersion SET RFrameRate='25/1' WHERE Id=11")
@@ -90,7 +93,7 @@ def seed(db, clips, start, mode):
         )
 
 
-def bind_fixture(conn, clips):
+def bind_fixture(conn, clips, package=None):
     conn.execute("UPDATE Collection SET IsJukebox=1 WHERE Id=10")
     entries = [
         dict(code=f"{i:03d}", media_item_id=media, artist="", title=title)
@@ -109,20 +112,24 @@ def bind_fixture(conn, clips):
         capabilities=[{"id": "addon.check.v1"}, {"id": "jukebox.viewer.v1"}],
         entrypoints={"linux-x64": {"path": "addon.sh", "kind": "posix_shell"}},
     )
+    if package:
+        manifest = tomllib.loads(package.read_text())
     conn.execute(
         "INSERT INTO AddonInstallation(AddonId,Version,Enabled,PackageSha256,ContentSha256,ManifestJson,InstallPath,InstalledAt,UpdatedAt) "
-        "VALUES('org.ersatzrs.fixture','1.0.0',1,'digest','digest',?,'fixture','2026-01-01','2026-01-01')",
-        (json.dumps(manifest),),
+        "VALUES(?,?,1,'digest','digest',?,'fixture','2026-01-01','2026-01-01')",
+        (manifest["id"], manifest["version"], json.dumps(manifest)),
     )
     conn.execute(
         "INSERT INTO JukeboxEdition(CollectionId,AddonId,ContentSha256,Generation,Document,VideoCooldownMinutes,ArtistCooldownMinutes) "
-        "VALUES(10,'org.ersatzrs.fixture','digest','test',?,0,0)",
-        (json.dumps(document),),
+        "VALUES(10,?,'digest','test',?,0,0)",
+        (manifest["id"], json.dumps(document)),
     )
     conn.execute("INSERT INTO JukeboxChannel(ChannelId,CollectionId) VALUES(1,10)")
     conn.execute(
         "INSERT INTO JukeboxViewerBinding(ChannelId,CollectionId,AutomaticApproval) VALUES(1,10,1)"
     )
+
+    return manifest["id"]
 
 
 def colors(ffmpeg, url, seconds, root, name, *, read_to_eof=False):
@@ -181,14 +188,14 @@ def gold_pixels(strip):
     }
 
 
-def expected_code_pixels(ffmpeg, code, width, band):
+def expected_code_pixels(ffmpeg, code, width, band, full_height=None):
     font_dir = Path(__file__).resolve().parents[2] / "assets/fonts"
     pixels = subprocess.check_output(
         [
             ffmpeg, "-nostdin", "-v", "error", "-f", "lavfi", "-i",
-            f"color=black:s={width}x{band},format=rgba,"
-            f"drawtext=fontfile=Roboto-Regular.ttf:text={code}:fontsize={band * 0.66}:"
-            f"fontcolor=0xffcc00:box=1:boxcolor=black:boxw={width}:boxh={band}:text_align=C+M",
+            f"color=black:s={width}x{full_height or band},format=rgba,"
+            f"drawtext=fontfile=Roboto-Regular.ttf:text={code}:fontsize={full_height * 0.05 if full_height else band * 0.66}:"
+            f"fontcolor=0xffcc00:x=(w-tw)/2:y=(h-th)*{0.99 if full_height else 0.5},crop=iw:{band}:0:ih-{band}",
             "-frames:v", "1", "-threads", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
         ],
         cwd=font_dir,
@@ -197,12 +204,48 @@ def expected_code_pixels(ffmpeg, code, width, band):
     return gold_pixels(pixels)
 
 
-def check_on_air_code(ffmpeg, url, vote, root):
+def configure_request_sequence(viewer, origin, rows):
+    element, template = rows(
+        "SELECT g.Id,g.Config->>'$.template' FROM GraphicsElement g "
+        "JOIN JukeboxPackageGraphic p ON p.GraphicsElementId=g.Id WHERE p.Role='request'"
+    )[0]
+    directive = re.search(r"^; JukeboxRequest: (.+)$", template, re.MULTILINE)
+    style = json.loads(directive[1])
+    style.update(duration_ms=8000, stages=[
+        {"duration_ms": 1000, "text": ""},
+        {"duration_ms": 5000, "text": "{{ Code }}"},
+        {"duration_ms": 1000, "text": "bedankt!"},
+        {"duration_ms": 1000, "text": ""},
+    ])
+    template = template.replace(directive[0], "; JukeboxRequest: " + json.dumps(style))
+    fields = dict(id=element, intent="save", kind="Subtitle", name="Jukebox request alert", template=template)
+    with viewer.open(origin + "/admin-api/graphics-elements/author", urlencode(fields).encode(), timeout=12) as result:
+        assert "saved=1" in result.geturl(), result.geturl()
+
+
+def published_jukebox_block(viewer, origin, rows):
+    with viewer.open(origin + "/iptv/xmltv.xml", timeout=12) as response:
+        guide = ET.parse(response)
+    window = rows("SELECT GuideStart,GuideFinish FROM PlayoutItem WHERE PlayoutId=10 "
+                  "AND Start<=? AND Finish>? LIMIT 1", (now().isoformat(" ")[:19],) * 2)[0]
+    occurrences = [entry for entry in guide.findall("programme")
+                   if dt.datetime.strptime(entry.get("start"), "%Y%m%d%H%M%S %z")
+                   <= now() < dt.datetime.strptime(entry.get("stop"), "%Y%m%d%H%M%S %z")]
+    assert len(occurrences) == 1, [entry.findtext("title") for entry in occurrences]
+    programme = occurrences[0]
+    assert programme.findtext("title") == rows("SELECT Name FROM Block WHERE Id=10")[0][0]
+    bounds = tuple(dt.datetime.strptime(programme.get(key), "%Y%m%d%H%M%S %z") for key in ("start", "stop"))
+    assert bounds == tuple(timestamp(bound) for bound in window)
+    return programme.findtext("title"), bounds
+
+
+def check_on_air_code(ffmpeg, url, vote, root, duration=5, qr_url=None, sequence=False):
     """Decode one continuous viewer connection across ticker, code and ticker."""
     width, height, band, rate = 640, 360, 26, 10
-    wanted = expected_code_pixels(ffmpeg, "005", width, band)
-    control = expected_code_pixels(ffmpeg, "003", width, band)
+    wanted = expected_code_pixels(ffmpeg, "005", width, band, height if qr_url else None)
+    control = expected_code_pixels(ffmpeg, "003", width, band, height if qr_url else None)
     assert wanted and wanted != control
+    thanks = expected_code_pixels(ffmpeg, "bedankt!", width, band, height) if sequence else set()
     with (root / "notice-decoder.log").open("wb") as log, subprocess.Popen(
         [
             ffmpeg, "-nostdin", "-v", "error", "-rw_timeout", "35000000",
@@ -219,13 +262,34 @@ def check_on_air_code(ffmpeg, url, vote, root):
             samples = []
             started = False
             matched = 0
+            decoded_url = None
             for _ in range(50 * rate):
                 frame = decoder.stdout.read(width * height * 3)
                 assert len(frame) == width * height * 3, "the current clip stopped during the notice"
+                if qr_url and decoded_url is None:
+                    from PIL import Image
+                    import zxingcpp
+                    barcode = zxingcpp.read_barcode(Image.frombytes("RGB", (width, height), frame))
+                    if barcode:
+                        decoded_url = barcode.text
                 middle = (width * (height // 2) + width // 2) * 3
                 assert frame[middle] > 170 and frame[middle + 1] < 65, "red clip was interrupted"
                 strip = frame[-width * band * 3 :]
                 gold = gold_pixels(strip)
+                if sequence and started:
+                    def similarity(reference):
+                        return len(gold & reference) / max(1, len(gold | reference))
+                    if similarity(wanted) > 0.48:
+                        samples.append("code")
+                    elif similarity(thanks) > 0.48:
+                        samples.append("thanks")
+                    elif len(gold) < 8:
+                        samples.append("blank")
+                    else:
+                        samples.append("crawl")
+                    if "thanks" in samples and samples[-1] == "crawl":
+                        break
+                    continue
                 if gold and any(abs(pixel % width - width // 2) > 24 for pixel in gold):
                     samples.append("crawl")
                     if not started:
@@ -240,13 +304,48 @@ def check_on_air_code(ffmpeg, url, vote, root):
                 else:
                     samples.append("blank")
             assert started, samples
+            if sequence:
+                from itertools import groupby
+                runs = [(name, len(list(frames)) / rate) for name, frames in groupby(samples)]
+                phase = next((i for i, (name, _) in enumerate(runs) if name == "code"), -1)
+                assert phase > 1, runs
+                interval = runs[phase-1:phase+3]
+                assert [v[0] for v in interval] == ["blank", "code", "thanks", "blank"], runs
+                for (_, actual), expected in zip(interval, (1, 5, 1, 1)):
+                    assert abs(actual - expected) <= 0.4, runs
+                assert runs[phase-2][0] == runs[phase+3][0] == "crawl", runs
+                assert decoded_url == qr_url
+                print(f"Decoded request stages at {rate} fps: {interval}; crawl resumed.")
+                return
             assert samples[-1] == "crawl" and matched >= 5, (matched, len(samples))
             visible = samples.count("code") / rate
-            assert 2.2 <= visible <= 3.8, (visible, samples)
+            assert duration - 0.8 <= visible <= duration + 0.8, (visible, samples)
+            assert decoded_url == qr_url, (decoded_url, qr_url)
+            if decoded_url:
+                assert 'name="code"' in build_opener().open(decoded_url, timeout=5).read().decode()
+                print("Decoded the package QR from video and opened the channel request form.")
             print(f"Decoded crawl, centered 005 ({visible:.1f}s), then crawl over uninterrupted red video.")
         finally:
             watchdog.cancel()
             decoder.kill()
+
+
+def check_catalogue_layouts(ffmpeg, viewer, origin, stream, rows):
+    """Select each packaged presentation in the channel form and inspect real video pixels."""
+    for role, low, high in (("cards", 230, 315), ("pages", 20, 200)):
+        graphic, = rows("SELECT GraphicsElementId FROM JukeboxPackageGraphic WHERE Role=?", (role,))[0]
+        saved = viewer.open(origin + "/admin-api/channels/1/jukebox/save", urlencode(dict(
+            collection_id=10, automatic_approval="true", catalogue_graphic_id=graphic,
+            request_graphic_id=0, show_request_qr="true")).encode(), timeout=12)
+        assert "result=saved" in saved.geturl()
+        frame = subprocess.check_output([
+            ffmpeg, "-nostdin", "-v", "error", "-rw_timeout", "12000000",
+            "-analyzeduration", "15000000", "-probesize", "24000000", "-i", stream,
+            "-an", "-frames:v", "1", "-threads", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"
+        ], timeout=25)
+        occupied = {p // 640 for p in gold_pixels(frame) if p % 640 < 460}
+        assert len(occupied) >= 8 and min(occupied) >= low and max(occupied) < high, (role, occupied)
+        print(f"Decoded {role} after saving its shared graphics element on the channel.")
 
 
 def exercise(args, root):
@@ -255,13 +354,14 @@ def exercise(args, root):
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     origin = f"http://127.0.0.1:{port}"
+    public_origin = f"http://{args.wildcard_viewer_ip}:{port}" if args.wildcard_viewer_ip else origin
     db = root / "gate.db"
     env = dict(
         os.environ,
         TOKIO_WORKER_THREADS="2",
         ERSATZRS_APP_STATE_DIR=str(root / "state"),
         ERSATZRS_APP_DATA_DIR=str(root / "data"),
-        LEPTOS_SITE_ADDR=f"127.0.0.1:{port}",
+        LEPTOS_SITE_ADDR=f"{'0.0.0.0' if args.wildcard_viewer_ip else '127.0.0.1'}:{port}",
         LEPTOS_SITE_ROOT=str(args.site),
         TMPDIR=str(root),
         CARGO_MANIFEST_DIR=str(Path(__file__).resolve().parents[2] / "crates/ersatzrs-web"),
@@ -269,7 +369,7 @@ def exercise(args, root):
         ErsatzRS_DATABASE__URL=f"sqlite:{db}",
         ERSATZRS_DATABASE__URL=f"sqlite:{db}",
         ErsatzRS_FFMPEG__PATH=str(args.ffmpeg),
-        ErsatzRS_FFPROBE__PATH=str(args.ffmpeg.with_name("ffprobe")),
+        ErsatzRS_FFPROBE__PATH=str(args.ffmpeg.with_name("ffprobe" + args.ffmpeg.suffix)),
         ERSATZRS_DISABLE_HDHR_DISCOVERY="1",
         TZ="UTC",
         RUST_LOG=os.environ.get("RUST_LOG", "warn,ersatzrs_web::transport::iptv::stream=info"),
@@ -345,7 +445,7 @@ def exercise(args, root):
     with host():
         pass
     seed(db, clips, start, args.mode)
-    with sqlite3.connect(db) as conn:
+    with closing(sqlite3.connect(db)) as conn, conn:
         conn.execute("DELETE FROM ConfigElement WHERE Key='maintenance.loop.playout.last_run'")
         if args.on_air_code:
             conn.execute(
@@ -360,8 +460,8 @@ def exercise(args, root):
         jukebox.wait_for(
             lambda: active() and active()[0][0] == 12, 30, "materialized A in current Block"
         )
-        with sqlite3.connect(db) as conn:
-            bind_fixture(conn, clips)
+        with closing(sqlite3.connect(db)) as conn, conn:
+            addon_id = bind_fixture(conn, clips, args.graphics_package)
             intro = conn.execute(
                 "SELECT Start, Finish FROM PlayoutItem WHERE PlayoutId=10 AND MediaItemId=11 AND Finish<=? ORDER BY Finish DESC LIMIT 1",
                 (active()[0][1],),
@@ -373,6 +473,25 @@ def exercise(args, root):
             assert not conn.execute(
                 "SELECT 1 FROM PlayoutHistory WHERE PlayoutId=10 AND [When]=?", (intro[0],)
             ).fetchone()
+        if args.graphics_package:
+            if args.on_air_sequence:
+                configure_request_sequence(viewer, origin, rows)
+            else:
+                subprocess.run(
+                    ["node", str(Path(__file__).with_name("jukebox_request_url.cjs")), origin, addon_id, public_origin],
+                    check=True, timeout=60,
+                )
+            assert rows("SELECT Enabled FROM AddonInstallation WHERE AddonId=?", (addon_id,)) == [(1,)]
+            assert not rows("SELECT Value FROM AddonSetting WHERE AddonId=? AND Key='PUBLIC_BASE_URL'", (addon_id,))
+            desk = viewer.open(origin + "/channels/1/jukebox").read().decode()
+            assert 'name="show_request_qr"' in desk
+            for name in ("Jukebox cards", "Jukebox catalogue pages", "Jukebox request alert"):
+                assert name in desk
+            saved = viewer.open(origin + "/admin-api/channels/1/jukebox/save", urlencode(dict(
+                collection_id=10, automatic_approval="true", catalogue_graphic_id=0,
+                request_graphic_id=0, show_request_qr="true")).encode(), timeout=12)
+            assert "result=saved" in saved.geturl(), saved.geturl()
+            assert rows("SELECT ShowRequestQr FROM JukeboxViewerBinding WHERE ChannelId=1") == [(1,)]
         before = active()[0]
         if args.protected:
             future = rows(
@@ -409,8 +528,17 @@ def exercise(args, root):
             return response.geturl()
 
         if args.on_air_code:
-            check_on_air_code(args.ffmpeg, transport, lambda: vote(viewer), root)
-            assert rows("SELECT Code FROM JukeboxOnAirRequest") == [("005",)]
+            seconds = 8 if args.graphics_package else 5
+            if args.on_air_sequence:
+                listing = published_jukebox_block(viewer, origin, rows)
+            check_on_air_code(args.ffmpeg, transport, lambda: vote(viewer), root, seconds,
+                              public_origin + "/jukebox/watch/1" if args.graphics_package else None, args.on_air_sequence)
+            if args.on_air_sequence:
+                assert published_jukebox_block(viewer, origin, rows) == listing
+                print("Published XMLTV retained one named programme with the full Block window after the request.")
+            assert rows("SELECT Code,DurationMs FROM JukeboxOnAirRequest") == [("005", seconds * 1000)]
+            if args.graphics_package and args.mode == "direct":
+                check_catalogue_layouts(args.ffmpeg, viewer, origin, transport, rows)
             return
 
         if args.votes:
@@ -561,7 +689,7 @@ def exercise(args, root):
                 (seam, cutoff.isoformat()),
             )
             assert not repeats, repeats
-            with sqlite3.connect(db) as conn:
+            with closing(sqlite3.connect(db)) as conn, conn:
                 # Two unscheduled blocks allow editing shared rules while the channel keeps running.
                 for block in (21, 22):
                     conn.execute(
@@ -611,12 +739,21 @@ if __name__ == "__main__":
         action="store_true",
         help="verify distinct viewer votes and per-clip cooldown through the host",
     )
+    parser.add_argument("--graphics-package", type=Path,
+                        help="install the supplied video jukebox addon.toml in the fixture and decode its QR (Pillow and zxing-cpp)")
     parser.add_argument("--protected", action="store_true")
+    parser.add_argument("--wildcard-viewer-ip", type=IPv4Address,
+                        help="bind all interfaces and verify this LAN address; use inside an isolated network namespace")
     parser.add_argument(
         "--on-air-code", action="store_true",
         help="decode one ongoing synthetic clip around a real request and verify its on-air notice",
     )
+    parser.add_argument("--on-air-sequence", action="store_true", help="decode a four-stage request on a synthetic clip")
     args = parser.parse_args()
+    if args.on_air_sequence:
+        if not args.graphics_package:
+            parser.error("--on-air-sequence requires --graphics-package")
+        args.on_air_code = True
     if args.mode == "next" and args.next_folder is None and not args.on_air_code:
         parser.error("--mode next requires --next-folder for the qualified worker")
     with tempfile.TemporaryDirectory(prefix="ersatzrs-clip-change-") as work:

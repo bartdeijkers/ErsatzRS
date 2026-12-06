@@ -115,7 +115,12 @@ async fn load_guide_items(
     // Project complete stored occurrences before applying the guide window.
     // An arbitrary time padding can truncate a long, split programme and invent
     // a new programme start. Native reads are scoped and capped at 8192 rows.
-    let mut query = sqlx::QueryBuilder::new(
+    let mut query = sqlx::QueryBuilder::new(if channel_id.is_none() {
+        include_str!("viewer_guide_items.sql")
+    } else {
+        ""
+    });
+    query.push(
         r#"SELECT
                c."Number" AS "Number",
                c."PlayoutSource" AS "PlayoutSource",
@@ -138,7 +143,15 @@ async fn load_guide_items(
                WHEN c."PlayoutSource" = 1 THEN c."MirrorSourceChannelId"
                ELSE c."Id"
            END
-           JOIN "PlayoutItem" pi ON pi."PlayoutId" = p."Id"
+           JOIN "#,
+    );
+    query.push(if channel_id.is_none() {
+        "ViewerGuideItem"
+    } else {
+        "PlayoutItem"
+    });
+    query.push(
+        r#" pi ON pi."PlayoutId" = p."Id"
            WHERE p."ScheduleKind" NOT IN (20, 'ExternalJson')"#,
     );
     if let Some(id) = channel_id {
@@ -157,10 +170,12 @@ async fn load_guide_items(
         ));
     }
 
-    let mut media_item_ids = rows
-        .iter()
-        .map(|row| row.try_get("MediaItemId"))
-        .collect::<Result<Vec<i64>, _>>()?;
+    let mut media_item_ids = Vec::with_capacity(rows.len());
+    for row in &rows {
+        if let Some(id) = row.try_get::<Option<i64>, _>("MediaItemId")? {
+            media_item_ids.push(id);
+        }
+    }
     media_item_ids.sort_unstable();
     media_item_ids.dedup();
     let content_cache = load_content_cache(pool, &media_item_ids).await?;
@@ -185,7 +200,7 @@ pub(crate) fn materialize_guide_row(
     let custom_title = row
         .try_get::<Option<String>, _>("CustomTitle")?
         .filter(|value| !value.trim().is_empty());
-    let media_item_id: i64 = row.try_get("MediaItemId")?;
+    let media_item_id: Option<i64> = row.try_get("MediaItemId")?;
 
     let source_start = parse_datetime(&start_text).ok_or_else(|| {
         sqlx::Error::Decode(format!("invalid PlayoutItem Start: {start_text}").into())
@@ -194,13 +209,17 @@ pub(crate) fn materialize_guide_row(
         sqlx::Error::Decode(format!("invalid PlayoutItem Finish: {finish_text}").into())
     })?;
 
-    let (metadata_title, content) = content_cache
-        .get(&media_item_id)
+    let (metadata_title, content) = media_item_id
+        .and_then(|id| content_cache.get(&id))
         .cloned()
         .unwrap_or_else(|| (None, XmltvProgrammeContent::default()));
-    let title = metadata_title
-        .filter(|title| !title.trim().is_empty())
-        .unwrap_or_default();
+    let title = if media_item_id.is_none() {
+        custom_title.clone().unwrap_or_default()
+    } else {
+        metadata_title
+            .filter(|title| !title.trim().is_empty())
+            .unwrap_or_default()
+    };
 
     let filler_kind: FillerKind = decode_enum_column("xmltv filler_kind", row, "FillerKind")
         .map_err(|error| sqlx::Error::Decode(error.to_string().into()))?;
@@ -241,7 +260,7 @@ pub(crate) fn materialize_guide_row(
     Ok(ProgrammeGuideItem {
         playout_id: row.try_get("PlayoutId")?,
         item_id: row.try_get("ItemId")?,
-        media_item_id: Some(media_item_id),
+        media_item_id,
         schedule_kind: decode_enum_column("programme schedule kind", row, "ScheduleKind")
             .map_err(|error| sqlx::Error::Decode(error.to_string().into()))?,
         in_point: try_decode_signed_duration_text(&row.try_get::<String, _>("InPoint")?)

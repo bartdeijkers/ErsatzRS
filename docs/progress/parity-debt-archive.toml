@@ -5610,3 +5610,11 @@ discovered  = '2026-12-03'
 evidence    = 'Completed under p10b-05. Both viewers saw A then B or protected A, C, B on all three public transports. Reservations survived restart and refresh with pruned history, receipts matched the scheduled change and each request completed once.'
 adr         = '0141'
 resolved    = true
+
+[[debt]]
+feature     = 'hls-variant-playlists-segmenter'
+id          = 'mpegts-hls-subframe-clip-boundary-overlap'
+description = 'A mixed-rate clip change can produce a repeated audio DTS or a sub-frame backwards video DTS across consecutive native MPEG-TS HLS segments.'
+discovered  = '2026-12-05'
+evidence    = 'A full 20-minute Windows decode across five clips showed one video regression of 345 ticks at 90 kHz and one repeated audio DTS in the raw TS. No HLS segments were lost. A synthetic 48,000/1,001 to 24,000/1,001 fps MPEG-TS change with AC-3 at 48 kHz and a 2.021-second cut reproduced an audio overlap of 0.333 ms when the next encoder used the scheduled offset. The repair passed the synthetic mixed-rate Windows and WSL fixture and a twenty-minute live Windows capture of 67,973 packets through 6 clip boundaries. See p10b-05.'
+resolved    = true

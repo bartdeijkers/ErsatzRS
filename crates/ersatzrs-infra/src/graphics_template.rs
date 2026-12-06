@@ -88,6 +88,10 @@ pub async fn graphics_template_variables(
     if let Some(overrides) = parse_variable_overrides(per_item_variables)? {
         merge_object(&mut root, overrides);
     }
+    if let Some(base) = root.get("JukeboxPublicBaseUrl").and_then(Value::as_str) {
+        let url = crate::jukebox_viewer::public_request_url(base, context.channel_id);
+        root.insert("JukeboxRequestUrl".into(), Value::from(url));
+    }
     Ok(Value::Object(root))
 }
 

@@ -281,6 +281,9 @@ pub async fn run() {
         .await
         .unwrap_or_else(|e| panic!("failed to bind HTTP listeners: {e}"));
     let listen_addr = listeners.admin_addr;
+    if let Some(address) = super::listeners::viewer_address(listeners.streaming_addr) {
+        ersatzrs_infra::jukebox_viewer::configure_viewer_address(address);
+    }
     app_state
         .streaming_http_addr
         .set(super::listeners::local_http_addr(listeners.streaming_addr))

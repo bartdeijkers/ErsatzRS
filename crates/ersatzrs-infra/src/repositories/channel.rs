@@ -667,20 +667,21 @@ async fn load_watch_programmes(
     finish: DateTime<Utc>,
 ) -> Result<Vec<ChannelWatchProgramme>> {
     let encoded_start = encode_datetime(start);
-    let rows = sqlx::query(
+    let rows = sqlx::query(concat!(
+        include_str!("../viewer_guide_items.sql"),
         r#"SELECT * FROM (
-                   SELECT 'item' AS "Kind", pi."Id" AS "Id", pi."Start" AS "Start",
+                   SELECT CASE WHEN pi."BlockTitle" IS NULL THEN 'item' ELSE 'block' END AS "Kind", pi."BlockTitle" AS "BlockTitle", pi."Id" AS "Id", pi."Start" AS "Start",
                           pi."Finish" AS "Finish", pi."FillerKind" AS "FillerKind"
-                   FROM "PlayoutItem" pi
+                   FROM ViewerGuideItem pi
                    WHERE pi."PlayoutId" = ? AND pi."Finish" > ? AND pi."Start" < ?
                    UNION ALL
-                   SELECT 'gap' AS "Kind", pg."Id" AS "Id", pg."Start" AS "Start",
+                   SELECT 'gap' AS "Kind", NULL AS "BlockTitle", pg."Id" AS "Id", pg."Start" AS "Start",
                           pg."Finish" AS "Finish", -1 AS "FillerKind"
-                   FROM "PlayoutGap" pg
+                   FROM ViewerGuideGap pg
                    WHERE pg."PlayoutId" = ? AND pg."Finish" > ? AND pg."Start" < ?
                ) AS combined
-               ORDER BY "Start", "Kind", "Id""#,
-    )
+               ORDER BY "Start", "Kind", "Id""#
+    ))
     .bind(playout_id)
     .bind(&encoded_start)
     .bind(encode_datetime(finish))
@@ -706,7 +707,9 @@ async fn load_watch_programmes(
             let finish_value: String = row.try_get("Finish").repository()?;
             Ok(ChannelWatchProgramme {
                 id: programme_id,
-                title: if kind == "gap" {
+                title: if kind == "block" {
+                    row.try_get("BlockTitle").repository()?
+                } else if kind == "gap" {
                     String::new()
                 } else {
                     titles.get(&programme_id).cloned().unwrap_or_default()
@@ -873,24 +876,25 @@ async fn load_epg_programmes(
 ) -> Result<HashMap<EntityId, Vec<ChannelWatchProgramme>>> {
     let encoded_start = encode_datetime(start);
     let encoded_finish = encode_datetime(finish);
-    let programme_rows = sqlx::query(
+    let programme_rows = sqlx::query(concat!(
+        include_str!("../viewer_guide_items.sql"),
         r#"SELECT * FROM (
                    SELECT p."ChannelId" AS "ChannelId", pi."PlayoutId" AS "PlayoutId",
-                          'item' AS "Kind", pi."Id" AS "Id", pi."Start" AS "Start",
+                          CASE WHEN pi."BlockTitle" IS NULL THEN 'item' ELSE 'block' END AS "Kind", pi."BlockTitle" AS "BlockTitle", pi."Id" AS "Id", pi."Start" AS "Start",
                           pi."Finish" AS "Finish", pi."FillerKind" AS "FillerKind"
-                   FROM "PlayoutItem" pi
+                   FROM ViewerGuideItem pi
                    JOIN "Playout" p ON p."Id" = pi."PlayoutId"
                    WHERE pi."Finish" > ? AND pi."Start" < ?
                    UNION ALL
                    SELECT p."ChannelId" AS "ChannelId", pg."PlayoutId" AS "PlayoutId",
-                          'gap' AS "Kind", pg."Id" AS "Id", pg."Start" AS "Start",
+                          'gap' AS "Kind", NULL AS "BlockTitle", pg."Id" AS "Id", pg."Start" AS "Start",
                           pg."Finish" AS "Finish", -1 AS "FillerKind"
-                   FROM "PlayoutGap" pg
+                   FROM ViewerGuideGap pg
                    JOIN "Playout" p ON p."Id" = pg."PlayoutId"
                    WHERE pg."Finish" > ? AND pg."Start" < ?
                ) AS combined
-               ORDER BY "ChannelId", "PlayoutId", "Start", "Kind", "Id""#,
-    )
+               ORDER BY "ChannelId", "PlayoutId", "Start", "Kind", "Id""#
+    ))
     .bind(&encoded_start)
     .bind(&encoded_finish)
     .bind(&encoded_start)
@@ -918,7 +922,9 @@ async fn load_epg_programmes(
             .or_default()
             .push(ChannelWatchProgramme {
                 id: programme_id,
-                title: if kind == "gap" {
+                title: if kind == "block" {
+                    row.try_get("BlockTitle").repository()?
+                } else if kind == "gap" {
                     String::new()
                 } else {
                     titles.get(&programme_id).cloned().unwrap_or_default()

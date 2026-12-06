@@ -1,5 +1,6 @@
 mod jukebox;
 mod output_status;
+mod packet_clock;
 mod producer_playlist;
 
 #[path = "hls_worker_external.rs"]
@@ -331,9 +332,34 @@ impl HlsDeliveryTracker {
     }
 }
 
+struct FiniteHlsSlot {
+    duration: Duration,
+    published_on_failure: std::sync::Mutex<Duration>,
+}
+
+#[derive(Default)]
+struct HlsTailProgress {
+    published: Duration,
+    changed_at: Duration,
+}
+
+impl HlsTailProgress {
+    fn stalled(&mut self, elapsed: Duration, scheduled: Duration, published: Duration) -> bool {
+        if published != self.published {
+            self.published = published;
+            self.changed_at = elapsed;
+            return false;
+        }
+        !published.is_zero()
+            && scheduled.saturating_sub(published) <= HLS_DELIVERY_NO_PROGRESS_TIMEOUT
+            && elapsed.saturating_sub(self.changed_at) >= HLS_DELIVERY_NO_PROGRESS_TIMEOUT
+    }
+}
+
 struct HlsProcessCapacity<'a> {
     jukebox: Option<jukebox::Claim<'a>>,
     completed_media_duration: Option<&'a std::sync::Mutex<Option<Duration>>>,
+    finite_slot: Option<&'a FiniteHlsSlot>,
     producer_playlist: Option<&'a producer_playlist::MpegTsProducerPlaylist>,
     song: Option<&'a crate::song_background::NativeSongBackground>,
     active_transcode_slot_id: Option<u64>,
@@ -1210,7 +1236,7 @@ impl HlsSessionWorker {
                         is_first = false;
                         next_mpegts_output_ts_offset = advance_mpegts_output_ts_offset(
                             self.output_format,
-                            next_mpegts_output_ts_offset,
+                            output_ts_offset,
                             duration,
                         );
                         last_playout_item_id = None;
@@ -2286,7 +2312,7 @@ impl HlsSessionWorker {
             };
             let mut graphics_cleanup_dir = None;
             let mut dynamic_text_controllers = Vec::new();
-            let graphics_overlays = match self
+            let mut graphics_overlays = match self
                 .startup_read(async {
                     if let Some(media) = &active.external {
                         crate::playback::select_fallback_graphics(
@@ -2551,6 +2577,14 @@ impl HlsSessionWorker {
                     }
                 }
             };
+            if active.remote_stream.is_none()
+                && !dynamic_text_controllers.is_empty()
+                && self.output_format == OutputFormat::Hls
+            {
+                if let Some(duration) = duration {
+                    bound_live_graphics_inputs(&mut graphics_overlays, duration);
+                }
+            }
             let (acceleration, mut request) = build_hls_request_with_input_explicit_discontinuity(
                 media_input,
                 self.output_format,
@@ -2665,6 +2699,14 @@ impl HlsSessionWorker {
                 source_caption_request.build()
             };
             let live_completed_media_duration = std::sync::Mutex::new(None);
+            let finite_slot = duration
+                .filter(|_| {
+                    self.output_format == OutputFormat::Hls && active.remote_stream.is_none()
+                })
+                .map(|duration| FiniteHlsSlot {
+                    duration,
+                    published_on_failure: std::sync::Mutex::new(Duration::ZERO),
+                });
             let retained_failure = Arc::new(std::sync::Mutex::new(RetainedHlsFailure::default()));
             let (mut outcome, selected_graph_for_denial) = match command {
                 _ if producer_failed => {
@@ -2739,6 +2781,7 @@ impl HlsSessionWorker {
                                 }),
                                 completed_media_duration: is_live_remote
                                     .then_some(&live_completed_media_duration),
+                                finite_slot: finite_slot.as_ref(),
                                 producer_playlist: producer_playlist.as_ref(),
                                 song: song.as_ref(),
                                 active_transcode_slot_id: Some(active_transcode_slot_id),
@@ -2846,7 +2889,7 @@ impl HlsSessionWorker {
                         ));
                         next_mpegts_output_ts_offset = advance_mpegts_output_ts_offset(
                             self.output_format,
-                            next_mpegts_output_ts_offset,
+                            output_ts_offset,
                             duration,
                         );
                         last_playout_item_id = Some((active.playout_item_id, active.playout_start));
@@ -2871,7 +2914,14 @@ impl HlsSessionWorker {
                     // by startup probing, so the denial is learned from the
                     // failure and the retry goes through the next proven graph.
                     // Checked first because it is the more specific diagnosis.
-                    if let Some((operation, ffmpeg_path_for_denial)) = selected_graph_for_denial {
+                    // Replaying a failed child after it published part of the slot delays every
+                    // subsequent programme, including reservations in the jukebox queue.
+                    let published = finite_slot
+                        .and_then(|slot| slot.published_on_failure.into_inner().ok())
+                        .unwrap_or_default();
+                    if let Some((operation, ffmpeg_path_for_denial)) =
+                        selected_graph_for_denial.filter(|_| published.is_zero())
+                    {
                         if let Some(kind) = retained_failure
                             .lock()
                             .ok()
@@ -2926,14 +2976,17 @@ impl HlsSessionWorker {
                         .ok()
                         .and_then(|failure| failure.decode.clone())
                         .filter(|_| !learned_decode_retry_used);
-                    if let Some(denial) = retained_decode_denial.or_else(|| {
-                        learned_hardware_decode_denial(
-                            learned_decode_retry_used,
-                            playback_profile.profile.hardware_acceleration,
-                            source_stream_for_denial.as_ref(),
-                            &error_message,
-                        )
-                    }) {
+                    if let Some(denial) = retained_decode_denial
+                        .or_else(|| {
+                            learned_hardware_decode_denial(
+                                learned_decode_retry_used,
+                                playback_profile.profile.hardware_acceleration,
+                                source_stream_for_denial.as_ref(),
+                                &error_message,
+                            )
+                        })
+                        .filter(|_| published.is_zero())
+                    {
                         learned_decode_retry_used = true;
                         tracing::warn!(
                             channel_number = %self.channel_number,
@@ -2966,44 +3019,54 @@ impl HlsSessionWorker {
                     if self.tracks_jukebox_item(&active) {
                         jukebox::record_terminal_failure(&pool, active.playout_item_id).await;
                     }
-                    let fallback_runtime_capabilities = self.runtime_capabilities().await;
-                    let Some(error_command) = build_hls_error_command(HlsErrorProcessRequest {
-                        working_dir: &self.working_dir,
-                        output_format: self.output_format,
-                        is_first_transcode: is_first,
-                        hls_realtime: decision.realtime,
-                        duration,
-                        output_ts_offset,
-                        playback_profile: &playback_profile,
-                        target_frame_rate,
-                        metadata: OutputMetadata {
-                            service_provider: Some("ErsatzTV".to_owned()),
-                            service_name: Some(active.channel_name.clone()),
-                            ..OutputMetadata::default()
-                        },
-                        runtime_capabilities: fallback_runtime_capabilities,
-                        error_message: &error_message,
-                    })
-                    .await
-                    else {
-                        break;
-                    };
-                    if self.trim_playlist_for_append(discontinuity).await.is_none() {
-                        tracing::debug!(
-                            channel_number = %self.channel_number,
-                            "hls playlist not ready to trim before error fallback append"
-                        );
-                    }
-                    if let Ok(mut output_error) = self.output_error.lock() {
-                        *output_error = Some(
-                            crate::remote_stream::sanitize_remote_stream_diagnostic(&error_message)
+                    let slate_outcome = if let Some((remaining, slate_offset)) =
+                        hls_error_slate_tail(duration, published, output_ts_offset)
+                    {
+                        let slate_offset =
+                            if self.output_format == OutputFormat::Hls && !published.is_zero() {
+                                self.next_output_ts_offset(false, slate_offset).await
+                            } else {
+                                slate_offset
+                            };
+                        let fallback_runtime_capabilities = self.runtime_capabilities().await;
+                        let Some(error_command) = build_hls_error_command(HlsErrorProcessRequest {
+                            working_dir: &self.working_dir,
+                            output_format: self.output_format,
+                            is_first_transcode: is_first && published.is_zero(),
+                            hls_realtime: decision.realtime,
+                            duration: remaining,
+                            output_ts_offset: slate_offset,
+                            playback_profile: &playback_profile,
+                            target_frame_rate,
+                            metadata: OutputMetadata {
+                                service_provider: Some("ErsatzTV".to_owned()),
+                                service_name: Some(active.channel_name.clone()),
+                                ..OutputMetadata::default()
+                            },
+                            runtime_capabilities: fallback_runtime_capabilities,
+                            error_message: &error_message,
+                        })
+                        .await
+                        else {
+                            break;
+                        };
+                        if self.trim_playlist_for_append(discontinuity).await.is_none() {
+                            tracing::debug!(
+                                channel_number = %self.channel_number,
+                                "hls playlist not ready to trim before error fallback append"
+                            );
+                        }
+                        if let Ok(mut output_error) = self.output_error.lock() {
+                            *output_error = Some(
+                                crate::remote_stream::sanitize_remote_stream_diagnostic(
+                                    &error_message,
+                                )
                                 .chars()
                                 .take(4096)
                                 .collect(),
-                        );
-                    }
-                    match self
-                        .run_hls_process(
+                            );
+                        }
+                        self.run_hls_process(
                             error_command,
                             &mut cleanup_interval,
                             idle_timeout,
@@ -3011,7 +3074,10 @@ impl HlsSessionWorker {
                             Some(active_transcode_slot_id),
                         )
                         .await
-                    {
+                    } else {
+                        HlsProcessOutcome::Success
+                    };
+                    match slate_outcome {
                         HlsProcessOutcome::Success => {
                             self.set_admission_status(HlsAdmissionStatus::Waiting);
                             let (next_cursor, next_state, next_output_offset) =
@@ -3021,7 +3087,7 @@ impl HlsSessionWorker {
                                     self.session_state(),
                                     has_slug,
                                     self.output_format,
-                                    next_mpegts_output_ts_offset,
+                                    output_ts_offset,
                                 );
                             transcoded_until = next_cursor;
                             self.report_transcoded_until(transcoded_until);
@@ -3222,6 +3288,7 @@ impl HlsSessionWorker {
             HlsProcessCapacity {
                 jukebox: None,
                 completed_media_duration: None,
+                finite_slot: None,
                 producer_playlist: None,
                 song: None,
                 active_transcode_slot_id,
@@ -3336,6 +3403,7 @@ impl HlsSessionWorker {
     ) -> HlsProcessOutcome {
         let baseline = playlist_segment_uris(&self.working_dir).await.ok();
         let completed_media_duration = capacity.completed_media_duration;
+        let finite_slot = capacity.finite_slot;
         let error = self
             .output_error
             .lock()
@@ -3360,6 +3428,7 @@ impl HlsSessionWorker {
                 remote_stream,
                 retained,
                 capacity,
+                baseline.as_ref(),
             )
             .await;
         let segments = playlist_segment_uris(&self.working_dir).await.ok();
@@ -3374,6 +3443,17 @@ impl HlsSessionWorker {
                     outcome == HlsProcessOutcome::Success,
                 )
                 .await;
+        }
+        if matches!(outcome, HlsProcessOutcome::Failed(_)) {
+            if let (Some(slot), Some(baseline)) = (finite_slot, baseline.as_ref()) {
+                if let Ok(published) =
+                    playlist_duration_excluding_uris(&self.working_dir, baseline).await
+                {
+                    if let Ok(mut duration) = slot.published_on_failure.lock() {
+                        *duration = published;
+                    }
+                }
+            }
         }
         if outcome == HlsProcessOutcome::Success {
             if let Some(completed) = completed_media_duration {
@@ -3412,13 +3492,13 @@ impl HlsSessionWorker {
         remote_stream: Option<ResolvedRemoteStream>,
         retained: Option<RetainedHlsProcess>,
         mut capacity: HlsProcessCapacity<'_>,
+        baseline: Option<&HashSet<String>>,
     ) -> HlsProcessOutcome {
         let delivery_pool = capacity.delivery_pool;
         let delivery_recovery = capacity.delivery_recovery;
+        let mut tail_progress = HlsTailProgress::default();
         let burst_baseline = if capacity.work_ahead_reservation.is_some() || retained.is_some() {
-            playlist_segment_uris(&self.working_dir)
-                .await
-                .unwrap_or_default()
+            baseline.cloned().unwrap_or_default()
         } else {
             HashSet::new()
         };
@@ -3663,6 +3743,23 @@ impl HlsSessionWorker {
                                 if let Some(song) = capacity.song { song.confirm_reaped(); }
                             }
                             return HlsProcessOutcome::Failed("private HLS segment publication failed".into());
+                        }
+                    }
+                    // A finite local encoder can stop producing at EOF while its graphics
+                    // inputs keep running. Check its own committed segments near the end.
+                    let elapsed = delivery_started_at.elapsed();
+                    if let (Some(slot), Some(baseline)) = (capacity.finite_slot, baseline) {
+                        if elapsed >= slot.duration.saturating_sub(HLS_DELIVERY_NO_PROGRESS_TIMEOUT)
+                            && playlist_duration_excluding_uris(&self.working_dir, baseline).await
+                                .is_ok_and(|published| tail_progress.stalled(elapsed, slot.duration, published))
+                        {
+                            tracing::warn!(channel_id = self.channel_id, published_seconds = tail_progress.published.as_secs_f64(),
+                                scheduled_seconds = slot.duration.as_secs_f64(), "finite HLS clip stalled at its tail");
+                            if !self.terminate_hls_child(&mut child, stderr_task.take(), "stalled HLS clip tail").await {
+                                return HlsProcessOutcome::Cancelled;
+                            }
+                            if let Some(song) = capacity.song { song.confirm_reaped(); }
+                            return HlsProcessOutcome::Failed("HLS encoder stopped producing at the end of the clip".into());
                         }
                     }
                     if let (Some(pool), Some(tracker)) = (delivery_pool, delivery_tracker.as_mut()) {
@@ -4112,7 +4209,10 @@ impl HlsSessionWorker {
         }
 
         if self.output_format == OutputFormat::Hls {
-            return next_mpegts_output_ts_offset;
+            return match next_mpegts_output_ts_offset {
+                Some(cursor) => Some(packet_clock::append_offset(&self.working_dir, cursor).await),
+                None => None,
+            };
         }
 
         self.probe_output_ts_offset(false).await
@@ -5513,6 +5613,44 @@ fn advance_mpegts_output_ts_offset(
 
 fn refused_hls_process_outcome(error: &ersatzrs_ffmpeg::UnsupportedSource) -> HlsProcessOutcome {
     HlsProcessOutcome::Failed(error.to_string())
+}
+
+/// Live overlays can keep generating full-frame input after a finite file ends.
+/// Stop each graphics input on the chunk clock. `FFmpeg`'s process-wide filter
+/// queue limit also bounds the memory consumed by frames waiting for a peer.
+fn bound_live_graphics_inputs(overlays: &mut [GraphicsPipelineOverlay], duration: Duration) {
+    let end = ersatzrs_ffmpeg::format_time_limit(duration);
+    let inputs = overlays.iter_mut().filter_map(|overlay| match overlay {
+        GraphicsPipelineOverlay::NativeImage { input, .. } => Some(input),
+        _ => None,
+    });
+    for (index, input) in inputs.enumerate() {
+        if index == 0 {
+            input
+                .input_options
+                .extend(["-filter_buffered_frames".into(), "64".into()]);
+        }
+        input.input_options.extend(["-t".into(), end.clone()]);
+    }
+}
+
+/// A partially published MPEG-TS slot needs only the unserved tail. Other
+/// output formats and fresh failures use the original duration and offset.
+fn hls_error_slate_tail(
+    scheduled: Duration,
+    published: Duration,
+    offset: Option<Duration>,
+) -> Option<(Duration, Option<Duration>)> {
+    let remaining = scheduled.saturating_sub(published);
+    if remaining.is_zero() {
+        return None;
+    }
+    let offset = if published.is_zero() {
+        offset
+    } else {
+        Some(offset.unwrap_or_default().saturating_add(published))
+    };
+    Some((remaining, offset))
 }
 
 fn advance_after_hls_error_slate(
@@ -10902,7 +11040,17 @@ mod tests {
         )
         .expect("the fixture source is playable");
         let arguments = command.arguments.join(" ");
-        assert!(arguments.contains("-output_ts_offset 12.5s"));
+        assert!(arguments.contains(":output_ts_offset=12.5s"));
+        assert!(!command
+            .arguments
+            .iter()
+            .any(|arg| arg == "-output_ts_offset"));
+        let segment_options = command
+            .arguments
+            .windows(2)
+            .find(|args| args[0] == "-hls_segment_options")
+            .unwrap();
+        insta::assert_snapshot!(segment_options.join(" "), @"-hls_segment_options muxrate=9830400:pcr_period=20:output_ts_offset=12.5s:mpegts_copyts=1");
         assert!(!arguments.contains("discont_start"), "{arguments}");
         assert!(
             !arguments.contains("mpegts_flags=+initial_discontinuity"),
@@ -10939,7 +11087,7 @@ mod tests {
         .expect("the fixture source is playable");
         let arguments = command.arguments.join(" ");
 
-        assert!(arguments.contains("-output_ts_offset 12.5s"));
+        assert!(arguments.contains(":output_ts_offset=12.5s"));
         assert!(
             arguments.contains(
                 "-hls_flags program_date_time+omit_endlist+append_list+discont_start+independent_segments"
@@ -11237,7 +11385,7 @@ mod tests {
         );
         let arguments = command.arguments.join(" ");
 
-        assert!(arguments.contains("-output_ts_offset 7.5s"));
+        assert!(arguments.contains(":output_ts_offset=7.5s"));
         assert!(arguments.contains(
             "-hls_flags program_date_time+omit_endlist+append_list+discont_start+independent_segments"
         ));
@@ -11449,7 +11597,7 @@ mod tests {
         assert!(subtitle.contains(r"first line\Nsecond (line)"));
 
         let arguments = command.arguments.join(" ");
-        assert!(arguments.contains("-output_ts_offset 8s"));
+        assert!(arguments.contains(":output_ts_offset=8s"));
         assert!(!arguments.contains("mpegts_flags=+initial_discontinuity"));
     }
 
@@ -13575,6 +13723,73 @@ mod tests {
                 "profile {profile} must carry an operator-facing reason"
             );
         }
+    }
+
+    #[test]
+    fn finite_live_graphics_have_one_queue_limit_and_an_end_for_each_input() {
+        let mut overlays = vec![
+            GraphicsPipelineOverlay::native_image(
+                0,
+                InputFile::graphics_subtitle("catalogue"),
+                ersatzrs_ffmpeg::WatermarkOverlay::default(),
+            ),
+            GraphicsPipelineOverlay::native_image(
+                1,
+                InputFile::graphics_subtitle("notice").with_input_options(["-readrate", "1"]),
+                ersatzrs_ffmpeg::WatermarkOverlay::default(),
+            ),
+        ];
+        bound_live_graphics_inputs(&mut overlays, Duration::from_millis(12_500));
+        let arguments = overlays
+            .into_iter()
+            .filter_map(|overlay| match overlay {
+                GraphicsPipelineOverlay::NativeImage { mut input, .. } => {
+                    input.input_options.extend(["-i".into(), input.path]);
+                    Some(input.input_options.join(" "))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        insta::assert_snapshot!(arguments, @r"
+        -f lavfi -filter_buffered_frames 64 -t 00:00:12.5000000 -i catalogue
+        -f lavfi -readrate 1 -t 00:00:12.5000000 -i notice
+        ");
+    }
+
+    #[test]
+    fn finite_hls_tail_requires_committed_output_and_sustained_loss_of_progress() {
+        let secs = Duration::from_secs;
+        let mut tail = HlsTailProgress::default();
+        let stalled = |tail: &mut HlsTailProgress, elapsed, published| {
+            tail.stalled(secs(elapsed), secs(269), secs(published))
+        };
+        assert!(!stalled(&mut tail, 260, 0));
+        assert!(!stalled(&mut tail, 261, 200));
+        assert!(!stalled(&mut tail, 280, 200));
+        assert!(!stalled(&mut tail, 281, 260));
+        assert!(!stalled(&mut tail, 291, 260));
+        assert!(!stalled(&mut tail, 292, 264));
+        assert!(!stalled(&mut tail, 303, 264));
+        assert!(stalled(&mut tail, 304, 264));
+    }
+
+    #[test]
+    fn failed_hls_slot_fills_only_the_unpublished_tail() {
+        let secs = Duration::from_secs;
+        assert_eq!(
+            hls_error_slate_tail(secs(248), Duration::ZERO, None),
+            Some((secs(248), None))
+        );
+        assert_eq!(
+            hls_error_slate_tail(secs(248), secs(244), Some(secs(120))),
+            Some((secs(4), Some(secs(364))))
+        );
+        assert_eq!(
+            hls_error_slate_tail(secs(248), secs(244), None),
+            Some((secs(4), Some(secs(244))))
+        );
+        assert_eq!(hls_error_slate_tail(secs(248), secs(249), None), None);
     }
 
     #[test]

@@ -17,23 +17,26 @@ same visible acknowledgement.
 
 ## Decision
 
-First approval captures only the public code and its collection for the
-channel's three-second announcement. Automatic approval happens on
+First approval captures the public code, artist, title, collection and the
+duration selected in the channel's alert element. Automatic approval happens on
 submission. Manual moderation emits the announcement after approval.
 Concurrent approvals queue in order for up to 30 seconds. An idempotent
 retry or a playout retry does not schedule another notice. Expired notices
 cannot replay after a producer restart.
 
-The ticker's existing native graphics producer reads the current
-announcement and switches the ticker strip to the centered code. The main
+The existing native graphics producer reads the current announcement. The
+channel's selected alert element controls the message, position, style and
+whether it overlays or temporarily replaces the catalogue. The main
 video remains visible behind the code. The regular crawl resumes at its
-broadcast-clock position. Native HLS encodes ticker-bearing occurrences
+broadcast-clock position. A multi-stage template uses elapsed time from the
+same approval reservation. A silent stage can suppress the catalogue without
+covering the underlying picture. Native HLS encodes ticker-bearing occurrences
 in real time so it can incorporate new requests during an active clip.
-Next uses the same strip through its existing real-time canvas producer.
+Next uses the same graphics through its existing real-time canvas producer.
 
 ## Consequences
 
-The notice identifies only the requested public code. Its scope is the
+The alert exposes only public catalogue metadata. Its scope is the
 channel and the matching repertoire. HLS players see the notice at their
 normal live playback delay. Media already encoded and served stays intact.
 

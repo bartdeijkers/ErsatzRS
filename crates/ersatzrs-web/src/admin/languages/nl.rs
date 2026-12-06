@@ -1431,6 +1431,8 @@ pub fn text(key: TextKey) -> &'static str {
         TextKey::JukeboxArtistMinutes => "Dezelfde artiest (minuten)",
         TextKey::JukeboxCooldownHint => "De wachttijd geldt voor de gewone rotatie en voor aanvragen. Laat een veld leeg om de bovenliggende instelling te gebruiken. Vul 0 in om die wachttijd uit te zetten.",
         TextKey::JukeboxCooldownEffective => "Actief: {minutes} min ({source})",
+        TextKey::JukeboxRequestGraphic => "Aanvraagmelding",
+        TextKey::JukeboxShowRequestQr => "Toon QR-code voor aanvragen",
         TextKey::JukeboxBuiltinDefault => "Ingebouwde standaardwaarde",
         TextKey::JukeboxCooldownInvalid => "Vul een geheel aantal minuten in van 0 tot en met {max}.",
         TextKey::JukeboxRange => "De nummers moeten binnen 001–999 en binnen één reeks vallen. Controleer of reeksen overlappen.",

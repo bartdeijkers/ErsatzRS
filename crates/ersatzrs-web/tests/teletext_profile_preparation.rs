@@ -190,6 +190,7 @@ fn manifest() -> AddonManifest {
             definition("RESPONSE", "good", &["good", "bad-generation"]),
         ],
         media_list_storage: None,
+        jukebox_graphics: std::collections::BTreeMap::new(),
         default_source_hosts: Vec::new(),
         panels: Vec::new(),
     }

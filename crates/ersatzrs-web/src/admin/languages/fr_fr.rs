@@ -697,6 +697,8 @@ pub fn text(key: TextKey) -> &'static str {
         TextKey::JukeboxArtistMinutes => "Même artiste (minutes)",
         TextKey::JukeboxCooldownHint => "Ce délai s’applique à la rotation habituelle et aux demandes. Laissez le champ vide pour hériter du réglage. Saisissez 0 pour désactiver ce délai.",
         TextKey::JukeboxCooldownEffective => "Délai appliqué : {minutes} min ({source})",
+        TextKey::JukeboxRequestGraphic => "Annonce de demande",
+        TextKey::JukeboxShowRequestQr => "Afficher le QR code des demandes",
         TextKey::JukeboxBuiltinDefault => "Valeur par défaut du système",
         TextKey::JukeboxCooldownInvalid => "Saisissez un nombre entier de minutes de 0 à {max}.",
         TextKey::JukeboxRange => "Les numéros doivent rester entre 001 et 999 dans une seule plage. Vérifiez les chevauchements.",

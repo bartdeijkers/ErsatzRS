@@ -50,6 +50,7 @@ pub use ffmpeg_profile::SqliteFfmpegProfileRepository;
 pub(crate) use ffmpeg_profile::{decode_hdr_content_light, decode_hdr_mastering_display};
 pub use filler::SqliteFillerRepository;
 pub use graphics::SqliteGraphicsRepository;
+pub(crate) use graphics::{insert_graphics_element, upsert_graphics_element};
 pub use jukebox::SqliteJukeboxRepository;
 pub use library::SqliteLibraryRepository;
 pub use managed_library_operation::{claim_is_current, SqliteManagedLibraryOperationRepository};
