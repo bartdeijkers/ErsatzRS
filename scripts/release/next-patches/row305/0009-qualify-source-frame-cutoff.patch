@@ -561,7 +561,7 @@ index ada9b3f..b4e73c0 100644
      }
  
 diff --git a/crates/ffpipeline/src/video_filter.rs b/crates/ffpipeline/src/video_filter.rs
-index 6ecbf2f..90b41d4 100644
+index cddf558..46736f0 100644
 --- a/crates/ffpipeline/src/video_filter.rs
 +++ b/crates/ffpipeline/src/video_filter.rs
 @@ -52,6 +52,7 @@ pub enum VideoFilter {
@@ -615,7 +615,7 @@ index 6ecbf2f..90b41d4 100644
  #[derive(Debug, Clone)]
  pub struct HwUploadFilter {
      pub target_surface: FrameSurface,
-@@ -1116,6 +1153,26 @@ mod tests {
+@@ -1118,6 +1155,26 @@ mod tests {
      use time::{Date, Month, Time, UtcOffset};
  
      use super::*;
@@ -642,7 +642,7 @@ index 6ecbf2f..90b41d4 100644
      #[test]
      fn text_subtitle_seek_borrows_and_restores_the_same_rounded_tick_offset() {
          for (seek, expected) in [
-@@ -1208,8 +1265,6 @@ mod tests {
+@@ -1210,8 +1267,6 @@ mod tests {
          }
      }
  
