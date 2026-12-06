@@ -81,6 +81,7 @@ fn manifest_count(bytes: &[u8]) -> usize {
     let archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
     let count = archive
         .file_names()
+        .map(Result::unwrap)
         .filter(|name| name.starts_with("addons/") && name.ends_with("/addon.toml"))
         .count();
     assert!(count > 0);
