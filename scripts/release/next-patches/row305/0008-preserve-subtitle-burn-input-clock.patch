@@ -1,8 +1,8 @@
 diff --git a/crates/ffpipeline/src/video_filter.rs b/crates/ffpipeline/src/video_filter.rs
-index f1d8ce0..6ecbf2f 100644
+index c6410d5..cddf558 100644
 --- a/crates/ffpipeline/src/video_filter.rs
 +++ b/crates/ffpipeline/src/video_filter.rs
-@@ -698,10 +698,11 @@ impl VideoFilterOp for SubtitlesFilter {
+@@ -700,10 +700,11 @@ impl VideoFilterOp for SubtitlesFilter {
          }
  
          if self.seek > Duration::ZERO {
@@ -17,7 +17,7 @@ index f1d8ce0..6ecbf2f 100644
              ))
          } else {
              Some(format!("subtitles={}", filter_args))
-@@ -1115,6 +1116,99 @@ mod tests {
+@@ -1117,6 +1118,99 @@ mod tests {
      use time::{Date, Month, Time, UtcOffset};
  
      use super::*;
