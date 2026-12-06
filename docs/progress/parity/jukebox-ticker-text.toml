@@ -15,8 +15,9 @@ resolved = false
 description = 'Let the operator configure regex find-and-replace rules for song titles in the jukebox ticker. A slow crawl spends too much screen time on upload labels such as “Official Video” and “4K”.'
 evidence = '''
 The ticker element can format Code, Artist, Name and Title in JukeboxLabel.
-Its graphics template parser has no regex replacement filter. Apply the rules
-to the displayed song title before measuring the label for scrolling.
+The graphics template parser has no regex replacement filter. This requires
+a renderer change so the operator's pattern and replacement apply to the
+displayed song title before the renderer measures the label for scrolling.
 
 Acceptance: a rule that removes a trailing “(Official Video) [4K]” displays
 “Night Drive” for “Night Drive (Official Video) [4K]” and preserves “4K Love”.
@@ -29,15 +30,17 @@ original labels.
 id = 'jukebox-ticker-recurring-messages'
 discovered = '2026-12-06'
 resolved = false
-description = 'Let the operator insert custom messages into the scrolling jukebox ticker and set how often they appear in the ticker graphics element.'
+description = 'Extend the ticker graphics element so the operator can insert custom messages between song titles every X seconds, minutes or catalogue items.'
 evidence = '''
 Literal text in JukeboxLabel repeats with every catalogue entry. A timed ASS
 Dialogue line can display a message at a chosen point in each catalogue
 cycle. The cycle length depends on the repertoire, label widths and speed.
 Request alert stages are triggered by approved requests.
 
-Acceptance: configure a message and its repeat interval in the ticker element.
-Observe it scroll between song entries twice at the configured interval with
-no viewer requests. Change the text and interval, verify the new output, then
-disable the message and verify the ordinary catalogue crawl.
+Acceptance: select a time interval in seconds or minutes, or an item interval
+in song entries. Verify that 60 seconds and one minute give the same cadence,
+with each message inserted at a boundary between titles. With an interval of
+three items, verify that the message follows every third song entry. Observe
+two repetitions without viewer requests, then edit the message and interval
+and verify the change. Disabling messages restores the ordinary catalogue crawl.
 '''

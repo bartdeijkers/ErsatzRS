@@ -1,0 +1,45 @@
+feature    = 'Jukebox request QR and default on-air graphics'
+etv_source = 'ErsatzRS product extension'
+rs_target  = '`crates/ersatzrs-web/src/admin/pages/channels/jukebox.rs`, `crates/ersatzrs-infra/src/jukebox_viewer.rs`, the official video-jukebox add-on'
+status     = 'Not started'
+adr        = ['0142', '0145']
+summary    = '''
+Follow-up to the installed jukebox graphics described in
+`docs/reference/video-jukebox-api.md`. The two changes below concern how an
+operator selects a request QR graphic and which ticker and alert a new
+jukebox channel starts with.
+'''
+
+[[debt]]
+id = 'jukebox-request-qr-owned-by-graphics-element'
+discovered = '2026-12-06'
+resolved = false
+description = 'Remove the “Show request QR code” checkbox from the channel jukebox page. Manage the QR through the graphics element and its attachment.'
+evidence = '''
+The Box already attaches “The Box · Request QR” through its channel decoration
+with the standalone checkbox off. The checkbox still controls a separate
+permanent QR path on channels that use it.
+
+Acceptance: an operator can attach or remove the QR and configure its
+visibility in Graphics Elements. Verify that the displayed code opens the
+channel’s request page. On upgrade, preserve the visible QR for channels
+using the old checkbox and avoid a second copy on channels with an existing
+QR attachment. A channel with neither configuration continues to show no QR.
+'''
+
+[[debt]]
+id = 'jukebox-the-box-ticker-and-alert-defaults'
+discovered = '2026-12-06'
+resolved = false
+description = 'Replace the “Jukebox ticker” and “Jukebox request alert” defaults with the “The Box · Ticker” and “The Box · Aanvraagmelding” variants, respectively.'
+evidence = '''
+The Box channel explicitly selects the two variants today. Use the actual
+authored graphics as the source for the package defaults, including their
+appearance, motion and timing.
+
+Acceptance: activate a fresh jukebox channel with package defaults. Verify
+“The Box · Ticker” during catalogue playback and “The Box · Aanvraagmelding”
+after an approved request. Verify the default upgrade path as well as a channel with
+explicitly selected or operator-edited graphics, preserving those choices and
+edits.
+'''
