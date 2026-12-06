@@ -29,6 +29,14 @@ its request page (ADR 0142, p10b-07). See the milestone for decoded output.
 The request element supports timed text and blank intervals (ADR 0145).
 XMLTV and the admin guide show each dedicated request block under its
 scheduled name and window. The actual clip remains available for song graphics.
+
+Deferred presentation request: let operators set the duration and easing curve
+for showing and hiding the ticker and request text in their Graphics Elements.
+Support custom CSS-style timing curves (for example, cubic-bezier control
+points as illustrated at https://easings.net/). The Box should use short,
+snappy transitions suited to its 1997 style. Preserve the request sequence:
+one second blank, five seconds of code, one second of “thanks!”, one second
+blank, then the ticker returns. Curve selection and tuning are future work.
 '''
 
 [[debt]]
