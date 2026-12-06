@@ -31,15 +31,16 @@ QR attachment. A channel with neither configuration continues to show no QR.
 id = 'jukebox-the-box-ticker-and-alert-defaults'
 discovered = '2026-12-06'
 resolved = false
-description = 'Replace the “Jukebox ticker” and “Jukebox request alert” defaults with the “The Box · Ticker” and “The Box · Aanvraagmelding” variants, respectively.'
+description = 'Rename “The Box · Ticker” to “Jukebox ticker” and “The Box · Aanvraagmelding” to “Jukebox request alert”. Use these renamed graphics to replace the existing package defaults.'
 evidence = '''
 The Box channel explicitly selects the two variants today. Use the actual
 authored graphics as the source for the package defaults, including their
 appearance, motion and timing.
 
-Acceptance: activate a fresh jukebox channel with package defaults. Verify
-“The Box · Ticker” during catalogue playback and “The Box · Aanvraagmelding”
-after an approved request. Verify the default upgrade path as well as a channel with
-explicitly selected or operator-edited graphics, preserving those choices and
-edits.
+On a fresh jukebox channel, verify that the default selections are named
+“Jukebox ticker” and “Jukebox request alert”. Confirm the The Box ticker design
+during catalogue playback and the The Box alert design after an approved
+request. On upgrade, verify the default selections and confirm that channels
+using explicitly selected or operator-edited graphics retain their choices
+and edits.
 '''
