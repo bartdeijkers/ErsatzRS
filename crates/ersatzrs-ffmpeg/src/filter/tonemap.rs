@@ -168,6 +168,7 @@ pub fn tonemap_filter_for(
         HardwareAccelerationKind::Qsv => tonemap_qsv_filter(),
         HardwareAccelerationKind::Vaapi => tonemap_vaapi_filter(algorithm),
         HardwareAccelerationKind::None
+        | HardwareAccelerationKind::Vulkan
         | HardwareAccelerationKind::Amf
         | HardwareAccelerationKind::VideoToolbox
         | HardwareAccelerationKind::V4l2m2m

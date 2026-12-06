@@ -169,6 +169,7 @@ fn hardware_and_vaapi_driver_choices_survive_the_wire_mapping() {
         (HardwareAccelerationKind::VideoToolbox, "videotoolbox"),
         (HardwareAccelerationKind::Amf, "amf"),
         (HardwareAccelerationKind::Rkmpp, "rkmpp"),
+        (HardwareAccelerationKind::Vulkan, "vulkan"),
     ] {
         let mut profile = profile();
         profile.profile.hardware_acceleration = accel;

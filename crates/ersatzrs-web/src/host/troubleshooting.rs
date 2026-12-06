@@ -1052,6 +1052,7 @@ async fn write_capability_files(
         HardwareAccelerationKind::Amf
         | HardwareAccelerationKind::V4l2m2m
         | HardwareAccelerationKind::Rkmpp
+        | HardwareAccelerationKind::Vulkan
         | HardwareAccelerationKind::None => {}
     }
     Ok(())

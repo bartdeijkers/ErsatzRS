@@ -232,9 +232,9 @@ pub enum Hdr10OutputSupport {
 #[must_use]
 pub const fn hdr10_output_support(acceleration: HardwareAccelerationKind) -> Hdr10OutputSupport {
     match acceleration {
-        HardwareAccelerationKind::None | HardwareAccelerationKind::Nvenc => {
-            Hdr10OutputSupport::Proven
-        }
+        HardwareAccelerationKind::None
+        | HardwareAccelerationKind::Vulkan
+        | HardwareAccelerationKind::Nvenc => Hdr10OutputSupport::Proven,
         HardwareAccelerationKind::Qsv
         | HardwareAccelerationKind::Vaapi
         | HardwareAccelerationKind::VideoToolbox

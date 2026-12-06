@@ -415,6 +415,7 @@ fn hardware_acceleration_value(value: ersatzrs_domain::HardwareAccelerationKind)
         ersatzrs_domain::HardwareAccelerationKind::Amf => 5,
         ersatzrs_domain::HardwareAccelerationKind::V4l2m2m => 6,
         ersatzrs_domain::HardwareAccelerationKind::Rkmpp => 7,
+        ersatzrs_domain::HardwareAccelerationKind::Vulkan => 8,
     }
 }
 

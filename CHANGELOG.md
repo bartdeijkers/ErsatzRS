@@ -15,6 +15,11 @@ release section when tagging a release.
 
 ### Added
 
+- FFmpeg profiles can use Vulkan hardware acceleration (H.264 and HEVC) on
+  Next channels, where scaling, padding, deinterlacing, tonemapping and overlays
+  run on the GPU. Next picks the GPU unless a configuration overlay sets
+  `vulkan_device`. Classic-engine channels play these profiles with software
+  encoding, and Health reports them as not hardware accelerated.
 - Jukebox request graphics can show a timed sequence of blank intervals, the requested code and a thank-you message.
 - The public XMLTV guide and admin guide show dedicated jukebox blocks under their scheduled name and times. Viewer requests can change the next clip without changing the guide.
 
