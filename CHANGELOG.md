@@ -66,6 +66,11 @@ release section when tagging a release.
 
 ### Changed
 
+- The Next source candidate now builds from upstream Next v0.2.10 instead of
+  v0.2.9. It keeps all twelve ErsatzRS patches and brings the upstream Vulkan
+  video pipeline. Production keeps the Next 0.2.9 worker until the candidate
+  is qualified and published, and ErsatzRS does not offer Vulkan profiles yet.
+
 - Linux release-candidate checks reuse the same web assets and pinned Next
   archive when assembling a host package and its production image.
 
