@@ -27,6 +27,19 @@ use uuid::Uuid;
 // The dot is outside the operator API's source-name alphabet.
 pub const VIEWER_SOURCE: &str = "jukebox.viewer";
 
+// Each server process binds its public viewer listener before starting playback.
+static VIEWER_BASE_URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Record the public listener's concrete address, including its assigned port.
+pub fn configure_viewer_address(address: std::net::SocketAddr) {
+    let _ = VIEWER_BASE_URL.set(format!("http://{address}"));
+}
+
+/// Instance default shared by the add-on settings screen and on-air request links.
+pub fn default_viewer_base_url() -> Option<&'static str> {
+    VIEWER_BASE_URL.get().map(String::as_str)
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ViewerError {
     #[error("{0}")]
@@ -71,6 +84,9 @@ pub struct ViewerBinding {
     pub addon_id: String,
     pub collection_id: i64,
     pub automatic_approval: bool,
+    pub catalogue_graphic_id: Option<i64>,
+    pub request_graphic_id: Option<i64>,
+    pub show_request_qr: bool,
 }
 #[derive(Debug)]
 pub struct JukeboxCollection {
@@ -342,7 +358,7 @@ pub async fn list_collections(pool: &DbPool) -> Result<Vec<JukeboxCollection>> {
 /// # Errors
 /// Returns a storage error if the binding cannot be read.
 pub async fn binding(pool: &DbPool, channel: i64) -> Result<Option<ViewerBinding>> {
-    Ok(sqlx::query_as("SELECT e.AddonId AS addon_id,b.CollectionId AS collection_id,b.AutomaticApproval AS automatic_approval
+    Ok(sqlx::query_as("SELECT e.AddonId AS addon_id,b.CollectionId AS collection_id,b.AutomaticApproval AS automatic_approval,b.CatalogueGraphicId AS catalogue_graphic_id,b.ShowRequestQr AS show_request_qr,b.RequestGraphicId AS request_graphic_id
         FROM JukeboxViewerBinding b JOIN JukeboxEdition e USING(CollectionId) WHERE ChannelId=?").bind(channel).fetch_optional(pool).await?)
 }
 
@@ -356,6 +372,37 @@ pub async fn bind(
     collection: i64,
     addon_id: &str,
     automatic_approval: bool,
+) -> Result<()> {
+    bind_graphic(
+        pool,
+        channel,
+        collection,
+        addon_id,
+        automatic_approval,
+        ChannelGraphics::default(),
+    )
+    .await
+}
+
+/// Channel selection of editable on-air templates.
+#[derive(Debug, Default)]
+pub struct ChannelGraphics {
+    pub catalogue: Option<i64>,
+    pub request: Option<i64>,
+    pub show_request_qr: bool,
+}
+
+/// Bind an edition and an optional catalogue presentation in one transaction.
+///
+/// # Errors
+/// Returns an error when the edition or selected graphics element is unavailable.
+pub async fn bind_graphic(
+    pool: &DbPool,
+    channel: i64,
+    collection: i64,
+    addon_id: &str,
+    automatic_approval: bool,
+    graphics: ChannelGraphics,
 ) -> Result<()> {
     let settings = SqliteChannelRepository(pool.clone())
         .get_with_profile(channel)
@@ -385,8 +432,19 @@ pub async fn bind(
             "Publish the collection with an enabled jukebox add-on first.",
         ));
     }
+    for (id, marker) in [
+        (graphics.catalogue, "{{ JukeboxCrawl }}"),
+        (graphics.request, "; JukeboxRequest:"),
+    ] {
+        if let Some(id) = id {
+            if !sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM GraphicsElement WHERE Id=? AND Kind=2 AND instr(Config->>'$.template',?)>0)")
+                .bind(id).bind(marker).fetch_one(&mut *tx).await? {
+                return Err(ViewerError::Invalid("Select a compatible jukebox graphics element."));
+            }
+        }
+    }
     sqlx::query("INSERT INTO JukeboxChannel(ChannelId,CollectionId) VALUES (?,?) ON CONFLICT(ChannelId) DO UPDATE SET CollectionId=excluded.CollectionId").bind(channel).bind(collection).execute(&mut *tx).await?;
-    sqlx::query("INSERT INTO JukeboxViewerBinding(ChannelId,CollectionId,AutomaticApproval) VALUES (?,?,?) ON CONFLICT(ChannelId) DO UPDATE SET CollectionId=excluded.CollectionId, AutomaticApproval=excluded.AutomaticApproval").bind(channel).bind(collection).bind(automatic_approval).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO JukeboxViewerBinding(ChannelId,CollectionId,AutomaticApproval,CatalogueGraphicId,ShowRequestQr,RequestGraphicId) VALUES (?,?,?,?,?,?) ON CONFLICT(ChannelId) DO UPDATE SET CollectionId=excluded.CollectionId, AutomaticApproval=excluded.AutomaticApproval, CatalogueGraphicId=excluded.CatalogueGraphicId,ShowRequestQr=excluded.ShowRequestQr,RequestGraphicId=excluded.RequestGraphicId").bind(channel).bind(collection).bind(automatic_approval).bind(graphics.catalogue).bind(graphics.show_request_qr).bind(graphics.request).execute(&mut *tx).await?;
     jukebox::request_refresh(&mut tx, channel).await?;
     tx.commit().await?;
     Ok(())
@@ -526,7 +584,7 @@ pub async fn ticker_enabled_at_connection(
 ) -> Result<bool> {
     let sql = active_edition_query!(
         "SELECT EXISTS(SELECT 1",
-        "JOIN JukeboxEditionTicker g ON g.CollectionId=v.CollectionId",
+        "JOIN JukeboxChannelGraphics g ON g.CollectionId=v.CollectionId AND g.ChannelId=v.ChannelId",
         ")"
     );
     Ok(sqlx::query_scalar(sql)
@@ -535,12 +593,17 @@ pub async fn ticker_enabled_at_connection(
         .fetch_one(db)
         .await?)
 }
+#[derive(sqlx::FromRow)]
 pub(crate) struct TickerSource {
     pub collection_id: i64,
+    #[sqlx(json)]
     pub edition: ViewerEdition,
     pub element_id: i64,
     pub template: String,
     pub z_index: i32,
+    pub request: Option<String>,
+    pub packaged: bool,
+    pub qr_id: Option<i64>,
 }
 
 /// Read the editable overlay and its active catalogue in one `SQLite` snapshot.
@@ -550,36 +613,84 @@ pub(crate) async fn ticker_source(
     at: ersatzrs_time::DateTime<ersatzrs_time::Utc>,
 ) -> Result<Option<TickerSource>> {
     let sql = active_edition_query!(
-        "SELECT v.CollectionId,v.Document,g.Id,g.Template,g.ZIndex",
-        "JOIN JukeboxEditionTicker g ON g.CollectionId=v.CollectionId",
+        "SELECT v.CollectionId AS collection_id,v.Document AS edition,g.Id AS element_id,g.Template AS template,g.ZIndex AS z_index,g.RequestTemplate AS request,g.Packaged AS packaged,g.QrId AS qr_id",
+        "JOIN JukeboxChannelGraphics g ON g.CollectionId=v.CollectionId AND g.ChannelId=v.ChannelId",
         ""
     );
-    let row: Option<(i64, String, i64, String, i32)> = sqlx::query_as(sql)
+    Ok(sqlx::query_as(sql)
         .bind(channel)
         .bind(crate::repositories::common::encode_datetime(at))
         .fetch_optional(pool)
-        .await?;
-    row.map(|(collection_id, doc, element_id, template, z_index)| {
-        Ok(TickerSource {
-            collection_id,
-            edition: serde_json::from_str(&doc)?,
-            element_id,
-            template,
-            z_index,
-        })
-    })
-    .transpose()
+        .await?)
 }
 
+/// Operator-editable catalogue elements for the channel configuration form.
+///
+/// # Errors
+/// Returns a storage error if graphics cannot be listed.
+pub async fn catalogue_graphics(pool: &DbPool, request: bool) -> Result<Vec<(i64, String)>> {
+    Ok(sqlx::query_as("SELECT Id,Name FROM GraphicsElement WHERE Kind=2 AND instr(Config->>'$.template',?)>0 ORDER BY Name,Id").bind(if request {"; JukeboxRequest:"} else {"{{ JukeboxCrawl }}"}).fetch_all(pool).await?)
+}
+
+pub(crate) async fn request_url(
+    pool: &DbPool,
+    channel: i64,
+    at: ersatzrs_time::DateTime<ersatzrs_time::Utc>,
+) -> Result<Option<String>> {
+    let edition: Option<Option<String>> = sqlx::query_scalar(active_edition_query!("SELECT s.Value",
+        "JOIN JukeboxEdition e ON e.CollectionId=v.CollectionId LEFT JOIN AddonSetting s ON s.AddonId=e.AddonId AND s.Key='PUBLIC_BASE_URL'", ""))
+        .bind(channel).bind(crate::repositories::common::encode_datetime(at)).fetch_optional(pool).await?;
+    Ok(edition.and_then(|setting| {
+        setting
+            .as_deref()
+            .or(default_viewer_base_url())
+            .and_then(|base| public_request_url(base, channel))
+    }))
+}
+
+pub(crate) fn public_request_url(base: &str, channel: i64) -> Option<String> {
+    if channel <= 0 || base.len() > 900 {
+        return None;
+    }
+    let mut url = url::Url::parse(base.trim()).ok()?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.has_host()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    url.path_segments_mut()
+        .ok()?
+        .pop_if_empty()
+        .extend(["jukebox", "watch", &channel.to_string()]);
+    Some(url.into())
+}
+
+#[cfg(test)]
 pub(crate) async fn on_air_code(
     pool: &DbPool,
     channel_id: i64,
     collection_id: i64,
     now_ms: i64,
 ) -> Result<Option<String>> {
-    Ok(sqlx::query_scalar(
-        "SELECT n.Code FROM JukeboxOnAirRequest n JOIN JukeboxRequest r ON r.Id=n.RequestId
-         WHERE n.ChannelId=?1 AND n.CollectionId=?2 AND n.StartMs>?3-3000 AND n.StartMs<=?3
+    Ok(on_air_request(pool, channel_id, collection_id, now_ms)
+        .await?
+        .map(|(code, _, _, _)| code))
+}
+
+pub(crate) async fn on_air_request(
+    pool: &DbPool,
+    channel_id: i64,
+    collection_id: i64,
+    now_ms: i64,
+) -> Result<Option<(String, String, String, i64)>> {
+    Ok(sqlx::query_as(
+        "SELECT n.Code,n.Artist,n.Title,?3-n.StartMs FROM JukeboxOnAirRequest n JOIN JukeboxRequest r ON r.Id=n.RequestId
+         WHERE n.ChannelId=?1 AND n.CollectionId=?2 AND n.StartMs<=?3
+             AND n.StartMs + n.DurationMs > ?3
              AND r.State NOT IN ('Cancelled','Rejected','Expired')
          ORDER BY n.StartMs DESC LIMIT 1",
     )

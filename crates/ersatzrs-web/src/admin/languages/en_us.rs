@@ -701,6 +701,8 @@ pub fn text(key: TextKey) -> &'static str {
         TextKey::JukeboxArtistMinutes => "Same artist (minutes)",
         TextKey::JukeboxCooldownHint => "The interval applies to ordinary rotation and requests. Leave a field empty to inherit its setting. Enter 0 to disable that interval.",
         TextKey::JukeboxCooldownEffective => "In use: {minutes} min ({source})",
+        TextKey::JukeboxRequestGraphic => "Request alert",
+        TextKey::JukeboxShowRequestQr => "Show request QR code",
         TextKey::JukeboxBuiltinDefault => "Built-in default",
         TextKey::JukeboxCooldownInvalid => "Enter whole minutes from 0 to {max}.",
         TextKey::JukeboxRange => "The numbers must fit within 001–999 and within one range. Check for overlapping ranges.",

@@ -26,7 +26,7 @@ mod tool_update;
 pub use tool_update::*;
 
 /// Current package-manifest schema. Schema v1 remains readable.
-pub const ADDON_MANIFEST_VERSION: u32 = 6;
+pub const ADDON_MANIFEST_VERSION: u32 = 7;
 /// Current repository-index schema. Schema v1 remains readable.
 pub const ADDON_REPOSITORY_SCHEMA_VERSION: u32 = 2;
 /// Current schema for an offline add-on repository checkout or bundle.
@@ -1704,9 +1704,22 @@ pub struct AddonManifest {
     /// entry must also be permitted, and no entry may claim every host.
     #[serde(default)]
     pub default_source_hosts: Vec<String>,
+    /// Editable on-air starter elements keyed by their stable package role.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub jukebox_graphics: BTreeMap<String, JukeboxGraphicStarter>,
     /// Host-rendered declarative panels.
     #[serde(default)]
     pub panels: Vec<AddonPanel>,
+}
+
+/// A standard subtitle element copied into the graphics library on installation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JukeboxGraphicStarter {
+    /// Initial operator-visible name.
+    pub name: String,
+    /// Editable subtitle source or live request configuration.
+    pub template: String,
 }
 
 impl AddonManifest {
@@ -1719,6 +1732,7 @@ impl AddonManifest {
         if !(1..=ADDON_MANIFEST_VERSION).contains(&self.manifest_version) {
             return invalid("manifest_version", "unsupported schema version");
         }
+        self.validate_jukebox_graphics()?;
         validate_addon_id(&self.id)?;
         if self.id == RESERVED_HOST_PRODUCER_ID {
             return invalid("id", "is reserved for a built-in ErsatzRS producer");
@@ -1820,6 +1834,45 @@ impl AddonManifest {
     #[must_use]
     pub fn is_jukebox_cooldown_setting(&self, key: &str) -> bool {
         is_jukebox_cooldown_key(key) && self.has_capability(CAPABILITY_JUKEBOX_VIEWER_V1)
+    }
+
+    /// The public request origin is read by the graphics host on the channel timeline.
+    #[must_use]
+    pub fn is_jukebox_graphics_setting(&self, key: &str) -> bool {
+        key == "PUBLIC_BASE_URL" && !self.jukebox_graphics.is_empty()
+    }
+
+    fn validate_jukebox_graphics(&self) -> Result<(), ContractError> {
+        if !self.jukebox_graphics.is_empty() {
+            if self.manifest_version < 7 || !self.has_capability(CAPABILITY_JUKEBOX_VIEWER_V1) {
+                return invalid(
+                    "jukebox_graphics",
+                    "requires version 7 and jukebox.viewer.v1",
+                );
+            }
+            for (key, graphic) in &self.jukebox_graphics {
+                if !matches!(
+                    key.as_str(),
+                    "ticker" | "cards" | "pages" | "request" | "qr"
+                ) || graphic.name.trim().is_empty()
+                    || graphic.name.len() > 80
+                    || graphic.template.trim().is_empty()
+                    || graphic.template.len() > 32 * 1024
+                {
+                    return invalid("jukebox_graphics", "invalid starter role, name or template");
+                }
+            }
+        }
+        for setting in &self.settings {
+            if self.is_jukebox_graphics_setting(&setting.key)
+                && (setting.kind != AddonSettingKind::String
+                    || setting.default.is_some()
+                    || setting.required)
+            {
+                return invalid("settings","the public request origin must be an optional string without a package default");
+            }
+        }
+        Ok(())
     }
 
     fn validate_tool_update_capability(&self) -> Result<(), ContractError> {
@@ -4541,6 +4594,7 @@ mod tests {
             permissions: AddonPermissions::default(),
             settings: Vec::new(),
             media_list_storage: None,
+            jukebox_graphics: std::collections::BTreeMap::new(),
             default_source_hosts: Vec::new(),
             panels: Vec::new(),
         }

@@ -104,7 +104,7 @@ async fn prepare(
         saved.as_deref(),
         request.variables.as_deref(),
     )?;
-    let variables = graphics_template_variables(
+    let mut variables = graphics_template_variables(
         pool,
         &context,
         usize::try_from(request.element.epg_entries)
@@ -112,11 +112,27 @@ async fn prepare(
         overrides.as_deref(),
     )
     .await?;
+    playback::jukebox_ticker::image_variables(
+        pool,
+        context.channel_id,
+        context.render_time,
+        &request.element.config,
+        &mut variables,
+    )
+    .await?;
     let element = playback::render_graphics_element_templates(&request.element, &variables)
         .map_err(|_| invalid("graphics-authoring-missing-variable"))?;
     match &element.config {
         Config::Image(config) => {
-            require_file(config.image.as_deref(), "graphics-authoring-missing-media").await?;
+            if let Some(value) = config.image.as_deref().and_then(|v| v.strip_prefix("qr:")) {
+                if !value.is_empty()
+                    && playback::jukebox_ticker::presentation::qr_code(value).is_none()
+                {
+                    return Err(invalid("graphics-authoring-invalid"));
+                }
+            } else {
+                require_file(config.image.as_deref(), "graphics-authoring-missing-media").await?;
+            }
         }
         Config::Motion(config) => {
             require_file(
@@ -126,14 +142,8 @@ async fn prepare(
             .await?;
         }
         Config::Subtitle(config) => {
-            let path = config
-                .template
-                .as_deref()
-                .ok_or_else(|| invalid("graphics-authoring-missing-media"))?;
-            if !path.trim_start().starts_with("[Script Info]") {
-                require_file(Some(path), "graphics-authoring-missing-media").await?;
-            }
-            crate::graphics_template::render_subtitle_graphics_source(path, &variables).await?;
+            validate_subtitle_source(pool, &context, config.template.as_deref(), &mut variables)
+                .await?;
         }
         Config::Text(config) if config.renderer == TextGraphicsRenderer::Drawtext => {
             if let Some(path) = &config.drawtext.font_file {
@@ -178,6 +188,33 @@ async fn prepare(
     Ok((context, overrides, local_time))
 }
 
+async fn validate_subtitle_source(
+    pool: &DbPool,
+    context: &GraphicsTemplateContext,
+    template: Option<&str>,
+    variables: &mut serde_json::Value,
+) -> Result<()> {
+    let path = template.ok_or_else(|| invalid("graphics-authoring-missing-media"))?;
+    if !path.trim_start().starts_with("[Script Info]") {
+        require_file(Some(path), "graphics-authoring-missing-media").await?;
+    }
+    playback::jukebox_ticker::validate_source(path)?;
+    playback::jukebox_ticker::populate_qr(
+        pool,
+        context.channel_id,
+        context.render_time,
+        path,
+        variables,
+    )
+    .await?;
+    crate::graphics_template::render_subtitle_graphics_source(
+        &playback::jukebox_ticker::strip_directives(path),
+        variables,
+    )
+    .await?;
+    Ok(())
+}
+
 async fn require_file(value: Option<&str>, code: &str) -> Result<()> {
     let file = tokio::fs::File::open(value.ok_or_else(|| invalid(code))?)
         .await
@@ -219,19 +256,35 @@ pub(crate) async fn render_preview(
     };
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     let (_cancel, receiver) = tokio::sync::oneshot::channel();
-    let artifacts = playback::render_playback_canvas_overlays_cancellable(
+    let graphic = ResolvedPlaybackGraphicsElement {
+        element: request.element.clone(),
+        variables: overrides,
+    };
+    let artifacts = if let Some(preview) =
+        playback::jukebox_ticker::preview_request(&graphic.element, size, directory.path()).await?
+    {
+        preview
+    } else if let Some(preview) = playback::jukebox_ticker::preview_catalogue(
         pool,
-        &[ResolvedPlaybackGraphicsElement {
-            element: request.element.clone(),
-            variables: overrides,
-        }],
         &render_context,
         directory.path(),
-        Duration::from_millis(40),
-        deadline,
-        receiver,
+        &graphic,
     )
-    .await?;
+    .await?
+    {
+        preview
+    } else {
+        playback::render_playback_canvas_overlays_cancellable(
+            pool,
+            &[graphic],
+            &render_context,
+            directory.path(),
+            Duration::from_millis(40),
+            deadline,
+            receiver,
+        )
+        .await?
+    };
     let result = async {
         let command = build_canvas_preview_command(CanvasRenderRequest {
             resolution: size,

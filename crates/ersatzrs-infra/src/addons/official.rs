@@ -410,6 +410,80 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn bundled_jukebox_installs_all_editable_graphics() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = format!("sqlite:{}", temp.path().join("jukebox.db").display());
+        let pool = crate::db::init(&db).await.unwrap();
+        let root = temp.path().join("snapshots");
+        let checkout = materialize(&archive(), &root, &pin().unwrap()).unwrap();
+        let directory = checkout.join("addons/org.ersatzrs.addon.video-jukebox");
+        let manifest = super::super::read_extracted_manifest(&directory)
+            .await
+            .unwrap();
+        let staged = super::super::StagedAddonPackage {
+            manifest,
+            package_sha256: "fixture".into(),
+            content_sha256: super::super::hash_addon_tree_sync(&directory).unwrap(),
+            destination: directory,
+        };
+        super::super::persist_sideloaded_addon(&pool, None, &staged, None)
+            .await
+            .unwrap();
+        let elements: Vec<(String, Option<String>)> =
+            sqlx::query_as("SELECT Name,OpacityExpression FROM GraphicsElement ORDER BY Name")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(elements.len(), 8);
+        for (name, expression) in [
+            (
+                "Jukebox alternating station logo",
+                "time_of_day_seconds % 30 < 15",
+            ),
+            (
+                "Jukebox alternating request QR",
+                "time_of_day_seconds % 30 >= 15",
+            ),
+        ] {
+            assert!(elements.contains(&(name.into(), Some(expression.into()))));
+        }
+        let packaged_qr: (i64, String) = sqlx::query_as(
+            "SELECT g.Kind,g.Config->>'$.image' FROM JukeboxPackageGraphic p JOIN GraphicsElement g ON g.Id=p.GraphicsElementId WHERE p.Role='qr'"
+        ).fetch_one(&pool).await.unwrap();
+        assert_eq!(packaged_qr, (0, "qr:{{ JukeboxRequestUrl }}".into()));
+        let image_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM GraphicsElement WHERE Kind=0 AND Config->>'$.image'='qr:{{ JukeboxRequestUrl }}'")
+            .fetch_one(&pool).await.unwrap();
+        assert_eq!(image_count, 2);
+        let title: String = sqlx::query_scalar(
+            "SELECT Config->>'$.text' FROM GraphicsElement WHERE Name='Jukebox song title'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let template = crate::dynamic_text::DynamicTextTemplate::compile(title).unwrap();
+        let mut variables = serde_json::json!({"MediaItem_Artist":"Example Artist"});
+        for (raw, cleaned) in [
+            ("Single (Official Music Video)", "Single"),
+            ("Single (Official 4K Video)", "Single"),
+            ("Example Artist - Single [OFFICIAL VIDEO]", "Single"),
+            ("Official Video Games (Live)", "Official Video Games (Live)"),
+        ] {
+            variables["MediaItem_Title"] = raw.into();
+            let rendered = template
+                .render(
+                    &variables,
+                    crate::dynamic_text::DynamicTextRenderContext {
+                        now: ersatzrs_time::Utc::now(),
+                        playback_elapsed_seconds: 12.0,
+                        playback_duration_seconds: 180.0,
+                    },
+                )
+                .unwrap();
+            assert_eq!(rendered, format!("Example Artist\n{cleaned}"));
+        }
+    }
+
+    #[tokio::test]
     async fn bundled_first_start_retries_and_respects_disabled_or_removed_on_restart() {
         let temp = tempfile::tempdir().unwrap();
         let db = format!("sqlite:{}", temp.path().join("first.db").display());
@@ -440,7 +514,7 @@ mod tests {
         assert_eq!(initial.version, Some(pin().unwrap().version));
         assert!(!unverified_sources_enabled(&pool).await.unwrap());
         let offers = list_local_available_addons(&pool).await.unwrap();
-        assert_eq!(offers.len(), 4);
+        assert_eq!(offers.len(), 6);
         assert!(offers
             .iter()
             .all(|offer| offer.host_compatible && offer.package_available));
@@ -552,11 +626,16 @@ mod tests {
         activate(&pool, &archive(), &root, Some(&matching.owner_token))
             .await
             .unwrap();
+        let adopted_offers = list_local_available_addons(&pool).await.unwrap();
+        assert!(!adopted_offers.is_empty());
         // A checkout scan can observe the old owner before this adoption and finish later.
         super::super::mark_missing_checkout(&pool, BUNDLED_REPOSITORY_ID, &old_root, old_revision)
             .await
             .unwrap();
-        assert_eq!(list_local_available_addons(&pool).await.unwrap().len(), 4);
+        assert_eq!(
+            list_local_available_addons(&pool).await.unwrap(),
+            adopted_offers
+        );
         assert_eq!(std::fs::read(addon_manifest).unwrap(), contents);
         let installed = super::super::load_installed_addon(&pool, installed_id)
             .await

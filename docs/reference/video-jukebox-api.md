@@ -58,23 +58,75 @@ and can take a fitting slot in that repertoire. The configured channel
 collection remains the default before the first block is materialized and
 for external adapters using the v1 catalogue endpoint.
 
+The public XMLTV guide and the admin guide use the block name and scheduled
+start and finish when all guide-visible content comes from jukebox collections.
+Name each daypart in the Block editor. Requests can change the clip order
+within that listing. Current-song graphics still use the playing video.
+
 Different viewers can vote for the same clip. Each has a receipt. The first
 eligible approval reserves one slot. When the channel completes that airing,
 each outstanding vote for the clip shows **Played**.
 
-### Customize the on-air ticker
+### Choose the on-air graphics
 
-Installing the Video Jukebox add-on creates **Jukebox ticker** under **Graphics
-elements**. Open it to edit the ASS template. The `Crawl` style sets the text
-colour, font and outline. Keep `{{ JukeboxCrawl }}` in the Events section for
-the moving selection codes and titles. Each scheduled repertoire supplies its
-own codes. Add-on updates preserve the saved element.
+Install the **Video jukebox** package with graphics starters (0.3.0 or later).
+Open **Graphics elements** to edit its ticker, rotating card, catalogue pages,
+request alert and QR code. On the channel's **Jukebox** page, select a catalogue
+element and a request alert. Multiple channels can use the same elements.
+Duplicate an element when one channel needs its own edition. Package updates
+preserve edits and the identity of a renamed element.
 
-When a request is approved, the matching channel briefly replaces the moving
-ticker with its three-digit code. The code appears for three seconds within the
-video stream. The crawl then resumes. Automatically approved requests are
-announced on submission. For manually moderated channels, approval starts the
-notice. HLS viewers see it at their normal live playback delay.
+Video jukebox 0.3.3 also supplies editable song credits and a pair of corner
+graphics. Attach **Jukebox song title** to the channel decoration and disable
+generated music-video credits on that channel. For an alternating corner,
+attach **Jukebox alternating station logo** and **Jukebox alternating request
+QR** once and turn off the standalone QR switch and permanent watermark.
+Choose a transparent station image in the logo element or supply
+`JukeboxLogoPath` on its attachment. Both elements use the broadcast clock.
+The two Image elements alternate every 15 seconds. Edit their visibility
+expressions to change the interval. The QR image source is
+`qr:{{ JukeboxRequestUrl }}`. Size and placement use the normal Image controls.
+
+**Public request site (base URL)** defaults to the public viewer listener's
+address and port. With a wildcard listener, ErsatzRS uses the LAN address
+selected by the operating system. Enter a different base URL in the add-on
+settings for an external domain or reverse-proxy path prefix. Clearing this
+override restores the instance default. For a permanent standalone QR, enable
+**Show request QR code** on that channel. Both QR modes receive the
+channel-specific URL under that prefix at `jukebox/watch/{channel_id}`. No
+artwork is drawn when the URL is missing. Legacy subtitle designs can use both `{{ JukeboxQrLight }}`
+and `{{ JukeboxQrDark }}` vector paths from the supplied element when
+embedding the QR code in a custom ASS design. Move or scale the two layers
+together, retaining the four-module border. A graphics assignment can supply
+its own base address in the `JukeboxPublicBaseUrl` template variable. The
+host appends the current channel's viewer path to that address as well.
+
+The catalogue source receives the active edition's public codes, artists and
+titles. The ticker's `JukeboxLabel` and `JukeboxMove` lines format each entry,
+while `JukeboxGap` and `JukeboxSpeed` control separation and travel in
+script pixels and pixels per second. The card and page elements use
+`JukeboxPages` for row count, seconds per page and row spacing.
+`JukeboxPage` and `JukeboxRow` are editable ASS event templates. Pagination
+continues until every entry has appeared. Keep `{{ JukeboxCrawl }}` where
+the generated events belong in the ASS source.
+
+A `JukeboxRequest` line in the alert element configures message text
+(`{{ Code }}`, `{{ Artist }}`, `{{ Title }}`), font family, colour, type size
+as a percentage of the picture height, horizontal and vertical position, and
+whether to replace or overlay the catalogue. The package starts with an
+eight-second acknowledgement. Set `duration_ms` from 1000 to 30000. Approval
+captures the duration and public metadata for that notice. HLS viewers see it
+at their normal playback delay.
+
+To show a sequence, add a `stages` array to the request directive. Each
+stage has a `duration_ms` of at least 250 ms and a `text` template. The
+durations must add up to the directive's total `duration_ms`. With
+`replace` enabled, an empty stage hides the crawl and leaves the picture
+visible. A stream opened during an announcement joins the current stage.
+
+To show the current artist and title above the ticker, enable **Generate
+Subtitles** under the channel's **Music Video Credits Mode**. The built-in
+`_default.ass` template shows the card near the start of each clip.
 
 ### Set repeat intervals for rotation and requests
 

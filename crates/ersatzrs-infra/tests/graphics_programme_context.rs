@@ -369,13 +369,8 @@ async fn authored_subtitle_uses_the_native_programme_parser_and_preserves_its_so
     use ersatzrs_domain::{
         GraphicsElement, GraphicsElementConfig, GraphicsElementKind, SubtitleGraphicsConfig,
     };
-    use ersatzrs_ffmpeg::{FrameRate, FrameSize};
-    use ersatzrs_infra::{
-        graphics_template::GraphicsMedia,
-        playback::{
-            render_playback_graphics_overlays, PlaybackGraphicsRenderContext,
-            ResolvedPlaybackGraphicsElement,
-        },
+    use ersatzrs_infra::playback::{
+        render_playback_graphics_overlays, ResolvedPlaybackGraphicsElement,
     };
     let pool = fixture().await;
     let directory = tempfile::tempdir().unwrap();
@@ -394,7 +389,29 @@ async fn authored_subtitle_uses_the_native_programme_parser_and_preserves_its_so
         },
         variables: Some(r#"{"Caption":"Explicit caption"}"#.into()),
     };
-    let context = PlaybackGraphicsRenderContext {
+    let context = fixture_graphics_context();
+    let rendered = directory.path().join("rendered");
+    let artifacts = render_playback_graphics_overlays(&pool, &[graphics], &context, &rendered)
+        .await
+        .unwrap();
+    assert_eq!(artifacts.overlays.len(), 1);
+    let expected = "[Script Info]\nTitle: Film 1 / Explicit caption / Film 2\n";
+    for file in std::fs::read_dir(&rendered).unwrap() {
+        assert_eq!(
+            std::fs::read_to_string(file.unwrap().path()).unwrap(),
+            expected
+        );
+    }
+    assert_eq!(std::fs::read_to_string(source).unwrap(), template);
+    artifacts.shutdown().await;
+}
+
+fn fixture_graphics_context() -> ersatzrs_infra::playback::PlaybackGraphicsRenderContext {
+    use ersatzrs_ffmpeg::{FrameRate, FrameSize};
+    use ersatzrs_infra::{
+        graphics_template::GraphicsMedia, playback::PlaybackGraphicsRenderContext,
+    };
+    PlaybackGraphicsRenderContext {
         channel_id: 10,
         channel_number: "10".into(),
         render_time: common::fixed_time() + Duration::seconds(10),
@@ -409,19 +426,45 @@ async fn authored_subtitle_uses_the_native_programme_parser_and_preserves_its_so
         frame_size: FrameSize::new(320, 180),
         square_pixel_frame_size: FrameSize::new(320, 180),
         frame_rate: Some(FrameRate::new(25, 1).into()),
+    }
+}
+
+#[tokio::test]
+async fn request_qr_image_survives_first_tune_into_a_new_artifact_directory() {
+    use ersatzrs_domain::{GraphicsElement, GraphicsElementConfig, ImageGraphicsConfig};
+    use ersatzrs_infra::playback::{
+        render_playback_graphics_overlays, ResolvedPlaybackGraphicsElement,
     };
-    let rendered = directory.path().join("rendered");
-    let artifacts = render_playback_graphics_overlays(&pool, &[graphics], &context, &rendered)
+
+    let pool = fixture().await;
+    let directory = tempfile::tempdir().unwrap();
+    let rendered = directory.path().join("first-tune");
+    let mut image = ResolvedPlaybackGraphicsElement {
+        element: GraphicsElement {
+            id: 100,
+            name: "Request QR".into(),
+            config: GraphicsElementConfig::Image(ImageGraphicsConfig {
+                image: Some("qr:{{ JukeboxRequestUrl }}".into()),
+            }),
+            ..Default::default()
+        },
+        variables: Some(r#"{"JukeboxPublicBaseUrl":"https://music.example.test"}"#.into()),
+    };
+    let context = fixture_graphics_context();
+    let artifacts = render_playback_graphics_overlays(&pool, &[image.clone()], &context, &rendered)
         .await
         .unwrap();
     assert_eq!(artifacts.overlays.len(), 1);
-    let expected = "[Script Info]\nTitle: Film 1 / Explicit caption / Film 2\n";
-    for file in std::fs::read_dir(&rendered).unwrap() {
-        assert_eq!(
-            std::fs::read_to_string(file.unwrap().path()).unwrap(),
-            expected
-        );
-    }
-    assert_eq!(std::fs::read_to_string(source).unwrap(), template);
+    let bytes = std::fs::read(rendered.join("100-qr.pgm")).unwrap();
+    assert!(bytes.starts_with(b"P5\n"));
+    artifacts.shutdown().await;
+
+    image.variables = None;
+    let unused = directory.path().join("unbound-channel");
+    let artifacts = render_playback_graphics_overlays(&pool, &[image], &context, &unused)
+        .await
+        .unwrap();
+    assert!(artifacts.overlays.is_empty());
+    assert!(!unused.join("100-qr.pgm").exists());
     artifacts.shutdown().await;
 }

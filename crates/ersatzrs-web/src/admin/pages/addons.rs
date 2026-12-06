@@ -798,10 +798,6 @@ fn AddonDetailIsland(
                 .collect::<BTreeMap<_, _>>()
         })
         .unwrap_or_default();
-    let jukebox_viewer = installed.as_ref().is_some_and(|item| {
-        item.manifest
-            .has_capability(ersatzrs_addon_contract::CAPABILITY_JUKEBOX_VIEWER_V1)
-    });
     let setting_definitions = installed
         .as_ref()
         .map(|item| item.manifest.settings.clone())
@@ -910,7 +906,10 @@ fn AddonDetailIsland(
                 <div class=style::settings_grid>
                     {setting_definitions.into_iter().map(|definition| setting_editor(
                         addon_id_for_settings.clone(),
-                        jukebox_viewer && ersatzrs_addon_contract::is_jukebox_cooldown_key(&definition.key),
+                        installed.as_ref().is_some_and(|item| {
+                            item.manifest.is_jukebox_cooldown_setting(&definition.key)
+                                || item.manifest.is_jukebox_graphics_setting(&definition.key)
+                        }),
                         definition.clone(),
                         stored.get(&definition.key).cloned(),
                         feedback,
@@ -1173,7 +1172,7 @@ fn format_check_timestamp(value: &str) -> String {
 
 fn setting_editor(
     addon_id: String,
-    host_cooldown: bool,
+    host_setting: bool,
     definition: AddonSettingDefinition,
     stored: Option<AddonSettingRow>,
     feedback: AddonDetailFeedback,
@@ -1185,7 +1184,7 @@ fn setting_editor(
     Effect::new(move |_| match action.value().get() {
         Some(Ok(())) => {
             feedback.saving.set(false);
-            if host_cooldown {
+            if host_setting {
                 message.set(tr(TextKey::Saved).to_owned());
                 return;
             }
@@ -1234,6 +1233,7 @@ fn setting_editor(
     );
     let label = localized(&definition.label);
     let key = definition.key.clone();
+    let host_cooldown = host_setting && ersatzrs_addon_contract::is_jukebox_cooldown_key(&key);
     let input_id = format!("addon-setting-{key}");
     let label_for = input_id.clone();
     let kind_id = format!("{input_id}-kind");

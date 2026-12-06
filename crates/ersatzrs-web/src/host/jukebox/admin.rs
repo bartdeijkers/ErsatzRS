@@ -140,6 +140,10 @@ struct Publication {
 }
 #[derive(Deserialize)]
 struct Configuration {
+    #[serde(default)]
+    show_request_qr: bool,
+    catalogue_graphic_id: Option<i64>,
+    request_graphic_id: Option<i64>,
     collection_id: i64,
     #[serde(default)]
     automatic_approval: bool,
@@ -193,12 +197,17 @@ async fn save(
             .into_iter()
             .find(|c| c.collection_id == input.collection_id)
             .ok_or(ViewerError::Unavailable)?;
-        viewer::bind(
+        viewer::bind_graphic(
             &state.pool,
             id,
             input.collection_id,
             &collection.addon_id,
             input.automatic_approval,
+            viewer::ChannelGraphics {
+                catalogue: input.catalogue_graphic_id.filter(|id| *id != 0),
+                request: input.request_graphic_id.filter(|id| *id != 0),
+                show_request_qr: input.show_request_qr,
+            },
         )
         .await
     }

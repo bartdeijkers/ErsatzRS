@@ -1,9 +1,15 @@
 use super::*;
 
+const ROBOTO_STYLE: &str =
+    "Style: Crawl,Roboto,35,&H0000CCFF,&H0000CCFF,&H8000CCFF,&H90000000,0,0,0,0,100,100,0.5,0,1,1.5,0,4,0,0,0,1";
+
 #[test]
 fn jukebox_ticker_uses_stable_codes_literal_metadata_and_the_frame_clock() {
-    let (events, cycle) =
-        crawl([("019", "As {seen}", "Artist"), ("006", "Deux\n\\N", "")].into_iter()).unwrap();
+    let (events, cycle) = crawl(
+        [("019", "As {seen}", "Artist"), ("006", "Deux\n\\N", "")].into_iter(),
+        ROBOTO_STYLE,
+    )
+    .unwrap();
     let geometry = region(FrameSize::new(1920, 1080));
     let input = lavfi_input(
         Path::new("jukebox-ticker.ass"),
@@ -11,7 +17,7 @@ fn jukebox_ticker_uses_stable_codes_literal_metadata_and_the_frame_clock() {
         geometry,
         "30000/1001",
         3500,
-        i64::from(cycle) * 10,
+        cycle * 10,
     );
     let with_notice = notice_input(
         &input,
@@ -36,11 +42,56 @@ async fn starter_script(entries: &[(&str, &str, &str)]) -> (String, i64) {
     .fetch_one(&pool)
     .await
     .unwrap();
-    let (events, cycle) = crawl(entries.iter().copied()).unwrap();
-    (
-        template.replace("{{ JukeboxCrawl }}", &events),
-        i64::from(cycle) * 10,
-    )
+    let (events, cycle) = crawl(entries.iter().copied(), &template).unwrap();
+    (template.replace("{{ JukeboxCrawl }}", &events), cycle * 10)
+}
+
+#[tokio::test]
+#[ignore = "requires FFmpeg with libass"]
+async fn jukebox_ticker_renders_tight_gaps_after_narrow_and_wide_titles() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("ticker.ass");
+    let metrics = CrawlMetrics::for_template(ROBOTO_STYLE).unwrap();
+    let frame = FrameSize::new(1280, 896);
+    for title in ["IIIIIIIIIIII", "WWWWWWWWWWWW", "À L'ÉTÉ"] {
+        let (script, period) = starter_script(&[("001", title, ""), ("999", "Next", "")]).await;
+        std::fs::write(&file, script).unwrap();
+        let input = lavfi_input(
+            &file,
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts"),
+            region(frame),
+            "25",
+            0,
+            period,
+        );
+        let pixels = ffmpeg(&[
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            &input,
+            "-frames:v",
+            "1",
+            "-pix_fmt",
+            "rgba",
+            "-f",
+            "rawvideo",
+            "pipe:1",
+        ])
+        .await;
+        let width = usize::try_from(frame.width).unwrap();
+        let occupied = |x: usize| {
+            pixels
+                .chunks_exact(width * 4)
+                .any(|line| line[x * 4 + 3] > 128)
+        };
+        let boundary = usize::try_from(metrics.advance(&format!("001  {title} •"))).unwrap();
+        let previous = (0..boundary).rfind(|&x| occupied(x)).unwrap();
+        let following = (boundary..boundary + 12).find(|&x| occupied(x)).unwrap();
+        let gap = following - previous - 1;
+        assert!((8..=34).contains(&gap), "gap after {title:?} was {gap}px");
+    }
 }
 
 #[tokio::test]
@@ -217,4 +268,94 @@ async fn ffmpeg(arguments: &[impl AsRef<std::ffi::OsStr>]) -> Vec<u8> {
         String::from_utf8_lossy(&output.stderr)
     );
     output.stdout
+}
+
+#[test]
+fn catalogue_pages_keep_all_codes_and_use_element_timing() {
+    let source = r"; JukeboxPages: {}
+; JukeboxPage: page {{ Page }}/{{ Pages }} {{ Start }} to {{ End }}
+; JukeboxRow: {{ Row }} {{ Y }} {{ Code }} {{ Artist }} {{ Title }}";
+    let entries: Vec<_> = (1..=241).map(|id| format!("{id:03}")).collect();
+    let (events, period) = presentation::pages(
+        entries
+            .iter()
+            .map(|code| (code.as_str(), "Title", "Artist")),
+        source,
+        r#"{"rows":12,"seconds":7,"top":80,"row_height":20}"#,
+    )
+    .unwrap();
+    assert!(events.contains("page 21/21 0:02:20.00 to 0:02:27.00\n1 80 241 Artist Title"));
+    assert_eq!(events.lines().count(), 241 + 21);
+    assert_eq!(period, 14700);
+}
+
+#[test]
+fn same_graphic_resolves_each_channels_public_request_url() {
+    use crate::jukebox_viewer::public_request_url;
+    let base = "https://music.example.test/tv/";
+    for channel in [16, 25] {
+        assert_eq!(
+            public_request_url(base, channel),
+            Some(format!("{base}jukebox/watch/{channel}"))
+        );
+    }
+    for invalid in [
+        "",
+        "/music",
+        "file:///tmp",
+        "https://user@example.test",
+        "https://example.test/?token=secret",
+    ] {
+        assert!(public_request_url(invalid, 16).is_none());
+    }
+}
+
+#[test]
+fn qr_image_keeps_four_quiet_modules_and_the_channels_own_code() {
+    let code = |channel| {
+        let url = crate::jukebox_viewer::public_request_url("https://music.example.test", channel)
+            .unwrap();
+        presentation::qr_code(&url).unwrap()
+    };
+    let first = code(1);
+    let image = presentation::qr_image(&first);
+    assert_ne!(image, presentation::qr_image(&code(2)));
+    let width = (usize::try_from(first.size()).unwrap() + 8) * 4;
+    let header = format!("P5\n{width} {width}\n255\n");
+    let pixels = image.strip_prefix(header.as_bytes()).unwrap();
+    assert_eq!(pixels.len(), width * width);
+    for (y, row) in pixels.chunks_exact(width).enumerate() {
+        for (x, pixel) in row.iter().enumerate() {
+            if x < 16 || y < 16 || x >= width - 16 || y >= width - 16 {
+                assert_eq!(*pixel, 255);
+            }
+        }
+    }
+    assert_eq!(pixels[16 * width + 16], 0);
+    assert!(presentation::qr_code("").is_none());
+    assert!(presentation::qr_code(&"a".repeat(1025)).is_none());
+}
+
+#[test]
+fn announcement_stages_follow_the_approval_clock() {
+    let template = r#"; JukeboxRequest: {"duration_ms":8000,"stages":[{"duration_ms":1000,"text":""},{"duration_ms":5000,"text":"{{ Code }}"},{"duration_ms":1000,"text":"bedankt!"},{"duration_ms":1000,"text":""}]}"#;
+    let style = super::parse_request(template).unwrap().unwrap();
+    for (elapsed, expected) in [
+        (0, "\u{00a0}"),
+        (999, "\u{00a0}"),
+        (1000, "{{ Code }}"),
+        (5999, "{{ Code }}"),
+        (6000, "bedankt!"),
+        (6999, "bedankt!"),
+        (7000, "\u{00a0}"),
+        (7999, "\u{00a0}"),
+        (8000, "\n"),
+    ] {
+        assert_eq!(style.text_at(elapsed), expected);
+    }
+    assert!(super::parse_request(&template.replace("8000", "7000")).is_err());
+    assert_eq!(
+        super::parse_request("{}").unwrap().unwrap().text_at(1000),
+        "{{ Code }}"
+    );
 }

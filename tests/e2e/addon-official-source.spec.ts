@@ -57,7 +57,7 @@ for (const javaScriptEnabled of [true, false]) {
       await expect(source).toContainText('The last check failed. The previous catalog remains available.');
       await expect(source).toContainText('Bundled with ErsatzRS');
       await page.goto(browse);
-      await expect(offers).toHaveCount(4);
+      await expect(offers).toHaveCount(6);
       if (javaScriptEnabled) {
         expect(installed()).toBeUndefined();
         const db = new DatabaseSync(isolatedWebHost.databasePath, { readOnly: true });

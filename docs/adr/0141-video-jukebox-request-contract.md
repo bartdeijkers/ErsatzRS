@@ -77,6 +77,12 @@ rotation and check again at the next clip. Restore each source from its latest
 verified draw before the change. Recheck the claim and timing when the playout
 writer publishes the shared channel schedule.
 
+Publish a dedicated jukebox block as one programme in XMLTV and the admin
+guide, using its name and materialized guide boundaries. Determine whether
+the block qualifies from the source collections of its guide-visible items.
+Keep individual playout items available for delivery receipts and on-air
+song metadata. Mixed and ordinary blocks retain their configured guide behavior.
+
 Claim the oldest eligible Accepted request and materialize its playout item,
 request link, Queued transition and event in one SQLite transaction. Enforce
 unique request ownership in storage. Concurrent refreshes and retries must

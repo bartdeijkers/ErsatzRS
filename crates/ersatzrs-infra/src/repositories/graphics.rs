@@ -87,76 +87,84 @@ impl GraphicsRepository for SqliteGraphicsRepository {
     }
 
     async fn create_element(&self, element: &GraphicsElement) -> Result<EntityId> {
-        let result = sqlx::query(
-            r#"INSERT INTO "GraphicsElement" (
-                "Name", "Kind", "Path", "ZIndex",
-                "OpacityPercent", "OpacityExpression", "Location",
-                "HorizontalMarginPercent", "VerticalMarginPercent",
-                "LocationX", "LocationY", "Scale", "ScaleWidthPercent",
-                "PlaceWithinSourceContent", "EpgEntries", "Config"
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
-        )
-        .bind(&element.name)
-        .bind(encode_enum(element.kind))
-        .bind(&element.path)
-        .bind(element.z_index)
-        .bind(element.opacity_percent)
-        .bind(&element.opacity_expression)
-        .bind(encode_enum(element.location))
-        .bind(element.horizontal_margin_percent)
-        .bind(element.vertical_margin_percent)
-        .bind(element.location_x)
-        .bind(element.location_y)
-        .bind(element.scale)
-        .bind(element.scale_width_percent)
-        .bind(element.place_within_source_content)
-        .bind(element.epg_entries)
-        .bind(
-            serde_json::to_string(&element.config)
-                .expect("graphics element config should serialize"),
-        )
-        .execute(&self.0)
-        .await
-        .repository()?;
-        Ok(crate::db::last_insert_id(result))
+        insert_graphics_element(&self.0, element).await
     }
 
     async fn upsert_element(&self, element: &GraphicsElement) -> Result<()> {
-        sqlx::query(upsert_sql!(
-            r#"INSERT INTO "GraphicsElement" (
+        upsert_graphics_element(&self.0, element).await
+    }
+}
+
+pub(crate) async fn upsert_graphics_element<'e>(
+    executor: impl sqlx::Executor<'e, Database = crate::db::Db>,
+    element: &GraphicsElement,
+) -> Result<()> {
+    sqlx::query(upsert_sql!(
+        r#"INSERT INTO "GraphicsElement" (
                 "Id", "Name", "Kind", "Path", "ZIndex",
                 "OpacityPercent", "OpacityExpression", "Location",
                 "HorizontalMarginPercent", "VerticalMarginPercent",
                 "LocationX", "LocationY", "Scale", "ScaleWidthPercent",
                 "PlaceWithinSourceContent", "EpgEntries", "Config"
              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
-            &[&["Id"]],
-        ))
-        .bind(element.id)
-        .bind(&element.name)
-        .bind(encode_enum(element.kind))
-        .bind(&element.path)
-        .bind(element.z_index)
-        .bind(element.opacity_percent)
-        .bind(&element.opacity_expression)
-        .bind(encode_enum(element.location))
-        .bind(element.horizontal_margin_percent)
-        .bind(element.vertical_margin_percent)
-        .bind(element.location_x)
-        .bind(element.location_y)
-        .bind(element.scale)
-        .bind(element.scale_width_percent)
-        .bind(element.place_within_source_content)
-        .bind(element.epg_entries)
-        .bind(
-            serde_json::to_string(&element.config)
-                .expect("graphics element config should serialize"),
-        )
-        .execute(&self.0)
-        .await
-        .repository()?;
-        Ok(())
-    }
+        &[&["Id"]],
+    ))
+    .bind(element.id)
+    .bind(&element.name)
+    .bind(encode_enum(element.kind))
+    .bind(&element.path)
+    .bind(element.z_index)
+    .bind(element.opacity_percent)
+    .bind(&element.opacity_expression)
+    .bind(encode_enum(element.location))
+    .bind(element.horizontal_margin_percent)
+    .bind(element.vertical_margin_percent)
+    .bind(element.location_x)
+    .bind(element.location_y)
+    .bind(element.scale)
+    .bind(element.scale_width_percent)
+    .bind(element.place_within_source_content)
+    .bind(element.epg_entries)
+    .bind(serde_json::to_string(&element.config).expect("graphics element config should serialize"))
+    .execute(executor)
+    .await
+    .repository()?;
+    Ok(())
+}
+
+pub(crate) async fn insert_graphics_element<'e>(
+    executor: impl sqlx::Executor<'e, Database = crate::db::Db>,
+    element: &GraphicsElement,
+) -> Result<EntityId> {
+    let result = sqlx::query(
+        r#"INSERT INTO "GraphicsElement" (
+                "Name", "Kind", "Path", "ZIndex",
+                "OpacityPercent", "OpacityExpression", "Location",
+                "HorizontalMarginPercent", "VerticalMarginPercent",
+                "LocationX", "LocationY", "Scale", "ScaleWidthPercent",
+                "PlaceWithinSourceContent", "EpgEntries", "Config"
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+    )
+    .bind(&element.name)
+    .bind(encode_enum(element.kind))
+    .bind(&element.path)
+    .bind(element.z_index)
+    .bind(element.opacity_percent)
+    .bind(&element.opacity_expression)
+    .bind(encode_enum(element.location))
+    .bind(element.horizontal_margin_percent)
+    .bind(element.vertical_margin_percent)
+    .bind(element.location_x)
+    .bind(element.location_y)
+    .bind(element.scale)
+    .bind(element.scale_width_percent)
+    .bind(element.place_within_source_content)
+    .bind(element.epg_entries)
+    .bind(serde_json::to_string(&element.config).expect("graphics element config should serialize"))
+    .execute(executor)
+    .await
+    .repository()?;
+    Ok(crate::db::last_insert_id(result))
 }
 
 fn map_element(row: &DbRow) -> Result<GraphicsElement> {

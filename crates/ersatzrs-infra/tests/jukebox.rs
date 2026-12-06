@@ -67,7 +67,7 @@ async fn jukebox_on_air_requests_queue_on_first_approval() {
            VALUES ('viewer','1',1,'digest','digest','{"capabilities":[{"id":"jukebox.viewer.v1"}]}','fixture','2026-01-01','2026-01-01');
            INSERT INTO JukeboxEdition(CollectionId,AddonId,ContentSha256,Generation,Document)
            VALUES(1,'viewer','digest','test','{"entries":[{"media_item_id":1,"code":"003"},{"media_item_id":11,"code":"005"}]}');
-           INSERT INTO JukeboxViewerBinding VALUES(1,1,1);"#,
+           INSERT INTO JukeboxViewerBinding(ChannelId,CollectionId,AutomaticApproval) VALUES(1,1,1);"#,
     )
     .execute(&pool)
     .await
@@ -80,8 +80,8 @@ async fn jukebox_on_air_requests_queue_on_first_approval() {
             .unwrap(),
     );
     let announcements = || {
-        sqlx::query_as::<_, (i64, i64, String, i64)>(
-            "SELECT ChannelId,CollectionId,Code,StartMs FROM JukeboxOnAirRequest ORDER BY StartMs",
+        sqlx::query_as::<_, (i64, i64, String, i64, i64)>(
+            "SELECT ChannelId,CollectionId,Code,StartMs,DurationMs FROM JukeboxOnAirRequest ORDER BY StartMs",
         )
         .fetch_all(&pool)
     };
@@ -111,8 +111,8 @@ async fn jukebox_on_air_requests_queue_on_first_approval() {
     assert_eq!(
         announcements().await.unwrap(),
         [
-            (1, 1, "005".to_owned(), start),
-            (1, 1, "003".to_owned(), start + 3000)
+            (1, 1, "005".to_owned(), start, 5000),
+            (1, 1, "003".to_owned(), start + 5000, 5000)
         ]
     );
     let later = Submission {
@@ -124,7 +124,7 @@ async fn jukebox_on_air_requests_queue_on_first_approval() {
         .unwrap();
     assert_eq!(
         announcements().await.unwrap(),
-        [(1, 1, "005".to_owned(), start + 10_000)]
+        [(1, 1, "005".to_owned(), start + 10_000, 5000)]
     );
 }
 
@@ -1037,3 +1037,41 @@ mod artist_membership;
 mod clip_boundary;
 #[path = "jukebox/cooldowns.rs"]
 mod cooldowns;
+
+#[tokio::test]
+async fn jukebox_install_preserves_edits_and_reseeds_only_missing_graphics() {
+    let pool = common::test_db().await;
+    let manifest = serde_json::json!({
+        "capabilities":[{"id":"jukebox.viewer.v1"}],
+        "jukebox_graphics":{
+            "ticker":{"name":"Jukebox ticker","template":"package crawl"},
+            "request":{"name":"Jukebox request","template":"package alert"},
+            "qr":{"name":"Jukebox QR","template":"package QR"}
+        }
+    });
+    sqlx::query("INSERT INTO AddonInstallation(AddonId,Version,Enabled,PackageSha256,ContentSha256,ManifestJson,InstallPath,InstalledAt,UpdatedAt) VALUES ('viewer','1',1,'digest','digest',?,'fixture','2026-01-01','2026-01-01')")
+        .bind(manifest.to_string()).execute(&pool).await.unwrap();
+    let elements = || {
+        sqlx::query_as::<_, (i64, String, String)>(
+            "SELECT Id,Name,Config->>'$.template' FROM GraphicsElement ORDER BY Id",
+        )
+        .fetch_all(&pool)
+    };
+    let initial = elements().await.unwrap();
+    assert_eq!(initial.len(), 3);
+    assert_eq!(initial[0].2, "package crawl");
+    let qr = initial.iter().find(|r| r.1 == "Jukebox QR").unwrap().0;
+    sqlx::query("UPDATE GraphicsElement SET Name='Request link',Config=json_set(Config,'$.template','operator QR') WHERE Id=?").bind(qr).execute(&pool).await.unwrap();
+    sqlx::query("DELETE FROM GraphicsElement WHERE Name='Jukebox request'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE AddonInstallation SET ManifestJson=ManifestJson WHERE AddonId='viewer'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let updated = elements().await.unwrap();
+    assert_eq!(updated.len(), 3);
+    assert!(updated.contains(&(qr, "Request link".into(), "operator QR".into())));
+    assert!(updated.iter().any(|r| r.2 == "package alert"));
+}

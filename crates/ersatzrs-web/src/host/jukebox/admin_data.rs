@@ -186,6 +186,11 @@ pub(crate) fn channel(id: i64, after: i64) -> Result<Option<ChannelDesk>, String
             requests.push((row.id, title, row.state));
         }
         Ok(Some(ChannelDesk {
+            show_request_qr: binding.as_ref().is_some_and(|b| b.show_request_qr),
+            request_graphic_id: binding.as_ref().and_then(|b| b.request_graphic_id),
+            alerts: viewer::catalogue_graphics(&state.pool, true).await?,
+            graphic_id: binding.as_ref().and_then(|b| b.catalogue_graphic_id),
+            graphics: viewer::catalogue_graphics(&state.pool, false).await?,
             name: settings.name,
             collections,
             current: binding.as_ref().map(|b| b.collection_id),

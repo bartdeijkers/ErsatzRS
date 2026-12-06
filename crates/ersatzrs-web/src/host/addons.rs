@@ -412,6 +412,16 @@ impl AddonRuntime for NativeAddonRuntime {
                 .collect();
             let requires_source_adoption = value.requires_source_adoption();
             let mut manifest = value.manifest;
+            if manifest.is_jukebox_graphics_setting("PUBLIC_BASE_URL") {
+                if let Some(field) = manifest
+                    .settings
+                    .iter_mut()
+                    .find(|s| s.key == "PUBLIC_BASE_URL")
+                {
+                    field.default = ersatzrs_infra::jukebox_viewer::default_viewer_base_url()
+                        .map(str::to_owned);
+                }
+            }
             ersatzrs_infra::addon_media_storage::apply_effective_storage_default(
                 &mut manifest,
                 &stored_settings,

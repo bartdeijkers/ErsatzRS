@@ -48,7 +48,8 @@ async function verify(origin, graphicId) {
     await expect(template).toHaveValue(/&H0000FF00/);
     const interactive = await browser.newPage({ locale: "en-US" });
     await interactive.goto(origin + "/blocks/22");
-    await interactive.locator(".block-editor-js tbody tr").first().click();
+    await interactive.waitForFunction(() => window.__ersatzrs_hydrated === true);
+    await interactive.locator(".block-editor-js tbody tr").first().locator("td").first().click();
     await interactive.locator(".block-editor-js details > summary").filter({ hasText: "Smart Shuffle" }).click();
     const linked = interactive.getByRole("combobox", { name: "Spacing preset", exact: true });
     await expect(linked).toBeEnabled();

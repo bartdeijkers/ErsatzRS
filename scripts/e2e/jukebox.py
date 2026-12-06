@@ -8,6 +8,7 @@ import http.client
 import json
 import os
 import re
+import runpy
 from pathlib import Path
 import secrets
 import socket
@@ -73,7 +74,13 @@ def ledger_diagnostics(root):
 @contextlib.contextmanager
 def host(server, env, root, port):
     with (root / "server.log").open("ab") as log:
-        proc = subprocess.Popen([server], env=env, stdout=log, stderr=log)
+        kwargs = {}
+        if os.name == "nt":
+            info = subprocess.STARTUPINFO()
+            info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            kwargs.update(creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=info)
+            env = dict(env, TEMP=str(root), TMP=str(root))
+        proc = subprocess.Popen([server], env=env, stdout=log, stderr=log, **kwargs)
         def ready():
             if proc.poll() is not None:
                 raise RuntimeError(f"fixture host exited with {proc.returncode}")
@@ -89,17 +96,28 @@ def host(server, env, root, port):
             ledger_diagnostics(root)
             raise
         finally:
-            proc.terminate()
             try:
-                proc.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
+                if os.name == "nt" and proc.poll() is None:
+                    # Use the packaged launcher's Ctrl+C contract so the live
+                    # encoder drains and releases the fixture's input file.
+                    gate = Path(__file__).resolve().parents[1] / "release" / "qualify-official-addon-host.py"
+                    runpy.run_path(str(gate))["graceful_windows"](proc.pid)
+                else:
+                    proc.terminate()
+                proc.wait(timeout=20)
+            finally:
+                if proc.poll() is None:
+                    if os.name == "nt":
+                        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                                       capture_output=True, timeout=15, check=False)
+                    else:
+                        proc.kill()
+                    proc.wait(timeout=15)
 
 
 def seed(db, clip, start, duration):
     # This database is created exclusively for this run by the real host.
-    with sqlite3.connect(db) as conn:
+    with contextlib.closing(sqlite3.connect(db)) as conn, conn:
         conn.execute("PRAGMA foreign_keys=ON")
         conn.executescript("""
             INSERT INTO MediaSource (Id) VALUES (10);
@@ -217,7 +235,7 @@ def exercise(server, ffmpeg, root, mode, next_folder):
         start = dt.datetime.now(dt.timezone.utc).replace(second=0, microsecond=0) + dt.timedelta(minutes=5)
         seed(db, clip, start, duration)
         if mode in ("hls", "next"):
-            with sqlite3.connect(db) as conn:
+            with contextlib.closing(sqlite3.connect(db)) as conn, conn:
                 conn.execute("UPDATE Channel SET StreamingMode=4, StreamingEngine=? WHERE Id=1", (int(mode == "next"),))
         request(port, "PUT", f"{control}/channels/1/collection", operator, {"collection_id": 10})
         sources = []
@@ -241,7 +259,7 @@ def exercise(server, ffmpeg, root, mode, next_folder):
     with host(server, env, root, port):
         path = f'{requests}/{first["id"]}'
         wait_for(lambda: request(port, "GET", path, sources[0])["state"] == "Queued", 90, "durable claim after restart")
-        with sqlite3.connect(db) as conn:
+        with contextlib.closing(sqlite3.connect(db)) as conn, conn:
             claims = conn.execute("SELECT Id,Start,Finish FROM PlayoutItem WHERE JukeboxRequestId=?", (first["id"],)).fetchall()
         assert len(claims) == 1
         scheduled = dt.datetime.fromisoformat(claims[0][1]).replace(tzinfo=dt.timezone.utc)
@@ -255,7 +273,7 @@ def exercise(server, ffmpeg, root, mode, next_folder):
             return request(port, "GET", path, sources[0])["state"]
         received = consume_channel(port, mode, status, duration)
         wait_for(lambda: status() == "Played", 5, "confirmed playback")
-        with sqlite3.connect(db) as conn:
+        with contextlib.closing(sqlite3.connect(db)) as conn, conn:
             events = conn.execute("SELECT State FROM JukeboxEvent WHERE RequestId=? ORDER BY Id", (first["id"],)).fetchall()
             assert [row[0] for row in events] == ["Pending", "Accepted", "Queued", "Playing", "Played"]
             assert conn.execute("SELECT COUNT(*) FROM PlayoutItem WHERE JukeboxRequestId=?", (first["id"],)).fetchone()[0] == 1

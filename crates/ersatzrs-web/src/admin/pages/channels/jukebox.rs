@@ -30,6 +30,11 @@ pub(crate) struct Published {
 }
 
 pub(crate) struct ChannelDesk {
+    pub(crate) alerts: Vec<(i64, String)>,
+    pub(crate) request_graphic_id: Option<i64>,
+    pub(crate) show_request_qr: bool,
+    pub(crate) graphics: Vec<(i64, String)>,
+    pub(crate) graphic_id: Option<i64>,
     pub(crate) name: String,
     pub(crate) collections: Vec<(i64, String)>,
     pub(crate) current: Option<i64>,
@@ -199,6 +204,19 @@ pub fn ChannelJukeboxPage() -> impl IntoView {
                         <option value="" selected=selected.is_none()>{tr(TextKey::SelectCollection)}</option>
                         {desk.collections.into_iter().map(|(c,name)|view!{<option value=c.to_string() selected={Some(c)==selected}>{name}</option>}).collect_view()}
                     </select></label>
+                    <label class=style::field><span class=style::label>{tr(TextKey::GraphicsElement)}</span>
+                        <select class=style::select name="catalogue_graphic_id">
+                            <option value="0" selected=desk.graphic_id.is_none()>{tr(TextKey::ItemPackageDefault)}</option>
+                            {desk.graphics.into_iter().map(|(g,name)|view!{<option value=g.to_string() selected={Some(g)==desk.graphic_id}>{name}</option>}).collect_view()}
+                        </select>
+                    </label>
+                    <label class=style::field><span class=style::label>{tr(TextKey::JukeboxRequestGraphic)}</span>
+                        <select class=style::select name="request_graphic_id">
+                            <option value="0" selected=desk.request_graphic_id.is_none()>{tr(TextKey::ItemPackageDefault)}</option>
+                            {desk.alerts.into_iter().map(|(g,name)|view!{<option value=g.to_string() selected={Some(g)==desk.request_graphic_id}>{name}</option>}).collect_view()}
+                        </select>
+                    </label>
+                    <label class=style::checkbox_label><input type="checkbox" name="show_request_qr" value="true" checked=desk.show_request_qr/>" "{tr(TextKey::JukeboxShowRequestQr)}</label>
                     <label class=style::checkbox_label><input type="checkbox" name="automatic_approval" value="true" checked=desk.automatic/>" "{tr(TextKey::JukeboxAutoApproval)}</label>
                     <p><button class=style::btn_primary type="submit">{tr(TextKey::Save)}</button></p>
                 </form>})}

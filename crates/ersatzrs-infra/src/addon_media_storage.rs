@@ -764,6 +764,7 @@ mod tests {
                 suggested_reference: None,
             }],
             media_list_storage: Some(storage.clone()),
+            jukebox_graphics: std::collections::BTreeMap::new(),
             default_source_hosts: Vec::new(),
             panels: Vec::new(),
         };

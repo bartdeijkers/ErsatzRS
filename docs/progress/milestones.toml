@@ -20462,13 +20462,13 @@ depends_on = ['p10b-06']
 acceptance = """
 While a synthetic clip is on air, request another clip. Decode the same public
 stream before, during and after the notice. The crawl yields to the requested
-three-digit code for about three seconds, then returns without interrupting
+three-digit code for about five seconds, then returns without interrupting
 the underlying video. Prove approval, channel and collection scope,
 idempotency, and expiry. Exercise native direct MPEG-TS, native HLS and the
 Next canvas path.
 """
 evidence = """
-The isolated WSL2 host used five generated clips, FFmpeg 9.0.0, and a fresh
+The initial isolated WSL2 host used five generated clips, FFmpeg 9.0.0, and a fresh
 SQLite database for each delivery mode. Native direct MPEG-TS, native HLS and
 managed Next HLS (0.2.9-e9c1a7be-ersatzrs.1) each decoded the moving crawl,
 centered code 005 for 3.0 seconds and the restored crawl on one continuous
@@ -20479,6 +20479,80 @@ The general streaming smoke and all 93 TSDuck playback checks passed.
 All 26 focused Rust tests and strict infra Clippy passed. The new tests
 cover approval, idempotency, exact expiry and the channel and repertoire
 boundary. The reviewed FFmpeg snapshot includes the live switch filter.
+
+The 2026-12-05 duration change repeated the three on-air trials with a fresh
+SQLite database per host. Native direct MPEG-TS, native HLS and managed Next
+each decoded code 005 for 5.0 seconds before the crawl returned, with the
+original synthetic clip visible throughout.
+
+The local manifest-v7 viewer package supplies editable catalogue, request and
+QR elements. In isolated WSL2 direct MPEG-TS, native HLS and qualified Next HLS
+(0.2.8-9d4635cf-ersatzrs.2), an independent QR decoder opened the channel's
+public request form from the video frame. All three decoded the package's
+eight-second acknowledgement and the returning crawl. Saving the card and page
+elements through the channel form changed the direct-stream picture. A focused
+241-entry regression produced all 21 catalogue pages at the configured interval.
+Install and reinstallation preserved edits and restored a missing starter.
+Chromium saved the base URL in the installed add-on's settings, reloaded its
+value, and the same enabled add-on supplied the decoded request link. The
+package and host were exercised locally; distribution is separate.
+Two further WSL2 direct-stream trials verified the instance default with a
+concrete listener and a wildcard listener on an isolated routed LAN. Chromium
+read the prefilled base, saved an override and cleared it; the frame QR opened
+the current channel's request page with no persisted override in either case.
+On an isolated WSL2 native HLS channel, the graphics editor saved a four-stage
+request alert. One viewer decoded 1.0 seconds of clear picture, the requested
+code for 5.0 seconds, "bedankt!" for 1.0 second and another 1.0 seconds of
+clear picture, followed by the moving crawl. The synthetic clip continued
+throughout. Reproduce with jukebox_clip_change.py --on-air-sequence and the
+viewer package manifest.
+The same native HLS fixture verified that its XMLTV block title and full
+scheduled window survived a request. A separate WSL2 viewer stayed connected
+for 26 minutes and 29 seconds; three distinct votes each reached Played
+and produced a matching decoded clip. The ordinary MPEG-TS and HLS smoke
+also passed.
+A Windows beta 3 candidate served named hourly blocks in the admin guide and
+public XMLTV before and after three public votes spaced five minutes apart.
+All three receipts reached Played and each source clip matched the recorded
+stream. Two alerts followed the configured four stages. The third vote arrived
+during an encoder error slate and its alert was absent. That Windows build
+failed at two clip ends and repeated already served
+airtime in its recovery slate. An isolated Windows producer interrupted after
+12 seconds confirmed the original full-duration slate.
+A bounded native FFmpeg replay of a previously stalled source with its live
+graphics completed 68 segments (271.021 seconds). The test process tree peaked
+at 1,579 MiB of private committed memory. This isolates the encoder case from
+the end-to-end Windows session.
+On the repaired Windows host in an isolated profile, interrupting a synthetic
+82.432-second slot after 12.000 seconds produced a 70.432-second recovery
+slate. Suspending its encoder near the end of another slot was detected and
+recovered in 19.34 seconds, with a 6.464-second slate after 76.000 seconds
+of published video. A separate decoded request showed the configured four
+stages and returning crawl, and XMLTV retained the scheduled programme.
+After the Windows update, one viewer received 314 consecutive HLS segments
+across five clips in a 20-minute trial. All 1,251.602 seconds of video and
+audio decoded. The largest segment arrival interval was 6.37 seconds, peak
+encoder private commit was 1,564 MiB and no error slate or stall occurred.
+The public guide contained 25 hourly programmes and the admin guide showed
+26 programme blocks. No additional public votes were submitted in this repeat.
+Packet inspection found a 3.833 ms backwards video timestamp and one repeated
+audio timestamp across two clip boundaries; no media segment was missing.
+The isolated mixed-rate HLS fixture reproduced a 933-tick video overlap on
+the previous WSL host. The repair uses the published packet ends at the cut
+and preserves the transport clock origin with multichannel AC-3. Across four
+changes of frame rate, 2,651 audio and video packets in 14 public segments
+passed the duration and gap checks. All 151 focused HLS tests, the IPTV smoke
+test and all 93 TSDuck playback checks passed.
+The Windows x64 beta 4 candidate passed the same isolated fixture on a fresh
+database and offered Video jukebox 0.3.1 from the bundled official v0.14.0
+catalogue. The packaged launcher and web bundle checks passed. After activation,
+the live trial delivered 309 consecutive segments in 1200.4 seconds.
+All 1226.863 seconds of video and audio decoded. Across
+67,973 packets, 616 track transitions between segments and
+6 clip boundaries, timestamps increased throughout and no segment
+transition overlapped or exceeded the mixed-rate fixture's gap bound. Encoder
+private commit peaked at 1,527 MiB across 7 clip encoders.
+The public and admin guides retained hourly programme blocks.
 """
 
 [[milestone]]

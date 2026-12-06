@@ -1440,6 +1440,8 @@ pub fn text(key: TextKey) -> &'static str {
         TextKey::JukeboxArtistMinutes => "Ten sam wykonawca (minuty)",
         TextKey::JukeboxCooldownHint => "Odstęp dotyczy zwykłej rotacji i utworów na życzenie. Zostaw puste pole, aby odziedziczyć ustawienie. Wpisz 0, aby wyłączyć ten odstęp.",
         TextKey::JukeboxCooldownEffective => "Obecnie: {minutes} min ({source})",
+        TextKey::JukeboxRequestGraphic => "Powiadomienie o zgłoszeniu",
+        TextKey::JukeboxShowRequestQr => "Pokaż kod QR do zgłoszeń",
         TextKey::JukeboxBuiltinDefault => "Domyślna wartość systemowa",
         TextKey::JukeboxCooldownInvalid => "Wpisz całkowitą liczbę minut od 0 do {max}.",
         TextKey::JukeboxRange => "Numery muszą należeć do jednego zakresu od 001 do 999. Sprawdź, czy zakresy się nie pokrywają.",

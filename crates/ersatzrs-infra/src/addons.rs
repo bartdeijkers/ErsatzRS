@@ -3,6 +3,7 @@
 //! Add-ons are data plus executables. They never load into the ErsatzRS
 //! process, and their manifests can only select host-controlled launch modes.
 
+mod jukebox_presets;
 pub mod official;
 pub mod review;
 pub(crate) mod teletext_profile_settings;
@@ -2247,6 +2248,12 @@ async fn persist_local_addon(
             "local source or installed add-on changed during installation".to_owned(),
         ));
     }
+    jukebox_presets::install(
+        &mut transaction,
+        staged,
+        previous.map(|item| &item.manifest),
+    )
+    .await?;
     transaction.commit().await.map_err(database_error)
 }
 
@@ -2709,6 +2716,12 @@ async fn persist_staged_addon(
             "repository or installed add-on changed while installation was in progress".to_owned(),
         ));
     }
+    jukebox_presets::install(
+        &mut transaction,
+        staged,
+        previous_installation.map(|item| &item.manifest),
+    )
+    .await?;
     transaction.commit().await.map_err(database_error)?;
     Ok(())
 }
@@ -2795,6 +2808,12 @@ async fn persist_sideloaded_addon(
             "installed add-on changed while sideloading".to_owned(),
         ));
     }
+    jukebox_presets::install(
+        &mut transaction,
+        staged,
+        previous_installation.map(|item| &item.manifest),
+    )
+    .await?;
     transaction.commit().await.map_err(database_error)?;
     Ok(())
 }
@@ -3029,30 +3048,15 @@ pub async fn save_addon_setting(
         .iter()
         .find(|item| item.key == setting.key)
         .ok_or_else(|| AddonError::Validation("setting is not declared by manifest".to_owned()))?;
-    let clear_setting = should_clear_optional_setting(&installation.manifest, definition, setting);
-    let host_cooldown = installation
-        .manifest
-        .is_jukebox_cooldown_setting(&setting.key);
-    if host_cooldown
-        && setting
-            .value
-            .as_deref()
-            .and_then(ersatzrs_addon_contract::parse_jukebox_cooldown_minutes)
-            .is_none()
-    {
-        return Err(AddonError::Validation(format!(
-            "{} requires whole minutes between 0 and {}",
-            setting.key,
-            ersatzrs_addon_contract::MAX_JUKEBOX_COOLDOWN_MINUTES
-        )));
-    }
+    let (host_setting, clear_setting) =
+        setting_policy(&installation.manifest, definition, setting)?;
     if !clear_setting {
         validate_setting_value(definition, setting)?;
         validate_storage_path_override(&installation.manifest, setting)?;
     }
 
     let enabled_dependents = dependent_addon_ids_from_installations(&installed, addon_id, true);
-    if !host_cooldown && !enabled_dependents.is_empty() {
+    if !host_setting && !enabled_dependents.is_empty() {
         return Err(AddonError::Validation(format!(
             "disable dependent add-on(s) before changing {} settings: {}",
             addon_id,
@@ -3081,8 +3085,8 @@ pub async fn save_addon_setting(
         .await
         .map_err(database_error)?;
     }
-    if host_cooldown {
-        // Only the scheduler reads these values. Executable inputs and readiness stay current.
+    if host_setting {
+        // Only the scheduler and graphics host read these values. Executable inputs and readiness stay current.
         transaction.commit().await.map_err(database_error)?;
         return Ok(());
     }
@@ -4713,7 +4717,7 @@ fn resolve_setting_environment(
         ),
     ]);
     for definition in &manifest.settings {
-        if manifest.is_jukebox_cooldown_setting(&definition.key) {
+        if host_setting(manifest, &definition.key) {
             continue;
         }
         let setting = configured.get(definition.key.as_str()).copied();
@@ -4784,6 +4788,44 @@ fn resolve_setting_environment(
         environment.insert("FFPROBE_BIN".to_owned(), ffprobe.clone());
     }
     Ok(environment)
+}
+
+fn host_setting(manifest: &AddonManifest, key: &str) -> bool {
+    manifest.is_jukebox_cooldown_setting(key) || manifest.is_jukebox_graphics_setting(key)
+}
+
+fn setting_policy(
+    manifest: &AddonManifest,
+    definition: &ersatzrs_addon_contract::AddonSettingDefinition,
+    setting: &AddonSettingValue,
+) -> Result<(bool, bool), AddonError> {
+    let public_base = manifest.is_jukebox_graphics_setting(&setting.key);
+    let value = setting.value.as_deref().unwrap_or("").trim();
+    if public_base
+        && !value.is_empty()
+        && crate::jukebox_viewer::public_request_url(value, 1).is_none()
+    {
+        return Err(AddonError::Validation(
+            "Enter a public HTTP(S) base URL without credentials, query or fragment.".into(),
+        ));
+    }
+    let clear_setting = should_clear_optional_setting(manifest, definition, setting)
+        || (public_base && value.is_empty());
+    let host_cooldown = manifest.is_jukebox_cooldown_setting(&setting.key);
+    if host_cooldown
+        && setting
+            .value
+            .as_deref()
+            .and_then(ersatzrs_addon_contract::parse_jukebox_cooldown_minutes)
+            .is_none()
+    {
+        return Err(AddonError::Validation(format!(
+            "{} requires whole minutes between 0 and {}",
+            setting.key,
+            ersatzrs_addon_contract::MAX_JUKEBOX_COOLDOWN_MINUTES
+        )));
+    }
+    Ok((public_base || host_cooldown, clear_setting))
 }
 
 fn should_clear_optional_setting(
@@ -5923,6 +5965,7 @@ printf '%s' '{"status":"warning","code":"tool-update-failed-stale","message":"St
             permissions: AddonPermissions::default(),
             settings: Vec::new(),
             media_list_storage: None,
+            jukebox_graphics: std::collections::BTreeMap::new(),
             default_source_hosts: Vec::new(),
             panels: Vec::new(),
         }

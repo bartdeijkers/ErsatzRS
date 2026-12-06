@@ -520,7 +520,7 @@ async fn jukebox_ticker_notice_is_scoped_and_expires_at_its_end() {
         .bind(now.to_rfc3339()).bind(now.to_rfc3339()).bind((now + TimeDelta::hours(1)).to_rfc3339())
         .execute(&pool).await.unwrap();
     let start = now.timestamp_millis();
-    sqlx::query("INSERT INTO JukeboxOnAirRequest VALUES(101,?,700,'614',?)")
+    sqlx::query("INSERT INTO JukeboxOnAirRequest(RequestId,ChannelId,CollectionId,Code,StartMs,DurationMs) VALUES(101,?,700,'614',?,5000)")
         .bind(channel.id)
         .bind(start)
         .execute(&pool)
@@ -530,7 +530,7 @@ async fn jukebox_ticker_notice_is_scoped_and_expires_at_its_end() {
         crate::jukebox_viewer::on_air_code(&pool, channel, collection, at)
     };
     assert_eq!(
-        code(channel.id, 700, start + 2999)
+        code(channel.id, 700, start + 4999)
             .await
             .unwrap()
             .as_deref(),
@@ -538,7 +538,7 @@ async fn jukebox_ticker_notice_is_scoped_and_expires_at_its_end() {
     );
     for (channel, collection, at) in [
         (channel.id, 700, start - 1),
-        (channel.id, 700, start + 3000),
+        (channel.id, 700, start + 5000),
         (channel.id, 701, start),
         (channel.id + 1, 700, start),
     ] {
@@ -581,7 +581,7 @@ async fn jukebox_ticker_published_for_native_and_next_only_with_enabled_binding(
     assert!(ticker_projection(&pool, &channel, &media, &profile)
         .await
         .is_none());
-    sqlx::query("INSERT INTO JukeboxViewerBinding VALUES (?,700,0)")
+    sqlx::query("INSERT INTO JukeboxViewerBinding(ChannelId,CollectionId,AutomaticApproval) VALUES (?,700,0)")
         .bind(channel.id)
         .execute(&pool)
         .await

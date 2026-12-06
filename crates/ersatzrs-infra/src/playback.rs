@@ -2803,6 +2803,20 @@ async fn render_playback_graphics_overlays_inner(
             Some(startup) => startup.child_free(ticker).await??,
             None => ticker.await?,
         };
+        let mut qr = None;
+        if let Some(id) = ticker
+            .as_ref()
+            .and_then(|t| t.qr_id)
+            .filter(|id| !graphics.iter().any(|g| g.element.id == *id))
+        {
+            use ersatzrs_core::repositories::GraphicsRepository as _;
+            qr = Some(ResolvedPlaybackGraphicsElement {
+                element: crate::repositories::SqliteGraphicsRepository(pool.clone())
+                    .get_element(id)
+                    .await?,
+                variables: None,
+            });
+        }
         let rendered_ticker = ticker.map(|ticker| {
             artifacts.overlays.push(ticker.overlay);
             artifacts.dynamic_text_controllers.extend(ticker.notice);
@@ -2810,6 +2824,7 @@ async fn render_playback_graphics_overlays_inner(
         });
         for resolved in graphics
             .iter()
+            .chain(qr.iter())
             .filter(|g| Some(g.element.id) != rendered_ticker)
         {
             let variable_context = graphics_variable_context(context);
@@ -2823,7 +2838,45 @@ async fn render_playback_graphics_overlays_inner(
                 Some(startup) => startup.child_free(variables).await??,
                 None => variables.await?,
             };
+            let mut variables = variables;
+            jukebox_ticker::image_variables(
+                pool,
+                context.channel_id,
+                context.render_time,
+                &resolved.element.config,
+                &mut variables,
+            )
+            .await?;
+            if let GraphicsElementConfig::Subtitle(config) = &resolved.element.config {
+                if let Some(template) = &config.template {
+                    jukebox_ticker::populate_qr(
+                        pool,
+                        context.channel_id,
+                        context.render_time,
+                        template,
+                        &mut variables,
+                    )
+                    .await?;
+                }
+            }
             let mut element = render_graphics_element_templates(&resolved.element, &variables)?;
+            if let GraphicsElementConfig::Image(image) = &mut element.config {
+                if let Some(value) = image.image.as_deref().and_then(|v| v.strip_prefix("qr:")) {
+                    let Some(code) = jukebox_ticker::presentation::qr_code(value) else {
+                        continue;
+                    };
+                    tokio::fs::create_dir_all(&output_dir)
+                        .await
+                        .map_err(|_| graphics_startup_error("QR image directory unavailable"))?;
+                    let path = output_dir.join(format!("{}-qr.pgm", element.id));
+                    tokio::fs::write(&path, jukebox_ticker::presentation::qr_image(&code))
+                        .await
+                        .map_err(|error| {
+                            RepositoryError::unavailable("graphics QR image", error.to_string())
+                        })?;
+                    image.image = Some(path.to_string_lossy().into_owned());
+                }
+            }
             let subtitle = resolve_subtitle_graphics_source(&mut element, &variables, &output_dir);
             match startup.as_deref_mut() {
                 Some(startup) => startup.child_free(subtitle).await??,
@@ -3092,7 +3145,11 @@ async fn resolve_subtitle_graphics_source(
     let Some(path) = config.template.as_deref() else {
         return Ok(());
     };
-    let source = crate::graphics_template::render_subtitle_graphics_source(path, variables).await?;
+    let source = crate::graphics_template::render_subtitle_graphics_source(
+        &jukebox_ticker::strip_directives(path),
+        variables,
+    )
+    .await?;
     tokio::fs::create_dir_all(directory)
         .await
         .map_err(|_| graphics_startup_error("subtitle directory unavailable"))?;

@@ -15,12 +15,17 @@ release section when tagging a release.
 
 ### Added
 
-- Show a newly approved jukebox request's three-digit code in the live video
-  for three seconds, then resume the channel's scrolling catalogue.
+- Jukebox request graphics can show a timed sequence of blank intervals, the requested code and a thank-you message.
+- The public XMLTV guide and admin guide show dedicated jukebox blocks under their scheduled name and times. Viewer requests can change the next clip without changing the guide.
+
+- Choose a ticker, rotating cards or catalogue pages per jukebox channel.
+  The Video jukebox add-on supplies editable graphics for these presentations,
+  approved-request alerts and a QR code linking to each channel's request page.
+  The QR uses the server address automatically and supports a custom public URL.
 
 - Browse the official add-on catalog offline on first start, with Unknown sources
-  turned off. The bundled v0.13.2 catalog includes Internet Archive, TV Guide
-  Teletext, X-Ray Trivia and yt-dlp. Existing profiles can adopt the repository
+  turned off. The bundled v0.14.2 catalog includes Video jukebox 0.3.3,
+  Internet Archive, TV Guide Teletext, X-Ray Trivia and yt-dlp. Existing profiles can adopt the repository
   from Sources. Automatic or manual checks refresh available offers. Installed
   packages keep their reviewed version and settings until explicitly updated.
   Use one file picker in Sources to review an individual add-on or a repository
@@ -83,6 +88,16 @@ release section when tagging a release.
   explicit `published_release` input. Draft recovery is unchanged.
 
 ### Fixed
+
+- Video jukebox installs the top-left song title and alternating corner presets from the official package. Updates keep edited graphics and refresh stock templates.
+- Request QR codes use Image elements. Edit their size, position, and visibility, or use the paired preset to alternate with a station logo.
+
+- Native MPEG-TS HLS now fills only the unserved part of a clip after an
+  encoder failure. The server detects a stalled clip ending and limits
+  buffered frames when rendering live graphics over a finite local clip.
+  Mixed-frame-rate clips now join on the encoded audio and video packet clock.
+
+- Reduce the gaps between titles in the default on-air jukebox ticker.
 
 - In the offline Atlas teletext prototype, opening the read-only inspector shows the
   latest publication from any tab or reports a storage failure. A corrected

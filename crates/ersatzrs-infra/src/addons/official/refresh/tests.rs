@@ -338,6 +338,10 @@ async fn expired_attempt_and_uncommitted_rename_recover_without_a_stale_promotio
 #[tokio::test]
 async fn reissue_or_corrupt_archive_never_replaces_offers_or_records_success() {
     let f = Fixture::new().await;
+    let original_offers = crate::addons::list_local_available_addons(&f.pool)
+        .await
+        .unwrap();
+    assert!(!original_offers.is_empty());
     let (mut original, bytes) = current();
     original.sha256 = "f".repeat(64);
     let next = package("1.0.0", catalog_bytes(false));
@@ -353,9 +357,8 @@ async fn reissue_or_corrupt_archive_never_replaces_offers_or_records_success() {
     assert_eq!(
         crate::addons::list_local_available_addons(&f.pool)
             .await
-            .unwrap()
-            .len(),
-        4
+            .unwrap(),
+        original_offers
     );
 }
 

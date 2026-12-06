@@ -71,6 +71,13 @@ rename, update or reinstall. Existing installations are backfilled. Deleting
 the element stops the crawl while the public catalogue stays available.
 Reinstalling the add-on can seed a missing element again.
 
+Viewer packages can supply the catalogue, alert and QR templates as named,
+editable graphics starters in their manifest. The channel selects its catalogue,
+alert and QR visibility. Package roles identify defaults across renames.
+The host supplies the active edition, approvals and channel-specific request
+link. The viewer-facing base URL defaults to the host's public viewer listener.
+An optional add-on setting overrides that address for all its channels.
+
 ## Consequences
 
 An editor can publish once and attach multiple channels. Updating membership
