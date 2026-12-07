@@ -63,7 +63,7 @@ impl UiLanguage {
 
     /// Best supported language from an HTTP `Accept-Language` header value.
     pub fn from_accept_language(header: &str) -> Self {
-        let mut ranges: Vec<(u16, usize, &str)> = header
+        let mut ranges: Vec<(f32, usize, &str)> = header
             .split(',')
             .enumerate()
             .filter_map(|(index, range)| {
@@ -72,24 +72,16 @@ impl UiLanguage {
                 let quality =
                     parts
                         .find_map(|p| p.trim().strip_prefix("q="))
-                        .map_or(Some(1000), |q| {
+                        .map_or(Some(1.0), |q| {
                             q.trim()
                                 .parse::<f32>()
                                 .ok()
                                 .filter(|q| (0.0..=1.0).contains(q))
-                                .map(
-                                    // Bounded to 0..=1000 by the filter above.
-                                    #[allow(
-                                        clippy::cast_possible_truncation,
-                                        clippy::cast_sign_loss
-                                    )]
-                                    |q| (q * 1000.0).round() as u16,
-                                )
                         })?;
-                (!tag.is_empty() && tag != "*" && quality > 0).then_some((quality, index, tag))
+                (!tag.is_empty() && tag != "*" && quality > 0.0).then_some((quality, index, tag))
             })
             .collect();
-        ranges.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        ranges.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
         ranges
             .into_iter()
             .find_map(|(_, _, tag)| Self::from_tag(tag))
