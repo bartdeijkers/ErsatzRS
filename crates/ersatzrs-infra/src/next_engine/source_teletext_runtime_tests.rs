@@ -396,6 +396,33 @@ async fn run_attempt(
         .await;
         return Attempt::LateJoin;
     }
+    // Without a deferred callback the item's join is not reported, but a late
+    // one still shortens the wall-clock item. Discard the trial only when the
+    // retained `WebVTT` output proves the item ended before the final caption.
+    if observed.is_err() && case.captions && !case.callback_required {
+        let independent =
+            tokio::fs::read_to_string(clip.parent().unwrap().join("independent-889.srt"))
+                .await
+                .unwrap();
+        let mut documents = Vec::new();
+        let mut entries = tokio::fs::read_dir(&proof).await.unwrap();
+        while let Some(entry) = entries.next_entry().await.unwrap() {
+            if entry.path().extension().is_some_and(|ext| ext == "vtt") {
+                documents.push(tokio::fs::read_to_string(entry.path()).await.unwrap());
+            }
+        }
+        if clock::item_ended_before_final_caption(&independent, &documents) {
+            record_late_join(
+                &proof,
+                &item,
+                case,
+                None,
+                "item ended before its spanning final caption",
+            )
+            .await;
+            return Attempt::LateJoin;
+        }
+    }
     let cues = observed.expect("bounded finite Next conversion must complete");
     let first = if case.callback_required {
         callbacks
