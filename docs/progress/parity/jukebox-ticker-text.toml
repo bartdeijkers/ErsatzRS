@@ -1,29 +1,17 @@
 feature    = 'Jukebox ticker title cleanup and recurring messages'
 etv_source = 'ErsatzRS product extension'
-rs_target  = '`crates/ersatzrs-infra/src/playback_jukebox_ticker.rs`, `crates/ersatzrs-infra/src/graphics_template.rs`'
-status     = 'Not started'
+rs_target  = '`crates/ersatzrs-infra/src/playback_jukebox_ticker.rs`, `crates/ersatzrs-infra/src/jukebox_ticker_text.rs`'
+status     = 'In progress'
 adr        = ['0142']
 summary    = '''
 Requested additions to the editable on-air catalogue ticker. The existing
 ticker and request graphics are tracked in `video-jukebox-addon-api.toml`.
-'''
-
-[[debt]]
-id = 'jukebox-ticker-title-find-and-replace'
-discovered = '2026-12-06'
-resolved = false
-description = 'Let the operator configure regex find-and-replace rules for song titles in the jukebox ticker. A slow crawl spends too much screen time on upload labels such as “Official Video” and “4K”.'
-evidence = '''
-The ticker element can format Code, Artist, Name and Title in JukeboxLabel.
-The graphics template parser has no regex replacement filter. This requires
-a renderer change so the operator's pattern and replacement apply to the
-displayed song title before the renderer measures the label for scrolling.
-
-Acceptance: a rule that removes a trailing “(Official Video) [4K]” displays
-“Night Drive” for “Night Drive (Official Video) [4K]” and preserves “4K Love”.
-Also verify a nonempty replacement. The artist, request code and published
-catalogue title retain their values. An element with no rules keeps its
-original labels.
+`JukeboxTitleReplace` directives apply ordered regex rules to the displayed
+song title before formatting and measuring. A `JukeboxMessages` directive
+inserts operator messages between titles every N seconds, minutes or song
+entries. Both are validated when the element is saved and documented in
+`docs/reference/video-jukebox-api.md`. An on-air observation of recurring
+messages remains open.
 '''
 
 [[debt]]
@@ -43,4 +31,11 @@ with each message inserted at a boundary between titles. With an interval of
 three items, verify that the message follows every third song entry. Observe
 two repetitions without viewer requests, then edit the message and interval
 and verify the change. Disabling messages restores the ordinary catalogue crawl.
+
+Implemented 2026-12-07 as the `JukeboxMessages` directive. Generated-ASS tests
+verify equal cadence for 60 seconds and one minute, even spacing across the
+loop point, every-third-entry placement across repeated catalogue passes and
+the unchanged crawl when disabled. Remaining: observe two repetitions on a
+running jukebox channel, then edit the message and interval and confirm the
+change on air.
 '''

@@ -117,6 +117,39 @@ script pixels and pixels per second. The card and page elements use
 continues until every entry has appeared. Keep `{{ JukeboxCrawl }}` where
 the generated events belong in the ASS source.
 
+To shorten song titles in the crawl, add one or more `JukeboxTitleReplace`
+lines to the ticker element. Each line holds a regular expression (Rust
+`regex` syntax) and an optional replacement, applied in order to the song
+title before it is formatted and measured:
+
+```text
+; JukeboxTitleReplace: {"pattern":"\\s*\\(Official Video\\)\\s*\\[4K\\]$"}
+; JukeboxTitleReplace: {"pattern":"(?i)\\bfeat\\.","replacement":"ft."}
+```
+
+The first rule shows "Night Drive (Official Video) [4K]" as "Night Drive"
+and leaves "4K Love" unchanged. The replacement can use `$1` for capture
+groups. Rules change only the ticker text: artists, codes and the published
+catalogue keep their values. Up to 32 rules are allowed; an invalid pattern
+is rejected when the element is saved.
+
+To insert your own messages between song titles, add one `JukeboxMessages`
+line with the messages and exactly one interval: `every_seconds` (1–86400),
+`every_minutes` (1–1440) or `every_items` (song entries, 1–999):
+
+```text
+; JukeboxMessages: {"messages":["Request a video: scan the QR code •","Text 1234 •"],"every_minutes":1}
+```
+
+Messages appear in turn, always at a boundary between two titles, and use the
+crawl's style and speed. A time interval is spread evenly over the catalogue
+cycle, so `"every_seconds":60` and `"every_minutes":1` give the same cadence;
+a catalogue shorter than the interval repeats before the next message. With
+`every_items`, a short catalogue repeats until every Nth entry is followed by
+a message across the loop point as well. Messages are literal text, so add
+your own separator such as `•`. Add `"enabled":false` or remove the line to
+return to the ordinary crawl.
+
 A `JukeboxRequest` line in the alert element configures message text
 (`{{ Code }}`, `{{ Artist }}`, `{{ Title }}`), font family, colour, type size
 as a percentage of the picture height, horizontal and vertical position, and

@@ -19,6 +19,8 @@ use crate::{
 
 #[path = "jukebox_presentation.rs"]
 pub(crate) mod presentation;
+#[path = "jukebox_ticker_text.rs"]
+mod text;
 
 const SCREEN: i64 = 1280;
 const SPEED: i64 = 60;
@@ -755,35 +757,35 @@ impl CrawlMetrics {
     }
 }
 
-// Each short ASS event moves at the same speed. Pre-roll the visible tail and
-// clip events at the wrap point so even a one-song catalogue fills the strip.
-fn crawl<'a>(
-    entries: impl Iterator<Item = (&'a str, &'a str, &'a str)>,
+fn measure(metrics: Option<&CrawlMetrics>, text: &str) -> i64 {
+    metrics.map_or_else(
+        || {
+            text.chars()
+                .map(|c| match c {
+                    ' ' | 'I' | '.' | ',' | '!' | '\'' => 10,
+                    'M' | 'W' | '@' => 31,
+                    c if c.is_ascii() => 23,
+                    _ => 35,
+                })
+                .sum::<i64>()
+                + 48
+        },
+        |metrics| metrics.advance(text),
+    )
+}
+
+/// Format each song (and any recurring messages) with its measured width.
+fn crawl_sequence(
+    entries: &[(&str, std::borrow::Cow<'_, str>, &str)],
     template: &str,
-) -> Result<(String, i64)> {
-    if let Some(pages) = presentation::directive(template, "JukeboxPages") {
-        return presentation::pages(entries, template, pages);
-    }
-    let gap: i64 = presentation::directive(template, "JukeboxGap")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0)
-        .clamp(0, 512);
-    let speed: i64 = presentation::directive(template, "JukeboxSpeed")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(SPEED)
-        .clamp(1, 1024);
+    gap: i64,
+    speed: i64,
+) -> Result<Vec<(i64, String)>> {
     let label_template = presentation::directive(template, "JukeboxLabel");
-    let move_template = presentation::directive(template, "JukeboxMove");
     let metrics = CrawlMetrics::for_template(template);
-    let mut labels = Vec::new();
-    let mut length = 0;
+    let measure = |text: &str| measure(metrics.as_ref(), text) + gap;
+    let mut songs = Vec::with_capacity(entries.len());
     for (code, title, artist) in entries {
-        if labels.len() == 999 {
-            return Err(RepositoryError::unavailable(
-                "jukebox ticker",
-                "catalogue exceeds the code range",
-            ));
-        }
         let title = label(title, 80).to_uppercase();
         let artist = label(artist, 48).to_uppercase();
         let name = if artist.is_empty() || title.starts_with(&format!("{artist} - ")) {
@@ -799,22 +801,75 @@ fn crawl<'a>(
         } else {
             format!("{}  {name} •", label(code, 3))
         };
-        let width = metrics.as_ref().map_or_else(
-            || {
-                text.chars()
-                    .map(|c| match c {
-                        ' ' | 'I' | '.' | ',' | '!' | '\'' => 10,
-                        'M' | 'W' | '@' => 31,
-                        c if c.is_ascii() => 23,
-                        _ => 35,
-                    })
-                    .sum::<i64>()
-                    + 48
-            },
-            |metrics| metrics.advance(&text),
+        songs.push((measure(&text), text));
+    }
+    let Some(messages) = text::Messages::parse(template)? else {
+        return Ok(songs);
+    };
+    let notes: Vec<(i64, String)> = messages
+        .texts
+        .iter()
+        .map(|m| {
+            let text = label(m, 200);
+            (measure(&text), text)
+        })
+        .collect();
+    let durations: Vec<i64> = songs.iter().map(|(w, _)| w * 100 / speed).collect();
+    let (passes, after) = messages.plan(&durations);
+    let mut after = after.into_iter().peekable();
+    let mut sequence = Vec::with_capacity(songs.len() * passes + after.len());
+    let mut note = 0;
+    for index in 0..songs.len() * passes {
+        sequence.push(songs[index % songs.len()].clone());
+        if after.next_if_eq(&index).is_some() {
+            sequence.push(notes[note % notes.len()].clone());
+            note += 1;
+        }
+    }
+    Ok(sequence)
+}
+
+// Each short ASS event moves at the same speed. Pre-roll the visible tail and
+// clip events at the wrap point so even a one-song catalogue fills the strip.
+fn crawl<'a>(
+    entries: impl Iterator<Item = (&'a str, &'a str, &'a str)>,
+    template: &str,
+) -> Result<(String, i64)> {
+    let rules = text::TitleRules::parse(template)?;
+    let entries: Vec<_> = entries
+        .take(1000)
+        .map(|(code, title, artist)| (code, rules.apply(title), artist))
+        .collect();
+    if let Some(pages) = presentation::directive(template, "JukeboxPages") {
+        return presentation::pages(
+            entries
+                .iter()
+                .map(|(code, title, artist)| (*code, title.as_ref(), *artist)),
+            template,
+            pages,
         );
-        let width = width + gap;
-        labels.push((length, width, text));
+    }
+    if entries.len() > 999 {
+        return Err(RepositoryError::unavailable(
+            "jukebox ticker",
+            "catalogue exceeds the code range",
+        ));
+    }
+    let gap: i64 = presentation::directive(template, "JukeboxGap")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+        .clamp(0, 512);
+    let speed: i64 = presentation::directive(template, "JukeboxSpeed")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(SPEED)
+        .clamp(1, 1024);
+    let move_template = presentation::directive(template, "JukeboxMove");
+    let sequence = crawl_sequence(&entries, template, gap, speed)?;
+    let mut labels = Vec::with_capacity(sequence.len());
+    let mut length = 0;
+    for (width, text) in &sequence {
+        let width = *width;
+        labels.push((length, width, text.as_str()));
         length += width;
     }
     if length == 0 {

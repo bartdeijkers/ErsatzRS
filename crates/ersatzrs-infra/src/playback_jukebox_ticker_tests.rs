@@ -359,3 +359,122 @@ fn announcement_stages_follow_the_approval_clock() {
         "{{ Code }}"
     );
 }
+
+fn ticker_template(directives: &str) -> String {
+    format!("[Script Info]\n; JukeboxLabel: {{{{ Code }}}}  {{{{ Name }}}} •\n{directives}\n[V4+ Styles]\n{ROBOTO_STYLE}\n")
+}
+
+#[test]
+fn title_rules_clean_only_the_displayed_song_title() {
+    let template = ticker_template(concat!(
+        r#"; JukeboxTitleReplace: {"pattern":"\\s*\\(Official Video\\)\\s*\\[4K\\]$"}"#,
+        "\n",
+        r#"; JukeboxTitleReplace: {"pattern":"\\bfeat\\.","replacement":"ft."}"#,
+    ));
+    let (events, _) = crawl(
+        [
+            ("001", "Night Drive (Official Video) [4K]", "Artist"),
+            ("002", "4K Love", ""),
+            ("003", "Song feat. Guest", "(Official Video) [4K]"),
+        ]
+        .into_iter(),
+        &template,
+    )
+    .unwrap();
+    assert!(events.contains("001  ARTIST - NIGHT DRIVE •"), "{events}");
+    assert!(events.contains("002  4K LOVE •"), "{events}");
+    // The artist keeps its value; only the title is rewritten.
+    assert!(
+        events.contains("003  (OFFICIAL VIDEO) [4K] - SONG FT. GUEST •"),
+        "{events}"
+    );
+    assert!(!events.contains("NIGHT DRIVE (OFFICIAL"), "{events}");
+
+    // Without rules the original labels remain.
+    let (plain, _) = crawl(
+        [("001", "Night Drive (Official Video) [4K]", "Artist")].into_iter(),
+        &ticker_template(""),
+    )
+    .unwrap();
+    assert!(plain.contains("001  ARTIST - NIGHT DRIVE (OFFICIAL VIDEO) [4K] •"));
+}
+
+#[test]
+fn invalid_ticker_text_settings_are_rejected_when_saved() {
+    for directive in [
+        r#"; JukeboxTitleReplace: {"pattern":"(unclosed"}"#,
+        r#"; JukeboxTitleReplace: {"pattern":""}"#,
+        r#"; JukeboxTitleReplace: {"regex":"x"}"#,
+        r#"; JukeboxMessages: {"messages":["Hi"]}"#,
+        r#"; JukeboxMessages: {"messages":["Hi"],"every_seconds":60,"every_items":3}"#,
+        r#"; JukeboxMessages: {"messages":[],"every_items":3}"#,
+        r#"; JukeboxMessages: {"messages":[" "],"every_items":3}"#,
+        r#"; JukeboxMessages: {"messages":["Hi"],"every_items":0}"#,
+    ] {
+        let template = format!("{}{{{{ JukeboxCrawl }}}}\n", ticker_template(directive));
+        assert!(validate_source(&template).is_err(), "{directive}");
+    }
+}
+
+#[test]
+fn recurring_messages_follow_every_nth_song_across_the_loop_point() {
+    let messages = text::Messages::parse(&ticker_template(
+        r#"; JukeboxMessages: {"messages":["Request now","Text 1234"],"every_items":3}"#,
+    ))
+    .unwrap()
+    .unwrap();
+    // Seven songs repeat three times so every third entry is followed by a message.
+    let (passes, after) = messages.plan(&[500; 7]);
+    assert_eq!(passes, 3);
+    assert_eq!(after, vec![2, 5, 8, 11, 14, 17, 20]);
+
+    let codes: Vec<String> = (1..=7).map(|n| format!("{n:03}")).collect();
+    let template = ticker_template(
+        r#"; JukeboxMessages: {"messages":["Request now","Text 1234"],"every_items":3}"#,
+    );
+    let (events, _) = crawl(codes.iter().map(|c| (c.as_str(), "Song", "")), &template).unwrap();
+    assert!(events.contains("Request now"), "{events}");
+    assert!(events.contains("Text 1234"), "{events}");
+}
+
+#[test]
+fn recurring_messages_in_seconds_and_minutes_share_one_even_cadence() {
+    let parse = |directive: &str| {
+        text::Messages::parse(&ticker_template(directive))
+            .unwrap()
+            .unwrap()
+    };
+    let seconds = parse(r#"; JukeboxMessages: {"messages":["Hi"],"every_seconds":60}"#);
+    let minutes = parse(r#"; JukeboxMessages: {"messages":["Hi"],"every_minutes":1}"#);
+    assert_eq!(seconds.cadence, minutes.cadence);
+    // A 100-second catalogue gets two messages roughly 50 seconds apart:
+    // round(100 / 60) = 2, placed at the first boundary after each half.
+    let durations = [1000; 10];
+    assert_eq!(seconds.plan(&durations), (1, vec![4, 9]));
+    assert_eq!(minutes.plan(&durations), seconds.plan(&durations));
+    // A 30-second interval in the same catalogue gives three messages.
+    let thirty = parse(r#"; JukeboxMessages: {"messages":["Hi"],"every_seconds":30}"#);
+    assert_eq!(thirty.plan(&durations), (1, vec![3, 6, 9]));
+    // A catalogue shorter than the interval repeats before the message.
+    assert_eq!(seconds.plan(&[1000, 1000]), (3, vec![5]));
+}
+
+#[test]
+fn disabled_or_absent_messages_keep_the_ordinary_crawl() {
+    let entries = [("001", "One", ""), ("002", "Two", "")];
+    let plain = crawl(entries.into_iter(), &ticker_template("")).unwrap();
+    let disabled = crawl(
+        entries.into_iter(),
+        &ticker_template(
+            r#"; JukeboxMessages: {"enabled":false,"messages":["Hi"],"every_items":1}"#,
+        ),
+    )
+    .unwrap();
+    assert_eq!(plain, disabled);
+    let enabled = crawl(
+        entries.into_iter(),
+        &ticker_template(r#"; JukeboxMessages: {"messages":["Hi"],"every_items":1}"#),
+    )
+    .unwrap();
+    assert!(enabled.0.contains("Hi") && enabled.1 > plain.1);
+}

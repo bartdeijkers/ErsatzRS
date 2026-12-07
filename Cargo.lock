@@ -1196,6 +1196,7 @@ dependencies = [
  "process-wrap",
  "qrcodegen",
  "quick-xml",
+ "regex",
  "reqwest",
  "rquickjs",
  "rustix",

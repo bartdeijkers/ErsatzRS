@@ -32,6 +32,11 @@ release section when tagging a release.
   run on the GPU. Next picks the GPU unless a configuration overlay sets
   `vulkan_device`. Classic-engine channels play these profiles with software
   encoding, and Health reports them as not hardware accelerated.
+- The jukebox ticker can shorten song titles with find-and-replace rules
+  (`JukeboxTitleReplace`, regular expressions), for example to drop
+  "(Official Video) [4K]", and can show your own messages between titles every
+  so many seconds, minutes or songs (`JukeboxMessages`). Both are set in the
+  ticker's graphics element.
 - Jukebox request graphics can show a timed sequence of blank intervals, the requested code and a thank-you message.
 - The public XMLTV guide and admin guide show dedicated jukebox blocks under their scheduled name and times. Viewer requests can change the next clip without changing the guide.
 
