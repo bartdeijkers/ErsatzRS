@@ -8,7 +8,7 @@ pub fn hardware_upload_filter(
     qsv_extra_hardware_frames: u32,
 ) -> String {
     match acceleration {
-        HardwareAccelerationKind::None => String::new(),
+        HardwareAccelerationKind::None | HardwareAccelerationKind::Vulkan => String::new(),
         HardwareAccelerationKind::Nvenc => "hwupload_cuda".to_owned(),
         HardwareAccelerationKind::Qsv => {
             format!("hwupload=extra_hw_frames={qsv_extra_hardware_frames}")

@@ -58,6 +58,7 @@ pub fn deinterlace_filter(
         HardwareAccelerationKind::Qsv => deinterlace_qsv_filter(current, extra_hardware_frames),
         HardwareAccelerationKind::Vaapi => deinterlace_vaapi_filter(current).to_owned(),
         HardwareAccelerationKind::None
+        | HardwareAccelerationKind::Vulkan
         | HardwareAccelerationKind::Amf
         | HardwareAccelerationKind::VideoToolbox
         | HardwareAccelerationKind::V4l2m2m

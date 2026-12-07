@@ -237,6 +237,7 @@ fn hardware_options_html(selected: i32) -> String {
         (4, "VideoToolbox"),
         (5, "AMF"),
         (7, "RKMPP"),
+        (8, "Vulkan"),
     ]
     .into_iter()
     .fold(String::new(), |mut html, (value, label)| {

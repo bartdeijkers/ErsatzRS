@@ -526,6 +526,7 @@ db_enum!(HardwareAccelerationKind {
     5 => HardwareAccelerationKind::Amf,
     6 => HardwareAccelerationKind::V4l2m2m,
     7 => HardwareAccelerationKind::Rkmpp,
+    8 => HardwareAccelerationKind::Vulkan,
 });
 db_enum!(LibraryMediaKind {
     1 => LibraryMediaKind::Movies,

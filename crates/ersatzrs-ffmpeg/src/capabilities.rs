@@ -93,7 +93,11 @@ impl<'a> HardwareCapabilitiesFactory<'a> {
                 self.report,
                 HardwareRules::Rkmpp,
             )),
-            HardwareAccelerationKind::None => Box::new(NoHardwareCapabilities),
+            // The legacy pipeline renders Vulkan profiles in software; only
+            // the Next engine accelerates them.
+            HardwareAccelerationKind::None | HardwareAccelerationKind::Vulkan => {
+                Box::new(NoHardwareCapabilities)
+            }
         }
     }
 
@@ -107,6 +111,7 @@ impl<'a> HardwareCapabilitiesFactory<'a> {
             HardwareAccelerationKind::Vaapi => self.report.has_hwaccel("vaapi"),
             HardwareAccelerationKind::VideoToolbox => self.report.has_hwaccel("videotoolbox"),
             HardwareAccelerationKind::Rkmpp => self.report.has_hwaccel("rkmpp"),
+            HardwareAccelerationKind::Vulkan => self.report.has_hwaccel("vulkan"),
             HardwareAccelerationKind::Amf => has_encoder_suffix(self.report, "_amf"),
             HardwareAccelerationKind::V4l2m2m => has_encoder_suffix(self.report, "_v4l2m2m"),
         }

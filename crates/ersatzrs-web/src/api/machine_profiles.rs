@@ -37,7 +37,7 @@ macro_rules! enum_code {
         }
     };
 }
-enum_code!(hw, ["none"=>0,"qsv"=>1,"nvenc"=>2,"vaapi"=>3,"videotoolbox"=>4,"amf"=>5,"v4l2m2m"=>6,"rkmpp"=>7]);
+enum_code!(hw, ["none"=>0,"qsv"=>1,"nvenc"=>2,"vaapi"=>3,"videotoolbox"=>4,"amf"=>5,"v4l2m2m"=>6,"rkmpp"=>7,"vulkan"=>8]);
 enum_code!(driver, ["default"=>0,"ihd"=>1,"i965"=>2,"radeonsi"=>3,"nouveau"=>4]);
 enum_code!(scaling, ["scaleandpad"=>0,"stretch"=>1,"crop"=>2]);
 enum_code!(pad, ["hardwareifpossible"=>0,"software"=>1]);

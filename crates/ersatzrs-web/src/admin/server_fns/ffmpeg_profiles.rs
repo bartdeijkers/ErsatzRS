@@ -235,8 +235,9 @@ pub fn presets_for_profile(hw: i32, vf: i32, bd: i32) -> Vec<&'static str> {
     match (hw, vf, bd) {
         (2, 1 | 2 | 4, _) => vec!["p1", "p2", "p3", "p4", "p5", "p6", "p7"],
         // 10-bit H.264 always encodes through libx264, whatever the profile's
-        // acceleration says.
-        (_, 1, 1) | (0, 1 | 2, _) => vec![
+        // acceleration says. Vulkan profiles encode in software on the legacy
+        // pipeline.
+        (_, 1, 1) | (0 | 8, 1 | 2, _) => vec![
             "ultrafast",
             "superfast",
             "veryfast",
@@ -274,7 +275,7 @@ pub const VIDEO_PROFILE_HIGH444P: &str = "high444p";
 pub const NVENC_FORMATS_ERROR: &str = "NVENC supports formats (h264, hevc, av1)";
 
 fn hardware_accel_supports_h264_profile(hw: i32) -> bool {
-    matches!(hw, 0..=4)
+    matches!(hw, 0..=4 | 8)
 }
 
 #[must_use]
@@ -302,6 +303,7 @@ pub fn video_format_validation_error(hw: i32, vf: i32) -> Option<&'static str> {
         5 if !matches!(vf, 1 | 2) => Some("Amf supports formats (h264, hevc)"),
         6 if !matches!(vf, 1 | 2) => Some("V4L2 M2M supports formats (h264, hevc)"),
         7 if !matches!(vf, 1 | 2) => Some("Rkmpp supports formats (h264, hevc)"),
+        8 if !matches!(vf, 1 | 2) => Some("Vulkan supports formats (h264, hevc)"),
         _ => None,
     }
 }
@@ -574,6 +576,7 @@ fn hw_acceleration_select_items(
                 || capabilities.has_encoder("av1_amf"),
         ),
         (7, "RKMPP", capabilities.has_hwaccel("rkmpp")),
+        (8, "Vulkan", capabilities.has_hwaccel("vulkan")),
     ]
     .into_iter()
     .map(|(value, label, supported)| HardwareAccelerationOption {
@@ -928,8 +931,9 @@ mod tests {
     /// discarded on save with no error shown to the operator.
     #[test]
     fn editor_option_lists_match_application_validation() {
-        // 0=None, 1=QSV, 2=NVENC, 3=VAAPI, 4=VideoToolbox, 5=AMF, 6=v4l2m2m, 7=RKMPP
-        for hw in 0..=7 {
+        // 0=None, 1=QSV, 2=NVENC, 3=VAAPI, 4=VideoToolbox, 5=AMF, 6=v4l2m2m, 7=RKMPP,
+        // 8=Vulkan
+        for hw in 0..=8 {
             // 0=None, 1=H264, 2=HEVC, 3=Mpeg2Video, 4=AV1, 99=Copy
             for vf in [0, 1, 2, 3, 4, 99] {
                 assert_eq!(
@@ -1002,6 +1006,18 @@ mod tests {
     }
 
     #[test]
+    fn vulkan_validation_matches_upstream_formats() {
+        assert_eq!(video_format_validation_error(8, 1), None);
+        assert_eq!(video_format_validation_error(8, 2), None);
+        for unsupported in [3, 4] {
+            assert_eq!(
+                video_format_validation_error(8, unsupported),
+                Some("Vulkan supports formats (h264, hevc)")
+            );
+        }
+    }
+
+    #[test]
     fn nvenc_mpeg2_validation_matches_upstream_warning() {
         assert_eq!(
             video_format_validation_error(2, 3),
@@ -1046,6 +1062,7 @@ mod tests {
         assert!(values.contains(&4), "VideoToolbox must always be present");
         assert!(values.contains(&5), "AMF must always be present");
         assert!(values.contains(&7), "RKMPP must always be present");
+        assert!(values.contains(&8), "Vulkan must always be present");
     }
 
     #[test]
@@ -1097,6 +1114,14 @@ mod tests {
                 supported: true,
             }),
             "VAAPI should be marked supported when hevc_vaapi encoder is present"
+        );
+        assert!(
+            items.contains(&HardwareAccelerationOption {
+                value: 8,
+                label: "Vulkan".to_string(),
+                supported: true,
+            }),
+            "Vulkan should be marked supported when FFmpeg reports the vulkan hwaccel"
         );
     }
 }

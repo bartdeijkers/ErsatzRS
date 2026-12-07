@@ -1022,6 +1022,7 @@ fn validate_ffmpeg_profile_options(
         5 if !matches!(video_format, 1 | 2) => Some("Amf supports formats (h264, hevc)"),
         6 if !matches!(video_format, 1 | 2) => Some("V4L2 M2M supports formats (h264, hevc)"),
         7 if !matches!(video_format, 1 | 2) => Some("Rkmpp supports formats (h264, hevc)"),
+        8 if !matches!(video_format, 1 | 2) => Some("Vulkan supports formats (h264, hevc)"),
         _ => None,
     };
     if let Some(error) = error {
@@ -1225,8 +1226,9 @@ pub fn ffmpeg_presets(hw: i32, format: i32, depth: i32) -> Vec<&'static str> {
     match (hw, format, depth) {
         (2, 1 | 2 | 4, _) => NVENC_VIDEO_PRESETS.to_vec(),
         // 10-bit H.264 always encodes through libx264, whatever the profile's
-        // acceleration says.
-        (_, 1, 1) | (0, 1 | 2, _) => SOFTWARE_VIDEO_PRESETS.to_vec(),
+        // acceleration says. Vulkan profiles encode in software on the legacy
+        // pipeline, as ErsatzTV maps them to `HardwareAccelerationMode.None`.
+        (_, 1, 1) | (0 | 8, 1 | 2, _) => SOFTWARE_VIDEO_PRESETS.to_vec(),
         (1, 1 | 2, _) => QSV_VIDEO_PRESETS.to_vec(),
         _ => Vec::new(),
     }
@@ -1274,7 +1276,8 @@ parse_enum!(parse_hardware_acceleration, HardwareAccelerationKind, "hardware_acc
     0 => HardwareAccelerationKind::None, 1 => HardwareAccelerationKind::Qsv,
     2 => HardwareAccelerationKind::Nvenc, 3 => HardwareAccelerationKind::Vaapi,
     4 => HardwareAccelerationKind::VideoToolbox, 5 => HardwareAccelerationKind::Amf,
-    6 => HardwareAccelerationKind::V4l2m2m, 7 => HardwareAccelerationKind::Rkmpp
+    6 => HardwareAccelerationKind::V4l2m2m, 7 => HardwareAccelerationKind::Rkmpp,
+    8 => HardwareAccelerationKind::Vulkan
 });
 parse_enum!(parse_video_format, FFmpegProfileVideoFormat, "video_format", {
     0 => FFmpegProfileVideoFormat::None, 1 => FFmpegProfileVideoFormat::H264,
