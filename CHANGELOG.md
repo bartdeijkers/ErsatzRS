@@ -158,6 +158,8 @@ release section when tagging a release.
 
 ### Security
 
+- Update `serde_json` to 1.0.157 to resolve RUSTSEC-2026-0649 in its
+  `RawValue` handling.
 - Update `curve25519-dalek` to 5.1.0 (via `ed25519-dalek`) to resolve
   RUSTSEC-2026-0620, where the AVX-512 IFMA backend could return invalid
   points for some valid inputs.
