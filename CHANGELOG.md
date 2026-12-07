@@ -88,6 +88,13 @@ release section when tagging a release.
 
 ### Changed
 
+- Package jukebox graphics that you have not edited now follow add-on
+  updates, so channels using the defaults get the new ticker and request alert
+  designs. Edited, renamed or explicitly selected graphics keep their choices.
+- The request QR is managed only as a graphics element attached through the
+  channel's decoration. The **Show request QR code** checkbox is gone; on
+  upgrade, channels that used it get the QR on their own decoration unless one
+  is already attached.
 - Managed playback now uses the published Next 0.2.10 worker
   (`0.2.10-082ecb35-ersatzrs.1`) on the four required targets, with exact
   archive and payload checksums. It keeps all twelve ErsatzRS patches and

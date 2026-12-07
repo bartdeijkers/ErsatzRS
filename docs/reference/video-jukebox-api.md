@@ -80,14 +80,18 @@ Install the **Video jukebox** package with graphics starters (0.3.0 or later).
 Open **Graphics elements** to edit its ticker, rotating card, catalogue pages,
 request alert and QR code. On the channel's **Jukebox** page, select a catalogue
 element and a request alert. Multiple channels can use the same elements.
-Duplicate an element when one channel needs its own edition. Package updates
-preserve edits and the identity of a renamed element.
+Duplicate an element when one channel needs its own edition. A package update
+replaces a supplied graphic whose source is unchanged since the package last
+supplied it (line endings and trailing blank lines do not count as changes),
+so new channels and channels using the defaults get the updated design.
+Edited graphics keep their source, renamed graphics keep their name, and a
+channel's explicit selections stay as they are.
 
 Video jukebox 0.3.3 also supplies editable song credits and a pair of corner
 graphics. Attach **Jukebox song title** to the channel decoration and disable
 generated music-video credits on that channel. For an alternating corner,
 attach **Jukebox alternating station logo** and **Jukebox alternating request
-QR** once and turn off the standalone QR switch and permanent watermark.
+QR** once and turn off the permanent watermark.
 Choose a transparent station image in the logo element or supply
 `JukeboxLogoPath` on its attachment. Both elements use the broadcast clock.
 The two Image elements alternate every 15 seconds. Edit their visibility
@@ -98,9 +102,16 @@ expressions to change the interval. The QR image source is
 address and port. With a wildcard listener, ErsatzRS uses the LAN address
 selected by the operating system. Enter a different base URL in the add-on
 settings for an external domain or reverse-proxy path prefix. Clearing this
-override restores the instance default. For a permanent standalone QR, enable
-**Show request QR code** on that channel. Both QR modes receive the
-channel-specific URL under that prefix at `jukebox/watch/{channel_id}`. No
+override restores the instance default. For a permanent QR, attach
+**Jukebox request QR** (or your own `qr:{{ JukeboxRequestUrl }}` Image element)
+to the channel's decoration in **Graphics elements**; its visibility, size and
+position are ordinary element settings. The former **Show request QR code**
+checkbox is gone. On upgrade, a channel that used it gets the package QR on its
+own decoration (a new merging decoration when it had none), unless the
+decoration already shows a QR. A channel whose decoration is shared with other
+playouts or hides graphics keeps the old option until you turn it off on its
+**Jukebox** page. Every QR receives the channel-specific URL under that prefix
+at `jukebox/watch/{channel_id}`. No
 artwork is drawn when the URL is missing. Legacy subtitle designs can use both `{{ JukeboxQrLight }}`
 and `{{ JukeboxQrDark }}` vector paths from the supplied element when
 embedding the QR code in a custom ASS design. Move or scale the two layers
