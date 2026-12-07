@@ -267,6 +267,96 @@ pub(super) fn join_observes_every_caption(independent: &str, seek: u64, end: u64
     })
 }
 
+/// Whether a captioned trial without a deferred callback lost its spanning
+/// final caption only because Next joined the wall-clock item late.
+///
+/// Next plays the item from the landed source position until the item's
+/// wall-clock finish, so a slow startup shortens the item without moving its
+/// cues. The observed early cue locates the landed position; the earliest
+/// later `WebVTT` document (the following programme) bounds the item's end from
+/// above. When that bound precedes the final caption's start, the final
+/// caption could not be transmitted in this trial. A missing early cue, no
+/// following programme or a following programme after the final caption's
+/// start proves nothing and keeps the trial a failure.
+pub(super) fn item_ended_before_final_caption(independent: &str, documents: &[String]) -> bool {
+    let source = cue_blocks(independent);
+    let start = |label: &str| {
+        source
+            .iter()
+            .find(|(_, _, text)| text.contains(label))
+            .map(|(start, _, _)| *start)
+    };
+    let (Some(early), Some(last)) = (start(CAPTION_LABELS[0]), start(CAPTION_LABELS[2])) else {
+        return false;
+    };
+    let mapped = documents
+        .iter()
+        .filter_map(|document| {
+            let map = document
+                .lines()
+                .find_map(|line| line.strip_prefix("X-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:"))?
+                .parse::<i64>()
+                .ok()?;
+            Some((map, cue_blocks(document)))
+        })
+        .collect::<Vec<_>>();
+    if mapped.iter().any(|(_, cues)| {
+        cues.iter()
+            .any(|(_, _, text)| text.contains(CAPTION_LABELS[2]))
+    }) {
+        return false;
+    }
+    let Some((early_map, observed)) = mapped.iter().find_map(|(map, cues)| {
+        cues.iter()
+            .find(|(_, _, text)| text.contains(CAPTION_LABELS[0]))
+            .map(|(start, _, _)| (*map, *start))
+    }) else {
+        return false;
+    };
+    let final_tick = early_map + (observed + last - early) * 90;
+    mapped
+        .iter()
+        .map(|(map, _)| *map)
+        .filter(|map| *map > early_map)
+        .min()
+        .is_some_and(|following| following < final_tick)
+}
+
+#[test]
+fn late_ordinary_join_is_distinguished_from_a_dropped_final_caption() {
+    let independent = "1\n00:00:06,799 --> 00:00:07,799\nNEDERLANDSE PAGINA 889 EARLY\n\n\
+        2\n00:00:07,799 --> 00:00:08,799\nNEDERLANDSE PAGINA 889 LATE\n\n\
+        3\n00:00:08,799 --> 00:00:09,799\nNEDERLANDSE PAGINA 889 FINAL\n";
+    let document = |map: i64, cues: &str| {
+        format!("WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:{map}\n\n{cues}")
+    };
+    let item = "00:00:04.240 --> 00:00:05.240\nNEDERLANDSE PAGINA 889 EARLY\n\n\
+        00:00:05.240 --> 00:00:06.240\nNEDERLANDSE PAGINA 889 LATE\n\n";
+    // Weekly run 2026-12-07: the following programme began at 5.83 s, before
+    // the final caption's 6.24 s start, so the item ended before it.
+    let late = [document(1, ""), document(1, item), document(524_835, "")];
+    assert!(item_ended_before_final_caption(independent, &late));
+    // Same output with the following programme after 6.24 s: the item still
+    // covered the final caption, so its absence remains a real failure.
+    let dropped = [document(1, ""), document(1, item), document(638_115, "")];
+    assert!(!item_ended_before_final_caption(independent, &dropped));
+    // A delivered final caption, a missing early cue or no following
+    // programme never classify a trial as a late join.
+    let delivered = [document(
+        1,
+        &format!("{item}00:00:06.240 --> 00:00:06.641\nNEDERLANDSE PAGINA 889 FINAL\n\n"),
+    )];
+    assert!(!item_ended_before_final_caption(independent, &delivered));
+    assert!(!item_ended_before_final_caption(
+        independent,
+        &[document(1, ""), document(524_835, "")]
+    ));
+    assert!(!item_ended_before_final_caption(
+        independent,
+        &[document(1, item)]
+    ));
+}
+
 pub(super) async fn check(
     tools: (&Path, &Path),
     source: &Path,
