@@ -219,7 +219,9 @@ pub fn ChannelJukeboxPage() -> impl IntoView {
                             {desk.alerts.into_iter().map(|(g,name)|view!{<option value=g.to_string() selected={Some(g)==desk.request_graphic_id}>{name}</option>}).collect_view()}
                         </select>
                     </label>
-                    <label class=style::checkbox_label><input type="checkbox" name="show_request_qr" value="true" checked=desk.show_request_qr/>" "{tr(TextKey::JukeboxShowRequestQr)}</label>
+                    // Legacy standalone QR: only shown so it can be turned off. Attach the
+                    // request QR graphic through the channel's decoration instead.
+                    {desk.show_request_qr.then(|| view!{<label class=style::checkbox_label><input type="checkbox" name="show_request_qr" value="true" checked=true/>" "{tr(TextKey::JukeboxShowRequestQr)}</label>})}
                     <label class=style::field><span class=style::label>{tr(TextKey::JukeboxRequestPageTheme)}</span>
                         <select class=style::select name="request_theme">
                             <option value="" selected=desk.theme.is_none()>{tr(TextKey::JukeboxRequestPageThemeDefault)}</option>
