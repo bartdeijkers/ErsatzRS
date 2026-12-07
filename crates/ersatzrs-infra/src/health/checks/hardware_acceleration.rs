@@ -1,7 +1,7 @@
 use super::super::{
     acceleration_name, async_trait, sqlx_error, supported_acceleration_kinds, Db,
     FfmpegRuntimeReport, HealthCheck, HealthCheckResult, HealthCheckStatus, Pool, Result, Row,
-    STREAMING_MODE_HLS_DIRECT,
+    HW_ACCEL_VULKAN, STREAMING_ENGINE_NEXT, STREAMING_MODE_HLS_DIRECT,
 };
 
 pub(crate) struct HardwareAccelerationHealthCheck {
@@ -33,7 +33,7 @@ impl HealthCheck for HardwareAccelerationHealthCheck {
         }
 
         let rows = sqlx::query(
-            r#"SELECT c."Number", c."Name", p."HardwareAcceleration"
+            r#"SELECT c."Number", c."Name", c."StreamingEngine", p."HardwareAcceleration"
                FROM "Channel" c
                INNER JOIN "FFmpegProfile" p ON p."Id" = c."FFmpegProfileId"
                WHERE c."StreamingMode" != ?
@@ -48,7 +48,12 @@ impl HealthCheck for HardwareAccelerationHealthCheck {
             .iter()
             .filter_map(|row| {
                 let acceleration = row.try_get::<i32, _>("HardwareAcceleration").ok()?;
-                (!supported.contains(&acceleration)).then(|| {
+                let engine = row.try_get::<i32, _>("StreamingEngine").ok()?;
+                // Only the Next engine accelerates Vulkan; the legacy pipeline
+                // renders a Vulkan profile in software, as ErsatzTV does.
+                let accelerated = supported.contains(&acceleration)
+                    && (acceleration != HW_ACCEL_VULKAN || engine == STREAMING_ENGINE_NEXT);
+                (!accelerated).then(|| {
                     let number = row.try_get::<Option<String>, _>("Number").ok().flatten();
                     let name = row.try_get::<Option<String>, _>("Name").ok().flatten();
                     format!(

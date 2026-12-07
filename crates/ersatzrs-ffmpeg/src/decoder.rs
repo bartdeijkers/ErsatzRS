@@ -173,9 +173,9 @@ pub fn select_video_decoder(
         HardwareAccelerationKind::VideoToolbox => Some(VideoDecoder::ImplicitVideoToolbox),
         HardwareAccelerationKind::V4l2m2m => v4l2m2m_decoder(codec),
         HardwareAccelerationKind::Rkmpp => Some(VideoDecoder::ImplicitRkmpp),
-        HardwareAccelerationKind::None | HardwareAccelerationKind::Amf => {
-            software_decoder(codec, None)
-        }
+        HardwareAccelerationKind::None
+        | HardwareAccelerationKind::Vulkan
+        | HardwareAccelerationKind::Amf => software_decoder(codec, None),
     }
 }
 

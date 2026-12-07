@@ -13,6 +13,7 @@ pub enum HardwareAccelerationKind {
     Amf,
     V4l2m2m,
     Rkmpp,
+    Vulkan,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]

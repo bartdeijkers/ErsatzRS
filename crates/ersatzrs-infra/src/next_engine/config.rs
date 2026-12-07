@@ -185,6 +185,7 @@ fn video(playback: &PlaybackProfile) -> Result<wire::Video, ConfigError> {
         HardwareAccelerationKind::VideoToolbox => Some(wire::Acceleration::Videotoolbox),
         HardwareAccelerationKind::Amf => Some(wire::Acceleration::Amf),
         HardwareAccelerationKind::Rkmpp => Some(wire::Acceleration::Rkmpp),
+        HardwareAccelerationKind::Vulkan => Some(wire::Acceleration::Vulkan),
         HardwareAccelerationKind::V4l2m2m => return Err(ConfigError::Accelerator),
     };
     let vaapi_driver = if profile.hardware_acceleration == HardwareAccelerationKind::Vaapi {

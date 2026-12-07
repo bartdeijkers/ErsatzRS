@@ -1374,7 +1374,12 @@ pub fn build_pipeline_for_acceleration(
     request: PipelineRequest,
 ) -> FFmpegPipeline {
     match acceleration {
-        HardwareAccelerationKind::None => SoftwarePipelineBuilder.build(request),
+        // Vulkan is a Next-engine acceleration. The legacy pipeline has no
+        // Vulkan builder, so it renders in software like ErsatzTV's
+        // `PipelineBuilderFactory` fallback for `HardwareAccelerationMode.None`.
+        HardwareAccelerationKind::None | HardwareAccelerationKind::Vulkan => {
+            SoftwarePipelineBuilder.build(request)
+        }
         HardwareAccelerationKind::Nvenc => NvencPipelineBuilder.build(request),
         HardwareAccelerationKind::Vaapi => VaapiPipelineBuilder.build(request),
         HardwareAccelerationKind::Qsv => QsvPipelineBuilder.build(request),
@@ -3358,6 +3363,7 @@ fn upload_software_frames_for_hardware_encoder_filters(
             target_state.pixel_format = PixelFormat::Vaapi;
         }
         HardwareAccelerationKind::None
+        | HardwareAccelerationKind::Vulkan
         | HardwareAccelerationKind::Amf
         | HardwareAccelerationKind::VideoToolbox
         | HardwareAccelerationKind::V4l2m2m
@@ -3605,6 +3611,7 @@ const fn deinterlace_output_location(
         | HardwareAccelerationKind::Qsv
         | HardwareAccelerationKind::Vaapi => crate::FrameDataLocation::Hardware,
         HardwareAccelerationKind::None
+        | HardwareAccelerationKind::Vulkan
         | HardwareAccelerationKind::Amf
         | HardwareAccelerationKind::VideoToolbox
         | HardwareAccelerationKind::V4l2m2m
@@ -3620,6 +3627,7 @@ const fn tonemap_output_location(
         | HardwareAccelerationKind::Qsv
         | HardwareAccelerationKind::Vaapi => crate::FrameDataLocation::Hardware,
         HardwareAccelerationKind::None
+        | HardwareAccelerationKind::Vulkan
         | HardwareAccelerationKind::Amf
         | HardwareAccelerationKind::VideoToolbox
         | HardwareAccelerationKind::V4l2m2m
@@ -4384,6 +4392,7 @@ fn configure_hardware_acceleration(
 
     match acceleration {
         HardwareAccelerationKind::None
+        | HardwareAccelerationKind::Vulkan
         | HardwareAccelerationKind::Amf
         | HardwareAccelerationKind::V4l2m2m => {}
         HardwareAccelerationKind::Qsv => {
@@ -4606,6 +4615,7 @@ fn video_scale_filter(
             scale_vaapi_filter(current, scaled_size, padded_size, bit_depth)
         }
         HardwareAccelerationKind::None
+        | HardwareAccelerationKind::Vulkan
         | HardwareAccelerationKind::VideoToolbox
         | HardwareAccelerationKind::Amf
         | HardwareAccelerationKind::V4l2m2m

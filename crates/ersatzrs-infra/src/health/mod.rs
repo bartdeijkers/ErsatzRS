@@ -55,6 +55,7 @@ const CONFIG_KEY_FFMPEG_SAVE_REPORTS: &str = "ffmpeg.save_reports";
 const STATUS_FILE_NOT_FOUND: i32 = 1;
 const STATUS_UNAVAILABLE: i32 = 2;
 const STREAMING_MODE_HLS_DIRECT: i32 = 2;
+const STREAMING_ENGINE_NEXT: i32 = 1;
 const HW_ACCEL_NONE: i32 = 0;
 const HW_ACCEL_QSV: i32 = 1;
 const HW_ACCEL_NVENC: i32 = 2;
@@ -63,6 +64,7 @@ const HW_ACCEL_VIDEOTOOLBOX: i32 = 4;
 const HW_ACCEL_AMF: i32 = 5;
 const HW_ACCEL_V4L2M2M: i32 = 6;
 const HW_ACCEL_RKMPP: i32 = 7;
+const HW_ACCEL_VULKAN: i32 = 8;
 const VAAPI_DRIVER_AUTO: i32 = 0;
 
 #[cfg(test)]
@@ -601,6 +603,9 @@ fn supported_acceleration_kinds(runtime: &FfmpegRuntimeReport) -> Vec<i32> {
     if factory.has_hardware_acceleration(HardwareAccelerationKind::V4l2m2m) {
         result.push(HW_ACCEL_V4L2M2M);
     }
+    if factory.has_hardware_acceleration(HardwareAccelerationKind::Vulkan) {
+        result.push(HW_ACCEL_VULKAN);
+    }
     result
 }
 
@@ -614,6 +619,7 @@ fn acceleration_name(kind: i32) -> &'static str {
         HW_ACCEL_AMF => "Amf",
         HW_ACCEL_V4L2M2M => "V4l2m2m",
         HW_ACCEL_RKMPP => "Rkmpp",
+        HW_ACCEL_VULKAN => "Vulkan",
         _ => "Unknown",
     }
 }
@@ -1574,6 +1580,33 @@ mod tests {
             result.brief_message,
             "Configured VAAPI device does not exist"
         );
+    }
+
+    #[tokio::test]
+    async fn vulkan_profile_counts_as_hardware_only_on_next_channels() {
+        let pool = test_pool().await;
+        seed_vaapi_profile_and_channel(&pool, "").await;
+        sqlx::query(r#"UPDATE "FFmpegProfile" SET "HardwareAcceleration"=? WHERE "Id"=60"#)
+            .bind(HW_ACCEL_VULKAN)
+            .execute(&pool)
+            .await
+            .expect("select vulkan");
+        let mut report = FfmpegRuntimeReport::for_tests();
+        report.capabilities.hwaccels = BTreeSet::from(["vulkan".to_owned()]);
+        let check = HardwareAccelerationHealthCheck::new(pool.clone(), report);
+
+        let legacy = check.check().await.expect("legacy check");
+        assert_eq!(legacy.status, HealthCheckStatus::Warning);
+        assert!(legacy.message.contains("(Vulkan)"), "{}", legacy.message);
+        assert!(legacy.message.contains("60 - Vaapi"), "{}", legacy.message);
+
+        sqlx::query(r#"UPDATE "Channel" SET "StreamingEngine"=? WHERE "Id"=60"#)
+            .bind(STREAMING_ENGINE_NEXT)
+            .execute(&pool)
+            .await
+            .expect("select next");
+        let next = check.check().await.expect("next check");
+        assert_eq!(next.status, HealthCheckStatus::Pass);
     }
 
     #[test]

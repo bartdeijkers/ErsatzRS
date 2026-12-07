@@ -317,6 +317,7 @@ const fn acceleration_name(acceleration: HardwareAccelerationKind) -> &'static s
         HardwareAccelerationKind::Amf => "amf",
         HardwareAccelerationKind::V4l2m2m => "v4l2m2m",
         HardwareAccelerationKind::Rkmpp => "rkmpp",
+        HardwareAccelerationKind::Vulkan => "vulkan",
     }
 }
 
@@ -330,6 +331,7 @@ fn acceleration_from_name(value: &str) -> Option<HardwareAccelerationKind> {
         "amf" => Some(HardwareAccelerationKind::Amf),
         "v4l2m2m" => Some(HardwareAccelerationKind::V4l2m2m),
         "rkmpp" => Some(HardwareAccelerationKind::Rkmpp),
+        "vulkan" => Some(HardwareAccelerationKind::Vulkan),
         _ => None,
     }
 }

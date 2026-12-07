@@ -5488,6 +5488,31 @@ adr         = '0135'
 resolved    = true
 
 [[debt]]
+feature     = 'upstream-baseline-catch-up'
+id          = 'ucu19-vulkan-accel'
+description = 'Port upstream Vulkan hardware acceleration (row 318, 933ca885): the Vulkan acceleration kind, Next channel configuration, describe/probe hardware checks, H.264/HEVC profile validation and Health, together with the Next release that carries it.'
+discovered  = '2026-12-04'
+evidence    = '''
+Upstream 933ca885 targets the unreleased Next build v0.2.10-29418428-develop. Maintainer decision 2026-12-04: wait for the upstream Next release (v0.2.10 or later) and port Vulkan in that release round, not against a develop build. 2026-12-06: upstream released Next v0.2.10 (082ecb35) and ErsatzTV v26.15.0 (cad89684); the port belongs to the 1.5.0 release round, after the Next v0.2.10 candidate (ucu20-next-v0210) is qualified.
+
+2026-12-06: ported. Profiles gain the Vulkan acceleration kind (stored as 8,
+matching ErsatzTV), offered when FFmpeg reports the vulkan hwaccel and
+validated to H.264/HEVC in the application layer and the editor. Next channel
+configuration sends accel vulkan; like upstream, ErsatzRS leaves vulkan_device
+unset so Next picks the GPU, and operators can still set it through a Next
+configuration overlay. The legacy pipeline has no Vulkan builder and renders
+these profiles in software, as ErsatzTV's PipelineBuilderFactory does; presets
+follow the software encoder. Health lists Vulkan as a supported kind and counts
+it as hardware only on Next channels. ErsatzRS has no probe-driven per-GPU
+Next hardware check for any acceleration kind (see
+ucu18-next-probe-error-health), so upstream's multi-GPU Vulkan entry choice has
+no ErsatzRS surface. Runtime use needs the Next 0.2.10 adoption
+(ucu20-next-v0210); Vulkan hardware execution keeps its hardware prerequisite.
+'''
+adr         = '0135'
+resolved    = true
+
+[[debt]]
 feature     = 'hls-variant-playlists-segmenter'
 id          = 'native-hls-script-graphics-clock'
 discovered  = '2026-11-27'

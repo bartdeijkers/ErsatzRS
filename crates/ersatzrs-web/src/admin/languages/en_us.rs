@@ -4179,6 +4179,7 @@ fn ffmpeg_profile_error_message(error: &str) -> String {
             "V4L2 M2M supports formats (h264, hevc).".to_owned()
         }
         "Rkmpp supports formats (h264, hevc)" => "Rkmpp supports formats (h264, hevc).".to_owned(),
+        "Vulkan supports formats (h264, hevc)" => "Vulkan supports formats (h264, hevc).".to_owned(),
         "HDR10 output requires hevc or av1; h264 and mpeg2video cannot carry HDR10 static metadata" => {
             "HDR10 output requires hevc or av1; h264 and mpeg2video cannot carry HDR10 static metadata.".to_owned()
         }
