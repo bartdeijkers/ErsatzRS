@@ -517,7 +517,8 @@ def exercise(args, root):
             )
 
         def vote(session):
-            page = session.open(form_url, timeout=10).read().decode()
+            # The request page confirms the code before it offers the posting form.
+            page = session.open(form_url + "?code=005", timeout=10).read().decode()
             nonce = re.search(r'name="nonce" value="([^"]+)"', page)[1]
             response = session.open(
                 form_url,

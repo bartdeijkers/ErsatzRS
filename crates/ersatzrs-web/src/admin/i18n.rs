@@ -46,6 +46,49 @@ impl UiLanguage {
     }
 }
 
+impl UiLanguage {
+    /// Supported language for one BCP 47 tag, trying the primary subtag second.
+    pub fn from_tag(tag: &str) -> Option<Self> {
+        let normalized = normalize_language_input(tag);
+        let find = |value: &str| {
+            crate::admin::languages::LANGUAGES
+                .iter()
+                .find(|language| language.matches(value))
+                .map(|language| Self {
+                    code: language.code,
+                })
+        };
+        find(&normalized).or_else(|| find(normalized.split(['-', '_']).next()?))
+    }
+
+    /// Best supported language from an HTTP `Accept-Language` header value.
+    pub fn from_accept_language(header: &str) -> Self {
+        let mut ranges: Vec<(f32, usize, &str)> = header
+            .split(',')
+            .enumerate()
+            .filter_map(|(index, range)| {
+                let mut parts = range.split(';');
+                let tag = parts.next()?.trim();
+                let quality =
+                    parts
+                        .find_map(|p| p.trim().strip_prefix("q="))
+                        .map_or(Some(1.0), |q| {
+                            q.trim()
+                                .parse::<f32>()
+                                .ok()
+                                .filter(|q| (0.0..=1.0).contains(q))
+                        })?;
+                (!tag.is_empty() && tag != "*" && quality > 0.0).then_some((quality, index, tag))
+            })
+            .collect();
+        ranges.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        ranges
+            .into_iter()
+            .find_map(|(_, _, tag)| Self::from_tag(tag))
+            .unwrap_or(Self::English)
+    }
+}
+
 impl LanguageDefinition {
     fn matches(&self, value: &str) -> bool {
         value == self.code || self.aliases.contains(&value)
@@ -326,6 +369,46 @@ pub enum TextKey {
     JukeboxCooldownEffective,
     JukeboxRequestGraphic,
     JukeboxShowRequestQr,
+    JukeboxPageDefaultTitle,
+    JukeboxPageDefaultPrompt,
+    JukeboxPageCodeLabel,
+    JukeboxPageCodeHint,
+    JukeboxPageContinue,
+    JukeboxPageConfirmHeading,
+    JukeboxPageConfirmRequest,
+    JukeboxPageOtherCode,
+    JukeboxPageAvailableVideos,
+    JukeboxPageUnknownCode,
+    JukeboxPageInvalidCode,
+    JukeboxPageRateLimited,
+    JukeboxPageChanged,
+    JukeboxPageCookies,
+    JukeboxPageClosed,
+    JukeboxPageYourRequest,
+    JukeboxPageStepReceived,
+    JukeboxPageStepApproved,
+    JukeboxPageStepQueued,
+    JukeboxPageStepOnTv,
+    JukeboxPageStepStopped,
+    JukeboxPageAroundTime,
+    JukeboxPageWaitingApproval,
+    JukeboxPageWaitingSlot,
+    JukeboxPageDelayed,
+    JukeboxPageCooling,
+    JukeboxPagePlayingNow,
+    JukeboxPagePlayedAt,
+    JukeboxPageAlreadyQueued,
+    JukeboxPageNotApproved,
+    JukeboxPageCancelled,
+    JukeboxPageExpired,
+    JukeboxPageFailed,
+    JukeboxPageAutoRefresh,
+    JukeboxPageUpdateNow,
+    JukeboxPageRequestAnother,
+    JukeboxPageYourRequests,
+    JukeboxPageCodeNumber,
+    JukeboxRequestPageTheme,
+    JukeboxRequestPageThemeDefault,
     JukeboxBuiltinDefault,
     JukeboxCooldownInvalid,
     JukeboxInvalid,
@@ -3184,6 +3267,46 @@ pub const ALL_TEXT_KEYS: &[TextKey] = &[
     TextKey::JukeboxCooldownEffective,
     TextKey::JukeboxRequestGraphic,
     TextKey::JukeboxShowRequestQr,
+    TextKey::JukeboxPageDefaultTitle,
+    TextKey::JukeboxPageDefaultPrompt,
+    TextKey::JukeboxPageCodeLabel,
+    TextKey::JukeboxPageCodeHint,
+    TextKey::JukeboxPageContinue,
+    TextKey::JukeboxPageConfirmHeading,
+    TextKey::JukeboxPageConfirmRequest,
+    TextKey::JukeboxPageOtherCode,
+    TextKey::JukeboxPageAvailableVideos,
+    TextKey::JukeboxPageUnknownCode,
+    TextKey::JukeboxPageInvalidCode,
+    TextKey::JukeboxPageRateLimited,
+    TextKey::JukeboxPageChanged,
+    TextKey::JukeboxPageCookies,
+    TextKey::JukeboxPageClosed,
+    TextKey::JukeboxPageYourRequest,
+    TextKey::JukeboxPageStepReceived,
+    TextKey::JukeboxPageStepApproved,
+    TextKey::JukeboxPageStepQueued,
+    TextKey::JukeboxPageStepOnTv,
+    TextKey::JukeboxPageStepStopped,
+    TextKey::JukeboxPageAroundTime,
+    TextKey::JukeboxPageWaitingApproval,
+    TextKey::JukeboxPageWaitingSlot,
+    TextKey::JukeboxPageDelayed,
+    TextKey::JukeboxPageCooling,
+    TextKey::JukeboxPagePlayingNow,
+    TextKey::JukeboxPagePlayedAt,
+    TextKey::JukeboxPageAlreadyQueued,
+    TextKey::JukeboxPageNotApproved,
+    TextKey::JukeboxPageCancelled,
+    TextKey::JukeboxPageExpired,
+    TextKey::JukeboxPageFailed,
+    TextKey::JukeboxPageAutoRefresh,
+    TextKey::JukeboxPageUpdateNow,
+    TextKey::JukeboxPageRequestAnother,
+    TextKey::JukeboxPageYourRequests,
+    TextKey::JukeboxPageCodeNumber,
+    TextKey::JukeboxRequestPageTheme,
+    TextKey::JukeboxRequestPageThemeDefault,
     TextKey::JukeboxBuiltinDefault,
     TextKey::JukeboxCooldownInvalid,
     TextKey::JukeboxInvalid,
@@ -7518,6 +7641,31 @@ mod tests {
                 assert_eq!(normalize_ui_language(alias), language.code);
             }
         }
+    }
+
+    #[test]
+    fn accept_language_prefers_the_highest_supported_range() {
+        assert_eq!(
+            UiLanguage::from_accept_language("nl-BE,nl;q=0.9,en;q=0.8"),
+            UiLanguage::Dutch
+        );
+        assert_eq!(
+            UiLanguage::from_accept_language("ja,fr-CA;q=0.7,en;q=0.5"),
+            UiLanguage::French
+        );
+        assert_eq!(
+            UiLanguage::from_accept_language("en;q=0.2,pl;q=0.9"),
+            UiLanguage::Polish
+        );
+        assert_eq!(
+            UiLanguage::from_accept_language("pt-BR"),
+            UiLanguage::PortugueseBrazil
+        );
+        assert_eq!(
+            UiLanguage::from_accept_language("nl;q=0,*"),
+            UiLanguage::English
+        );
+        assert_eq!(UiLanguage::from_accept_language(""), UiLanguage::English);
     }
 
     #[test]

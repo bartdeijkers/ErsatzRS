@@ -33,6 +33,9 @@ pub(crate) struct ChannelDesk {
     pub(crate) alerts: Vec<(i64, String)>,
     pub(crate) request_graphic_id: Option<i64>,
     pub(crate) show_request_qr: bool,
+    /// Request-page themes as (`addon_id:key`, label); empty value keeps the built-in design.
+    pub(crate) themes: Vec<(String, String)>,
+    pub(crate) theme: Option<String>,
     pub(crate) graphics: Vec<(i64, String)>,
     pub(crate) graphic_id: Option<i64>,
     pub(crate) name: String,
@@ -217,6 +220,12 @@ pub fn ChannelJukeboxPage() -> impl IntoView {
                         </select>
                     </label>
                     <label class=style::checkbox_label><input type="checkbox" name="show_request_qr" value="true" checked=desk.show_request_qr/>" "{tr(TextKey::JukeboxShowRequestQr)}</label>
+                    <label class=style::field><span class=style::label>{tr(TextKey::JukeboxRequestPageTheme)}</span>
+                        <select class=style::select name="request_theme">
+                            <option value="" selected=desk.theme.is_none()>{tr(TextKey::JukeboxRequestPageThemeDefault)}</option>
+                            {desk.themes.into_iter().map(|(value,name)|{let chosen=desk.theme.as_deref()==Some(value.as_str());view!{<option value=value selected=chosen>{name}</option>}}).collect_view()}
+                        </select>
+                    </label>
                     <label class=style::checkbox_label><input type="checkbox" name="automatic_approval" value="true" checked=desk.automatic/>" "{tr(TextKey::JukeboxAutoApproval)}</label>
                     <p><button class=style::btn_primary type="submit">{tr(TextKey::Save)}</button></p>
                 </form>})}

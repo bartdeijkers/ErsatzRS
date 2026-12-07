@@ -1,5 +1,10 @@
-//! Public, credential-free viewer surface. The host renders add-on text as data.
+//! Public, credential-free request page (ADR 0141, ADR 0146). The host renders
+//! add-on text as data and add-on themes as presentation only.
+mod display;
+mod render;
+
 use super::{AppState, Path, Response, State, StatusCode};
+use crate::admin::i18n::{text, TextKey, UiLanguage};
 use axum::{
     extract::{DefaultBodyLimit, Form, Query},
     http::{header, HeaderMap, HeaderValue},
@@ -11,7 +16,6 @@ use axum::{
 use base64::Engine as _;
 use ersatzrs_core::repositories::jukebox::SubmitOutcome;
 use ersatzrs_infra::jukebox_viewer::{self as viewer, ViewerError};
-use leptos::prelude::*;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -27,6 +31,10 @@ pub(in crate::host) fn routes() -> Router<AppState> {
             response
         }))
 }
+
+/// How far back the page lists this browser's own requests.
+const HISTORY_HOURS: i64 = 12;
+const HISTORY_LIMIT: i64 = 8;
 
 fn session(headers: &HeaderMap) -> Option<Uuid> {
     let mut matches = headers
@@ -60,14 +68,31 @@ fn failure(error: &ViewerError) -> Response {
 #[derive(Deserialize, Default)]
 struct PageQuery {
     request: Option<i64>,
+    code: Option<String>,
 }
 
-async fn page(
-    State(state): State<AppState>,
-    Path(channel): Path<i64>,
-    headers: HeaderMap,
-    Query(query): Query<PageQuery>,
-) -> Response {
+fn language(headers: &HeaderMap) -> UiLanguage {
+    headers
+        .get(header::ACCEPT_LANGUAGE)
+        .and_then(|h| h.to_str().ok())
+        .map_or(UiLanguage::English, UiLanguage::from_accept_language)
+}
+
+/// What a request for the page asks to show.
+#[derive(Default)]
+struct View {
+    request: Option<i64>,
+    code: Option<String>,
+    error: Option<TextKey>,
+    status: Option<StatusCode>,
+}
+
+fn is_code(code: &str) -> bool {
+    code.len() == 3 && code.bytes().all(|b| b.is_ascii_digit())
+}
+
+async fn respond(state: &AppState, channel: i64, headers: &HeaderMap, wanted: View) -> Response {
+    let lang = language(headers);
     let edition = match viewer::published_catalog(&state.pool, channel).await {
         Ok(Some(edition)) => Some(edition),
         Ok(None) => match viewer::viewer_channel_enabled(&state.pool, channel).await {
@@ -77,48 +102,85 @@ async fn page(
         },
         Err(e) => return failure(&e),
     };
-    let existing = session(&headers);
+    let existing = session(headers);
     let token = existing.unwrap_or_else(Uuid::new_v4);
-    let receipt = if let Some(id) = query.request {
-        let receipt = match viewer::receipt(&state.pool, channel, id, &requester(token)).await {
-            Ok(Some(receipt)) => receipt,
+    let receipt = match wanted.request {
+        Some(id) => match viewer::receipt(&state.pool, channel, id, &requester(token)).await {
+            Ok(Some(receipt)) => Some(receipt),
             Ok(None) => return StatusCode::NOT_FOUND.into_response(),
             Err(e) => return failure(&e),
-        };
-        let row = receipt.request;
-        Some(
-            view! {<section aria-labelledby="receipt"><h2 id="receipt">"Your request"</h2>
-            <p>{format!("Request {} · {:?}",row.id,row.state)}</p>
-            <p><strong>{receipt.title}</strong></p>
-            {receipt.scheduled_start.map(|start|view!{<p>"Scheduled for "<time datetime=start.to_rfc3339()>{start.with_timezone(&ersatzrs_time::Local).format("%Y-%m-%d %H:%M:%S %:z").to_string()}</time></p>})}
-            {receipt.retrying.then(||view!{<p>"Scheduling was delayed. The channel will retry automatically."</p>})}
-            {receipt.cooling.then(||view!{<p>"Waiting for the video or artist repeat interval."</p>})}
-            {row.reason.map(|reason|view!{<p>{reason.replace('_'," ")}</p>})}
-            <a href=format!("?request={id}")>"Refresh status"</a></section>},
+        },
+        None => None,
+    };
+    let history = if existing.is_some() {
+        let since = ersatzrs_time::Utc::now() - ersatzrs_time::TimeDelta::hours(HISTORY_HOURS);
+        match viewer::viewer_history(
+            &state.pool,
+            channel,
+            &requester(token),
+            since,
+            HISTORY_LIMIT,
         )
+        .await
+        {
+            Ok(history) => history,
+            Err(e) => return failure(&e),
+        }
     } else {
-        None
+        Vec::new()
     };
+    let theme = viewer::request_page_stylesheet(&state.pool, channel)
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, channel, "request page theme unavailable; using the built-in design");
+            None
+        });
     let path = format!("/jukebox/watch/{channel}");
-    let Some(edition) = edition else {
-        return Html(format!("<!doctype html>{}",view!{<html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><title>"Video jukebox"</title></head>
-        <body><main><h1>"Video jukebox"</h1>{receipt}<p>"Requests are closed during this block."</p><a href=path>"Check the current collection"</a></main></body></html>}.to_html())).into_response();
+    let frame = render::Frame {
+        lang,
+        path: &path,
+        theme,
     };
-    let title = edition.title;
-    let list=edition.entries.into_iter().map(|entry|view!{
-        <li><strong>{entry.code}</strong>" "{entry.title}{(!entry.artist.is_empty()).then(||format!(" — {}",entry.artist))}</li>
-    }).collect_view();
-    let doc = view! {<html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/>
-    <title>{title.clone()}</title><style>"body{font:1.1rem/1.5 system-ui,sans-serif;max-width:44rem;margin:2rem auto;padding:0 1rem}input,button{font:inherit;padding:.45rem}ul{padding-inline-start:1.4rem}li{margin-block:.35rem}strong{font-variant-numeric:tabular-nums}"</style></head>
-    <body><main><h1>{title}</h1>{receipt}<p>{edition.prompt}</p>
-    <form action=path.clone() method="post">
-    <input type="hidden" name="generation" value=edition.generation/>
-    <input type="hidden" name="nonce" value=Uuid::new_v4().to_string()/>
-    <label for="code">"Video code (001–999)"</label>" "
-    <input id="code" name="code" type="text" inputmode="numeric" pattern="[0-9]{3}" maxlength="3" size="3" required/>
-    " "<button type="submit">"Request video"</button></form>
-    <h2>{if edition.collection_name.is_empty(){"Available videos".into()}else{edition.collection_name}}</h2><ul>{list}</ul></main></body></html>};
-    let mut response = Html(format!("<!doctype html>{}", doc.to_html())).into_response();
+    let code = wanted.code.as_deref().map(str::trim).unwrap_or_default();
+    let entry = edition
+        .as_ref()
+        .and_then(|e| e.entries.iter().find(|entry| entry.code == code));
+    let mut error = wanted
+        .error
+        .map(|key| text(lang, key).replace("{code}", code));
+    let body = match (wanted.code.is_some(), entry) {
+        (true, Some(entry)) if error.is_none() => render::Body::Confirm {
+            entry,
+            nonce: Uuid::new_v4().to_string(),
+        },
+        (true, _) => {
+            if error.is_none() {
+                let key = if is_code(code) {
+                    TextKey::JukeboxPageUnknownCode
+                } else {
+                    TextKey::JukeboxPageInvalidCode
+                };
+                error = Some(text(lang, key).replace("{code}", code));
+            }
+            render::Body::Entry { code, error }
+        }
+        (false, _) => render::Body::Entry { code: "", error },
+    };
+    let body = if edition.is_none() {
+        render::Body::Closed
+    } else {
+        body
+    };
+    let shown = receipt.as_ref().map(|receipt| render::Receipt {
+        receipt,
+        entry: edition.as_ref().and_then(|e| {
+            e.entries
+                .iter()
+                .find(|entry| entry.media_item_id == receipt.request.media_item_id)
+        }),
+    });
+    let html = render::document(&frame, edition.as_ref(), body, shown.as_ref(), &history);
+    let mut response = (wanted.status.unwrap_or(StatusCode::OK), Html(html)).into_response();
     if existing.is_none() {
         let cookie =
             format!("ers_jukebox={token}; Path={path}; HttpOnly; SameSite=Strict; Max-Age=604800");
@@ -127,6 +189,25 @@ async fn page(
         }
     }
     response
+}
+
+async fn page(
+    State(state): State<AppState>,
+    Path(channel): Path<i64>,
+    headers: HeaderMap,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    respond(
+        &state,
+        channel,
+        &headers,
+        View {
+            request: query.request,
+            code: query.code,
+            ..View::default()
+        },
+    )
+    .await
 }
 
 #[derive(Deserialize)]
@@ -143,14 +224,22 @@ async fn submit(
     headers: HeaderMap,
     Form(input): Form<Input>,
 ) -> Response {
-    let Some(token) = session(&headers) else {
-        return (
-            StatusCode::BAD_REQUEST,
-            "Open the viewer page and enable cookies to request a video.",
-        )
-            .into_response();
+    let retry = |error: TextKey, status: StatusCode| View {
+        code: Some(input.code.clone()),
+        error: Some(error),
+        status: Some(status),
+        ..View::default()
     };
-    match viewer::submit_code(
+    let Some(token) = session(&headers) else {
+        return respond(
+            &state,
+            channel,
+            &headers,
+            retry(TextKey::JukeboxPageCookies, StatusCode::BAD_REQUEST),
+        )
+        .await;
+    };
+    let wanted = match viewer::submit_code(
         &state.pool,
         channel,
         &input.generation,
@@ -161,19 +250,35 @@ async fn submit(
     .await
     {
         Ok(SubmitOutcome::Recorded(request)) => {
-            Redirect::to(&format!("/jukebox/watch/{channel}?request={}", request.id))
-                .into_response()
+            return Redirect::to(&format!("/jukebox/watch/{channel}?request={}", request.id))
+                .into_response();
         }
-        Ok(SubmitOutcome::RateLimited) => (
-            StatusCode::TOO_MANY_REQUESTS,
-            [(header::RETRY_AFTER, "60")],
-            "The request limit was reached. Try again in a minute.",
-        )
-            .into_response(),
-        Err(ViewerError::Changed) => {
-            let page = view! {<main><h1>"Collection changed"</h1><p>"The schedule or selection codes have changed."</p><a href=format!("/jukebox/watch/{channel}")>"Open current collection"</a></main>};
-            (StatusCode::CONFLICT, Html(page.to_html())).into_response()
+        Ok(SubmitOutcome::RateLimited) => {
+            let mut response = respond(
+                &state,
+                channel,
+                &headers,
+                retry(
+                    TextKey::JukeboxPageRateLimited,
+                    StatusCode::TOO_MANY_REQUESTS,
+                ),
+            )
+            .await;
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
+            return response;
         }
-        Err(e) => failure(&e),
-    }
+        Err(ViewerError::Changed) => retry(TextKey::JukeboxPageChanged, StatusCode::CONFLICT),
+        Err(ViewerError::Invalid(_)) => {
+            let key = if is_code(&input.code) {
+                TextKey::JukeboxPageUnknownCode
+            } else {
+                TextKey::JukeboxPageInvalidCode
+            };
+            retry(key, StatusCode::BAD_REQUEST)
+        }
+        Err(e) => return failure(&e),
+    };
+    respond(&state, channel, &headers, wanted).await
 }

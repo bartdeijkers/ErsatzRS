@@ -15,6 +15,18 @@ release section when tagging a release.
 
 ### Added
 
+- The jukebox request page that viewers open from the channel's QR code now
+  speaks the viewer's language, asks them to confirm the video before
+  requesting it, and follows each request in four plain steps (received,
+  approved, in the queue, on TV) with the expected time. It refreshes itself
+  while a request is on its way, lists the browser's recent requests, explains
+  rejections and errors next to the code field, and shows titles without
+  repeated artists or labels such as "(Official Video)". The page follows the
+  phone's light or dark mode and still uses no script.
+- Add-ons can offer themes for the request page (manifest schema 8,
+  `jukebox_request_themes`). Choose one per channel under the channel's jukebox
+  settings; the built-in design stays the default and returns automatically if
+  the add-on is disabled.
 - FFmpeg profiles can use Vulkan hardware acceleration (H.264 and HEVC) on
   Next channels, where scaling, padding, deinterlacing, tonemapping and overlays
   run on the GPU. Next picks the GPU unless a configuration overlay sets

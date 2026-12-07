@@ -101,6 +101,30 @@ pub(crate) fn workspace(selected: Option<i64>) -> Result<Workspace, String> {
     })
 }
 
+/// Request-page theme choices as (`addon_id:key`, label).
+async fn theme_options(
+    pool: &ersatzrs_infra::db::DbPool,
+) -> Result<Vec<(String, String)>, viewer::ViewerError> {
+    Ok(viewer::request_themes(pool)
+        .await?
+        .into_iter()
+        .map(|t| {
+            (
+                format!("{}:{}", t.addon_id, t.key),
+                format!("{} ({})", t.name, t.addon_name),
+            )
+        })
+        .collect())
+}
+
+fn selected_theme(binding: &viewer::ViewerBinding) -> Option<String> {
+    Some(format!(
+        "{}:{}",
+        binding.request_theme_addon_id.as_deref()?,
+        binding.request_theme_key.as_deref()?
+    ))
+}
+
 pub(crate) fn channel(id: i64, after: i64) -> Result<Option<ChannelDesk>, String> {
     let state = expect_context::<AppState>();
     let authority = use_context::<axum::http::request::Parts>().and_then(|p| {
@@ -187,6 +211,8 @@ pub(crate) fn channel(id: i64, after: i64) -> Result<Option<ChannelDesk>, String
         }
         Ok(Some(ChannelDesk {
             show_request_qr: binding.as_ref().is_some_and(|b| b.show_request_qr),
+            themes: theme_options(&state.pool).await?,
+            theme: binding.as_ref().and_then(selected_theme),
             request_graphic_id: binding.as_ref().and_then(|b| b.request_graphic_id),
             alerts: viewer::catalogue_graphics(&state.pool, true).await?,
             graphic_id: binding.as_ref().and_then(|b| b.catalogue_graphic_id),

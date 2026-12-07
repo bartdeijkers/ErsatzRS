@@ -1,7 +1,9 @@
 //! An editor publishes one add-on edition per collection. Channels share the
 //! edition, but retain independent queues, moderation policies and viewers.
 mod codes;
+mod themes;
 pub use codes::{code_islands, delete_island, renumber, save_island, swap_codes, CodeIsland};
+pub use themes::{request_page_stylesheet, request_themes, RequestTheme};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -87,6 +89,8 @@ pub struct ViewerBinding {
     pub catalogue_graphic_id: Option<i64>,
     pub request_graphic_id: Option<i64>,
     pub show_request_qr: bool,
+    pub request_theme_addon_id: Option<String>,
+    pub request_theme_key: Option<String>,
 }
 #[derive(Debug)]
 pub struct JukeboxCollection {
@@ -358,7 +362,7 @@ pub async fn list_collections(pool: &DbPool) -> Result<Vec<JukeboxCollection>> {
 /// # Errors
 /// Returns a storage error if the binding cannot be read.
 pub async fn binding(pool: &DbPool, channel: i64) -> Result<Option<ViewerBinding>> {
-    Ok(sqlx::query_as("SELECT e.AddonId AS addon_id,b.CollectionId AS collection_id,b.AutomaticApproval AS automatic_approval,b.CatalogueGraphicId AS catalogue_graphic_id,b.ShowRequestQr AS show_request_qr,b.RequestGraphicId AS request_graphic_id
+    Ok(sqlx::query_as("SELECT e.AddonId AS addon_id,b.CollectionId AS collection_id,b.AutomaticApproval AS automatic_approval,b.CatalogueGraphicId AS catalogue_graphic_id,b.ShowRequestQr AS show_request_qr,b.RequestGraphicId AS request_graphic_id,b.RequestThemeAddonId AS request_theme_addon_id,b.RequestThemeKey AS request_theme_key
         FROM JukeboxViewerBinding b JOIN JukeboxEdition e USING(CollectionId) WHERE ChannelId=?").bind(channel).fetch_optional(pool).await?)
 }
 
@@ -390,6 +394,8 @@ pub struct ChannelGraphics {
     pub catalogue: Option<i64>,
     pub request: Option<i64>,
     pub show_request_qr: bool,
+    /// Add-on identity and key of the request-page theme; `None` keeps the built-in design.
+    pub request_theme: Option<(String, String)>,
 }
 
 /// Bind an edition and an optional catalogue presentation in one transaction.
@@ -443,8 +449,12 @@ pub async fn bind_graphic(
             }
         }
     }
+    if let Some((addon_id, key)) = &graphics.request_theme {
+        themes::require(&mut tx, addon_id, key).await?;
+    }
+    let (theme_addon, theme_key) = graphics.request_theme.unzip();
     sqlx::query("INSERT INTO JukeboxChannel(ChannelId,CollectionId) VALUES (?,?) ON CONFLICT(ChannelId) DO UPDATE SET CollectionId=excluded.CollectionId").bind(channel).bind(collection).execute(&mut *tx).await?;
-    sqlx::query("INSERT INTO JukeboxViewerBinding(ChannelId,CollectionId,AutomaticApproval,CatalogueGraphicId,ShowRequestQr,RequestGraphicId) VALUES (?,?,?,?,?,?) ON CONFLICT(ChannelId) DO UPDATE SET CollectionId=excluded.CollectionId, AutomaticApproval=excluded.AutomaticApproval, CatalogueGraphicId=excluded.CatalogueGraphicId,ShowRequestQr=excluded.ShowRequestQr,RequestGraphicId=excluded.RequestGraphicId").bind(channel).bind(collection).bind(automatic_approval).bind(graphics.catalogue).bind(graphics.show_request_qr).bind(graphics.request).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO JukeboxViewerBinding(ChannelId,CollectionId,AutomaticApproval,CatalogueGraphicId,ShowRequestQr,RequestGraphicId,RequestThemeAddonId,RequestThemeKey) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(ChannelId) DO UPDATE SET CollectionId=excluded.CollectionId, AutomaticApproval=excluded.AutomaticApproval, CatalogueGraphicId=excluded.CatalogueGraphicId,ShowRequestQr=excluded.ShowRequestQr,RequestGraphicId=excluded.RequestGraphicId,RequestThemeAddonId=excluded.RequestThemeAddonId,RequestThemeKey=excluded.RequestThemeKey").bind(channel).bind(collection).bind(automatic_approval).bind(graphics.catalogue).bind(graphics.show_request_qr).bind(graphics.request).bind(theme_addon).bind(theme_key).execute(&mut *tx).await?;
     jukebox::request_refresh(&mut tx, channel).await?;
     tx.commit().await?;
     Ok(())
@@ -879,6 +889,51 @@ pub async fn receipt(
         retrying,
         cooling,
     }))
+}
+
+/// One of the requesting browser's recent requests on this channel.
+#[derive(Debug)]
+pub struct ViewerHistoryEntry {
+    pub request: ersatzrs_domain::jukebox::VideoRequest,
+    pub scheduled_start: Option<ersatzrs_time::DateTime<ersatzrs_time::Utc>>,
+}
+
+/// List the requesting browser's newest requests created since `since`.
+///
+/// # Errors
+/// Returns a storage error if the ledger cannot be read.
+pub async fn viewer_history(
+    pool: &DbPool,
+    channel: i64,
+    requester: &str,
+    since: ersatzrs_time::DateTime<ersatzrs_time::Utc>,
+    limit: i64,
+) -> Result<Vec<ViewerHistoryEntry>> {
+    let rows = sqlx::query(
+        "SELECT r.* FROM JukeboxRequest r
+        WHERE r.ChannelId=? AND r.SourceId=? AND r.RequesterId=? AND r.CreatedAt>=?
+        ORDER BY r.Id DESC LIMIT ?",
+    )
+    .bind(channel)
+    .bind(VIEWER_SOURCE)
+    .bind(requester)
+    .bind(crate::repositories::common::encode_datetime(since))
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+    rows.iter()
+        .map(|row| {
+            Ok(ViewerHistoryEntry {
+                request: jukebox::decode(row)?,
+                scheduled_start: row
+                    .try_get::<Option<&str>, _>("ScheduledStart")?
+                    .map(|s| {
+                        crate::repositories::common::decode_datetime("jukebox scheduled start", s)
+                    })
+                    .transpose()?,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

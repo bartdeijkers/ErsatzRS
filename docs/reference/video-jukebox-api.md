@@ -25,9 +25,16 @@ is ready to appear on air.
 
 Attach the published edition to a channel and choose manual or automatic
 approval. Share the viewer link using the reachable streaming listener address
-and `/jukebox/watch/{channel}`. Viewers enter an on-air code and can refresh
-their receipt in the same browser. It shows the requested title and the local
-start time once the channel reserves the clip. An approved request takes the
+and `/jukebox/watch/{channel}`. The page uses the viewer's browser language.
+Viewers enter an on-air code, confirm the matching video, and then follow the
+request in the same browser: received, approved, in the queue and on TV, with
+the local start time once the channel reserves the clip. The page reloads
+itself while a request is on its way and lists that browser's requests from
+the last 12 hours. Clients that post `generation`, `nonce` and `code` directly
+keep working; `GET ?code=NNN` shows the confirmation step. Choose a
+**Request page theme** in the channel's jukebox settings to use a stylesheet
+from an installed add-on ([ADR 0146](../adr/0146-jukebox-request-page-design-and-themes.md));
+the built-in design is the default. An approved request takes the
 first eligible clip change after the current clip and any protected output.
 Each channel has its own moderation queue.
 An open form from an earlier edition must be refreshed before submission.
