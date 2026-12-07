@@ -2,7 +2,7 @@ feature    = 'The Box video-jukebox request queue and add-on API'
 etv_source = 'ErsatzRS product extension inspired by interactive music-video request channels; no pinned ErsatzTV equivalent'
 rs_target  = '`crates/ersatzrs-domain`, `crates/ersatzrs-core`, `crates/ersatzrs-app`, `crates/ersatzrs-infra`, `crates/ersatzrs-scheduler`, `crates/ersatzrs-web`'
 status     = 'Ported'
-adr        = ['0141', '0142', '0143', '0145']
+adr        = ['0141', '0142', '0143', '0145', '0146']
 summary    = '''
 ADR 0141 defines this ErsatzRS extension. Block channels accept moderated,
 idempotent requests from independent adapters, reserve a fitting rotation
@@ -29,6 +29,11 @@ its request page (ADR 0142, p10b-07). See the milestone for decoded output.
 The request element supports timed text and blank intervals (ADR 0145).
 XMLTV and the admin guide show each dedicated request block under its
 scheduled name and window. The actual clip remains available for song graphics.
+The public request page (ADR 0146) uses the viewer's language, confirms a code
+before posting it, and tracks a request in four plain steps with a bounded
+self-refresh. Operators can pick an add-on stylesheet per channel; the built-in
+design stays the default. Its delivery is verified by host routing and render
+tests; a browser screenshot trial on a real channel remains open.
 
 Deferred presentation request: let operators set the duration and easing curve
 for showing and hiding the ticker and request text in their Graphics Elements.

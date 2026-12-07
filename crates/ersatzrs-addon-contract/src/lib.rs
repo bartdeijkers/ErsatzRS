@@ -26,7 +26,7 @@ mod tool_update;
 pub use tool_update::*;
 
 /// Current package-manifest schema. Schema v1 remains readable.
-pub const ADDON_MANIFEST_VERSION: u32 = 7;
+pub const ADDON_MANIFEST_VERSION: u32 = 8;
 /// Current repository-index schema. Schema v1 remains readable.
 pub const ADDON_REPOSITORY_SCHEMA_VERSION: u32 = 2;
 /// Current schema for an offline add-on repository checkout or bundle.
@@ -1707,6 +1707,9 @@ pub struct AddonManifest {
     /// Editable on-air starter elements keyed by their stable package role.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub jukebox_graphics: BTreeMap<String, JukeboxGraphicStarter>,
+    /// Stylesheets for the public jukebox request page, keyed by a stable theme key.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub jukebox_request_themes: BTreeMap<String, JukeboxRequestTheme>,
     /// Host-rendered declarative panels.
     #[serde(default)]
     pub panels: Vec<AddonPanel>,
@@ -1722,6 +1725,54 @@ pub struct JukeboxGraphicStarter {
     pub template: String,
 }
 
+/// A stylesheet an operator can select for a channel's public request page.
+///
+/// The host renders the request page and keeps its strict content policy. A theme
+/// only restyles the documented `jb-*` classes and `--jb-*` custom properties.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JukeboxRequestTheme {
+    /// Operator-visible theme name.
+    pub name: String,
+    /// CSS appended after the host's built-in request-page stylesheet.
+    pub stylesheet: String,
+}
+
+/// Largest number of request-page themes one package may declare.
+pub const MAX_JUKEBOX_REQUEST_THEMES: usize = 16;
+/// Largest UTF-8 size of one request-page theme stylesheet.
+pub const MAX_JUKEBOX_REQUEST_THEME_BYTES: usize = 32 * 1024;
+
+/// Whether a request-page theme key is a stable, lowercase identifier.
+#[must_use]
+pub fn is_jukebox_request_theme_key(key: &str) -> bool {
+    (1..=40).contains(&key.len())
+        && key.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// Whether a stylesheet can be embedded in the request page's `<style>` element.
+///
+/// The page's content policy already blocks every external load. Rejecting
+/// markup, imports and `url()` keeps a theme to presentation alone and fails
+/// early instead of producing a silently broken page.
+#[must_use]
+pub fn is_safe_jukebox_request_stylesheet(css: &str) -> bool {
+    let lower = css.to_ascii_lowercase();
+    !css.trim().is_empty()
+        && css.len() <= MAX_JUKEBOX_REQUEST_THEME_BYTES
+        && !css.contains(['<', '\\'])
+        && !css
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+        && !lower.contains("@import")
+        && !lower.contains("url(")
+        && !lower.contains("image-set(")
+        && !lower.contains("expression(")
+}
+
 impl AddonManifest {
     /// Validate cross-field invariants that serde alone cannot express.
     ///
@@ -1733,6 +1784,7 @@ impl AddonManifest {
             return invalid("manifest_version", "unsupported schema version");
         }
         self.validate_jukebox_graphics()?;
+        self.validate_jukebox_request_themes()?;
         validate_addon_id(&self.id)?;
         if self.id == RESERVED_HOST_PRODUCER_ID {
             return invalid("id", "is reserved for a built-in ErsatzRS producer");
@@ -1840,6 +1892,35 @@ impl AddonManifest {
     #[must_use]
     pub fn is_jukebox_graphics_setting(&self, key: &str) -> bool {
         key == "PUBLIC_BASE_URL" && !self.jukebox_graphics.is_empty()
+    }
+
+    fn validate_jukebox_request_themes(&self) -> Result<(), ContractError> {
+        if self.jukebox_request_themes.is_empty() {
+            return Ok(());
+        }
+        if self.manifest_version < 8 {
+            return invalid(
+                "jukebox_request_themes",
+                "requires manifest schema version 8",
+            );
+        }
+        if self.jukebox_request_themes.len() > MAX_JUKEBOX_REQUEST_THEMES {
+            return invalid("jukebox_request_themes", "declares too many themes");
+        }
+        for (key, theme) in &self.jukebox_request_themes {
+            if !is_jukebox_request_theme_key(key)
+                || theme.name.trim().is_empty()
+                || theme.name.chars().count() > 80
+                || theme.name.chars().any(char::is_control)
+                || !is_safe_jukebox_request_stylesheet(&theme.stylesheet)
+            {
+                return invalid(
+                    "jukebox_request_themes",
+                    "invalid theme key, name or stylesheet",
+                );
+            }
+        }
+        Ok(())
     }
 
     fn validate_jukebox_graphics(&self) -> Result<(), ContractError> {
@@ -4568,6 +4649,42 @@ mod tests {
         manifest.validate().unwrap();
     }
 
+    #[test]
+    fn request_page_themes_require_schema_eight_and_presentation_only_css() {
+        let mut manifest = valid_manifest();
+        manifest.jukebox_request_themes.insert(
+            "night".to_owned(),
+            JukeboxRequestTheme {
+                name: "Night".to_owned(),
+                stylesheet: ":root{--jb-accent:#c2410c}.jb-list > li{padding:4px}".to_owned(),
+            },
+        );
+        assert!(
+            manifest.validate().is_err(),
+            "schema 1 cannot declare themes"
+        );
+        manifest.manifest_version = 8;
+        manifest.validate().unwrap();
+
+        for css in [
+            "</style><script>alert(1)</script>",
+            "@import 'https://example.test/x.css';",
+            "body{background:URL(https://example.test/a.png)}",
+            "body{background:u\\72 l(x)}",
+            "body{background:image-set('a.png' 1x)}",
+            "   ",
+        ] {
+            assert!(!is_safe_jukebox_request_stylesheet(css), "{css}");
+        }
+        assert!(!is_safe_jukebox_request_stylesheet(
+            &"a".repeat(MAX_JUKEBOX_REQUEST_THEME_BYTES + 1)
+        ));
+        for key in ["", "Night", "9night", "night_mode", &"n".repeat(41)] {
+            assert!(!is_jukebox_request_theme_key(key), "{key}");
+        }
+        assert!(is_jukebox_request_theme_key("high-contrast-2"));
+    }
+
     fn valid_manifest() -> AddonManifest {
         AddonManifest {
             manifest_version: 1,
@@ -4595,6 +4712,7 @@ mod tests {
             settings: Vec::new(),
             media_list_storage: None,
             jukebox_graphics: std::collections::BTreeMap::new(),
+            jukebox_request_themes: std::collections::BTreeMap::new(),
             default_source_hosts: Vec::new(),
             panels: Vec::new(),
         }

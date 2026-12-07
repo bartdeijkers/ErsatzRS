@@ -1,0 +1,50 @@
+:root{--jb-font:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--jb-code-font:ui-monospace,"SF Mono",Consolas,monospace;--jb-radius:4px;--jb-bg:#ffffff;--jb-surface:#f2f2f2;--jb-text:#1c1c1c;--jb-muted:#595959;--jb-line:#d6d6d6;--jb-accent:#007a00;--jb-on-accent:#ffffff;--jb-link:#006b00;--jb-error:#b3261e;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--jb-bg:#121212;--jb-surface:#1f1f1f;--jb-text:#ececec;--jb-muted:#b3b3b3;--jb-line:#3a3a3a;--jb-link:#6fd36f;--jb-error:#f5a273}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--jb-bg);color:var(--jb-text);font:1rem/1.45 var(--jb-font)}
+h1,h2,p,ol,ul{margin:0}
+a{color:var(--jb-link)}
+.jb-main{max-width:36rem;margin:0 auto;padding:1.5rem 1.25rem 3rem;display:flex;flex-direction:column;gap:1.5rem}
+.jb-header{display:flex;flex-direction:column;gap:.35rem}
+.jb-title{font-size:1.6rem;line-height:1.2}
+.jb-prompt,.jb-collection{color:var(--jb-muted)}
+.jb-code-form,.jb-confirm{display:flex;flex-direction:column;gap:.6rem}
+.jb-code-label{font-weight:600;font-size:1.15rem}
+.jb-code-row{display:flex;gap:.6rem}
+.jb-code-input{width:8.5rem;min-height:3.5rem;padding:0 .8rem;border:2px solid var(--jb-line);border-radius:var(--jb-radius);background:var(--jb-surface);color:var(--jb-text);font:600 2rem/1 var(--jb-code-font);letter-spacing:.3em}
+.jb-code-input:focus{outline:none;border-color:var(--jb-link)}
+.jb-code-input[aria-invalid=true]{border-color:var(--jb-error)}
+.jb-hint,.jb-note{color:var(--jb-muted);font-size:.9rem}
+.jb-error{color:var(--jb-error)}
+.jb-button,.jb-button-secondary{display:inline-flex;align-items:center;justify-content:center;min-height:3.25rem;padding:0 1.25rem;border-radius:var(--jb-radius);font:600 1.05rem var(--jb-font);text-decoration:none;cursor:pointer}
+.jb-button{flex:1 1 auto;border:0;background:var(--jb-accent);color:var(--jb-on-accent)}
+.jb-button-secondary{border:1px solid var(--jb-line);background:transparent;color:var(--jb-text)}
+.jb-confirm{align-items:stretch;text-align:center;padding-top:1rem}
+.jb-confirm-code{font:600 2.75rem/1.1 var(--jb-code-font);letter-spacing:.15em;color:var(--jb-link)}
+.jb-confirm-title{font-size:1.5rem;font-weight:600;line-height:1.25}
+.jb-confirm-artist{color:var(--jb-muted);font-size:1.1rem;margin-bottom:.75rem}
+.jb-status{display:flex;flex-direction:column;gap:1rem;padding:1rem;border-radius:var(--jb-radius);background:var(--jb-surface)}
+.jb-status-label{font-size:.9rem;font-weight:600;color:var(--jb-muted)}
+.jb-status-title{font-size:1.4rem;font-weight:600;line-height:1.2}
+.jb-status-artist{color:var(--jb-muted)}
+.jb-steps{list-style:none;padding:0;display:flex;flex-direction:column;gap:.9rem}
+.jb-step{display:flex;gap:.8rem;align-items:flex-start;color:var(--jb-muted)}
+.jb-step-mark{flex:none;width:1.5rem;height:1.5rem;border-radius:50%;border:2px solid var(--jb-line);position:relative}
+.jb-step-text{display:flex;flex-direction:column}
+.jb-step-detail{font-size:.9rem;color:var(--jb-muted)}
+.jb-step[data-step=done]{color:var(--jb-text)}
+.jb-step[data-step=done] .jb-step-mark{background:var(--jb-accent);border-color:var(--jb-accent)}
+.jb-step[data-step=done] .jb-step-mark::after{content:"";position:absolute;left:.42rem;top:.2rem;width:.35rem;height:.65rem;border:solid var(--jb-on-accent);border-width:0 2px 2px 0;transform:rotate(45deg)}
+.jb-step[data-step=current],.jb-step[data-step=stopped]{color:var(--jb-text);font-weight:600}
+.jb-step[data-step=current] .jb-step-detail,.jb-step[data-step=stopped] .jb-step-detail{font-weight:400;color:var(--jb-text)}
+.jb-step[data-step=current] .jb-step-mark{border:3px solid var(--jb-link)}
+.jb-step[data-step=stopped] .jb-step-mark{border:3px solid var(--jb-error)}
+.jb-section-title{font-size:1.1rem;padding-bottom:.4rem;border-bottom:1px solid var(--jb-line)}
+.jb-list{list-style:none;padding:0}
+.jb-entry,.jb-history-entry{display:flex;gap:.9rem;align-items:center;min-height:3.5rem;padding:.35rem 0;border-bottom:1px solid var(--jb-line)}
+.jb-entry-code{flex:none;width:2.6rem;font-weight:600;font-variant-numeric:tabular-nums;color:var(--jb-muted)}
+.jb-entry-text{display:flex;flex-direction:column;min-width:0;flex:1 1 auto}
+.jb-entry-title{font-weight:600}
+.jb-entry-artist{color:var(--jb-muted);font-size:.9rem}
+.jb-history-state{flex:none;color:var(--jb-muted);font-size:.9rem;text-align:end}
+.jb-confirm form{display:flex}

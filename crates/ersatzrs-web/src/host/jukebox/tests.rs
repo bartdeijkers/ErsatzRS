@@ -19,6 +19,17 @@ async fn call(router: &Router, request: Builder, body: Body) -> Response {
 const SOURCE: &str = "/api/jukebox/v1/sources/viewer";
 
 async fn routers() -> (Router, Router, String, tempfile::TempDir) {
+    let (app, streaming, machine, dir, _pool) = routers_with_pool().await;
+    (app, streaming, machine, dir)
+}
+
+async fn routers_with_pool() -> (
+    Router,
+    Router,
+    String,
+    tempfile::TempDir,
+    ersatzrs_infra::db::DbPool,
+) {
     let dir = tempfile::tempdir().unwrap();
     let machine = uuid::Uuid::new_v4().simple().to_string();
     std::fs::write(
@@ -63,7 +74,7 @@ async fn routers() -> (Router, Router, String, tempfile::TempDir) {
         .unwrap();
     let streaming = crate::host::router::build_streaming_app(state.clone());
     let app = crate::host::router::build_app(state);
-    (app, streaming, machine, dir)
+    (app, streaming, machine, dir, pool)
 }
 
 async fn issue_bearer(app: &Router, machine: &str) -> String {
@@ -182,4 +193,173 @@ async fn jukebox_router_enforces_source_rights_and_revokes_open_event_streams() 
             .status(),
         StatusCode::UNAUTHORIZED
     );
+}
+
+async fn page_text(router: &Router, request: Builder) -> (StatusCode, HeaderMap, String) {
+    let response = call(router, request, Body::empty()).await;
+    let status = response.status();
+    let headers = response.headers().clone();
+    let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    (status, headers, String::from_utf8(body.to_vec()).unwrap())
+}
+
+const THEMED_ADDON: &str = "org.ersatzrs.fixture.themes";
+
+async fn bind_viewer_fixture(pool: &ersatzrs_infra::db::DbPool) {
+    let viewer = serde_json::json!({
+        "manifest_version": 7, "id": "org.ersatzrs.fixture.viewer", "version": "1.0.0",
+        "license": "Zlib", "name": {"en-US": "Viewer"}, "summary": {"en-US": "Fixture"},
+        "host_version": "*", "source_url": "https://example.test/viewer",
+        "capabilities": [{"id": "addon.check.v1"}, {"id": "jukebox.viewer.v1"}],
+        "entrypoints": {"any": {"path": "addon.sh", "kind": "posix_shell"}}
+    });
+    let themes = serde_json::json!({
+        "manifest_version": 8, "id": THEMED_ADDON, "version": "1.0.0",
+        "license": "Zlib", "name": {"en-US": "Themes"}, "summary": {"en-US": "Fixture"},
+        "host_version": "*", "source_url": "https://example.test/themes",
+        "capabilities": [{"id": "addon.check.v1"}],
+        "entrypoints": {"any": {"path": "addon.sh", "kind": "posix_shell"}},
+        "jukebox_request_themes": {"night": {"name": "Night", "stylesheet": ":root{--jb-accent:#123456}"}}
+    });
+    let document = serde_json::json!({
+        "generation": "g1", "collection_name": "The Box", "title": "Video jukebox",
+        "prompt": "Enter a three-digit code to request a video.",
+        "entries": [
+            {"code": "001", "media_item_id": 41, "title": "What's Up (Official Music Video)", "artist": "4 Non Blondes"},
+            {"code": "006", "media_item_id": 46, "title": "Again (Official Video)", "artist": "Alice in Chains"}
+        ]
+    });
+    for (id, manifest) in [
+        ("org.ersatzrs.fixture.viewer", &viewer),
+        (THEMED_ADDON, &themes),
+    ] {
+        sqlx::query("INSERT INTO AddonInstallation(AddonId,Version,Enabled,PackageSha256,ContentSha256,ManifestJson,InstallPath,InstalledAt,UpdatedAt) VALUES(?,'1.0.0',1,'digest','digest',?,'fixture','2026-01-01','2026-01-01')")
+            .bind(id).bind(manifest.to_string()).execute(pool).await.unwrap();
+    }
+    for statement in [
+        "UPDATE FFmpegProfile SET TranscodeVideo=1, VideoFormat=1",
+        "UPDATE Channel SET IsEnabled=1",
+        "INSERT INTO Collection(Id,Name,UseCustomPlaybackOrder) VALUES(10,'The Box',0)",
+        "INSERT INTO JukeboxChannel(ChannelId,CollectionId) VALUES(1,10)",
+    ] {
+        pool.execute(statement).await.unwrap();
+    }
+    sqlx::query("INSERT INTO JukeboxEdition(CollectionId,AddonId,ContentSha256,Generation,Document,VideoCooldownMinutes,ArtistCooldownMinutes) VALUES(10,'org.ersatzrs.fixture.viewer','digest','g1',?,0,0)")
+        .bind(document.to_string()).execute(pool).await.unwrap();
+    pool.execute(
+        "INSERT INTO JukeboxViewerBinding(ChannelId,CollectionId,AutomaticApproval) VALUES(1,10,1)",
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn request_page_confirms_a_code_in_the_viewer_language() {
+    let (_app, streaming, _machine, _dir, pool) = routers_with_pool().await;
+    bind_viewer_fixture(&pool).await;
+    let get =
+        |path: &str| Request::get(path).header(header::ACCEPT_LANGUAGE, "nl-NL,nl;q=0.9,en;q=0.5");
+
+    let (status, headers, body) = page_text(&streaming, get("/jukebox/watch/1")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers[header::CONTENT_SECURITY_POLICY],
+        "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+    );
+    assert!(headers.contains_key(header::SET_COOKIE));
+    assert!(body.contains(r#"<html lang="nl""#), "{body}");
+    assert!(body.contains("Videojukebox"));
+    assert!(body.contains("Welke code zie je op tv?"));
+    assert!(body.contains("The Box"));
+    assert!(
+        body.contains(">What&#39;s Up<") || body.contains(">What's Up<"),
+        "{body}"
+    );
+    assert!(!body.contains("Official Music Video"));
+    assert!(!body.contains("<script"));
+    assert!(
+        !body.contains(r#"name="nonce""#),
+        "entry must not post directly"
+    );
+
+    let (status, _, confirm) = page_text(&streaming, get("/jukebox/watch/1?code=006")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(confirm.contains("Klopt dit?"));
+    assert!(confirm.contains(">Again<"), "{confirm}");
+    assert!(confirm.contains(r#"name="generation" value="g1""#));
+    assert!(confirm.contains(r#"name="nonce""#));
+    assert!(confirm.contains(r#"name="code" value="006""#));
+
+    let (_, _, unknown) = page_text(&streaming, get("/jukebox/watch/1?code=452")).await;
+    assert!(
+        unknown.contains("Code 452 staat niet in de lijst."),
+        "{unknown}"
+    );
+    assert!(unknown.contains(r#"aria-invalid="true""#));
+    let (_, _, malformed) = page_text(&streaming, get("/jukebox/watch/1?code=4a")).await;
+    assert!(malformed.contains("Vul drie cijfers in"));
+
+    let (status, _, english) = page_text(
+        &streaming,
+        Request::get("/jukebox/watch/1").header(header::ACCEPT_LANGUAGE, "ja"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(english.contains("Which code do you see on TV?"));
+
+    let no_cookie = call(
+        &streaming,
+        Request::post("/jukebox/watch/1")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(header::ACCEPT_LANGUAGE, "nl"),
+        Body::from(format!(
+            "generation=g1&nonce={}&code=006",
+            uuid::Uuid::new_v4()
+        )),
+    )
+    .await;
+    assert_eq!(no_cookie.status(), StatusCode::BAD_REQUEST);
+    let body = axum::body::to_bytes(no_cookie.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    assert!(String::from_utf8_lossy(&body).contains("cookie"));
+}
+
+#[tokio::test]
+async fn request_page_appends_a_selected_addon_theme_and_falls_back_without_it() {
+    let (_app, streaming, _machine, _dir, pool) = routers_with_pool().await;
+    bind_viewer_fixture(&pool).await;
+    let themes = ersatzrs_infra::jukebox_viewer::request_themes(&pool)
+        .await
+        .unwrap();
+    assert_eq!(themes.len(), 1);
+    assert_eq!(
+        (themes[0].key.as_str(), themes[0].name.as_str()),
+        ("night", "Night")
+    );
+
+    sqlx::query("UPDATE JukeboxViewerBinding SET RequestThemeAddonId=?, RequestThemeKey='night'")
+        .bind(THEMED_ADDON)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_, _, styled) = page_text(&streaming, Request::get("/jukebox/watch/1")).await;
+    let builtin = styled.find("--jb-accent:#007a00").expect("built-in design");
+    let theme = styled.find("--jb-accent:#123456").expect("add-on theme");
+    assert!(
+        builtin < theme,
+        "the theme must follow the built-in stylesheet"
+    );
+
+    pool.execute(
+        "UPDATE AddonInstallation SET Enabled=0 WHERE AddonId='org.ersatzrs.fixture.themes'",
+    )
+    .await
+    .unwrap();
+    let (status, _, fallback) = page_text(&streaming, Request::get("/jukebox/watch/1")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!fallback.contains("#123456"));
+    assert!(fallback.contains("--jb-accent:#007a00"));
 }

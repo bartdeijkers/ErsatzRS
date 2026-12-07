@@ -5966,6 +5966,7 @@ printf '%s' '{"status":"warning","code":"tool-update-failed-stale","message":"St
             settings: Vec::new(),
             media_list_storage: None,
             jukebox_graphics: std::collections::BTreeMap::new(),
+            jukebox_request_themes: std::collections::BTreeMap::new(),
             default_source_hosts: Vec::new(),
             panels: Vec::new(),
         }

@@ -87,7 +87,7 @@ every invocation and by health checks.
 
 | Field | Contract |
 |---|---|
-| `manifest_version` | Integer `1` through `7`; version 2 adds the optional `icon` object, version 3 adds safe suggested secret-reference locations and managed media-list storage, version 4 adds `default_source_hosts`, version 5 allows declarative option definitions on a versioned capability, version 6 adds explicit native-tool self-update permission, and version 7 lets a viewer package supply editable on-air templates in `jukebox_graphics`. |
+| `manifest_version` | Integer `1` through `8`; version 2 adds the optional `icon` object, version 3 adds safe suggested secret-reference locations and managed media-list storage, version 4 adds `default_source_hosts`, version 5 allows declarative option definitions on a versioned capability, version 6 adds explicit native-tool self-update permission, version 7 lets a viewer package supply editable on-air templates in `jukebox_graphics`, and version 8 adds request-page themes in `jukebox_request_themes`. |
 | `id` | Lowercase reverse-DNS identity with at least three components. |
 | `version` | SemVer. |
 | `name`, `summary` | Locale maps with a non-empty `en-US` value. |
@@ -103,6 +103,7 @@ every invocation and by health checks.
 | `media_list_storage` | Optional schema-v3 link between a path setting, a safe profile-relative default folder, and an add-on-owned local media source. |
 | `default_source_hosts` | Optional schema-v4 list of hosts the package offers to process. Every entry must be covered by `permissions.network_hosts`, and no entry may claim every host or a whole top-level domain. |
 | `panels` | Optional host-rendered declarative blocks. |
+| `jukebox_request_themes` | Optional schema-v8 map from a lowercase theme key (`[a-z][a-z0-9-]{0,39}`) to a `name` (at most 80 characters) and a `stylesheet` (at most 32 KiB). At most 16 themes. The stylesheet may not contain `<`, backslashes, `@import`, `url(`, `image-set(` or `expression(`. Operators select a theme per channel for the public jukebox request page; see [ADR 0146](../adr/0146-jukebox-request-page-design-and-themes.md) for the `jb-*` classes and `--jb-*` properties a theme may restyle. |
 
 Required dependencies must be installed and enabled at a compatible version.
 In manifest v6, `permissions.tool_update` names at most 32 unique declared

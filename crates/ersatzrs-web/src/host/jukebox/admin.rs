@@ -144,6 +144,8 @@ struct Configuration {
     show_request_qr: bool,
     catalogue_graphic_id: Option<i64>,
     request_graphic_id: Option<i64>,
+    #[serde(default)]
+    request_theme: String,
     collection_id: i64,
     #[serde(default)]
     automatic_approval: bool,
@@ -207,6 +209,10 @@ async fn save(
                 catalogue: input.catalogue_graphic_id.filter(|id| *id != 0),
                 request: input.request_graphic_id.filter(|id| *id != 0),
                 show_request_qr: input.show_request_qr,
+                request_theme: input
+                    .request_theme
+                    .split_once(':')
+                    .map(|(addon, key)| (addon.to_owned(), key.to_owned())),
             },
         )
         .await
