@@ -5675,3 +5675,29 @@ attached element resolves each channel's request URL
 '''
 adr         = '0142'
 resolved    = true
+
+[[debt]]
+feature     = 'jukebox-ticker-text'
+id          = 'jukebox-ticker-title-find-and-replace'
+description = 'Let the operator configure regex find-and-replace rules for song titles in the jukebox ticker. A slow crawl spends too much screen time on upload labels such as “Official Video” and “4K”.'
+discovered  = '2026-12-06'
+evidence    = '''
+The ticker element can format Code, Artist, Name and Title in JukeboxLabel.
+The graphics template parser has no regex replacement filter. This requires
+a renderer change so the operator's pattern and replacement apply to the
+displayed song title before the renderer measures the label for scrolling.
+
+Acceptance: a rule that removes a trailing “(Official Video) [4K]” displays
+“Night Drive” for “Night Drive (Official Video) [4K]” and preserves “4K Love”.
+Also verify a nonempty replacement. The artist, request code and published
+catalogue title retain their values. An element with no rules keeps its
+original labels.
+
+Resolved 2026-12-07: `title_rules_clean_only_the_displayed_song_title`
+verifies the trailing-label removal, “4K Love”, a nonempty replacement, an
+unchanged artist and code, and unchanged labels without rules. Invalid rules
+are rejected on save (`invalid_ticker_text_settings_are_rejected_when_saved`).
+The published catalogue is not rewritten; rules apply in the ticker renderer.
+'''
+adr         = '0142'
+resolved    = true
