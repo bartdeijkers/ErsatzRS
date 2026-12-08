@@ -1,9 +1,9 @@
 {
   "repository": "bartdeijkers/ErsatzRS-addons",
   "repository_id": "org.ersatzrs.repository.official",
-  "version": "v0.14.2",
-  "source_revision": "59f44a92438c65525f95a1c16490fa8feed7fcee",
-  "size": 1040929,
-  "sha256": "607957402afadcfa334e84b601b3bf82e1cf182ae81d85c0682fe7dbba960db3",
+  "version": "v0.14.4",
+  "source_revision": "914c7d8099cdd3f904a3bc479df968ffc74ca713",
+  "size": 1040974,
+  "sha256": "cff9cda7beceed774a068562327d66fda4feada586ddf28c8f631235c95ae070",
   "license_sha256": "ff70342d9fe846cc68432e169627ebe9f5b7212d786898442eeadc690ab7263d"
 }

@@ -48,8 +48,9 @@ release section when tagging a release.
   The QR uses the server address automatically and supports a custom public URL.
 
 - Browse the official add-on catalog offline on first start, with Unknown sources
-  turned off. The bundled v0.14.2 catalog includes Video jukebox 0.3.3,
-  Internet Archive, TV Guide Teletext, X-Ray Trivia and yt-dlp. Existing profiles can adopt the repository
+  turned off. The bundled v0.14.4 catalog includes Video jukebox 0.3.4,
+  Jukebox teletext, Internet Archive, TV-guide teletext, X-Ray Trivia and
+  yt-dlp. Existing profiles can adopt the repository
   from Sources. Automatic or manual checks refresh available offers. Installed
   packages keep their reviewed version and settings until explicitly updated.
   Use one file picker in Sources to review an individual add-on or a repository

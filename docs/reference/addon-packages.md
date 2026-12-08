@@ -6,9 +6,10 @@ combinations are rejected.
 
 ## Official package availability
 
-The bundled v0.13.2 repository offers Internet Archive, TV Guide Teletext,
-X-Ray Trivia and yt-dlp. See the [repository reference](addon-repositories.md)
-for first-run availability and source ownership. Beeld & Geluid
+ErsatzRS 1.5.0 bundles official repository v0.14.4 with Internet Archive,
+Jukebox teletext, TV-guide teletext, Video jukebox, X-Ray Trivia and yt-dlp.
+See the [repository reference](addon-repositories.md) for first-run availability
+and source ownership. Beeld & Geluid
 (`org.ersatzrs.addon.beeldengeluid`) is retired and unsupported. Existing
 operator-managed package snapshots and saved media are not automatically
 removed. Provider-neutral add-on contracts remain available.
