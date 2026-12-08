@@ -1,7 +1,7 @@
 feature    = 'Jukebox request QR and default on-air graphics'
 etv_source = 'ErsatzRS product extension'
 rs_target  = '`crates/ersatzrs-web/src/admin/pages/channels/jukebox.rs`, `crates/ersatzrs-infra/src/jukebox_viewer.rs`, `migrations/202612072000_jukebox_graphics_defaults.sql`, the official video-jukebox add-on'
-status     = 'In progress'
+status     = 'Ported'
 adr        = ['0142', '0145']
 summary    = '''
 Follow-up to the installed jukebox graphics described in
@@ -10,34 +10,6 @@ operator selects a request QR graphic and which ticker and alert a new
 jukebox channel starts with.
 Migration 202612072000 moves the legacy standalone QR to the playout's
 decoration and makes unedited package graphics follow package updates. Video
-jukebox 0.3.4 ships The Box ticker and alert as its defaults.
-'''
-
-[[debt]]
-id = 'jukebox-the-box-ticker-and-alert-defaults'
-discovered = '2026-12-06'
-resolved = false
-description = 'Rename “The Box · Ticker” to “Jukebox ticker” and “The Box · Aanvraagmelding” to “Jukebox request alert”. Use these renamed graphics to replace the existing package defaults.'
-evidence = '''
-The Box channel explicitly selects the two variants today. Use the actual
-authored graphics as the source for the package defaults, including their
-appearance, motion and timing.
-
-On a fresh jukebox channel, verify that the default selections are named
-“Jukebox ticker” and “Jukebox request alert”. Confirm the The Box ticker design
-during catalogue playback and the The Box alert design after an approved
-request. On upgrade, verify the default selections and confirm that channels
-using explicitly selected or operator-edited graphics retain their choices
-and edits.
-
-Progress 2026-12-07: the authored The Box graphics were read from the
-maintainer's instance. Apart from line endings, “The Box · Ticker” equals the
-packaged “Jukebox ticker” (0.3.2+) and “The Box · Aanvraagmelding” equals the
-packaged “Jukebox request alert” except for its “Thanks!” stage, which video
-jukebox 0.3.4 adopts (ErsatzRS-addons). Migration 202612072000 replaces an
-unedited package graphic on each package update and keeps edited, renamed or
-explicitly selected graphics
-(`package_update_refreshes_unedited_graphics_and_keeps_edits`). Remaining:
-publish video jukebox 0.3.4, adopt it in the bundled official repository and
-confirm both designs on air on a fresh and an upgraded channel.
+jukebox 0.3.4 (add-ons v0.14.3, adopted in ErsatzRS 1.5.0) ships The Box
+ticker and alert as its defaults, confirmed on air on 2026-12-08.
 '''

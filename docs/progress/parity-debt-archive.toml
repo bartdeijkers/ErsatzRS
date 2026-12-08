@@ -5716,3 +5716,65 @@ resolved), and the Pin table advances to upstream v26.15.0 (cad89684) for the
 ErsatzRS 1.5.0 release.
 '''
 resolved    = true
+
+[[debt]]
+feature     = 'jukebox-graphics-defaults'
+id          = 'jukebox-the-box-ticker-and-alert-defaults'
+description = 'Rename “The Box · Ticker” to “Jukebox ticker” and “The Box · Aanvraagmelding” to “Jukebox request alert”. Use these renamed graphics to replace the existing package defaults.'
+discovered  = '2026-12-06'
+evidence    = '''
+The Box channel explicitly selects the two variants today. Use the actual
+authored graphics as the source for the package defaults, including their
+appearance, motion and timing.
+
+On a fresh jukebox channel, verify that the default selections are named
+“Jukebox ticker” and “Jukebox request alert”. Confirm the The Box ticker design
+during catalogue playback and the The Box alert design after an approved
+request. On upgrade, verify the default selections and confirm that channels
+using explicitly selected or operator-edited graphics retain their choices
+and edits.
+
+Progress 2026-12-07: the authored The Box graphics were read from the
+maintainer's instance. Apart from line endings, “The Box · Ticker” equals the
+packaged “Jukebox ticker” (0.3.2+) and “The Box · Aanvraagmelding” equals the
+packaged “Jukebox request alert” except for its “Thanks!” stage, which video
+jukebox 0.3.4 adopts (ErsatzRS-addons). Migration 202612072000 replaces an
+unedited package graphic on each package update and keeps edited, renamed or
+explicitly selected graphics
+(`package_update_refreshes_unedited_graphics_and_keeps_edits`).
+
+Resolved 2026-12-08: video jukebox 0.3.4 shipped in ErsatzRS-addons v0.14.3
+and was adopted in ErsatzRS 1.5.0. The maintainer confirmed on air that the
+default request alert shows the The Box sequence ending in “Thanks!”.
+'''
+adr         = '0142'
+resolved    = true
+
+[[debt]]
+feature     = 'jukebox-ticker-text'
+id          = 'jukebox-ticker-recurring-messages'
+description = 'Extend the ticker graphics element so the operator can insert custom messages between song titles every X seconds, minutes or catalogue items.'
+discovered  = '2026-12-06'
+evidence    = '''
+Literal text in JukeboxLabel repeats with every catalogue entry. A timed ASS
+Dialogue line can display a message at a chosen point in each catalogue
+cycle. The cycle length depends on the repertoire, label widths and speed.
+Request alert stages are triggered by approved requests.
+
+Acceptance: select a time interval in seconds or minutes, or an item interval
+in song entries. Verify that 60 seconds and one minute give the same cadence,
+with each message inserted at a boundary between titles. With an interval of
+three items, verify that the message follows every third song entry. Observe
+two repetitions without viewer requests, then edit the message and interval
+and verify the change. Disabling messages restores the ordinary catalogue crawl.
+
+Implemented 2026-12-07 as the `JukeboxMessages` directive. Generated-ASS tests
+verify equal cadence for 60 seconds and one minute, even spacing across the
+loop point, every-third-entry placement across repeated catalogue passes and
+the unchanged crawl when disabled.
+
+Resolved 2026-12-08: on ErsatzRS 1.5.0 the maintainer confirmed on air that
+recurring ticker messages appear between titles.
+'''
+adr         = '0142'
+resolved    = true

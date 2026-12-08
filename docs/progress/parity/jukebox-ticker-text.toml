@@ -1,7 +1,7 @@
 feature    = 'Jukebox ticker title cleanup and recurring messages'
 etv_source = 'ErsatzRS product extension'
 rs_target  = '`crates/ersatzrs-infra/src/playback_jukebox_ticker.rs`, `crates/ersatzrs-infra/src/jukebox_ticker_text.rs`'
-status     = 'In progress'
+status     = 'Ported'
 adr        = ['0142']
 summary    = '''
 Requested additions to the editable on-air catalogue ticker. The existing
@@ -10,32 +10,5 @@ ticker and request graphics are tracked in `video-jukebox-addon-api.toml`.
 song title before formatting and measuring. A `JukeboxMessages` directive
 inserts operator messages between titles every N seconds, minutes or song
 entries. Both are validated when the element is saved and documented in
-`docs/reference/video-jukebox-api.md`. An on-air observation of recurring
-messages remains open.
-'''
-
-[[debt]]
-id = 'jukebox-ticker-recurring-messages'
-discovered = '2026-12-06'
-resolved = false
-description = 'Extend the ticker graphics element so the operator can insert custom messages between song titles every X seconds, minutes or catalogue items.'
-evidence = '''
-Literal text in JukeboxLabel repeats with every catalogue entry. A timed ASS
-Dialogue line can display a message at a chosen point in each catalogue
-cycle. The cycle length depends on the repertoire, label widths and speed.
-Request alert stages are triggered by approved requests.
-
-Acceptance: select a time interval in seconds or minutes, or an item interval
-in song entries. Verify that 60 seconds and one minute give the same cadence,
-with each message inserted at a boundary between titles. With an interval of
-three items, verify that the message follows every third song entry. Observe
-two repetitions without viewer requests, then edit the message and interval
-and verify the change. Disabling messages restores the ordinary catalogue crawl.
-
-Implemented 2026-12-07 as the `JukeboxMessages` directive. Generated-ASS tests
-verify equal cadence for 60 seconds and one minute, even spacing across the
-loop point, every-third-entry placement across repeated catalogue passes and
-the unchanged crawl when disabled. Remaining: observe two repetitions on a
-running jukebox channel, then edit the message and interval and confirm the
-change on air.
+`docs/reference/video-jukebox-api.md`. Recurring messages were confirmed on air on 2026-12-08.
 '''
