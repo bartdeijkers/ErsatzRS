@@ -88,6 +88,11 @@ release section when tagging a release.
 
 ### Changed
 
+- Add-ons stay compatible with every ErsatzRS 1.x release. Official add-ons
+  now accept all 1.x hosts, so a host upgrade within version 1 no longer
+  requires updating them first. Update the installed official add-ons once to
+  the versions that accept `<2.0.0`. Only ErsatzRS 2.0 may break add-ons.
+
 - Package jukebox graphics that you have not edited now follow add-on
   updates, so channels using the defaults get the new ticker and request alert
   designs. Edited, renamed or explicitly selected graphics keep their choices.

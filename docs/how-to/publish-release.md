@@ -36,6 +36,13 @@ one-shot: it builds Leptos assets and starts `ersatzrs-web`. It does not create 
 
 ## Prepare the release commit
 
+A 1.x release must keep every installed 1.x add-on working: add-on contracts
+stay backward compatible within a major version
+([ADR 0147](../adr/0147-keep-addons-compatible-within-a-host-major-version.md)).
+Official add-ons accept `<2.0.0`, so a minor or patch release needs no add-on
+repository release first. The notes below for v1.2.0 through v1.4.0 describe
+the earlier per-minor caps.
+
 For v1.4.0, publish the official add-on repository v0.11.15 first (TV-guide
 teletext 0.1.6 and yt-dlp 0.11.14, host ranges `<1.5.0`); v0.11.13 caps both
 add-ons below 1.4. Keep the adopted Next 0.2.8 worker
