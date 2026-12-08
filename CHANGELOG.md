@@ -13,6 +13,8 @@ release section when tagging a release.
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-08
+
 ### Added
 
 - The jukebox request page that viewers open from the channel's QR code now
@@ -46,8 +48,9 @@ release section when tagging a release.
   The QR uses the server address automatically and supports a custom public URL.
 
 - Browse the official add-on catalog offline on first start, with Unknown sources
-  turned off. The bundled v0.14.2 catalog includes Video jukebox 0.3.3,
-  Internet Archive, TV Guide Teletext, X-Ray Trivia and yt-dlp. Existing profiles can adopt the repository
+  turned off. The bundled v0.14.4 catalog includes Video jukebox 0.3.4,
+  Jukebox teletext, Internet Archive, TV-guide teletext, X-Ray Trivia and
+  yt-dlp. Existing profiles can adopt the repository
   from Sources. Automatic or manual checks refresh available offers. Installed
   packages keep their reviewed version and settings until explicitly updated.
   Use one file picker in Sources to review an individual add-on or a repository
@@ -89,9 +92,10 @@ release section when tagging a release.
 ### Changed
 
 - Add-ons stay compatible with every ErsatzRS 1.x release. Official add-ons
-  now accept all 1.x hosts, so a host upgrade within version 1 no longer
-  requires updating them first. Update the installed official add-ons once to
-  the versions that accept `<2.0.0`. Only ErsatzRS 2.0 may break add-ons.
+  accept later 1.x hosts from each package’s minimum version. Before upgrading
+  to 1.5.0, update installed packages that still specify `<1.5.0`. Packages
+  with the new `<2.0.0` upper bound stay compatible across later 1.x upgrades.
+  [ADR 0147](docs/adr/0147-keep-addons-compatible-within-a-host-major-version.md)
 
 - Package jukebox graphics that you have not edited now follow add-on
   updates, so channels using the defaults get the new ticker and request alert
@@ -6774,7 +6778,8 @@ separate changelog section.
 - Web startup tracing, listen address handling, UTF-8 FFmpeg output validation,
   and FFmpeg version test coverage were tightened.
 
-[Unreleased]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.1.0...v1.2.0
