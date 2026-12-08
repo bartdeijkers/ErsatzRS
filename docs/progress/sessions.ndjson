@@ -1,3 +1,4 @@
+{"agent":"Claude","date":"2026-12-08","summary":"Advanced the ErsatzTV parity pin to v26.15.0 (cad89684) for the ErsatzRS 1.5.0 release under the daily catch-up release follow-through; all 327 ledger rows processed, ucu20-next-v0210 resolved."}
 {"agent":"Claude Opus 5.5","date":"2026-12-07","summary":"Jukebox ticker: JukeboxTitleReplace regex title rules (debt resolved) and JukeboxMessages recurring messages (implemented; on-air observation open)"}
 {"agent":"Claude","date":"2026-12-07","summary":"Rebuilt the public jukebox request page (language, confirmation, request tracking) and added add-on request-page themes under ADR 0146"}
 {"agent":"Codex","date":"2026-12-06","summary":"Published official add-ons v0.14.2 with Video jukebox 0.3.3 Image presets. Verified a channel-derived QR, editable size and complementary logo visibility on fresh Windows HLS, then activated the beta.4 hotfix and checked consecutive live frames and QR decoding."}

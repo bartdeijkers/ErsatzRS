@@ -98,8 +98,9 @@ release section when tagging a release.
 - Managed playback now uses the published Next 0.2.10 worker
   (`0.2.10-082ecb35-ersatzrs.1`) on the four required targets, with exact
   archive and payload checksums. It keeps all twelve ErsatzRS patches and
-  brings the upstream Vulkan video pipeline; ErsatzRS does not offer Vulkan
-  profiles yet. Native remains selectable.
+  brings the upstream Vulkan video pipeline that Vulkan profiles use. The
+  ErsatzTV parity baseline now points at upstream release v26.15.0. Native
+  remains selectable.
 
 - Linux release-candidate checks reuse the same web assets and pinned Next
   archive when assembling a host package and its production image.
