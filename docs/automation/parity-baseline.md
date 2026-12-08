@@ -11,9 +11,9 @@ prompt](gap-prompt-rules.md) MUST honor it.
 | Field | Value |
 | --- | --- |
 | **Upstream repo** | `https://github.com/ErsatzTV/legacy` |
-| **Pinned commit** | `1374aaf3dafd46c4dffaa77fef96f12c846d4f1b` |
-| **Commit subject** | `prep for release v26.14.0` |
-| **Commit URL** | https://github.com/ErsatzTV/legacy/commit/1374aaf3dafd46c4dffaa77fef96f12c846d4f1b |
+| **Pinned commit** | `cad896847a4d3eef3e29a97cb400ad2a82ea1ca9` |
+| **Commit subject** | `prep for release v26.15.0` |
+| **Commit URL** | https://github.com/ErsatzTV/legacy/commit/cad896847a4d3eef3e29a97cb400ad2a82ea1ca9 |
 | **Status** | Active baseline ("for now" — advance deliberately, see below) |
 
 ## Rules
@@ -149,6 +149,17 @@ worker with all twelve ErsatzRS patches qualified on all four required targets i
 the PR224 CI, is published unchanged as release next-0.2.9-e9c1a7be-ersatzrs.1 and
 is adopted for managed playback on 2026-12-02. The pin stays at v26.14.0 until the
 next upstream release.
+
+The v26.15.0 window processes rows315–322 through upstream release v26.15.0
+(tag target cad89684 verified on 2026-12-08) plus the post-release rows323–327.
+The ledger has **327 processed and zero pending rows**. Row320 moves upstream Next
+to v0.2.10 (082ecb35); the worker with all twelve ErsatzRS patches qualified on all
+four required targets in the PR241 CI, is published unchanged as release
+next-0.2.10-082ecb35-ersatzrs.1 and is adopted for managed playback on 2026-12-06.
+Row318's Vulkan acceleration is ported in PR245, so the pin advances to v26.15.0
+for the ErsatzRS 1.5.0 release under the daily catch-up routine's release
+follow-through. Native ARM, macOS and unavailable hardware retain their approved
+deferrals.
 
 At each start, print the pin, last processed ledger row (initial pin when no
 rows are processed), and upstream HEAD. Stop on disagreement; do not
