@@ -93,7 +93,7 @@ every invocation and by health checks.
 | `name`, `summary` | Locale maps with a non-empty `en-US` value. |
 | `license` | Non-empty SPDX identifier or expression. |
 | `source_url` | Credential-free HTTPS URL. |
-| `host_version` | SemVer requirement matched against the ErsatzRS version. |
+| `host_version` | SemVer requirement matched against the ErsatzRS version. Hosts stay backward compatible within a major version, so end the range at the next major (`<2.0.0`), not at the next minor; see [ADR 0147](../adr/0147-keep-addons-compatible-within-a-host-major-version.md). |
 | `icon` | Optional schema-v2 object with a package-relative `path` and `media_type` of `png` or `webp`. |
 | `capabilities` | Unique versioned IDs; every executable package includes `addon.check.v1`. Manifest v5 capabilities may carry the bounded declarative options owned by that exact capability version. |
 | `dependencies` | Unique add-on IDs with SemVer requirements and an optional flag. |
