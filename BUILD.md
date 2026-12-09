@@ -1183,7 +1183,7 @@ same state-directory download/update path documented in
 
 The normal release bake target uses `Dockerfile.release` and consumes the
 accepted release web-assets artifact rather than compiling frontend tools under
-emulation. Its pinned Rust 1.97.1 Bookworm builder runs on the build host and
+emulation. Its pinned Rust 1.100.1 Bookworm builder runs on the build host and
 cross-compiles the three Linux targets with the same Bookworm GCC/sysroot
 toolchains used by `docker/next-source.Dockerfile`. Keep the default SSR features,
 SQLX offline mode, single Cargo worker, codegen units 16, LTO disabled and
@@ -1507,10 +1507,11 @@ The same recipe accepts `x86_64-unknown-linux-gnu` and
 `aarch64-unknown-linux-gnu` with their corresponding package RIDs. It builds
 only the Next channel executable, keeps the upstream lockfile, uses the
 reviewed Rust/Bookworm base and checks the GLIBC 2.36 ceiling. Windows uses
-the prepared source with Rust 1.97.1 and MSVC:
-`cargo +1.97.1 build --locked --release --all-features --target x86_64-pc-windows-msvc --bin ersatztv-channel`.
+the prepared source with the manifest's `rust_toolchain` (1.100.1 for new
+builds) and MSVC:
+`cargo +1.100.1 build --locked --release --all-features --target x86_64-pc-windows-msvc --bin ersatztv-channel`.
 Use the explicit compiler selection for source builds and provenance
-(`rustc +1.97.1 --version`): an upstream `rust-toolchain.toml` may select a
+(`rustc +1.100.1 --version`): an upstream `rust-toolchain.toml` may select a
 different compiler whose cross-target standard libraries were not installed.
 Set `ETV_VERSION` to the prepared provenance's `distribution_version`, and
 package the resulting executable and source license with the exact verified

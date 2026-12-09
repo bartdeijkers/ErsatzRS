@@ -17,8 +17,9 @@ release section when tagging a release.
 
 - The required Rust toolchain is now 1.100.1. `rust-toolchain.toml`, the
   workspace minimum Rust version, Clippy's MSRV, CI and release workflows and
-  the Docker builders all use it. The separately qualified ErsatzTV Next source
-  builds keep their reviewed compilers. Code was updated for the new Clippy
+  the Docker builders all use it. ErsatzTV Next source builds can now use
+  1.100.1 as well; the published Next 0.2.10 runtime keeps its recorded 1.99.0
+  compiler provenance until it is rebuilt. Code was updated for the new Clippy
   lints; the new `assert_is_empty` and `chunks_exact_to_as_chunks` lints stay
   off for now.
 
