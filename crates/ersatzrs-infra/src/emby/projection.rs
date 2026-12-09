@@ -21,25 +21,22 @@ pub(super) fn project_library(response: EmbyLibraryResponse) -> Option<EmbyLibra
         "tvshows" => LibraryMediaKind::Shows,
         _ => return None,
     };
-    let path_infos = response
-        .library_options
-        .map(|options| {
-            options
-                .path_infos
-                .into_iter()
-                .filter_map(|info| {
-                    let network_path = info.network_path?;
-                    if network_path.trim().is_empty() {
-                        return None;
-                    }
-                    Some(EmbyPathInfo {
-                        path: info.path.unwrap_or_default(),
-                        network_path,
-                    })
+    let path_infos = response.library_options.map_or_default(|options| {
+        options
+            .path_infos
+            .into_iter()
+            .filter_map(|info| {
+                let network_path = info.network_path?;
+                if network_path.trim().is_empty() {
+                    return None;
+                }
+                Some(EmbyPathInfo {
+                    path: info.path.unwrap_or_default(),
+                    network_path,
                 })
-                .collect()
-        })
-        .unwrap_or_default();
+            })
+            .collect()
+    });
     Some(EmbyLibrarySummary {
         item_id: response.item_id?,
         name: response.name.unwrap_or_default(),

@@ -108,8 +108,7 @@ impl ScriptedSchedulingEngine {
                 .filter(|context| !context.trim().is_empty())
                 .map(restore_anchor_context)
                 .transpose()?
-                .map(|context| context.smart_shuffle)
-                .unwrap_or_default()
+                .map_or_default(|context| context.smart_shuffle)
         } else {
             super::SchedulingSmartShuffleState::default()
         };

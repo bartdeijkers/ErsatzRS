@@ -283,10 +283,7 @@ fn render_original(
         hits,
         navigation,
         pages,
-        resource_objects: restored
-            .encoded()
-            .map(super::resource_objects)
-            .unwrap_or_default(),
+        resource_objects: restored.encoded().map_or_default(super::resource_objects),
         removable_resource_objects: restored
             .encoded()
             .map(|service| {
@@ -298,10 +295,7 @@ fn render_original(
             })
             .transpose()?
             .unwrap_or_default(),
-        object_resources: restored
-            .encoded()
-            .map(super::object_resources)
-            .unwrap_or_default(),
+        object_resources: restored.encoded().map_or_default(super::object_resources),
         object_choices: restored
             .encoded()
             .map(|service| {

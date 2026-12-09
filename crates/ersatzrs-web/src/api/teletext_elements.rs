@@ -237,8 +237,7 @@ pub async fn save_fields(
     let channel = fields
         .get("preview_channel")
         .filter(|value| !value.is_empty())
-        .map(|value| format!("&channel={}", urlencoding::encode(value)))
-        .unwrap_or_default();
+        .map_or_default(|value| format!("&channel={}", urlencoding::encode(value)));
     match state
         .application
         .save_teletext_element_bindings(id, revision(&fields), bindings)

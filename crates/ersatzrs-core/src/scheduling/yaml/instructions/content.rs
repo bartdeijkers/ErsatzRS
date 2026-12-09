@@ -42,8 +42,7 @@ pub(super) fn handle_count(
     let count = instruction
         .count
         .as_deref()
-        .map(|expr| eval_count_expression(expr, enumerator_len, seed))
-        .unwrap_or_default();
+        .map_or_default(|expr| eval_count_expression(expr, enumerator_len, seed));
     schedule_count(context, instruction, definition, content, count)
 }
 

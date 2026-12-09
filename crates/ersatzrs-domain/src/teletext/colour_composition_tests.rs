@@ -1,6 +1,5 @@
 //! Literal table 30/C.1 colour oracles, independent of glyph bitmap lookup.
 
-use super::colour_composition::*;
 use super::display_resolution_values::{
     Cell, Selection, Value, BG, BOXED, CONCEAL, FG, FIELDS, FLASH, INVERT,
 };

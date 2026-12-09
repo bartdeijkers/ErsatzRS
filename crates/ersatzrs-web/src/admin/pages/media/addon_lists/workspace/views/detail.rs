@@ -38,12 +38,12 @@ pub(super) fn item(w: &Workspace) -> AnyView {
     let season = d.field(
         group,
         "season",
-        row.season.map(|n| n.to_string()).unwrap_or_default(),
+        row.season.map_or_default(|n| n.to_string()),
     );
     let episode = d.field(
         group,
         "episode",
-        row.episode.map(|n| n.to_string()).unwrap_or_default(),
+        row.episode.map_or_default(|n| n.to_string()),
     );
     let numbering = d.field(
         group,

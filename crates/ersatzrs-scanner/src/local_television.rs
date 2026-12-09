@@ -144,36 +144,31 @@ fn episode_facet_values(scan: &LocalEpisodeScan) -> EpisodeFacetValues {
     let genres = preferred(
         scan.nfo
             .as_ref()
-            .map(|parsed| parsed.genres.clone())
-            .unwrap_or_default(),
+            .map_or_default(|parsed| parsed.genres.clone()),
         &embedded.genres,
     );
     let studios = preferred(
         scan.nfo
             .as_ref()
-            .map(|parsed| parsed.studios.clone())
-            .unwrap_or_default(),
+            .map_or_default(|parsed| parsed.studios.clone()),
         &embedded.studios,
     );
     let music_labels = preferred(
         scan.nfo
             .as_ref()
-            .map(|parsed| parsed.music_labels.clone())
-            .unwrap_or_default(),
+            .map_or_default(|parsed| parsed.music_labels.clone()),
         &embedded.music_labels,
     );
     let tags = preferred(
         scan.nfo
             .as_ref()
-            .map(|parsed| parsed.tags.clone())
-            .unwrap_or_default(),
+            .map_or_default(|parsed| parsed.tags.clone()),
         &embedded.tags,
     );
     let explicit_languages = preferred(
         scan.nfo
             .as_ref()
-            .map(|parsed| normalize_language_codes(&parsed.languages))
-            .unwrap_or_default(),
+            .map_or_default(|parsed| normalize_language_codes(&parsed.languages)),
         &embedded.languages,
     );
     let languages = union_facet_values(&explicit_languages, &audio_stream_languages(&scan.probed));
@@ -1969,8 +1964,7 @@ async fn probe_local_episode(
     };
     let content_ratings = preferred_facet_values(
         &nfo.as_ref()
-            .map(|value| normalize_content_ratings(&value.content_ratings))
-            .unwrap_or_default(),
+            .map_or_default(|value| normalize_content_ratings(&value.content_ratings)),
         &embedded.content_ratings,
         &[],
     );

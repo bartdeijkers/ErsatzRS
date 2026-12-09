@@ -1,7 +1,6 @@
 //! Atomic same-service displays, resources, lifecycle and actual header inventory.
 
 use super::authored_service::TeletextAuthoredServiceEncodingFailure as Failure;
-use super::authored_service::*;
 use super::*;
 use ersatzrs_domain::*;
 

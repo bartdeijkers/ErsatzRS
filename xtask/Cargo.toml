@@ -12,7 +12,9 @@ unsafe_code = "forbid"
 # xtask is a developer tool, not shipped code. Keep clippy expectations modest
 # so we don't spend cycles polishing pedantic lints that don't ship.
 [lints.clippy]
-all = "warn"
+all = { level = "warn", priority = -1 }
+# New in Rust 1.100; see the workspace lint note in the root Cargo.toml.
+chunks_exact_to_as_chunks = "allow"
 
 [dependencies]
 anyhow = "1"

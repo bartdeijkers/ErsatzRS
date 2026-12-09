@@ -1787,7 +1787,7 @@ impl HlsSessionWorker {
                         .is_some_and(|video| usize::try_from(index).ok() == Some(video.index))
                 });
                 let audio_valid = active.audio_stream_index.is_none_or(|index| {
-                    usize::try_from(index).ok().is_some_and(|index| {
+                    usize::try_from(index).is_ok_and(|index| {
                         source_audio_streams
                             .iter()
                             .any(|audio| audio.index == index)
@@ -5868,7 +5868,7 @@ fn try_reserve_work_ahead(limit: i32) -> Option<WorkAheadReservation> {
 
 fn release_work_ahead() {
     HLS_WORK_AHEAD_COUNT
-        .fetch_update(Ordering::AcqRel, Ordering::Relaxed, |current| {
+        .try_update(Ordering::AcqRel, Ordering::Relaxed, |current| {
             (current > 0).then_some(current - 1)
         })
         .ok();
@@ -6562,18 +6562,16 @@ fn parsed_playlist_segments_from(
     playlist: &str,
     playlist_start: DateTime<Utc>,
 ) -> Vec<PlaylistSegment> {
-    parse_playlist(playlist, playlist_start, false)
-        .map(|parsed| {
-            parsed
-                .items
-                .into_iter()
-                .filter_map(|item| match item {
-                    PlaylistItem::Segment(segment) => Some(segment),
-                    PlaylistItem::Discontinuity => None,
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+    parse_playlist(playlist, playlist_start, false).map_or_default(|parsed| {
+        parsed
+            .items
+            .into_iter()
+            .filter_map(|item| match item {
+                PlaylistItem::Segment(segment) => Some(segment),
+                PlaylistItem::Discontinuity => None,
+            })
+            .collect()
+    })
 }
 
 async fn concatenate_fmp4_init_and_segment(

@@ -1106,13 +1106,12 @@ pub fn parse_configuration_flags(output: &str) -> BTreeSet<String> {
     let mut flags: BTreeSet<String> = output
         .lines()
         .find_map(|line| line.trim().strip_prefix("configuration:"))
-        .map(|line| {
+        .map_or_default(|line| {
             line.split_whitespace()
                 .filter(|token| token.starts_with("--"))
                 .map(str::to_owned)
                 .collect()
-        })
-        .unwrap_or_default();
+        });
 
     if flags.contains("--enable-fontconfig") {
         flags.insert("--enable-libfontconfig".to_owned());
@@ -1624,8 +1623,7 @@ async fn enrich_device_profiles_with_nvidia(
             report.nvidia_decoders = report
                 .nvidia_gpu_list
                 .as_deref()
-                .map(parse_nvidia_decoder_capabilities)
-                .unwrap_or_default();
+                .map_or_default(parse_nvidia_decoder_capabilities);
         }
     }
 

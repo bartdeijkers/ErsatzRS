@@ -292,9 +292,8 @@ impl MpegTsMuxingOptions {
     #[must_use]
     pub fn from_bitrates(video_kbps: Option<u32>, audio_kbps: Option<u32>) -> Self {
         let total_kbps = video_kbps
-            .map(i64::from)
-            .unwrap_or_default()
-            .saturating_add(audio_kbps.map(i64::from).unwrap_or_default());
+            .map_or_default(i64::from)
+            .saturating_add(audio_kbps.map_or_default(i64::from));
         let total_kbps = if total_kbps > 0 {
             total_kbps
         } else {

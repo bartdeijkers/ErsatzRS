@@ -258,7 +258,7 @@ fn RerunCollectionsList(
                 dialog_id="rerun-collection-delete-dialog"
                 open=delete_open
                 entity_name=Signal::derive(move || {
-                    delete_target.get().map(|row| row.name).unwrap_or_default()
+                    delete_target.get().map_or_default(|row| row.name)
                 })
                 on_confirm=Callback::new(move |confirmed: bool| {
                     if confirmed {
@@ -349,26 +349,22 @@ fn RerunCollectionEditorForm(
     let collection_id = RwSignal::new(
         initial_form
             .collection_id
-            .map(|value| value.to_string())
-            .unwrap_or_default(),
+            .map_or_default(|value| value.to_string()),
     );
     let media_item_id = RwSignal::new(
         initial_form
             .media_item_id
-            .map(|value| value.to_string())
-            .unwrap_or_default(),
+            .map_or_default(|value| value.to_string()),
     );
     let multi_collection_id = RwSignal::new(
         initial_form
             .multi_collection_id
-            .map(|value| value.to_string())
-            .unwrap_or_default(),
+            .map_or_default(|value| value.to_string()),
     );
     let smart_collection_id = RwSignal::new(
         initial_form
             .smart_collection_id
-            .map(|value| value.to_string())
-            .unwrap_or_default(),
+            .map_or_default(|value| value.to_string()),
     );
     let first_run_playback_order = RwSignal::new(default_playback_order(
         initial_form.first_run_playback_order,

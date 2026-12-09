@@ -1,5 +1,5 @@
 [toolchain]
-channel = "1.97.1"
+channel = "1.100.1"
 profile = "default"
 components = ["rustfmt", "clippy"]
 # Cross-compile targets are installed on demand by the dtolnay/rust-toolchain

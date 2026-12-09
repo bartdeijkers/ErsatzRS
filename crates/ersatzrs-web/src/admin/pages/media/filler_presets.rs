@@ -231,7 +231,7 @@ fn FillerPresetsList(
                 dialog_id="filler-preset-delete-dialog"
                 open=delete_open
                 entity_name=Signal::derive(move || {
-                    delete_target.get().map(|row| row.name).unwrap_or_default()
+                    delete_target.get().map_or_default(|row| row.name)
                 })
                 on_confirm=Callback::new(move |confirmed: bool| {
                     if confirmed {
@@ -323,50 +323,39 @@ fn FillerPresetEditorForm(
     let duration_hours = RwSignal::new(initial_form.duration_hours);
     let duration_minutes = RwSignal::new(initial_form.duration_minutes);
     let duration_seconds = RwSignal::new(initial_form.duration_seconds);
-    let count = RwSignal::new(
-        initial_form
-            .count
-            .map(|value| value.to_string())
-            .unwrap_or_default(),
-    );
+    let count = RwSignal::new(initial_form.count.map_or_default(|value| value.to_string()));
     let pad_to_nearest_minute = RwSignal::new(
         initial_form
             .pad_to_nearest_minute
-            .map(|value| value.to_string())
-            .unwrap_or_default(),
+            .map_or_default(|value| value.to_string()),
     );
     let allow_watermarks = RwSignal::new(initial_form.allow_watermarks);
     let collection_type = RwSignal::new(initial_form.collection_type);
     let collection_id = RwSignal::new(
         initial_form
             .collection_id
-            .map(|value| value.to_string())
-            .unwrap_or_default(),
+            .map_or_default(|value| value.to_string()),
     );
     let media_item_id = RwSignal::new(
         initial_form
             .media_item_id
-            .map(|value| value.to_string())
-            .unwrap_or_default(),
+            .map_or_default(|value| value.to_string()),
     );
     let multi_collection_id = RwSignal::new(
         initial_form
             .multi_collection_id
-            .map(|value| value.to_string())
-            .unwrap_or_default(),
+            .map_or_default(|value| value.to_string()),
     );
     let smart_collection_id = RwSignal::new(
         initial_form
             .smart_collection_id
-            .map(|value| value.to_string())
-            .unwrap_or_default(),
+            .map_or_default(|value| value.to_string()),
     );
     let playlist_group_id = RwSignal::new(String::new());
     let playlist_id = RwSignal::new(
         initial_form
             .playlist_id
-            .map(|value| value.to_string())
-            .unwrap_or_default(),
+            .map_or_default(|value| value.to_string()),
     );
     let expression = RwSignal::new(initial_form.expression);
     let use_chapters_as_media_items = RwSignal::new(initial_form.use_chapters_as_media_items);

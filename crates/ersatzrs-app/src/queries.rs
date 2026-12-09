@@ -375,8 +375,7 @@ fn ffmpeg_profile_admin_form(profile: ersatzrs_domain::FFmpegProfile) -> FfmpegP
         // editor shows as a placeholder rather than pre-filling (ADR 0064).
         hdr_mastering_display: profile
             .hdr_mastering_display
-            .map(ersatzrs_domain::ffmpeg::MasteringDisplayMetadata::to_ffmpeg_value)
-            .unwrap_or_default(),
+            .map_or_default(ersatzrs_domain::ffmpeg::MasteringDisplayMetadata::to_ffmpeg_value),
         hdr_max_cll: profile
             .hdr_content_light
             .map_or(0, |light| i32::try_from(light.max_cll).unwrap_or(0)),

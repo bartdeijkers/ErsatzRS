@@ -788,9 +788,7 @@ async fn run_admitted(
     session: &mut Option<uuid::Uuid>,
 ) -> ApiResult<()> {
     let deadline = Instant::now() + Duration::from_secs(30);
-    let cancellation = lifecycle::job(ownership)
-        .map(|job| job.cancel.clone())
-        .unwrap_or_default();
+    let cancellation = lifecycle::job(ownership).map_or_default(|job| job.cancel.clone());
     let (manifest, configuration, number, diagnostics) = tokio::select! {
         prepared = timeout_at(deadline, prepare(state, query, paths, deadline, session)) => {
             prepared.map_err(|_| "Next troubleshooting preparation timed out")??
@@ -841,9 +839,7 @@ async fn supervise(
     ready: &mut Readiness,
     diagnostics: &SelectionLog,
 ) -> ApiResult<()> {
-    let cancellation = lifecycle::job(ownership)
-        .map(|job| job.cancel.clone())
-        .unwrap_or_default();
+    let cancellation = lifecycle::job(ownership).map_or_default(|job| job.cancel.clone());
     let result = tokio::select! {
         result = timeout_at(Instant::now() + Duration::from_mins(2), async {
         tokio::select! {

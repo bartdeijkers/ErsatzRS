@@ -67,8 +67,7 @@ pub fn FfmpegProfileEditorPage() -> impl IntoView {
             .get("error")
             .and_then(|code| profile_form_error_message(&code))
             .map(ffmpeg_profile_error_message)
-            .map(save_failed)
-            .unwrap_or_default()
+            .map_or_default(save_failed)
     });
     let no_script_html =
         ffmpeg_profile_no_script_html(load_ffmpeg_profile_no_script_data(profile_id));

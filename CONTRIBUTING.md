@@ -20,7 +20,7 @@ changes the ErsatzTV parity contract.
 
 ## Development Setup
 
-Rust `1.97.1` is the minimum supported toolchain and is selected automatically
+Rust `1.100.1` is the minimum supported toolchain and is selected automatically
 by the checked-in `rust-toolchain.toml`. The baseline setup is:
 
 ```bash

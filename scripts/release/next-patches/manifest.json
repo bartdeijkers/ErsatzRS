@@ -3,11 +3,11 @@
   "upstream_revision": "082ecb3598476a8a340c679e31d03626c0ca2a52",
   "source_archive_sha256": "f3d3b12edf29f9a96fe31407e0b97dd390a9e36922472e93cbed188523c4afa2",
   "source_lock_sha256": "aa6427d1bba6bcff53672bd55815f60207041d52a700945f4611aa5f9cfaea8d",
-  "patched_lock_sha256": "012ce0cf60a7c99e8bd94b2f853c2cb7c6223995c811e01d0e08333f8c85d8d8",
-  "distribution_version": "0.2.10-082ecb35-ersatzrs.1",
-  "rust_toolchain": "1.99.0",
+  "patched_lock_sha256": "1c570bedea95a9af20eeb3073871ad97b2706307aae35f346a854144a133a571",
+  "distribution_version": "0.2.10-082ecb35-ersatzrs.2",
+  "rust_toolchain": "1.100.1",
   "adr": "0130;0131;0135",
-  "status": "Qualified Next 0.2.10 runtime for publication and managed adoption (ADR 0135); four required packages qualified in PR241 CI (run 47615109670)",
+  "status": "Qualified Next 0.2.10 runtime rebuilt with Rust 1.100.1 and the serde lockfile update for publication and managed adoption (ADR 0135); four required packages qualified in PR263 CI (run 48325524976)",
   "patches": [
     {
       "file": "0001-bound-live-rtsp-shortest-buffer.patch",
@@ -92,6 +92,13 @@
       "upstream_review_revision": "082ecb3598476a8a340c679e31d03626c0ca2a52",
       "retire_when": "The upstream XMLTV suite covers entity decoding, international text and the retention boundaries in the carried fixture.",
       "unpatched_regression": "Upstream already pins quick-xml 0.42.0 and webpki-root-certs 1.0.12. Its XMLTV test covers entity decoding but omits the existing multilingual retention-boundary fixture. Carry that regression alone."
+    },
+    {
+      "file": "0014-update-serde-lockfile.patch",
+      "sha256": "554188f93e8c21291f0bb88f91620c66896c5acb9ae1eb97a8960a6c34eadd32",
+      "upstream_review_revision": "082ecb3598476a8a340c679e31d03626c0ca2a52",
+      "retire_when": "Upstream Next locks serde 1.0.230 or newer and serde_json 1.0.157 or newer.",
+      "unpatched_regression": "The upstream lockfile pins the yanked serde/serde_core/serde_derive 1.0.229 and serde_json 1.0.154 (RUSTSEC-2026-0649, RUSTSEC-2026-0650 and the bool map-key advisory); the candidate's cargo-deny advisory audit fails on it."
     }
   ],
   "windows_companions_sha256": {
@@ -114,29 +121,29 @@
     "recipe_sha256": "dd14d5a64ee64f5055bd9684435e1d5215df0f472da7f0a065c013b5761bdebd"
   },
   "source_archive_url": "https://codeload.github.com/ErsatzTV/next/tar.gz/082ecb3598476a8a340c679e31d03626c0ca2a52",
-  "distribution_tag": "next-0.2.10-082ecb35-ersatzrs.1",
-  "qualified_source_recipe_sha256": "0d2c09eb23213c13752639d4292b5160f4789264475943b6f33789415024d09a",
+  "distribution_tag": "next-0.2.10-082ecb35-ersatzrs.2",
+  "qualified_source_recipe_sha256": "af043668cb485dca2a3fba29672e07f5d0e9b2909ad3bf926799976d9423f08e",
   "runtime_packages": {
     "linux-x64": {
       "target": "x86_64-unknown-linux-gnu",
       "platform": "linux-x64",
-      "asset": "ersatzrs-next-0.2.10-082ecb35-ersatzrs.1-linux-x64.tar.gz",
+      "asset": "ersatzrs-next-0.2.10-082ecb35-ersatzrs.2-linux-x64.tar.gz",
       "payload_sha256": {
         "LICENSE": "63e3fc4abdd9da3cb50217660ef8331984ac034330ef48ae6f1cf768dd210a55",
-        "ersatztv-channel": "43cb747c0fbb4f3c25ffe8c3d35a50f186413347b1102f9040d96b5b2354a988"
+        "ersatztv-channel": "7ac5f0ca7cd076b55f60ee116ec3a66c87628d81854617dab6daad86273d1469"
       },
       "payload_bytes": {
         "LICENSE": 1067,
-        "ersatztv-channel": 11492752
+        "ersatztv-channel": 11487472
       }
     },
     "linux-arm64": {
       "target": "aarch64-unknown-linux-gnu",
       "platform": "linux-arm64",
-      "asset": "ersatzrs-next-0.2.10-082ecb35-ersatzrs.1-linux-arm64.tar.gz",
+      "asset": "ersatzrs-next-0.2.10-082ecb35-ersatzrs.2-linux-arm64.tar.gz",
       "payload_sha256": {
         "LICENSE": "63e3fc4abdd9da3cb50217660ef8331984ac034330ef48ae6f1cf768dd210a55",
-        "ersatztv-channel": "2be1f512cae233f6195ad33e9d74e47e7e5f2a9a859df566844acd0dbe655516",
+        "ersatztv-channel": "6985757d55d393551aa4efe189c7a64515cf79b5c380458286465cffdb3329a6",
         "librockchip_mpp-LICENSE-Apache-2.0.txt": "ed57d96d27be775b22f9571d3724ef84e0d0b8f24b805ec7f87a32189de19a9c",
         "librockchip_mpp-LICENSE-MIT.txt": "323c587d0ccf10e376f8bf9a7f31fb4ca6078105194b42e0b1e0ee2bc9bde71f",
         "librockchip_mpp-README.txt": "d2abb2750659d7336d54a522e613bdfe407a54ead4bcf8a3143527654add51a2",
@@ -156,29 +163,29 @@
     "linux-arm": {
       "target": "armv7-unknown-linux-gnueabihf",
       "platform": "linux-arm",
-      "asset": "ersatzrs-next-0.2.10-082ecb35-ersatzrs.1-linux-arm.tar.gz",
+      "asset": "ersatzrs-next-0.2.10-082ecb35-ersatzrs.2-linux-arm.tar.gz",
       "payload_sha256": {
         "LICENSE": "63e3fc4abdd9da3cb50217660ef8331984ac034330ef48ae6f1cf768dd210a55",
-        "ersatztv-channel": "d251baba43049cab0064ed0bcc20aacb3fe076742340a6d15940a49d0da3c20b"
+        "ersatztv-channel": "205e90ffadd5c9188a12aee3fe307aaba5f6c323392509a2c6256d8d2d72c0be"
       },
       "payload_bytes": {
         "LICENSE": 1067,
-        "ersatztv-channel": 7807768
+        "ersatztv-channel": 7811868
       }
     },
     "win-x64": {
       "target": "x86_64-pc-windows-msvc",
       "platform": "win-x64",
-      "asset": "ersatzrs-next-0.2.10-082ecb35-ersatzrs.1-win-x64.zip",
+      "asset": "ersatzrs-next-0.2.10-082ecb35-ersatzrs.2-win-x64.zip",
       "payload_sha256": {
         "LICENSE": "63e3fc4abdd9da3cb50217660ef8331984ac034330ef48ae6f1cf768dd210a55",
-        "ersatztv-channel.exe": "f6dbabae93e13dfdc7a669a7ca0c65425a706f1e6b50cdd56edcd253285b2f60",
+        "ersatztv-channel.exe": "1c7b578a5d367319559074c7ce1a0f4a45deee5ad941c0f0e27e1909d71981f3",
         "libvpl-LICENSE.txt": "bf1cfac2e2792b6e1e995ce103d70796aecaf2ec7e4c5fe5474f7acec7b4a677",
         "libvpl.dll": "d08c89d30705315a783ae59dbb21bf66a045f3a968d101190ac577baaa5b1b6b"
       },
       "payload_bytes": {
         "LICENSE": 1067,
-        "ersatztv-channel.exe": 10802176,
+        "ersatztv-channel.exe": 10807808,
         "libvpl-LICENSE.txt": 1074,
         "libvpl.dll": 558352
       }
@@ -311,10 +318,10 @@
     }
   },
   "artifact_sha256": {
-    "ersatzrs-next-0.2.10-082ecb35-ersatzrs.1-linux-x64.tar.gz": "ce76ce3624c6e9e17c371de8f20d2a6d2903cd085a46565bd11334e918feaac7",
-    "ersatzrs-next-0.2.10-082ecb35-ersatzrs.1-linux-arm64.tar.gz": "b2555e982d58c14e5ef52091d90907ee8c3c49eba5dc21f784f016cc3c26c7a5",
-    "ersatzrs-next-0.2.10-082ecb35-ersatzrs.1-linux-arm.tar.gz": "7093a619198dbba9f81ed3cac007d133d993d4f506b7124d26e7707619c2051b",
-    "ersatzrs-next-0.2.10-082ecb35-ersatzrs.1-win-x64.zip": "60206b6f74b6f09bb18fb3cabf84013ae82ef3928c867e66c82bad1c8b05b156",
+    "ersatzrs-next-0.2.10-082ecb35-ersatzrs.2-linux-x64.tar.gz": "134daa539f0efb7406953d257a54dcc65d1e9bf266596dbc64107184f903019b",
+    "ersatzrs-next-0.2.10-082ecb35-ersatzrs.2-linux-arm64.tar.gz": "42c63455c8168346b3c79045273313cfeb64fbde16d9aa484c993b852ab970fa",
+    "ersatzrs-next-0.2.10-082ecb35-ersatzrs.2-linux-arm.tar.gz": "b38179ae31eb1b32a3bd88d92abfffd3156b18647cd71f342343f13f3e379e30",
+    "ersatzrs-next-0.2.10-082ecb35-ersatzrs.2-win-x64.zip": "9059b8ef40b86e529dcfdc826ef6cf3e3da039d3553f7f045ef196f9dcf7b7ee",
     "ersatzrs-next-0.2.3-54c6cb9-ersatzrs.4-osx-x64.tar.gz": "6c1e5b321f7a04d9ce4b34b211024e8be344e7470c4a5e1f81c0d8958fc32c57",
     "ersatzrs-next-0.2.3-54c6cb9-ersatzrs.4-osx-arm64.tar.gz": "97c343f4d4013cd1de275f8d337e8f5cd94b09d40ab36f5623ebb707609c5ac7",
     "LICENSE": "63e3fc4abdd9da3cb50217660ef8331984ac034330ef48ae6f1cf768dd210a55"

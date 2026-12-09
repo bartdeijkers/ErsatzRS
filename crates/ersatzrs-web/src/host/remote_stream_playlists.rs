@@ -209,28 +209,25 @@ async fn list_with_pool(
                     .as_ref()
                     .map_or("never_synced", |state| state.last_result.kind.as_str())
                     .to_owned();
-                let entries = sidecar
-                    .as_ref()
-                    .map(|state| {
-                        state
-                            .entries
-                            .iter()
-                            .map(|entry| RemoteStreamPlaylistEntryRead {
-                                id: entry.id.clone(),
-                                title: entry.title.clone(),
-                                duration_seconds: entry.duration_seconds,
-                                state: if !entry.active {
-                                    "orphaned"
-                                } else if entry.duration_seconds.is_none_or(|value| value == 0) {
-                                    "missing_duration"
-                                } else {
-                                    "materialized"
-                                }
-                                .to_owned(),
-                            })
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default();
+                let entries = sidecar.as_ref().map_or_default(|state| {
+                    state
+                        .entries
+                        .iter()
+                        .map(|entry| RemoteStreamPlaylistEntryRead {
+                            id: entry.id.clone(),
+                            title: entry.title.clone(),
+                            duration_seconds: entry.duration_seconds,
+                            state: if !entry.active {
+                                "orphaned"
+                            } else if entry.duration_seconds.is_none_or(|value| value == 0) {
+                                "missing_duration"
+                            } else {
+                                "materialized"
+                            }
+                            .to_owned(),
+                        })
+                        .collect::<Vec<_>>()
+                });
                 rows.push(RemoteStreamPlaylistRead {
                     library_id,
                     root_index,

@@ -68,8 +68,7 @@ pub(super) fn page(data: AddonOverview, route: &SourceRoute) -> AnyView {
     let review_token = review.as_ref().map(|value| value.token.clone());
     let review_query = review_token
         .as_ref()
-        .map(|token| format!("&review={}", urlencoding::encode(token)))
-        .unwrap_or_default();
+        .map_or_default(|token| format!("&review={}", urlencoding::encode(token)));
     let trust_href = format!("{PAGE}&trust=enable{review_query}#addon-trust-decision");
     let show_trust = route.confirm_trust && !unknown;
     let picker_disabled = !unknown;

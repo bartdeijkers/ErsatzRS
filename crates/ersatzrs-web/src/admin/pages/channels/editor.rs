@@ -126,8 +126,7 @@ fn channel_editor_form(initial_data: ChannelEditorData, form_error: String) -> i
     let slug_seconds = RwSignal::new(
         initial_form
             .slug_seconds
-            .map(|value| value.to_string())
-            .unwrap_or_default(),
+            .map_or_default(|value| value.to_string()),
     );
     let stream_selector_mode = RwSignal::new(initial_form.stream_selector_mode);
     let stream_selector = RwSignal::new(initial_form.stream_selector);

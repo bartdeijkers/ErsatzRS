@@ -2289,10 +2289,7 @@ mod legacy_sql_regressions {
                 if episode_number.is_none() || episode_title.is_none() {
                     "[unknown episode]".to_owned()
                 } else {
-                    let show = show_title
-                        .as_deref()
-                        .map(|s| format!("{s} - "))
-                        .unwrap_or_default();
+                    let show = show_title.as_deref().map_or_default(|s| format!("{s} - "));
                     let season = season_number.unwrap_or(0);
                     let episode = episode_number.unwrap_or(0);
                     let ep_title = episode_title.unwrap_or_default();
@@ -2312,10 +2309,7 @@ mod legacy_sql_regressions {
                     titles.insert(id, "[unknown music video]".to_owned());
                     continue;
                 };
-                let artist = mv_artist
-                    .as_deref()
-                    .map(|a| format!("{a} - "))
-                    .unwrap_or_default();
+                let artist = mv_artist.as_deref().map_or_default(|a| format!("{a} - "));
                 with_chapter(format!("{artist}{mv_title}"), chapter.as_deref())
             } else if is_other_video {
                 with_chapter(
@@ -2330,8 +2324,7 @@ mod legacy_sql_regressions {
                 let artists = song_artists
                     .as_deref()
                     .filter(|a| !a.trim().is_empty())
-                    .map(|a| format!("{} - ", normalize_song_artists(a)))
-                    .unwrap_or_default();
+                    .map_or_default(|a| format!("{} - ", normalize_song_artists(a)));
                 with_chapter(format!("{artists}{song_title}"), chapter.as_deref())
             } else if is_image {
                 image_title.unwrap_or_else(|| "[unknown image]".to_owned())
@@ -2461,20 +2454,18 @@ mod legacy_sql_regressions {
         .await
         .ok()
         .flatten();
-        let (group, block_name) = block
-            .map(|r| {
-                (
-                    r.try_get::<Option<String>, _>("Group")
-                        .ok()
-                        .flatten()
-                        .unwrap_or_default(),
-                    r.try_get::<Option<String>, _>("Name")
-                        .ok()
-                        .flatten()
-                        .unwrap_or_default(),
-                )
-            })
-            .unwrap_or_default();
+        let (group, block_name) = block.map_or_default(|r| {
+            (
+                r.try_get::<Option<String>, _>("Group")
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default(),
+                r.try_get::<Option<String>, _>("Name")
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default(),
+            )
+        });
 
         let block_item = collection_ref_for_block_item(pool, block_item_id).await;
 

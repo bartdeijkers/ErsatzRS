@@ -3632,6 +3632,7 @@ fn mpegts_body_response(body: Body) -> Response {
     response
 }
 
+#[allow(clippy::result_large_err)] // An axum `Response` is the idiomatic handler error here.
 async fn segmenter_wrapper_command(
     state: &AppState,
     channel: &Channel,
@@ -3699,6 +3700,7 @@ async fn bitmap_segmenter_owns_pacing(
     Ok(delivery == ersatzrs_domain::SourceTeletextCaptionDelivery::DvbSubtitles)
 }
 
+#[allow(clippy::result_large_err)] // An axum `Response` is the idiomatic handler error here.
 async fn reserve_wrapper_capacity_before(
     state: &AppState,
     channel: &Channel,
@@ -3761,6 +3763,7 @@ async fn reject_expired_wrapper_start(
     Some(StatusCode::SERVICE_UNAVAILABLE.into_response())
 }
 
+#[allow(clippy::result_large_err)] // An axum `Response` is the idiomatic handler error here.
 async fn load_wrapper_capacity_context(
     state: &AppState,
     channel: &Channel,
@@ -4380,6 +4383,7 @@ async fn mpeg_ts_capacity_wait_response(
     response
 }
 
+#[allow(clippy::result_large_err)] // An axum `Response` is the idiomatic handler error here.
 async fn load_capacity_slate_context(
     state: &AppState,
     channel: &Channel,
@@ -4403,6 +4407,7 @@ async fn load_capacity_slate_context(
     Ok((playback_profile, target_frame_rate, runtime_capabilities))
 }
 
+#[allow(clippy::result_large_err)] // An axum `Response` is the idiomatic handler error here.
 async fn load_required_path_replacements(
     state: &AppState,
     channel: &Channel,
@@ -4422,6 +4427,7 @@ async fn load_required_path_replacements(
         })
 }
 
+#[allow(clippy::result_large_err)] // An axum `Response` is the idiomatic handler error here.
 async fn load_capacity_slate_target_frame_rate(
     state: &AppState,
     channel: &Channel,

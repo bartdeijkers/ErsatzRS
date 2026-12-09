@@ -316,7 +316,7 @@ fn DecosIsland(initial_groups: Vec<DecoGroupRow>, initial_decos: Vec<DecoRow>) -
                 dialog_id="deco-list-group-delete-dialog"
                 open=delete_group_open
                 entity_name=Signal::derive(move || {
-                    delete_group_target.get().map(|(_, name)| name).unwrap_or_default()
+                    delete_group_target.get().map_or_default(|(_, name)| name)
                 })
                 on_confirm=Callback::new(move |confirmed: bool| {
                     if let Some((id, _)) = delete_group_target.get_untracked() {
@@ -334,7 +334,7 @@ fn DecosIsland(initial_groups: Vec<DecoGroupRow>, initial_decos: Vec<DecoRow>) -
                 dialog_id="deco-list-delete-dialog"
                 open=delete_deco_open
                 entity_name=Signal::derive(move || {
-                    delete_deco_target.get().map(|(_, name)| name).unwrap_or_default()
+                    delete_deco_target.get().map_or_default(|(_, name)| name)
                 })
                 on_confirm=Callback::new(move |confirmed: bool| {
                     if let Some((id, _)) = delete_deco_target.get_untracked() {
@@ -1068,7 +1068,7 @@ fn DecoTemplatesIsland(
                 dialog_id="deco-editor-group-delete-dialog"
                 open=delete_group_open
                 entity_name=Signal::derive(move || {
-                    delete_group_target.get().map(|(_, name)| name).unwrap_or_default()
+                    delete_group_target.get().map_or_default(|(_, name)| name)
                 })
                 on_confirm=Callback::new(move |confirmed: bool| {
                     if let Some((id, _)) = delete_group_target.get_untracked() {
@@ -1086,7 +1086,7 @@ fn DecoTemplatesIsland(
                 dialog_id="deco-editor-template-delete-dialog"
                 open=delete_template_open
                 entity_name=Signal::derive(move || {
-                    delete_template_target.get().map(|(_, name)| name).unwrap_or_default()
+                    delete_template_target.get().map_or_default(|(_, name)| name)
                 })
                 on_confirm=Callback::new(move |confirmed: bool| {
                     if let Some((id, _)) = delete_template_target.get_untracked() {
@@ -1544,7 +1544,7 @@ fn DecoTemplateEditorForm(
                         <select
                             id="template-deco"
                             class=style::select
-                            prop:value=move || selected_deco.get().map(|row| row.id).unwrap_or_default().to_string()
+                            prop:value=move || selected_deco.get().map_or_default(|row| row.id).to_string()
                             on:change=move |event| {
                                 if let Ok(id) = event_target_value(&event).parse::<i64>() {
                                     let found = decos
@@ -1623,7 +1623,7 @@ fn DecoTemplateEditorForm(
                         <select
                             id="template-deco-remove"
                             class=style::select
-                            prop:value=move || deco_to_remove.get().map(|value| value.to_string()).unwrap_or_default()
+                            prop:value=move || deco_to_remove.get().map_or_default(|value| value.to_string())
                             on:change=move |event| {
                                 let value = event_target_value(&event);
                                 deco_to_remove.set(value.parse::<usize>().ok());
@@ -2021,7 +2021,7 @@ fn DecoBreakContentEditor(
                 <select
                     class=style::select
                     disabled=true
-                    prop:value=move || selected_break_item(form, selected_break_index).map(|item| item.placement.to_string()).unwrap_or_default()
+                    prop:value=move || selected_break_item(form, selected_break_index).map_or_default(|item| item.placement.to_string())
                     on:change=move |event| {
                         if let (Some(index), Ok(value)) = (
                             selected_break_index.get_untracked(),
@@ -2035,14 +2035,14 @@ fn DecoBreakContentEditor(
                         }
                     }
                 >
-                    {placement_options(selected_break_item(form, selected_break_index).map(|item| item.placement).unwrap_or_default())}
+                    {placement_options(selected_break_item(form, selected_break_index).map_or_default(|item| item.placement))}
                 </select>
 
                 <label class=style::label>{tr(TextKey::CollectionType)}</label>
                 <select
                     class=style::select
                     disabled=true
-                    prop:value=move || selected_break_item(form, selected_break_index).map(|item| item.collection_type.to_string()).unwrap_or_default()
+                    prop:value=move || selected_break_item(form, selected_break_index).map_or_default(|item| item.collection_type.to_string())
                     on:change=move |event| {
                         if let (Some(index), Ok(value)) = (
                             selected_break_index.get_untracked(),
@@ -2056,7 +2056,7 @@ fn DecoBreakContentEditor(
                         }
                     }
                 >
-                    {collection_type_options(selected_break_item(form, selected_break_index).map(|item| item.collection_type).unwrap_or_default(), true)}
+                    {collection_type_options(selected_break_item(form, selected_break_index).map_or_default(|item| item.collection_type), true)}
                 </select>
 
                 <DecoBreakSelectionRows
@@ -2425,8 +2425,7 @@ fn placement_label(value: i32) -> &'static str {
 fn option_i64(value: Option<i64>) -> String {
     value
         .filter(|value| *value > 0)
-        .map(|value| value.to_string())
-        .unwrap_or_default()
+        .map_or_default(|value| value.to_string())
 }
 
 fn target_collection_field_name(target: &str, field: &str) -> &'static str {
@@ -2566,8 +2565,7 @@ fn collection_name_for_item(
         6 => playlists
             .iter()
             .find(|option| Some(option.id) == item.playlist_id)
-            .map(|option| option.name.clone())
-            .unwrap_or_default(),
+            .map_or_default(|option| option.name.clone()),
         _ => String::new(),
     }
 }
@@ -2576,6 +2574,5 @@ fn option_name(options: &[DecoOption], id: Option<i64>) -> String {
     options
         .iter()
         .find(|option| Some(option.id) == id)
-        .map(|option| option.name.clone())
-        .unwrap_or_default()
+        .map_or_default(|option| option.name.clone())
 }

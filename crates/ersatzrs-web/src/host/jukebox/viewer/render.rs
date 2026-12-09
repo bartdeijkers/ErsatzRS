@@ -234,7 +234,7 @@ fn steps(frame: &Frame, receipt: &ViewerReceipt) -> Vec<(Mark, &'static str, Opt
 
 fn status_view(frame: &Frame, receipt: &Receipt) -> AnyView {
     let request = &receipt.receipt.request;
-    let artist = receipt.entry.map(|e| e.artist.clone()).unwrap_or_default();
+    let artist = receipt.entry.map_or_default(|e| e.artist.clone());
     let title = receipt.entry.map_or_else(
         || receipt.receipt.title.clone(),
         |e| display_title(&e.title, &e.artist),

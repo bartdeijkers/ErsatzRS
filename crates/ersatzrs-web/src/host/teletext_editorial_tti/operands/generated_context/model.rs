@@ -302,6 +302,5 @@ pub(super) fn charset_word(word: u32, column: u8) -> bool {
     word <= 0x3ffff
         && word & 0x7ff == u32::from(column) | (8 << 6)
         && u8::try_from(word >> 11)
-            .ok()
-            .is_some_and(|value| TeletextEnhancementCharsetDesignation::new(value).is_ok())
+            .is_ok_and(|value| TeletextEnhancementCharsetDesignation::new(value).is_ok())
 }

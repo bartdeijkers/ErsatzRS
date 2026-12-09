@@ -94,12 +94,12 @@ pub(super) fn preview(w: &Workspace) -> AnyView {
             (
                 "season",
                 TextKey::Season,
-                row.season.map(|n| n.to_string()).unwrap_or_default(),
+                row.season.map_or_default(|n| n.to_string()),
             ),
             (
                 "episode",
                 TextKey::Episode,
-                row.episode.map(|n| n.to_string()).unwrap_or_default(),
+                row.episode.map_or_default(|n| n.to_string()),
             ),
             (
                 "kind",

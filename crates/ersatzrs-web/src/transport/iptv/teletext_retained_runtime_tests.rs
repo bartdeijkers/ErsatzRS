@@ -13,10 +13,7 @@ use std::{
 };
 
 use ersatzrs_ffmpeg::teletext::{TeletextClockConfig, TeletextClockValidator};
-use tokio::{
-    io::{AsyncReadExt as _, AsyncWriteExt as _, ReadBuf},
-    process::Command,
-};
+use tokio::{io::ReadBuf, process::Command};
 
 use super::super::{
     retained_stream_buffer::TERMINAL_SUCCESS, teletext_output::tests::authored_set,

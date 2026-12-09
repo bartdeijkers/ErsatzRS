@@ -673,7 +673,7 @@ fn yaml_content_smart_shuffle_presence(value: &serde_yaml::Value) -> Vec<bool> {
     let smart_shuffle_key = serde_yaml::Value::String("smart_shuffle".to_owned());
     root.get(&content_key)
         .and_then(serde_yaml::Value::as_sequence)
-        .map(|content| {
+        .map_or_default(|content| {
             content
                 .iter()
                 .map(|item| {
@@ -682,7 +682,6 @@ fn yaml_content_smart_shuffle_presence(value: &serde_yaml::Value) -> Vec<bool> {
                 })
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 impl PlayoutSchedulingEngine for YamlPlayoutEngine {

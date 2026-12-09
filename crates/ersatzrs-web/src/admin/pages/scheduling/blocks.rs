@@ -416,7 +416,7 @@ fn BlocksIsland(
                 dialog_id="block-group-delete-dialog"
                 open=del_group_open
                 entity_name=Signal::derive(move || {
-                    del_group_target.get().map(|grp| grp.name.clone()).unwrap_or_default()
+                    del_group_target.get().map_or_default(|grp| grp.name.clone())
                 })
                 on_confirm=Callback::new(move |confirmed: bool| {
                     if let Some(grp) = del_group_target.get_untracked() {
@@ -431,7 +431,7 @@ fn BlocksIsland(
                 dialog_id="block-delete-dialog"
                 open=del_block_open
                 entity_name=Signal::derive(move || {
-                    del_block_target.get().map(|b| b.name.clone()).unwrap_or_default()
+                    del_block_target.get().map_or_default(|b| b.name.clone())
                 })
                 on_confirm=Callback::new(move |confirmed: bool| {
                     if let Some(b) = del_block_target.get_untracked() {

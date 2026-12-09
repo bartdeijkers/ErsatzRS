@@ -1,4 +1,4 @@
-msrv = "1.97.1"
+msrv = "1.100.1"
 avoid-breaking-exported-api = true
 
 # Project/domain identifiers that legitimately appear CamelCase in prose

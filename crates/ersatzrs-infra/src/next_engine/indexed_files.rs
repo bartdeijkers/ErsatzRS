@@ -233,15 +233,13 @@ fn reclaim_entries(
     is_current: &impl Fn() -> bool,
     deadline: Option<Instant>,
 ) -> Result<(), PublicationError> {
-    let live = accepted
-        .map(|index| {
-            index
-                .days
-                .iter()
-                .map(|day| day.file.as_str())
-                .collect::<BTreeSet<_>>()
-        })
-        .unwrap_or_default();
+    let live = accepted.map_or_default(|index| {
+        index
+            .days
+            .iter()
+            .map(|day| day.file.as_str())
+            .collect::<BTreeSet<_>>()
+    });
     // Inspect the complete bounded directory before deleting anything: a
     // retained rollback index may refer to chunks absent from the visible one.
     for entry in entries {

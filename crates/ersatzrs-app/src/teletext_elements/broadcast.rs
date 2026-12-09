@@ -366,15 +366,14 @@ impl ApplicationServices {
             None => self
                 .observe_channel_teletext_document_selection(channel_id)
                 .await
-                .map(|selection| {
+                .map_or_default(|selection| {
                     addon_ranges(selection.bindings.iter().map(|binding| {
                         (
                             binding.addon_id.as_str(),
                             binding.effective_settings.as_slice(),
                         )
                     }))
-                })
-                .unwrap_or_default(),
+                }),
         }
     }
 

@@ -292,12 +292,8 @@ fn PlayoutsIsland(
     // -- delete dialog --
     let delete_target: RwSignal<Option<PlayoutListRow>> = RwSignal::new(None);
     let delete_open = RwSignal::new(false);
-    let delete_name = Signal::derive(move || {
-        delete_target
-            .get()
-            .map(playout_entity_name)
-            .unwrap_or_default()
-    });
+    let delete_name =
+        Signal::derive(move || delete_target.get().map_or_default(playout_entity_name));
     Effect::new(move |_| match delete_action.value().get() {
         Some(Ok(())) => {
             list_rows.refetch();
@@ -323,8 +319,7 @@ fn PlayoutsIsland(
     let schedule_prompt = Signal::derive(move || {
         schedule_target
             .get()
-            .map(|r| playout_reset_prompt(&r.channel_name, &r.schedule_name))
-            .unwrap_or_default()
+            .map_or_default(|r| playout_reset_prompt(&r.channel_name, &r.schedule_name))
     });
     Effect::new(move |_| {
         if matches!(schedule_reset_action.value().get(), Some(Ok(()))) {
@@ -596,7 +591,7 @@ fn PlayoutsIsland(
                     }
                 })
             >
-                <p class=style::dialog_prompt>{move || rebuild_target.get().map(playout_entity_name).unwrap_or_default()}</p>
+                <p class=style::dialog_prompt>{move || rebuild_target.get().map_or_default(playout_entity_name)}</p>
                 <p id="external-json-adoption-help" class=style::rebuild_help data-external-json-help
                     style:display=move || if external_direct.get() { "" } else { "none" }>
                     {external_json_help(TextKey::ExternalJsonDirectHelp)}
@@ -990,8 +985,7 @@ fn playout_status(row: &PlayoutListRow) -> impl IntoView {
         .unwrap_or_else(|| tr(TextKey::NotAvailable).to_owned());
     let revision = row
         .source_revision
-        .map(|revision| revision.to_string())
-        .unwrap_or_default();
+        .map_or_default(|revision| revision.to_string());
     let has_revision = row.source_revision.is_some();
     let refresh_pending = row.refresh_work == PlayoutPendingWork::Pending;
     let checking = row.source_work == PlayoutPendingWork::Pending;

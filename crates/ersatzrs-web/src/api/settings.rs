@@ -290,9 +290,7 @@ fn parse_form(body: &[u8]) -> Vec<(String, String)> {
 }
 
 fn decode_form_part(value: &str) -> String {
-    urlencoding::decode(&value.replace('+', " "))
-        .map(std::borrow::Cow::into_owned)
-        .unwrap_or_default()
+    urlencoding::decode(&value.replace('+', " ")).map_or_default(std::borrow::Cow::into_owned)
 }
 
 fn field(fields: &[(String, String)], name: &str) -> String {

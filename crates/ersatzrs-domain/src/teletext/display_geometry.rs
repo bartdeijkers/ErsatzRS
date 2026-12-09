@@ -228,7 +228,7 @@ fn resources_fit(original: &TeletextSpatialTrace, layers: &TeletextGlyphLayers) 
             successive_storage_bytes(original.events().len(), original.invocations().len())
                 .and_then(|successive| bytes.checked_add(successive))
         });
-    let levels = usize::BITS - original.events().len().leading_zeros();
+    let levels = original.events().len().bit_width();
     let work = original
         .events()
         .len()

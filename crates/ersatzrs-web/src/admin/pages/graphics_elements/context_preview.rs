@@ -157,12 +157,7 @@ pub(super) fn GraphicsContextPreview(
     renderer: RwSignal<String>,
     channels: Vec<ChannelNumberEditorRow>,
 ) -> impl IntoView {
-    let channel = RwSignal::new(
-        channels
-            .first()
-            .map(|row| row.id.to_string())
-            .unwrap_or_default(),
-    );
+    let channel = RwSignal::new(channels.first().map_or_default(|row| row.id.to_string()));
     let timestamp = RwSignal::new(String::new());
     let width = RwSignal::new("1920".to_owned());
     let height = RwSignal::new("1080".to_owned());

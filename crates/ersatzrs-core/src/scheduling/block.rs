@@ -871,8 +871,7 @@ fn collection_etag_for_items(items: &[SchedulingMediaItem]) -> String {
                 &mut value,
                 &item
                     .subtitle_mode
-                    .map(csharp_subtitle_mode_value)
-                    .unwrap_or_default()
+                    .map_or_default(csharp_subtitle_mode_value)
                     .to_le_bytes(),
             );
         }

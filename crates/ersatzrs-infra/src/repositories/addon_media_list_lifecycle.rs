@@ -3027,16 +3027,14 @@ async fn calculate_saved_draft_diff_in_tx(
     published_revision: i32,
     snapshot: Option<&AddonMediaListRevisionSnapshot>,
 ) -> Result<AddonMediaListDraftDiff> {
-    let published_items = snapshot
-        .map(|snapshot| {
-            snapshot
-                .items
-                .iter()
-                .filter(|item| item.published)
-                .map(|item| (item.provider_id.as_str(), item))
-                .collect::<BTreeMap<_, _>>()
-        })
-        .unwrap_or_default();
+    let published_items = snapshot.map_or_default(|snapshot| {
+        snapshot
+            .items
+            .iter()
+            .filter(|item| item.published)
+            .map(|item| (item.provider_id.as_str(), item))
+            .collect::<BTreeMap<_, _>>()
+    });
     let current_items = load_current_revision_items_in_tx(tx, list_id).await?;
     let current_items = current_items
         .iter()
@@ -3045,11 +3043,9 @@ async fn calculate_saved_draft_diff_in_tx(
     let draft_options = load_draft_options_in_tx(tx, list_id, None).await?;
     let current_item_options = draft_options
         .as_ref()
-        .map(|options| item_option_values_by_provider(&options.item_values))
-        .unwrap_or_default();
+        .map_or_default(|options| item_option_values_by_provider(&options.item_values));
     let published_item_options = snapshot
-        .map(|snapshot| item_option_values_by_provider(&snapshot.options.item_values))
-        .unwrap_or_default();
+        .map_or_default(|snapshot| item_option_values_by_provider(&snapshot.options.item_values));
     let rows = sqlx::query(
         r#"SELECT "item"."Id", "item"."ProviderId", "item"."Included", "item"."Availability",
                   "item"."MetadataConflictJson", "item"."LivenessConflict",

@@ -146,10 +146,7 @@ fn FacetedDetailIsland(detail: FacetedMediaDetailRow, kind: DetailKind) -> impl 
     } else {
         ""
     };
-    let year = detail
-        .year
-        .map(|value| value.to_string())
-        .unwrap_or_default();
+    let year = detail.year.map_or_default(|value| value.to_string());
     let year_style = if year.is_empty() { "display:none" } else { "" };
     let plot = detail.plot.unwrap_or_default();
     let plot_style = if plot.trim().is_empty() {

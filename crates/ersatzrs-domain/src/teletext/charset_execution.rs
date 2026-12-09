@@ -252,7 +252,7 @@ fn preflight_inputs(
                 .and_then(|output| value.checked_add(output))
         })
         .filter(|&value| isize::try_from(value).is_ok());
-    let search_levels = usize::BITS - count.leading_zeros();
+    let search_levels = count.bit_width();
     let work_bound = count
         .checked_mul(search_levels as usize + 1)
         .and_then(|value| value.checked_mul(8));

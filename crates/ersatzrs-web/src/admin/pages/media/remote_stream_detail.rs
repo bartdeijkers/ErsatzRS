@@ -166,7 +166,7 @@ fn RemoteStreamDetailView(detail: RemoteStreamDetailRow) -> impl IntoView {
                 <dl class=style::facts>
                     {text_fact_row(TextKey::OriginalTitle, detail.original_title.unwrap_or_default())}
                     {text_fact_row(TextKey::SortTitle, detail.sort_title)}
-                    {text_fact_row(TextKey::Year, detail.year.map(|value| value.to_string()).unwrap_or_default())}
+                    {text_fact_row(TextKey::Year, detail.year.map_or_default(|value| value.to_string()))}
                     {text_fact_row(TextKey::Episode, episode_context)}
                     {text_fact_row(TextKey::ReleaseDate, detail.release_date.unwrap_or_default())}
                     {text_fact_row(TextKey::Collection, detail.collection_name.unwrap_or_default())}

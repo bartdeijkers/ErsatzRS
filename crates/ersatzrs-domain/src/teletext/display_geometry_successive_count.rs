@@ -103,7 +103,7 @@ pub(super) fn successive_storage_bytes(events: usize, _instances: usize) -> Opti
 }
 
 pub(super) fn successive_work(events: usize, instances: usize) -> Option<usize> {
-    let levels = usize::BITS - events.leading_zeros();
+    let levels = events.bit_width();
     events
         .checked_mul(levels as usize + 1)?
         .checked_mul(2)?
