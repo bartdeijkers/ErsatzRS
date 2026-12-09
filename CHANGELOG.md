@@ -21,6 +21,8 @@ release section when tagging a release.
   built-in scripts are updated at startup.
 ### Changed
 
+- Ready pull requests that require heavy checks build and test their revision in one workflow, including affected Next candidate packages.
+
 - The managed Next runtime is now `0.2.10-082ecb35-ersatzrs.2`: the same
   ErsatzTV Next 0.2.10 source and corrections, rebuilt with Rust 1.100.1 and with
   serde 1.0.230 and serde_json 1.0.157 (the earlier serde was yanked;

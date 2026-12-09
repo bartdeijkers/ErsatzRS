@@ -23,7 +23,7 @@ on:
         default: self-hosted
         options: [self-hosted, github-hosted]
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled]
+    types: [labeled]
 permissions:
   contents: read
   actions: read
@@ -57,20 +57,7 @@ jobs:
               return;
             }
             const label = 'heavy-checks';
-            const labelled = (pr.labels ?? []).some((item) => item.name === label);
-            if (context.payload.action === 'labeled') {
-              // Other labels (dependency automation adds several) start nothing.
-              core.setOutput('run', String(context.payload.label?.name === label));
-              return;
-            }
-            // The HDR/4K colour pipeline and hardware probing: their full
-            // proof needs every playback suite in both browsers.
-            const heavy = /^crates\/ersatzrs-ffmpeg\/src\/filter\/(hdr|tonemap|colorspace)\.rs$|^crates\/ersatzrs-hwprobe\//;
-            const files = await github.paginate(github.rest.pulls.listFiles,
-              { ...context.repo, pull_number: pr.number, per_page: 100 });
-            const matched = files.map((file) => file.filename).filter((name) => heavy.test(name));
-            if (matched.length) core.notice(`Heavy paths changed: ${matched.join(', ')}`);
-            core.setOutput('run', String(labelled || matched.length > 0));
+            core.setOutput('run', String(context.payload.label?.name === label));
   verify:
     needs: select
     if: needs.select.outputs.run == 'true'

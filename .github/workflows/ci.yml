@@ -278,6 +278,14 @@ jobs:
               if (files.some(file => candidateInput(file.filename) || candidateInput(file.previous_filename))) {
                 core.setOutput('next_candidate', 'true');
               }
+              const heavyPath = path => path && (/^crates\/ersatzrs-ffmpeg\/src\/filter\/(hdr|tonemap|colorspace)\.rs$/.test(path)
+                || path.startsWith('crates/ersatzrs-hwprobe/'));
+              if (!expected.draft && ((expected.labels ?? []).some(label => label.name === 'heavy-checks')
+                  || files.some(file => heavyPath(file.filename) || heavyPath(file.previous_filename)))) {
+                await full();
+                core.notice('Running full PR verification including selected candidate packages.');
+                return;
+              }
               const docsOnly = files.length > 0 && files.every(
                 (file) => nonCode(file.filename)
                   && (!file.previous_filename || nonCode(file.previous_filename)),

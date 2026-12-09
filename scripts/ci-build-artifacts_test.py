@@ -1284,6 +1284,17 @@ class FocusedAuditSelection(unittest.TestCase):
         return subprocess.run(["node", "-e", harness], input=json.dumps(dict(code=code, files=files, **overrides)),
                               text=True, capture_output=True)
 
+    def test_heavy_pr_owns_the_full_matrix_and_candidate(self):
+        files = [{"filename": "scripts/release/next-patches/row305/manifest.json", "status": "modified"}]
+        for extra, labels in [([], [{"name": "heavy-checks"}]),
+                              ([{"filename": "crates/ersatzrs-hwprobe/src/lib.rs", "status": "modified"}], [])]:
+            result = self.preflight_diff(files + extra, expected={"labels": labels})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            output = json.loads(result.stdout)["output"]
+            self.assertEqual((output["lane"], output["next_candidate"]), ("full", "true"))
+        heavy = (Path(__file__).resolve().parents[1] / ".github/workflows/heavy-checks.yml").read_text()
+        self.assertIn("types: [labeled]", heavy)
+
     def test_complete_diff_preserves_added_and_old_paths_and_runtime_assets(self):
         for path in ("CHANGELOG.md", "crates/ersatzrs-web/public/channel-icon.png", "nested/runtime.md"):
             result = self.preflight_diff([{"filename": path, "status": "modified"}])
