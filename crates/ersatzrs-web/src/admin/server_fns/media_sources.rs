@@ -38,9 +38,9 @@ pub struct LocalLibraryForm {
 
 impl LocalLibraryForm {
     #[must_use]
-    pub fn new_defaults() -> Self {
+    pub fn new_defaults(name: &str) -> Self {
         Self {
-            name: "New Local Library".to_string(),
+            name: name.to_owned(),
             media_kind: 1,
             ..Default::default()
         }

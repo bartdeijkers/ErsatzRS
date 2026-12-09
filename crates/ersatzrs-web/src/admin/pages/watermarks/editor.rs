@@ -63,7 +63,7 @@ pub fn WatermarkEditorPage() -> impl IntoView {
     view! {
         <Suspense fallback=admin_loading_resource_view>
             {move || {
-                data.get().map(|result| admin_result_view(result, |editor| {
+                data.get().map(|result| admin_result_view(result.map_err(watermark_error_message), |editor| {
                     view! {
                         <WatermarkEditorIsland initial_data=editor/>
                     }.into_any()
@@ -1015,7 +1015,7 @@ async fn upload_file(input: web_sys::HtmlInputElement) -> Result<(String, String
         .ok_or_else(|| "file input is unavailable".to_owned())?;
     let file = files
         .get(0)
-        .ok_or_else(|| "no file was selected".to_owned())?;
+        .ok_or_else(|| tr(TextKey::NoFileSelected).to_owned())?;
     let content_type = file.type_();
 
     let form_data = FormData::new().map_err(|error| format!("{error:?}"))?;

@@ -832,13 +832,13 @@ pub(super) fn diagnostic_list(diagnostics: &[TeletextDraftDiagnosticData]) -> An
 fn diagnostic_provenance(diagnostic: &TeletextDraftDiagnosticData) -> AnyView {
     let indices = diagnostic
         .candidate
-        .map(|index| format!("candidate {index}"))
+        .map(|index| {
+            tr(TextKey::TeletextDiagnosticCandidate).replace("{index}", &index.to_string())
+        })
         .into_iter()
-        .chain(
-            diagnostic
-                .invocation
-                .map(|index| format!("invocation {index}")),
-        )
+        .chain(diagnostic.invocation.map(|index| {
+            tr(TextKey::TeletextDiagnosticInvocation).replace("{index}", &index.to_string())
+        }))
         .collect::<Vec<_>>()
         .join(" / ");
     let indices_empty = indices.is_empty();

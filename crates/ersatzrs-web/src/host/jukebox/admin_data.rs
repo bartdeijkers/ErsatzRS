@@ -24,7 +24,7 @@ fn read<T>(
 
 pub(crate) fn workspace(selected: Option<i64>) -> Result<Workspace, String> {
     let state = expect_context::<AppState>();
-    let locale = use_i18n().code();
+    let language = use_i18n();
     read(async {
         let collections = state
             .repositories
@@ -52,8 +52,9 @@ pub(crate) fn workspace(selected: Option<i64>) -> Result<Workspace, String> {
                         .has_capability(ersatzrs_addon_contract::CAPABILITY_JUKEBOX_VIEWER_V1)
             })
             .map(|a| {
-                let name =
-                    crate::admin::pages::addons::localized_for_code(&a.manifest.name, locale);
+                let name = crate::admin::i18n::manifest_text(&a.manifest.name, language)
+                    .unwrap_or_default()
+                    .to_owned();
                 (a.addon_id, name)
             })
             .collect();
@@ -103,6 +104,7 @@ pub(crate) fn workspace(selected: Option<i64>) -> Result<Workspace, String> {
 
 /// Request-page theme choices as (`addon_id:key`, label).
 async fn theme_options(
+    language: crate::admin::i18n::UiLanguage,
     pool: &ersatzrs_infra::db::DbPool,
 ) -> Result<Vec<(String, String)>, viewer::ViewerError> {
     Ok(viewer::request_themes(pool)
@@ -111,7 +113,12 @@ async fn theme_options(
         .map(|t| {
             (
                 format!("{}:{}", t.addon_id, t.key),
-                format!("{} ({})", t.name, t.addon_name),
+                format!(
+                    "{} ({})",
+                    t.name,
+                    crate::admin::i18n::manifest_text(&t.addon_names, language)
+                        .unwrap_or(&t.addon_id)
+                ),
             )
         })
         .collect())
@@ -126,6 +133,7 @@ fn selected_theme(binding: &viewer::ViewerBinding) -> Option<String> {
 }
 
 pub(crate) fn channel(id: i64, after: i64) -> Result<Option<ChannelDesk>, String> {
+    let language = use_i18n();
     let state = expect_context::<AppState>();
     let authority = use_context::<axum::http::request::Parts>().and_then(|p| {
         p.headers
@@ -211,7 +219,7 @@ pub(crate) fn channel(id: i64, after: i64) -> Result<Option<ChannelDesk>, String
         }
         Ok(Some(ChannelDesk {
             show_request_qr: binding.as_ref().is_some_and(|b| b.show_request_qr),
-            themes: theme_options(&state.pool).await?,
+            themes: theme_options(language, &state.pool).await?,
             theme: binding.as_ref().and_then(selected_theme),
             request_graphic_id: binding.as_ref().and_then(|b| b.request_graphic_id),
             alerts: viewer::catalogue_graphics(&state.pool, true).await?,

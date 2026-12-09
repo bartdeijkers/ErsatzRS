@@ -21,6 +21,7 @@ type RouteExpectation = {
 type LanguageExpectation = {
   code: string;
   save: string;
+  frenchOption: string;
   defaultSubtitleLanguage: string;
   fallbackSubtitleLanguage: string;
   routes: RouteExpectation[];
@@ -29,6 +30,7 @@ type LanguageExpectation = {
 const languages: LanguageExpectation[] = [
   {
     code: 'en-us',
+    frenchOption: 'French',
     save: 'Save Settings',
     defaultSubtitleLanguage: 'Default Subtitle Language',
     fallbackSubtitleLanguage: 'Fallback Subtitle Language',
@@ -60,6 +62,7 @@ const languages: LanguageExpectation[] = [
   },
   {
     code: 'pl',
+    frenchOption: 'francuski',
     save: 'Zapisz ustawienia',
     defaultSubtitleLanguage: 'Domyślny język napisów',
     fallbackSubtitleLanguage: 'Zapasowy język napisów',
@@ -113,6 +116,7 @@ const languages: LanguageExpectation[] = [
   },
   {
     code: 'pt-br',
+    frenchOption: 'francês',
     save: 'Salvar configurações',
     defaultSubtitleLanguage: 'Idioma de legenda padrão',
     fallbackSubtitleLanguage: 'Idioma de legenda alternativo',
@@ -166,6 +170,7 @@ const languages: LanguageExpectation[] = [
   },
   {
     code: 'nl',
+    frenchOption: 'Frans',
     save: 'Instellingen opslaan',
     defaultSubtitleLanguage: 'Standaardtaal voor ondertitels',
     fallbackSubtitleLanguage: 'Terugvaltaal voor ondertitels',
@@ -219,6 +224,7 @@ const languages: LanguageExpectation[] = [
   },
   {
     code: 'fr-fr',
+    frenchOption: 'français',
     save: 'Enregistrer les paramètres',
     defaultSubtitleLanguage: 'Langue de sous-titres par défaut',
     fallbackSubtitleLanguage: 'Langue de sous-titres de secours',
@@ -272,6 +278,7 @@ const languages: LanguageExpectation[] = [
   },
   {
     code: 'de-de',
+    frenchOption: 'Französisch',
     save: 'Einstellungen speichern',
     defaultSubtitleLanguage: 'Standardsprache für Untertitel',
     fallbackSubtitleLanguage: 'Ersatzsprache für Untertitel',
@@ -330,6 +337,7 @@ const languages: LanguageExpectation[] = [
   },
   {
     code: 'it-it',
+    frenchOption: 'francese',
     save: 'Salva impostazioni',
     defaultSubtitleLanguage: 'Lingua sottotitoli predefinita',
     fallbackSubtitleLanguage: 'Lingua sottotitoli di riserva',
@@ -346,6 +354,7 @@ const languages: LanguageExpectation[] = [
   },
   {
     code: 'es-419',
+    frenchOption: 'francés',
     save: 'Guardar configuración',
     defaultSubtitleLanguage: 'Idioma de subtítulos por defecto',
     fallbackSubtitleLanguage: 'Idioma de subtítulos de respaldo',
@@ -399,6 +408,7 @@ const languages: LanguageExpectation[] = [
   },
   {
     code: 'es-es',
+    frenchOption: 'francés',
     save: 'Guardar configuración',
     defaultSubtitleLanguage: 'Idioma de subtítulos por defecto',
     fallbackSubtitleLanguage: 'Idioma de subtítulos de respaldo',
@@ -500,6 +510,8 @@ test.describe('settings i18n parity', () => {
         await expect(page.locator(ERROR_SURFACE_SELECTOR).filter({ visible: true })).toHaveCount(0);
 
         if (route.path === '/settings/ffmpeg') {
+          await expect(page.locator('select[name="preferred_audio_language_code"] option[value="fre"]'))
+            .toHaveText(language.frenchOption);
           await expect(
             page.getByText(language.defaultSubtitleLanguage, { exact: true }),
           ).toBeVisible();

@@ -25,7 +25,7 @@ is ready to appear on air.
 
 Attach the published edition to a channel and choose manual or automatic
 approval. Share the viewer link using the reachable streaming listener address
-and `/jukebox/watch/{channel}`. The page uses the viewer's browser language.
+and `/jukebox/watch/{channel}`. The page uses the language selected under Settings → UI.
 Viewers enter an on-air code, confirm the matching video, and then follow the
 request in the same browser: received, approved, in the queue and on TV, with
 the local start time once the channel reserves the clip. The page reloads

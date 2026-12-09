@@ -49,15 +49,19 @@ fn session(headers: &HeaderMap) -> Option<Uuid> {
 fn requester(token: Uuid) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes()))
 }
-fn failure(error: &ViewerError) -> Response {
+fn failure(error: &ViewerError, lang: UiLanguage) -> Response {
     match error {
         ViewerError::Changed => (
             StatusCode::CONFLICT,
-            "This collection has changed. Open the viewer page again for its current codes.",
+            text(lang, TextKey::JukeboxPageChanged),
         )
             .into_response(),
         ViewerError::Unavailable => StatusCode::NOT_FOUND.into_response(),
-        ViewerError::Invalid(reason) => (StatusCode::BAD_REQUEST, *reason).into_response(),
+        ViewerError::Invalid(_) => (
+            StatusCode::BAD_REQUEST,
+            text(lang, TextKey::JukeboxPageClosed),
+        )
+            .into_response(),
         ViewerError::Repository(ersatzrs_core::repositories::RepositoryError::Conflict(_)) => {
             StatusCode::CONFLICT.into_response()
         }
@@ -69,13 +73,6 @@ fn failure(error: &ViewerError) -> Response {
 struct PageQuery {
     request: Option<i64>,
     code: Option<String>,
-}
-
-fn language(headers: &HeaderMap) -> UiLanguage {
-    headers
-        .get(header::ACCEPT_LANGUAGE)
-        .and_then(|h| h.to_str().ok())
-        .map_or(UiLanguage::English, UiLanguage::from_accept_language)
 }
 
 /// What a request for the page asks to show.
@@ -91,16 +88,27 @@ fn is_code(code: &str) -> bool {
     code.len() == 3 && code.bytes().all(|b| b.is_ascii_digit())
 }
 
+async fn language(state: &AppState) -> UiLanguage {
+    crate::admin::server_fns::settings::load_ui_language_for_api(
+        state.application.ports().admin_settings(),
+    )
+    .await
+    .unwrap_or_else(|error| {
+        tracing::warn!(%error, "failed to load UI language for the jukebox request page");
+        UiLanguage::English
+    })
+}
+
 async fn respond(state: &AppState, channel: i64, headers: &HeaderMap, wanted: View) -> Response {
-    let lang = language(headers);
+    let lang = language(state).await;
     let edition = match viewer::published_catalog(&state.pool, channel).await {
         Ok(Some(edition)) => Some(edition),
         Ok(None) => match viewer::viewer_channel_enabled(&state.pool, channel).await {
             Ok(true) => None,
             Ok(false) => return StatusCode::NOT_FOUND.into_response(),
-            Err(e) => return failure(&e),
+            Err(e) => return failure(&e, lang),
         },
-        Err(e) => return failure(&e),
+        Err(e) => return failure(&e, lang),
     };
     let existing = session(headers);
     let token = existing.unwrap_or_else(Uuid::new_v4);
@@ -108,7 +116,7 @@ async fn respond(state: &AppState, channel: i64, headers: &HeaderMap, wanted: Vi
         Some(id) => match viewer::receipt(&state.pool, channel, id, &requester(token)).await {
             Ok(Some(receipt)) => Some(receipt),
             Ok(None) => return StatusCode::NOT_FOUND.into_response(),
-            Err(e) => return failure(&e),
+            Err(e) => return failure(&e, lang),
         },
         None => None,
     };
@@ -124,7 +132,7 @@ async fn respond(state: &AppState, channel: i64, headers: &HeaderMap, wanted: Vi
         .await
         {
             Ok(history) => history,
-            Err(e) => return failure(&e),
+            Err(e) => return failure(&e, lang),
         }
     } else {
         Vec::new()
@@ -278,7 +286,7 @@ async fn submit(
             };
             retry(key, StatusCode::BAD_REQUEST)
         }
-        Err(e) => return failure(&e),
+        Err(e) => return failure(&e, language(&state).await),
     };
     respond(&state, channel, &headers, wanted).await
 }

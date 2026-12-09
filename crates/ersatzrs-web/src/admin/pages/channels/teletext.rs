@@ -1065,15 +1065,9 @@ fn unsupported_profile_settings(addon: &TeletextAddonData, profile: &TeletextPro
 }
 
 pub(super) fn manifest_label(labels: &std::collections::BTreeMap<String, String>) -> String {
-    labels
-        .iter()
-        .find(|(code, _)| code.eq_ignore_ascii_case(use_i18n().code()))
-        .or_else(|| {
-            labels
-                .iter()
-                .find(|(code, _)| code.eq_ignore_ascii_case("en-US"))
-        })
-        .map_or_else(String::new, |(_, label)| label.clone())
+    crate::admin::i18n::manifest_text(labels, use_i18n())
+        .unwrap_or_default()
+        .to_owned()
 }
 
 #[cfg(all(test, feature = "ssr"))]

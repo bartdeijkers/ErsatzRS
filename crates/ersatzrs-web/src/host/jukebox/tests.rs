@@ -5,7 +5,6 @@ use ersatzrs_core::repositories::{ChannelRepository, FfmpegProfileRepository};
 use ersatzrs_domain::{Channel, FFmpegProfile};
 use futures_util::StreamExt as _;
 use sqlx::Executor;
-use std::sync::Arc;
 use tower::ServiceExt as _;
 
 async fn call(router: &Router, request: Builder, body: Body) -> Response {
@@ -38,11 +37,21 @@ async fn routers_with_pool() -> (
     )
     .unwrap();
     let pool = ersatzrs_infra::db::init("sqlite::memory:").await.unwrap();
-    let mut state = AppState::for_tests(false);
-    state.repositories = Arc::new(ersatzrs_infra::repositories::make_repositories(
+    let (tx, _) = tokio::sync::mpsc::unbounded_channel();
+    let mut state = AppState::new(
         pool.clone(),
-    ));
-    state.pool = pool.clone();
+        ersatzrs_infra::db::DatabaseBackend::Sqlite,
+        crate::host::state::SystemStartup {
+            database_ready: true,
+            schema_status: Default::default(),
+        },
+        ersatzrs_ffmpeg::FfmpegRuntimeReport::for_tests(),
+        uuid::Uuid::nil(),
+        2,
+        false,
+        tx,
+        ersatzrs_core::locking::EntityLocker::default(),
+    );
     state.api_key = Some(ersatzrs_infra::api_security::load_or_create(dir.path()).unwrap());
     pool.execute(
         r#"INSERT INTO "Resolution" ("Id","Name","Width","Height") VALUES(1,'fixture',640,480)"#,
@@ -256,11 +265,29 @@ async fn bind_viewer_fixture(pool: &ersatzrs_infra::db::DbPool) {
 }
 
 #[tokio::test]
-async fn request_page_confirms_a_code_in_the_viewer_language() {
+async fn request_page_confirms_a_code_in_the_configured_ui_language() {
     let (_app, streaming, _machine, _dir, pool) = routers_with_pool().await;
     bind_viewer_fixture(&pool).await;
-    let get =
-        |path: &str| Request::get(path).header(header::ACCEPT_LANGUAGE, "nl-NL,nl;q=0.9,en;q=0.5");
+    let get = |path: &str| Request::get(path).header(header::ACCEPT_LANGUAGE, "nl-NL");
+    let (_, _, default_page) = page_text(&streaming, get("/jukebox/watch/1")).await;
+    assert!(default_page.contains("Which code do you see on TV?"));
+    for definition in crate::admin::languages::LANGUAGES {
+        sqlx::query("INSERT INTO ConfigElement(Key,Value) VALUES('pages.language',?) ON CONFLICT(Key) DO UPDATE SET Value=excluded.Value")
+            .bind(definition.code)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (status, _, page) = page_text(&streaming, get("/jukebox/watch/1")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(page.contains(&format!(r#"<html lang="{}""#, definition.code)));
+        assert!(page.contains(
+            definition
+                .strings
+                .text(crate::admin::i18n::TextKey::JukeboxPageCodeLabel)
+        ));
+    }
+    pool.execute("INSERT INTO ConfigElement(Key,Value) VALUES('pages.language','nl') ON CONFLICT(Key) DO UPDATE SET Value=excluded.Value").await.unwrap();
+    let get = |path: &str| Request::get(path).header(header::ACCEPT_LANGUAGE, "en-US");
 
     let (status, headers, body) = page_text(&streaming, get("/jukebox/watch/1")).await;
     assert_eq!(status, StatusCode::OK);
@@ -301,19 +328,11 @@ async fn request_page_confirms_a_code_in_the_viewer_language() {
     let (_, _, malformed) = page_text(&streaming, get("/jukebox/watch/1?code=4a")).await;
     assert!(malformed.contains("Vul drie cijfers in"));
 
-    let (status, _, english) = page_text(
-        &streaming,
-        Request::get("/jukebox/watch/1").header(header::ACCEPT_LANGUAGE, "ja"),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(english.contains("Which code do you see on TV?"));
-
     let no_cookie = call(
         &streaming,
         Request::post("/jukebox/watch/1")
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .header(header::ACCEPT_LANGUAGE, "nl"),
+            .header(header::ACCEPT_LANGUAGE, "en"),
         Body::from(format!(
             "generation=g1&nonce={}&code=006",
             uuid::Uuid::new_v4()
@@ -324,7 +343,7 @@ async fn request_page_confirms_a_code_in_the_viewer_language() {
     let body = axum::body::to_bytes(no_cookie.into_body(), 1 << 20)
         .await
         .unwrap();
-    assert!(String::from_utf8_lossy(&body).contains("cookie"));
+    assert!(String::from_utf8_lossy(&body).contains("Sta cookies toe"));
 }
 
 #[tokio::test]

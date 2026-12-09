@@ -372,8 +372,13 @@ pub async fn load_playback_troubleshooting_context(
             .get_media_item_info(media_item_id)
             .await?
             .ok_or_else(|| ServerFnError::new("Media item does not exist"))?;
+        let language =
+            super::settings::load_ui_language_for_api(state.application.ports().admin_settings())
+                .await?;
         context.media_info_json =
-            crate::admin::server_fns::media_browser::media_item_info_json_from_admin(info)?;
+            crate::admin::server_fns::media_browser::media_item_info_json_from_admin(
+                info, language,
+            )?;
     }
     Ok(context)
 }

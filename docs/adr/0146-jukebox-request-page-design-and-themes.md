@@ -27,8 +27,9 @@ safety invariant and stays unchanged.
 
 ## Decision
 
-The host renders one request page in the viewer's language, negotiated from
-`Accept-Language` across the supported admin cultures. The add-on's title and
+Language selection was amended on 2026-12-10. The host renders the request
+page in the language selected under Settings → UI (`pages.language`), with
+the same English default as the admin UI. The add-on's title and
 prompt remain operator text; when they still equal the Video Jukebox package
 defaults, the host shows its own translation instead.
 

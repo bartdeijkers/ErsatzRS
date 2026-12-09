@@ -110,7 +110,8 @@ pub async fn list_playlist_groups(
             .into_iter()
             .map(|row| PlaylistGroupOptionDto {
                 id: row.id,
-                name: row.name,
+                name: crate::admin::i18n::playlist_group_name(language, &row.name, row.is_system)
+                    .to_owned(),
             })
             .collect(),
     ))
@@ -174,7 +175,7 @@ pub async fn media_info(
         .await
         .map_err(|error| ApiError::application(language, &error))?
         .ok_or_else(|| ApiError::bad_request(language, "Unable to locate media item"))?;
-    media_item_info_json_from_admin(info)
+    media_item_info_json_from_admin(info, language)
         .map_err(|error| ApiError::bad_request(language, error.to_string()))
 }
 

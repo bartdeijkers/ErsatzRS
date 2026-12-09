@@ -1252,6 +1252,9 @@ pub async fn list_addon_media_list_providers(
         .addon_overview()
         .await
         .map_err(ServerFnError::new)?;
+    let language =
+        super::settings::load_ui_language_for_api(state.application.ports().admin_settings())
+            .await?;
     let mut providers = overview
         .installed
         .into_iter()
@@ -1275,13 +1278,9 @@ pub async fn list_addon_media_list_providers(
                     .manifest
                     .has_capability(ersatzrs_addon_contract::CAPABILITY_MEDIA_LIST_ITEM_RUNTIME_V1),
             addon_id: item.addon_id,
-            name: item
-                .manifest
-                .name
-                .get("en-US")
-                .or_else(|| item.manifest.name.values().next())
-                .cloned()
-                .unwrap_or_default(),
+            name: crate::admin::i18n::manifest_text(&item.manifest.name, language)
+                .unwrap_or_default()
+                .to_owned(),
         })
         .collect::<Vec<_>>();
     providers.sort_by(|left, right| left.name.cmp(&right.name));

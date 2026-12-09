@@ -46,47 +46,30 @@ impl UiLanguage {
     }
 }
 
-impl UiLanguage {
-    /// Supported language for one BCP 47 tag, trying the primary subtag second.
-    pub fn from_tag(tag: &str) -> Option<Self> {
-        let normalized = normalize_language_input(tag);
-        let find = |value: &str| {
-            crate::admin::languages::LANGUAGES
-                .iter()
-                .find(|language| language.matches(value))
-                .map(|language| Self {
-                    code: language.code,
-                })
-        };
-        find(&normalized).or_else(|| find(normalized.split(['-', '_']).next()?))
-    }
-
-    /// Best supported language from an HTTP `Accept-Language` header value.
-    pub fn from_accept_language(header: &str) -> Self {
-        let mut ranges: Vec<(f32, usize, &str)> = header
-            .split(',')
-            .enumerate()
-            .filter_map(|(index, range)| {
-                let mut parts = range.split(';');
-                let tag = parts.next()?.trim();
-                let quality =
-                    parts
-                        .find_map(|p| p.trim().strip_prefix("q="))
-                        .map_or(Some(1.0), |q| {
-                            q.trim()
-                                .parse::<f32>()
-                                .ok()
-                                .filter(|q| (0.0..=1.0).contains(q))
-                        })?;
-                (!tag.is_empty() && tag != "*" && quality > 0.0).then_some((quality, index, tag))
-            })
-            .collect();
-        ranges.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-        ranges
-            .into_iter()
-            .find_map(|(_, _, tag)| Self::from_tag(tag))
-            .unwrap_or(Self::English)
-    }
+/// Select an add-on translation for the UI, preferring the exact region,
+/// then the base language, before falling back to English or the first label.
+pub(crate) fn manifest_text(
+    values: &std::collections::BTreeMap<String, String>,
+    language: UiLanguage,
+) -> Option<&str> {
+    let code = language.code();
+    let primary = code.split('-').next().unwrap_or(code);
+    let lookup = |tag: &str| values.iter().find(|(key, _)| key.eq_ignore_ascii_case(tag));
+    let regional = |primary: &str| {
+        values.iter().find(|(key, _)| {
+            key.split(['-', '_'])
+                .next()
+                .is_some_and(|tag| tag.eq_ignore_ascii_case(primary))
+        })
+    };
+    lookup(code)
+        .or_else(|| lookup(primary))
+        .or_else(|| regional(primary))
+        .or_else(|| lookup("en-US"))
+        .or_else(|| lookup("en"))
+        .or_else(|| regional("en"))
+        .or_else(|| values.first_key_value())
+        .map(|(_, value)| value.as_str())
 }
 
 impl LanguageDefinition {
@@ -1124,6 +1107,39 @@ pub enum TextKey {
     GraphicsElementsMode,
     GlobalFallbackFiller,
     GlobalWatermark,
+    LocalLibraryNotFound,
+    NewLocalLibrary,
+    NewChannel,
+    HealthDatabaseMigration,
+    HealthDatabaseMigrationChecksum,
+    HealthDowngrade,
+    HealthDynamicText,
+    HealthEmptySchedule,
+    HealthEpisodeMetadata,
+    HealthFfmpegCapabilities,
+    HealthFfmpegReports,
+    HealthFfmpegVersion,
+    HealthHardwareGraph,
+    HealthJukeboxRequests,
+    HealthLocalTv,
+    HealthMirrorChannels,
+    HealthMovieMetadata,
+    HealthPinnedStreams,
+    HealthProviderConnectivity,
+    HealthRemoteAddonReadiness,
+    HealthRemoteScheduleCompatibility,
+    HealthSearchProjection,
+    HealthSourceOrientation,
+    HealthSqliteDefaults,
+    HealthTsduck,
+    HealthVaapiDevice,
+    HealthZeroDuration,
+    HealthSqliteDefaultsOk,
+    HealthSearchProjectionOk,
+    TroubleshootingSettingsFor,
+    TeletextDiagnosticCandidate,
+    TeletextDiagnosticInvocation,
+    TeletextOpenPage,
     GoHome,
     HdHomeRun,
     HealthChecks,
@@ -4018,6 +4034,39 @@ pub const ALL_TEXT_KEYS: &[TextKey] = &[
     TextKey::Flags,
     TextKey::GlobalFallbackFiller,
     TextKey::GlobalWatermark,
+    TextKey::LocalLibraryNotFound,
+    TextKey::NewLocalLibrary,
+    TextKey::NewChannel,
+    TextKey::HealthDatabaseMigration,
+    TextKey::HealthDatabaseMigrationChecksum,
+    TextKey::HealthDowngrade,
+    TextKey::HealthDynamicText,
+    TextKey::HealthEmptySchedule,
+    TextKey::HealthEpisodeMetadata,
+    TextKey::HealthFfmpegCapabilities,
+    TextKey::HealthFfmpegReports,
+    TextKey::HealthFfmpegVersion,
+    TextKey::HealthHardwareGraph,
+    TextKey::HealthJukeboxRequests,
+    TextKey::HealthLocalTv,
+    TextKey::HealthMirrorChannels,
+    TextKey::HealthMovieMetadata,
+    TextKey::HealthPinnedStreams,
+    TextKey::HealthProviderConnectivity,
+    TextKey::HealthRemoteAddonReadiness,
+    TextKey::HealthRemoteScheduleCompatibility,
+    TextKey::HealthSearchProjection,
+    TextKey::HealthSourceOrientation,
+    TextKey::HealthSqliteDefaults,
+    TextKey::HealthTsduck,
+    TextKey::HealthVaapiDevice,
+    TextKey::HealthZeroDuration,
+    TextKey::HealthSqliteDefaultsOk,
+    TextKey::HealthSearchProjectionOk,
+    TextKey::TroubleshootingSettingsFor,
+    TextKey::TeletextDiagnosticCandidate,
+    TextKey::TeletextDiagnosticInvocation,
+    TextKey::TeletextOpenPage,
     TextKey::GoHome,
     TextKey::HdHomeRun,
     TextKey::HealthChecks,
@@ -6031,11 +6080,11 @@ pub fn scheduling_content_error_text(language: UiLanguage, error: &str) -> Strin
 
 pub fn watermark_error_message(error: impl std::fmt::Display) -> String {
     let message = error.to_string();
-    languages_for(use_i18n()).watermark_error_message(&message)
+    watermark_error_text(use_i18n(), &message)
 }
 
 pub fn watermark_error_text(language: UiLanguage, error: &str) -> String {
-    languages_for(language).watermark_error_message(error)
+    languages_for(language).watermark_error_message(&unwrap_server_function_error(error))
 }
 
 pub fn graphics_element_error_message(error: impl std::fmt::Display) -> String {
@@ -6088,7 +6137,25 @@ pub fn channel_streaming_mode_label(mode: i32) -> String {
 }
 
 pub fn channel_language_label(code: &str) -> String {
-    languages_for(use_i18n()).channel_language_label(code)
+    let language = use_i18n();
+    super::i18n_media::display_name(language, code).map_or_else(
+        || languages_for(language).channel_language_label(code),
+        str::to_owned,
+    )
+}
+
+pub(crate) fn playlist_group_name(language: UiLanguage, name: &str, is_system: bool) -> &str {
+    if is_system && name == "Add-on Lists" {
+        text(language, TextKey::AddonMediaLists)
+    } else {
+        name
+    }
+}
+
+pub(crate) fn media_language_name(language: UiLanguage, code: &str, fallback: &str) -> String {
+    super::i18n_media::display_name(language, code)
+        .unwrap_or(fallback)
+        .to_owned()
 }
 
 pub fn media_kind_label(kind: i64) -> String {
@@ -6120,6 +6187,11 @@ pub fn hardware_acceleration_option_text(
     label: &str,
     supported: bool,
 ) -> String {
+    let label = if label == "None" {
+        text(language, TextKey::None)
+    } else {
+        label
+    };
     languages_for(language).hardware_acceleration_option_label(label, supported)
 }
 
@@ -6254,11 +6326,19 @@ pub fn search_query_error_text(language: UiLanguage, error: &str) -> String {
 
 pub fn media_source_error_message(error: impl std::fmt::Display) -> String {
     let message = error.to_string();
-    languages_for(use_i18n()).media_source_error_message(&message)
+    media_source_error_text(use_i18n(), &message)
 }
 
 pub fn media_source_error_text(language: UiLanguage, error: &str) -> String {
-    languages_for(language).media_source_error_message(error)
+    let message = unwrap_server_function_error(error);
+    if let Some(id) = message
+        .strip_prefix("Local library ")
+        .and_then(|s| s.strip_suffix(" was not found"))
+        .and_then(|s| s.parse::<i64>().ok())
+    {
+        return text(language, TextKey::LocalLibraryNotFound).replace("{id}", &id.to_string());
+    }
+    languages_for(language).media_source_error_message(&message)
 }
 
 pub fn addon_media_list_error_message(error: impl std::fmt::Display) -> String {
@@ -6418,41 +6498,67 @@ pub fn teletext_profile_availability_text(
 }
 
 pub fn health_check_title_text(language: UiLanguage, title: &str) -> String {
-    match title {
-        CLASSIC_PLAYOUT_STATE_TITLE => text(language, TextKey::ClassicPlayoutState).to_owned(),
-        "Scripted Playout State" => text(language, TextKey::ScriptedPlayoutState).to_owned(),
-        "Block Playout State" => text(language, TextKey::BlockPlayoutState).to_owned(),
-        "YAML Playout State" => text(language, TextKey::YamlPlayoutState).to_owned(),
-        "External JSON Playout State" => {
-            text(language, TextKey::ExternalJsonPlayoutState).to_owned()
-        }
-        SCAN_REFRESH_STATE_TITLE => text(language, TextKey::ScanRefreshState).to_owned(),
-        "Jellyfin stream indexes" => text(language, TextKey::JellyfinStreamIndexesTitle).to_owned(),
-        "Subtitle Encoding" => text(language, TextKey::SubtitleEncoding).to_owned(),
-        "Subtitle Cleanup" => text(language, TextKey::SubtitleCleanup).to_owned(),
-        "Artwork Orphans" => text(language, TextKey::ArtworkOrphans).to_owned(),
-        ARTWORK_CARDINALITY_TITLE => text(language, TextKey::ArtworkCardinality).to_owned(),
-        HLS_LIVE_DELIVERY_TITLE => text(language, TextKey::HlsLiveDelivery).to_owned(),
-        ADDONS_HEALTH_TITLE => text(language, TextKey::Addons).to_owned(),
-        "Playback Data Access" => text(language, TextKey::PlaybackDataAccessTitle).to_owned(),
-        "Scanner worker" => text(language, TextKey::ScanWorkerTitle).to_owned(),
-        "Teletext decoding" => text(language, TextKey::TeletextDecoderTitle).to_owned(),
-        "Custom teletext fields" => text(language, TextKey::TeletextFieldHealthTitle).to_owned(),
-        "Teletext work configuration" => text(language, TextKey::TeletextWorkTitle).to_owned(),
-        "Teletext guide maintenance" => {
-            text(language, TextKey::TeletextGuideMaintenanceTitle).to_owned()
-        }
-        "Teletext output configuration" => text(language, TextKey::TeletextOutputTitle).to_owned(),
-        "Teletext authoring configuration" => {
-            text(language, TextKey::TeletextAuthoringHealthTitle).to_owned()
-        }
-        "Next Runtime Availability" => text(language, TextKey::NextRuntimeAvailability).to_owned(),
-        "JavaScript Audio Selection" => {
-            text(language, TextKey::JavascriptAudioSelectionTitle).to_owned()
-        }
-        "Add-on list disk usage" => text(language, TextKey::AddonListDiskUsageTitle).to_owned(),
-        _ => title.to_owned(),
-    }
+    let key = match title {
+        CLASSIC_PLAYOUT_STATE_TITLE => TextKey::ClassicPlayoutState,
+        "Scripted Playout State" => TextKey::ScriptedPlayoutState,
+        "Block Playout State" => TextKey::BlockPlayoutState,
+        "YAML Playout State" => TextKey::YamlPlayoutState,
+        "External JSON Playout State" => TextKey::ExternalJsonPlayoutState,
+        SCAN_REFRESH_STATE_TITLE => TextKey::ScanRefreshState,
+        "Jellyfin stream indexes" => TextKey::JellyfinStreamIndexesTitle,
+        "Subtitle Encoding" => TextKey::SubtitleEncoding,
+        "Subtitle Cleanup" => TextKey::SubtitleCleanup,
+        "Artwork Orphans" => TextKey::ArtworkOrphans,
+        ARTWORK_CARDINALITY_TITLE => TextKey::ArtworkCardinality,
+        HLS_LIVE_DELIVERY_TITLE => TextKey::HlsLiveDelivery,
+        ADDONS_HEALTH_TITLE => TextKey::Addons,
+        "Playback Data Access" => TextKey::PlaybackDataAccessTitle,
+        "Scanner worker" => TextKey::ScanWorkerTitle,
+        "Teletext decoding" => TextKey::TeletextDecoderTitle,
+        "Custom teletext fields" => TextKey::TeletextFieldHealthTitle,
+        "Teletext work configuration" => TextKey::TeletextWorkTitle,
+        "Teletext guide maintenance" => TextKey::TeletextGuideMaintenanceTitle,
+        "Teletext output configuration" => TextKey::TeletextOutputTitle,
+        "Teletext authoring configuration" => TextKey::TeletextAuthoringHealthTitle,
+        "Next Runtime Availability" => TextKey::NextRuntimeAvailability,
+        "JavaScript Audio Selection" => TextKey::JavascriptAudioSelectionTitle,
+        "Add-on list disk usage" => TextKey::AddonListDiskUsageTitle,
+        "Database Migration" => TextKey::HealthDatabaseMigration,
+        "Database Migration Checksum" => TextKey::HealthDatabaseMigrationChecksum,
+        "ErsatzTV Downgrade" => TextKey::HealthDowngrade,
+        "Dynamic Text Graphics" => TextKey::HealthDynamicText,
+        "Empty Schedule" => TextKey::HealthEmptySchedule,
+        "Episode Metadata" => TextKey::HealthEpisodeMetadata,
+        "FFmpeg Capabilities" => TextKey::HealthFfmpegCapabilities,
+        "FFmpeg Reports" => TextKey::HealthFfmpegReports,
+        "FFmpeg Version" => TextKey::HealthFfmpegVersion,
+        "Hardware Graph Capability" => TextKey::HealthHardwareGraph,
+        "Video-jukebox requests" => TextKey::HealthJukeboxRequests,
+        "Local television identity" => TextKey::HealthLocalTv,
+        "Mirror Channels" => TextKey::HealthMirrorChannels,
+        "Movie Metadata" => TextKey::HealthMovieMetadata,
+        "Pinned Stream Selection" => TextKey::HealthPinnedStreams,
+        "Provider Connectivity" => TextKey::HealthProviderConnectivity,
+        "Remote Stream add-on readiness" => TextKey::HealthRemoteAddonReadiness,
+        "Remote Stream schedule compatibility" => TextKey::HealthRemoteScheduleCompatibility,
+        "Search Projection" => TextKey::HealthSearchProjection,
+        "Source Orientation" => TextKey::HealthSourceOrientation,
+        "SQLite Connection Defaults" => TextKey::HealthSqliteDefaults,
+        "TSDuck MPEG-TS Troubleshooting" => TextKey::HealthTsduck,
+        "VAAPI Device" => TextKey::HealthVaapiDevice,
+        "Zero Duration" => TextKey::HealthZeroDuration,
+        "File Not Found" => TextKey::FileNotFound,
+        "Hardware Acceleration" => TextKey::HardwareAcceleration,
+        "FFmpeg Runtime" => TextKey::FfmpegRuntime,
+        "Output Dynamic Range" => TextKey::OutputDynamicRange,
+        "Remote Streams" => TextKey::RemoteStreams,
+        "Remote Stream playlists" => TextKey::RemoteStreamPlaylists,
+        "VAAPI Driver" => TextKey::VaapiDriver,
+        "Unavailable" => TextKey::Unavailable,
+        "Add-on media lists" => TextKey::AddonMediaLists,
+        _ => return title.to_owned(),
+    };
+    text(language, key).to_owned()
 }
 
 pub fn health_check_message(title: &str, message: &str, brief_message: &str) -> String {
@@ -7125,6 +7231,17 @@ pub fn health_check_message_text(
     } else {
         message
     };
+    for (check, key) in [
+        (
+            "SQLite Connection Defaults",
+            TextKey::HealthSqliteDefaultsOk,
+        ),
+        ("Search Projection", TextKey::HealthSearchProjectionOk),
+    ] {
+        if title == check && displayed_message == text(UiLanguage::English, key) {
+            return text(language, key).to_owned();
+        }
+    }
     if let Some(localized) =
         jellyfin_stream_indexes_health_message(language, title, displayed_message)
     {
@@ -7644,28 +7761,26 @@ mod tests {
     }
 
     #[test]
-    fn accept_language_prefers_the_highest_supported_range() {
+    fn manifest_labels_prefer_the_selected_region_then_its_language() {
+        let labels = std::collections::BTreeMap::from([
+            ("en-US".to_owned(), "English".to_owned()),
+            ("es".to_owned(), "General".to_owned()),
+            ("es-ES".to_owned(), "Spain".to_owned()),
+            ("nl-NL".to_owned(), "Nederlands".to_owned()),
+        ]);
         assert_eq!(
-            UiLanguage::from_accept_language("nl-BE,nl;q=0.9,en;q=0.8"),
-            UiLanguage::Dutch
+            manifest_text(&labels, UiLanguage::from_config("es-es")),
+            Some("Spain")
         );
         assert_eq!(
-            UiLanguage::from_accept_language("ja,fr-CA;q=0.7,en;q=0.5"),
-            UiLanguage::French
+            manifest_text(&labels, UiLanguage::from_config("es-419")),
+            Some("General")
         );
         assert_eq!(
-            UiLanguage::from_accept_language("en;q=0.2,pl;q=0.9"),
-            UiLanguage::Polish
+            manifest_text(&labels, UiLanguage::Dutch),
+            Some("Nederlands")
         );
-        assert_eq!(
-            UiLanguage::from_accept_language("pt-BR"),
-            UiLanguage::PortugueseBrazil
-        );
-        assert_eq!(
-            UiLanguage::from_accept_language("nl;q=0,*"),
-            UiLanguage::English
-        );
-        assert_eq!(UiLanguage::from_accept_language(""), UiLanguage::English);
+        assert_eq!(manifest_text(&labels, UiLanguage::Polish), Some("English"));
     }
 
     #[test]

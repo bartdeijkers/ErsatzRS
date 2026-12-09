@@ -29,7 +29,7 @@ its request page (ADR 0142, p10b-07). See the milestone for decoded output.
 The request element supports timed text and blank intervals (ADR 0145).
 XMLTV and the admin guide show each dedicated request block under its
 scheduled name and window. The actual clip remains available for song graphics.
-The public request page (ADR 0146) uses the viewer's language, confirms a code
+The public request page (ADR 0146) uses the configured UI language, confirms a code
 before posting it, and tracks a request in four plain steps with a bounded
 self-refresh. Operators can pick an add-on stylesheet per channel; the built-in
 design stays the default. Its delivery is verified by host routing and render

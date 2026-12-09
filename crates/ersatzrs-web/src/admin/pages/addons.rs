@@ -1286,22 +1286,9 @@ fn setting_editor(
 }
 
 fn localized(values: &BTreeMap<String, String>) -> String {
-    localized_for_code(values, use_i18n().code())
-}
-
-pub(crate) fn localized_for_code(values: &BTreeMap<String, String>, locale: &str) -> String {
-    values
-        .iter()
-        .find(|(code, _)| code.eq_ignore_ascii_case(locale))
-        .or_else(|| {
-            values
-                .iter()
-                .find(|(code, _)| code.eq_ignore_ascii_case("en-US"))
-        })
-        .map(|(_, value)| value)
-        .or_else(|| values.values().next())
-        .cloned()
+    crate::admin::i18n::manifest_text(values, use_i18n())
         .unwrap_or_default()
+        .to_owned()
 }
 
 fn permissions_view(capabilities: &[String], permissions: &AddonPermissions) -> AnyView {
@@ -1392,8 +1379,8 @@ fn reload_page() {
 #[cfg(test)]
 mod tests {
     use super::{
-        format_check_timestamp, localized_for_code, manager_empty_message,
-        supports_media_list_import, updates_empty_message,
+        format_check_timestamp, manager_empty_message, supports_media_list_import,
+        updates_empty_message,
     };
     use crate::admin::i18n::{tr, TextKey};
     use ersatzrs_addon_contract::{
@@ -1483,16 +1470,6 @@ mod tests {
             updates_empty_message("yt-dlp", "verified"),
             tr(TextKey::NoAddonsMatch)
         );
-    }
-
-    #[test]
-    fn localized_manifest_text_matches_bcp47_codes_case_insensitively() {
-        let values = BTreeMap::from([
-            ("de-DE".to_owned(), "Deutsch".to_owned()),
-            ("en-US".to_owned(), "English".to_owned()),
-        ]);
-        assert_eq!(localized_for_code(&values, "de-de"), "Deutsch");
-        assert_eq!(localized_for_code(&values, "unknown"), "English");
     }
 
     #[test]

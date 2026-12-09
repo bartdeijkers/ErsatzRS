@@ -12,7 +12,7 @@ use ersatzrs_time::{DateTime, Utc};
 use leptos::prelude::*;
 
 const BUILTIN_CSS: &str = include_str!("style.css");
-// Defaults the video-jukebox add-on ships; the host shows them in the viewer's language.
+// Defaults the video-jukebox add-on ships; the host shows them in the configured UI language.
 const PACKAGE_DEFAULT_TITLE: &str = "Video jukebox";
 const PACKAGE_DEFAULT_PROMPT: &str = "Enter a three-digit code to request a video.";
 /// Seconds between automatic reloads while a request is still on its way.

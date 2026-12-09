@@ -115,7 +115,7 @@ for (const javaScriptEnabled of [true, false]) {
           await refresh(page, javaScriptEnabled, button);
           await expect(row).toHaveCount(0);
           expect(stored(database, 'Search Projection')?.status).toBe('Pass');
-          const recovered = page.getByRole('row').filter({ hasText: 'Search Projection' });
+          const recovered = page.getByRole('row').filter({ hasText: language === 'nl' ? 'Gegevens in de zoekindex' : 'Search Projection' });
           await visibleStatus(recovered, passStatus);
           await visibleStatus(indexRow, passStatus);
           await expect(indexRow).not.toContainText(indexWarning);
