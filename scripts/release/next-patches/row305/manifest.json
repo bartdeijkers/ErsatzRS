@@ -4,7 +4,7 @@
   "source_archive_url": "https://codeload.github.com/ErsatzTV/next/tar.gz/082ecb3598476a8a340c679e31d03626c0ca2a52",
   "source_archive_sha256": "f3d3b12edf29f9a96fe31407e0b97dd390a9e36922472e93cbed188523c4afa2",
   "source_lock_sha256": "aa6427d1bba6bcff53672bd55815f60207041d52a700945f4611aa5f9cfaea8d",
-  "patched_lock_sha256": "012ce0cf60a7c99e8bd94b2f853c2cb7c6223995c811e01d0e08333f8c85d8d8",
+  "patched_lock_sha256": "1c570bedea95a9af20eeb3073871ad97b2706307aae35f346a854144a133a571",
   "distribution_version": "0.2.10-082ecb35-ersatzrs.2",
   "rust_toolchain": "1.100.1",
   "adr": "0130;0131;0135",
@@ -93,6 +93,13 @@
       "upstream_review_revision": "082ecb3598476a8a340c679e31d03626c0ca2a52",
       "retire_when": "The upstream XMLTV suite covers entity decoding, international text and the retention boundaries in the carried fixture.",
       "unpatched_regression": "Upstream already pins quick-xml 0.42.0 and webpki-root-certs 1.0.12. Its XMLTV test covers entity decoding but omits the existing multilingual retention-boundary fixture. Carry that regression alone."
+    },
+    {
+      "file": "0014-update-serde-lockfile.patch",
+      "sha256": "554188f93e8c21291f0bb88f91620c66896c5acb9ae1eb97a8960a6c34eadd32",
+      "upstream_review_revision": "082ecb3598476a8a340c679e31d03626c0ca2a52",
+      "retire_when": "Upstream Next locks serde 1.0.230 or newer and serde_json 1.0.157 or newer.",
+      "unpatched_regression": "The upstream lockfile pins the yanked serde/serde_core/serde_derive 1.0.229 and serde_json 1.0.154 (RUSTSEC-2026-0649, RUSTSEC-2026-0650 and the bool map-key advisory); the candidate's cargo-deny advisory audit fails on it."
     }
   ],
   "windows_companions_sha256": {
