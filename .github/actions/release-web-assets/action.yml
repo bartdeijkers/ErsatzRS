@@ -3,8 +3,9 @@ description: Build matched release web assets from the checked-out host source.
 runs:
   using: composite
   steps:
-    - uses: dtolnay/rust-toolchain@1.97.1
+    - uses: dtolnay/rust-toolchain@master
       with:
+        toolchain: "1.100.1"
         targets: wasm32-unknown-unknown
     # Release runners share CARGO_HOME with other jobs and local users.
     # A remote Rust cache save would prune that shared directory in place.

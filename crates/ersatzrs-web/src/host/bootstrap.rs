@@ -519,30 +519,7 @@ fn persisted_paths_are_managed(
     };
     let ffmpeg = Path::new(ffmpeg.trim());
     let ffprobe = Path::new(ffprobe.trim());
-    if ffmpeg.starts_with(managed_root) && ffprobe.starts_with(managed_root) {
-        return true;
-    }
-
-    #[cfg(windows)]
-    {
-        let executable_dir = std::env::current_exe()
-            .ok()
-            .and_then(|path| path.parent().map(Path::to_path_buf));
-        executable_dir.is_some_and(|directory| {
-            ffmpeg.parent() == Some(directory.as_path())
-                && ffprobe.parent() == Some(directory.as_path())
-                && ffmpeg
-                    .file_name()
-                    .is_some_and(|name| name.eq_ignore_ascii_case("ffmpeg.exe"))
-                && ffprobe
-                    .file_name()
-                    .is_some_and(|name| name.eq_ignore_ascii_case("ffprobe.exe"))
-        })
-    }
-    #[cfg(not(windows))]
-    {
-        false
-    }
+    ffmpeg.starts_with(managed_root) && ffprobe.starts_with(managed_root)
 }
 
 async fn sanitize_startup_ffmpeg_config(

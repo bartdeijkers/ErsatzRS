@@ -3961,7 +3961,7 @@ mod reconcile_tests {
     use ersatzrs_core::repositories::AddonMediaListLifecycleRepository as _;
     use ersatzrs_core::repositories::AddonMediaListNfoMetadata;
     use sqlx::sqlite::SqlitePoolOptions;
-    use sqlx::{Executor as _, Row as _};
+    use sqlx::Executor as _;
 
     use super::*;
 

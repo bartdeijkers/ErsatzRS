@@ -157,7 +157,7 @@ fn JellyfinSourcesIsland(initial_rows: Vec<RemoteSourceRow>) -> impl IntoView {
                 dialog_id="jellyfin-source-delete-dialog"
                 open=delete_open
                 entity_name=Signal::derive(move || {
-                    delete_target.get().map(|r| r.name.clone()).unwrap_or_default()
+                    delete_target.get().map_or_default(|r| r.name.clone())
                 })
                 on_confirm=Callback::new(move |confirmed: bool| {
                     if let Some(r) = delete_target.get_untracked() {

@@ -155,7 +155,9 @@ The v26.15.0 window processes rows315–322 through upstream release v26.15.0
 The ledger has **327 processed and zero pending rows**. Row320 moves upstream Next
 to v0.2.10 (082ecb35); the worker with all twelve ErsatzRS patches qualified on all
 four required targets in the PR241 CI, is published unchanged as release
-next-0.2.10-082ecb35-ersatzrs.1 and is adopted for managed playback on 2026-12-06.
+next-0.2.10-082ecb35-ersatzrs.1 and is adopted for managed playback on 2026-12-06. On 2026-12-09 it is rebuilt with Rust 1.100.1 and patch 0014 (serde
+1.0.230, serde_json 1.0.157), qualified in PR 263 and adopted as
+next-0.2.10-082ecb35-ersatzrs.2.
 Row318's Vulkan acceleration is ported in PR245, so the pin advances to v26.15.0
 for the ErsatzRS 1.5.0 release under the daily catch-up routine's release
 follow-through. Native ARM, macOS and unavailable hardware retain their approved

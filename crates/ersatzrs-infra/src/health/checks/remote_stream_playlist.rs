@@ -280,9 +280,7 @@ fn managed_definition_is_validated_live(folder: &Path, entry: &HealthEntry) -> b
     let Some(expected_hash) = entry.definition_sha256.as_deref() else {
         return false;
     };
-    std::fs::read(folder.join(&entry.file))
-        .ok()
-        .is_some_and(|bytes| hex_hash(&bytes) == expected_hash)
+    std::fs::read(folder.join(&entry.file)).is_ok_and(|bytes| hex_hash(&bytes) == expected_hash)
 }
 
 fn hex_hash(bytes: &[u8]) -> String {

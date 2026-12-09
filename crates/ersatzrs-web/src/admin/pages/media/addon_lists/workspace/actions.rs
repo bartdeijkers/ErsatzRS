@@ -803,7 +803,7 @@ async fn execute(
 }
 
 fn field<'a>(fields: &'a Fields, name: &str) -> &'a str {
-    fields.get(name).map(String::as_str).unwrap_or_default()
+    fields.get(name).map_or_default(String::as_str)
 }
 fn parse<T: std::str::FromStr>(fields: &Fields, name: &str) -> Result<T> {
     field(fields, name)
@@ -1287,8 +1287,7 @@ fn metadata(
                 .artwork
                 .iter()
                 .find(|a| a.role == role)
-                .map(|a| a.url.as_str())
-                .unwrap_or_default()
+                .map_or_default(|a| a.url.as_str())
                 == url.trim()
             {
                 continue;

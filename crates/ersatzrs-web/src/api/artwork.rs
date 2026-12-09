@@ -487,6 +487,7 @@ async fn serve_local_artwork(
 /// Returns `Err` with a `NOT_FOUND` or `INTERNAL_SERVER_ERROR` response on
 /// failure so callers can distinguish "try the next candidate" from
 /// "stop and return this error".
+#[allow(clippy::result_large_err)] // An axum `Response` is the idiomatic handler error here.
 async fn read_artwork_file(path: &std::path::Path) -> Result<Response, Response> {
     match tokio::fs::read(path).await {
         Ok(bytes) => {

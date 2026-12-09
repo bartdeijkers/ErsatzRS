@@ -274,7 +274,7 @@ fn TrashIsland(initial_data: TrashPageData) -> impl IntoView {
                 dialog_id="trash-item-delete-dialog"
                 open=single_delete_open
                 entity_name=Signal::derive(move || {
-                    single_delete_target.get().map(|(_, title)| title).unwrap_or_default()
+                    single_delete_target.get().map_or_default(|(_, title)| title)
                 })
                 on_confirm=Callback::new(move |confirmed: bool| {
                     if let Some((item_id, _)) = single_delete_target.get_untracked() {

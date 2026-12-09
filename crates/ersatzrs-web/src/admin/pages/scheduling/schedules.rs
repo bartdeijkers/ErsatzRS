@@ -129,8 +129,7 @@ fn SchedulesIsland(
         async move {
             if let Some(id) = id {
                 load_or_notify(get_schedule_items_page(id).await, load_toast)
-                    .map(|data| data.items)
-                    .unwrap_or_default()
+                    .map_or_default(|data| data.items)
             } else {
                 Vec::new()
             }
@@ -304,7 +303,7 @@ fn SchedulesIsland(
 
                 <div class=style::detail style:display=move || if selected.get().is_some() { "" } else { "none" }>
                     <h2 class=style::page_title>
-                        {move || selected.get().map(|row| format!("{} {}", row.name, tr(TextKey::Items))).unwrap_or_default()}
+                        {move || selected.get().map_or_default(|row| format!("{} {}", row.name, tr(TextKey::Items)))}
                     </h2>
                     {move || {
                                 let items = current_detail_items.get();
@@ -551,7 +550,7 @@ fn load_schedule_no_script_data(id: i64) -> Result<ScheduleForm, String> {
         tokio::task::block_in_place(|| {
             tokio::runtime::Handle::current()
                 .block_on(state.application.get_schedule(id))
-                .map(|schedule| schedule.map(schedule_form_from_admin).unwrap_or_default())
+                .map(|schedule| schedule.map_or_default(schedule_form_from_admin))
                 .map_err(|error| error.to_string())
         })
     }
@@ -1102,8 +1101,7 @@ fn ScheduleItemsIsland(id: i64, initial_data: Option<ScheduleItemsPageData>) -> 
     let schedule_name = RwSignal::new(
         initial_data
             .as_ref()
-            .map(|data| data.schedule.name.clone())
-            .unwrap_or_default(),
+            .map_or_default(|data| data.schedule.name.clone()),
     );
     let shuffle_schedule_items = RwSignal::new(
         initial_data
@@ -1113,20 +1111,17 @@ fn ScheduleItemsIsland(id: i64, initial_data: Option<ScheduleItemsPageData>) -> 
     let items = RwSignal::new(
         initial_data
             .as_ref()
-            .map(|data| data.items.clone())
-            .unwrap_or_default(),
+            .map_or_default(|data| data.items.clone()),
     );
     let options = RwSignal::new(
         initial_data
             .as_ref()
-            .map(|data| data.options.clone())
-            .unwrap_or_default(),
+            .map_or_default(|data| data.options.clone()),
     );
     let deferred_changes = RwSignal::new(
         initial_data
             .as_ref()
-            .map(|data| data.deferred_changes.clone())
-            .unwrap_or_default(),
+            .map_or_default(|data| data.deferred_changes.clone()),
     );
     let deferred_saved = RwSignal::new(false);
     let deferred_poll_failed = RwSignal::new(false);
@@ -1866,7 +1861,7 @@ fn playlist_picker(
     view! {
         <label class=style::field>
             <span>{tr(TextKey::Playlist)}</span>
-            <select class=style::select prop:value=selected.map(|id| id.to_string()).unwrap_or_default() on:change=move |event| {
+            <select class=style::select prop:value=selected.map_or_default(|id| id.to_string()) on:change=move |event| {
                 let value = parse_optional_i64(&event_target_value(&event));
                 update_item(items, index, |item| {
                     item.playlist_id = value;
@@ -1894,7 +1889,7 @@ where
     view! {
         <label class=style::field>
             <span>{label}</span>
-            <select class=style::select prop:value=selected.map(|id| id.to_string()).unwrap_or_default() on:change=move |event| on_change(parse_optional_i64(&event_target_value(&event)))>
+            <select class=style::select prop:value=selected.map_or_default(|id| id.to_string()) on:change=move |event| on_change(parse_optional_i64(&event_target_value(&event)))>
                 <option value="">""</option>
                 {options.into_iter().map(|option| view! {
                     <option value=option.id.to_string()>{option.name}</option>
@@ -1917,7 +1912,7 @@ where
     view! {
         <label class=style::field>
             <span>{label}</span>
-            <select class=style::select prop:value=selected.map(|id| id.to_string()).unwrap_or_default() on:change=move |event| on_change(parse_optional_i64(&event_target_value(&event)))>
+            <select class=style::select prop:value=selected.map_or_default(|id| id.to_string()) on:change=move |event| on_change(parse_optional_i64(&event_target_value(&event)))>
                 <option value="">""</option>
                 {options.into_iter().map(|option| view! {
                     <option value=option.id.to_string()>{option.name}</option>
@@ -2160,15 +2155,13 @@ fn normalized_items(mut items: Vec<ScheduleItemForm>) -> Vec<ScheduleItemForm> {
 fn option_name(options: &[ScheduleItemOption], selected: Option<i64>) -> String {
     selected
         .and_then(|id| options.iter().find(|option| option.id == id))
-        .map(|option| option.name.clone())
-        .unwrap_or_default()
+        .map_or_default(|option| option.name.clone())
 }
 
 fn playlist_name(options: &[PlaylistOption], selected: Option<i64>) -> String {
     selected
         .and_then(|id| options.iter().find(|option| option.id == id))
-        .map(|option| option.name.clone())
-        .unwrap_or_default()
+        .map_or_default(|option| option.name.clone())
 }
 
 fn start_type_options() -> Vec<(i32, &'static str)> {

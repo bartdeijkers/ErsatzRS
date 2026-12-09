@@ -149,10 +149,7 @@ impl ProfileMutation {
                 video_profile: self.video_profile.unwrap_or_default(),
                 video_preset: self.video_preset.unwrap_or_default(),
                 qsv_extra_hardware_frames: self.qsv_extra_hardware_frames.unwrap_or(64),
-                target_loudness: self
-                    .target_loudness
-                    .map(|v| v.to_string())
-                    .unwrap_or_default(),
+                target_loudness: self.target_loudness.map_or_default(|v| v.to_string()),
                 video_tune,
                 output_dynamic_range,
                 hdr_mastering_display,

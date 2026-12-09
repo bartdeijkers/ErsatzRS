@@ -286,7 +286,7 @@ fn write_fallback_programme(
 /// categories, matching ErsatzTV's `ChannelCategories`.
 fn split_categories(raw: Option<&str>) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
-    raw.map(|value| {
+    raw.map_or_default(|value| {
         value
             .split(',')
             .map(str::trim)
@@ -295,7 +295,6 @@ fn split_categories(raw: Option<&str>) -> Vec<String> {
             .map(ToOwned::to_owned)
             .collect()
     })
-    .unwrap_or_default()
 }
 
 /// The SQL layer already resolved which artwork kind `icon_artwork` actually

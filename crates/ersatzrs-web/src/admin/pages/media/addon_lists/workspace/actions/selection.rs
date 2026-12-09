@@ -12,28 +12,19 @@ pub(super) fn parse_selection(
         ("selection_paused", saved.refresh_paused.to_string()),
         (
             "selection_age_days",
-            policy.age_days.map(|n| n.to_string()).unwrap_or_default(),
+            policy.age_days.map_or_default(|n| n.to_string()),
         ),
         (
             "selection_newest_count",
-            policy
-                .newest_count
-                .map(|n| n.to_string())
-                .unwrap_or_default(),
+            policy.newest_count.map_or_default(|n| n.to_string()),
         ),
         (
             "selection_minimum_seconds",
-            policy
-                .minimum_seconds
-                .map(|n| n.to_string())
-                .unwrap_or_default(),
+            policy.minimum_seconds.map_or_default(|n| n.to_string()),
         ),
         (
             "selection_maximum_seconds",
-            policy
-                .maximum_seconds
-                .map(|n| n.to_string())
-                .unwrap_or_default(),
+            policy.maximum_seconds.map_or_default(|n| n.to_string()),
         ),
         ("selection_include_terms", policy.include_terms.join("\n")),
         ("selection_exclude_terms", policy.exclude_terms.join("\n")),

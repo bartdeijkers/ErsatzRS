@@ -66,7 +66,7 @@ pub(super) fn metadata_fields(
         (
             "year",
             TextKey::Year,
-            m.year.map(|n| n.to_string()).unwrap_or_default(),
+            m.year.map_or_default(|n| n.to_string()),
         ),
         ("languages", TextKey::Languages, m.languages.join(", ")),
     ];
@@ -190,7 +190,7 @@ pub(super) fn option_views(w: &Workspace, ids: Vec<i64>, compact: bool) -> Optio
         <p hidden=!editor.provisional>{tr(TextKey::AddonOptionsProvisional)}</p>
         {editor.fields.into_iter().map(|field| {
             let name=format!("option_{}",field.definition.key);
-            let before=field.rows.first().and_then(|r|r.before.as_ref()).map(|v|serde_json::to_string(v).expect("option serializes")).unwrap_or_default();
+            let before=field.rows.first().and_then(|r|r.before.as_ref()).map_or_default(|v|serde_json::to_string(v).expect("option serializes"));
             let mixed=field.rows.iter().any(|r|r.before!=field.rows.first().and_then(|r|r.before.clone()));
             let selected=w.submission.draft.field(&w.task,&name,if mixed {"__unchanged".into()} else {before});
             let mut choices=vec![(String::new(),tr(if compact {TextKey::ItemUseListSetting} else {TextKey::AddonOptionsInherited}).to_owned())];
@@ -206,7 +206,7 @@ pub(super) fn option_views(w: &Workspace, ids: Vec<i64>, compact: bool) -> Optio
             let help_id = format!("{id}-help");
             view! { <div class="access-setting option-setting" data-option-key=field.definition.key.clone()>{if editor.provisional { ().into_any() } else { super::baseline(&name,&selected) }}<label for=id.clone()>{localized(&field.definition.label)}</label>
                 <select form=FORM id=id.clone() name=name disabled=!applicable aria-describedby=format!("{state_id} {help_id}")>{choices.into_iter().map(|(v,label)|view!{<option selected={selected==v} value=v>{label}</option>}).collect_view()}</select>
-                <p id=state_id class="option-effective">{tr(if compact && !editor.provisional {TextKey::ItemSavedValue} else {TextKey::EffectiveOptions})}": "{if mixed {tr(TextKey::AddonOptionsMixed).to_owned()}else{field.rows.first().map(|r|value_label(&r.effective_before,&field.definition)).unwrap_or_default()}}" · "{tr(if compact {source} else if field.rows.first().is_some_and(|r|r.before.is_some()){TextKey::AddonOptionsOverride}else{TextKey::AddonOptionsInherited})}</p>
+                <p id=state_id class="option-effective">{tr(if compact && !editor.provisional {TextKey::ItemSavedValue} else {TextKey::EffectiveOptions})}": "{if mixed {tr(TextKey::AddonOptionsMixed).to_owned()}else{field.rows.first().map_or_default(|r|value_label(&r.effective_before,&field.definition))}}" · "{tr(if compact {source} else if field.rows.first().is_some_and(|r|r.before.is_some()){TextKey::AddonOptionsOverride}else{TextKey::AddonOptionsInherited})}</p>
                 <div id=help_id><p>{localized(&field.definition.description)}</p><p hidden=applicable>{tr(TextKey::AddonOptionsFiniteOnly)}</p></div>
             </div> }
         }).collect_view()}

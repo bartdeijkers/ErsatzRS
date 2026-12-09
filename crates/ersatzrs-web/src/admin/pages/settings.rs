@@ -234,10 +234,10 @@ fn render_ffmpeg(data: FfmpegSettingsPageData) -> impl IntoView {
                 <CheckboxField label=tr(TextKey::ProbeForInterlacedFrames) name="probe_for_interlaced_frames" checked=form.probe_for_interlaced_frames caption=None/>
                 <CheckboxField label=tr(TextKey::SaveTroubleshootingReportsToDisk) name="save_reports" checked=form.save_reports caption=None/>
                 <Field label=tr(TextKey::GlobalWatermark)>
-                    <Select name="global_watermark_id" selected=form.global_watermark_id.map(|v| v.to_string()).unwrap_or_default() options=data.watermarks include_none=true/>
+                    <Select name="global_watermark_id" selected=form.global_watermark_id.map_or_default(|v| v.to_string()) options=data.watermarks include_none=true/>
                 </Field>
                 <Field label=tr(TextKey::GlobalFallbackFiller)>
-                    <Select name="global_fallback_filler_id" selected=form.global_fallback_filler_id.map(|v| v.to_string()).unwrap_or_default() options=data.fallback_fillers include_none=true/>
+                    <Select name="global_fallback_filler_id" selected=form.global_fallback_filler_id.map_or_default(|v| v.to_string()) options=data.fallback_fillers include_none=true/>
                 </Field>
                 <Field label=tr(TextKey::HlsDirectOutputFormat)>
                     <Select name="hls_direct_output_format" selected=form.hls_direct_output_format.to_string() options=vec![

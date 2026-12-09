@@ -508,8 +508,8 @@ fn PublicationRecovery(
             <p>{move || readiness.with(|r| r.publication.as_ref().and_then(|p| p.diagnostic_code.clone()))}</p>
             <p>{tr(TextKey::PublicationAttempts)}": "{move || readiness.with(|r| r.publication.as_ref().map(|p| p.attempt_count))}</p>
             <p>{tr(TextKey::LastProgress)}": "{move || readiness.with(|r| r.publication.as_ref().map(|p| p.last_progress_at.clone()))}</p>
-            <input form=FORM type="hidden" name="job_id" value=move || readiness.with(|r| r.publication.as_ref().map(|p| p.job_id.to_string()).unwrap_or_default())/>
-            <input form=FORM type="hidden" name="generation" value=move || readiness.with(|r| r.publication.as_ref().map(|p| p.generation.to_string()).unwrap_or_default())/>
+            <input form=FORM type="hidden" name="job_id" value=move || readiness.with(|r| r.publication.as_ref().map_or_default(|p| p.job_id.to_string()))/>
+            <input form=FORM type="hidden" name="generation" value=move || readiness.with(|r| r.publication.as_ref().map_or_default(|p| p.generation.to_string()))/>
             <button class="button secondary" form=FORM name="intent" value="recover-retry" disabled=move || readiness.with(|r| !r.publication.as_ref().is_some_and(|p| p.can_retry)) formnovalidate>{tr(TextKey::Retry)}</button>
             <button class="button secondary" form=FORM name="intent" value="recover-restore" disabled=move || readiness.with(|r| !r.publication.as_ref().is_some_and(|p| p.can_restore)) formnovalidate>{tr(TextKey::RestorePreviousRevision)}</button>
             <button class="button secondary" form=FORM name="intent" value="navigate" formaction=format!("/media/addon-lists/{list_id}/activity") formnovalidate>{tr(TextKey::AddonWorkspaceActivity)}</button>

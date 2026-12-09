@@ -17,8 +17,7 @@ pub(super) fn handle_skip_items(context: &mut YamlContext, instruction: &YamlIns
     let skip = instruction
         .skip_items
         .as_deref()
-        .map(|expr| eval_count_expression(expr, enumerator_len, seed) % enumerator_len)
-        .unwrap_or_default();
+        .map_or_default(|expr| eval_count_expression(expr, enumerator_len, seed) % enumerator_len);
     context.skip_content(content, skip);
 }
 

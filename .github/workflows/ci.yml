@@ -611,7 +611,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # Compare new Clippy allows with the PR base or push predecessor.
-      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
       - run: cargo fmt --all -- --check
       - name: Focused audit selection safeguards
         if: ${{ inputs.audit_only }}
@@ -635,7 +637,9 @@ jobs:
     if: ${{ !inputs.audit_only && needs.preflight.outputs.reuse_clippy != 'true' }}
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
       - name: Reset persistent target-dir (manual escape hatch)
         if: ${{ inputs.reset_target_dir == true }}
         run: rm -rf "$CARGO_TARGET_DIR"
@@ -760,9 +764,10 @@ jobs:
             python3 scripts/ci-build-artifacts.py reuse --kind "$kind" --sha "$GITHUB_SHA" \
               --archive "ci-artifacts/$kind.tar.gz" --output-file "$GITHUB_OUTPUT" "${coverage[@]}"
           done
-      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: dtolnay/rust-toolchain@master
         if: ${{ !inputs.reuse_artifacts }}
         with:
+          toolchain: "1.100.1"
           targets: ${{ env.BUILD_WEB == 'true' && 'wasm32-unknown-unknown' || '' }}
       - name: Reset persistent target-dir (manual escape hatch)
         if: ${{ inputs.reset_target_dir == true && !inputs.reuse_artifacts }}
@@ -1447,7 +1452,9 @@ jobs:
     runs-on: ${{ fromJSON((inputs.runner == 'github-hosted' || needs.preflight.outputs.pool == 'github-hosted') && '"ubuntu-24.04"' || '["self-hosted","Linux"]') }}
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
       - name: Install cargo-deny
         run: |
           if ! command -v cargo-deny >/dev/null 2>&1 || [ "$(cargo deny --version)" != "cargo-deny 0.19.6" ]; then

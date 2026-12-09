@@ -80,16 +80,14 @@ pub(crate) async fn load_artwork_references(
 /// Split an `ErsatzTV`-style `/`-delimited multi-value `ContentRating` string
 /// (e.g. `"us:PG-13/de:12"`) into its individual values.
 pub(crate) fn split_content_ratings(value: Option<String>) -> Vec<String> {
-    value
-        .map(|value| {
-            value
-                .split('/')
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(ToOwned::to_owned)
-                .collect()
-        })
-        .unwrap_or_default()
+    value.map_or_default(|value| {
+        value
+            .split('/')
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(ToOwned::to_owned)
+            .collect()
+    })
 }
 
 /// Load `Name` values from a metadata child table (`Genre`, `Tag`, `Studio`,

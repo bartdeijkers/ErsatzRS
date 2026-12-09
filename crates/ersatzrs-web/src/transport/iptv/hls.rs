@@ -507,6 +507,7 @@ fn initial_segment_count_for_engine(
 }
 
 /// Retain one overall request deadline while allowing the configured Next buffer.
+#[allow(clippy::result_large_err)] // An axum `Response` is the idiomatic handler error here.
 pub(crate) async fn channel_startup_deadline(
     state: &AppState,
     engine: ersatzrs_domain::StreamingEngine,
@@ -531,6 +532,7 @@ pub(crate) async fn channel_startup_deadline(
         })
 }
 
+#[allow(clippy::result_large_err)] // An axum `Response` is the idiomatic handler error here.
 async fn load_hls_channel_for_startup(
     state: &AppState,
     number: &str,

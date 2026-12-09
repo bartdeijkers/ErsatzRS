@@ -1783,10 +1783,7 @@ async fn prepare_native_song(
         Some(reservation),
     );
     tokio::pin!(operation);
-    let cancellation = job
-        .as_ref()
-        .map(|job| job.cancel.clone())
-        .unwrap_or_default();
+    let cancellation = job.as_ref().map_or_default(|job| job.cancel.clone());
     let result = tokio::select! {
         result = &mut operation => result,
         () = cancellation.cancelled() => {
@@ -1966,10 +1963,7 @@ async fn write_preview_logs(
     let mut logs = Vec::new();
     let mut progress_output = Vec::new();
     let job = lifecycle::job(&ownership);
-    let cancellation = job
-        .as_ref()
-        .map(|job| job.cancel.clone())
-        .unwrap_or_default();
+    let cancellation = job.as_ref().map_or_default(|job| job.cancel.clone());
     let result = tokio::select! {
         result = tokio::time::timeout_at(deadline, async {
             let ((), (), status) = tokio::join!(
@@ -2032,8 +2026,11 @@ async fn write_preview_logs(
         if confirmed {
             drop(reservation);
             *ownership = PreviewAvailability::Available;
-        } else if let PreviewAvailability::CleanupUnconfirmed { _reservation } = &mut *ownership {
-            *_reservation = reservation;
+        } else if let PreviewAvailability::CleanupUnconfirmed {
+            _reservation: retained,
+        } = &mut *ownership
+        {
+            *retained = reservation;
         }
         drop(ownership);
         job.finish(succeeded && written, confirmed, log);

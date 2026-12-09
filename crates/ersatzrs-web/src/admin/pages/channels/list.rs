@@ -332,7 +332,7 @@ fn ChannelsListIsland(initial_rows: Vec<ChannelListRow>, initial_count: u64) -> 
                 dialog_id="channel-delete-dialog"
                 open=delete_open
                 entity_name=Signal::derive(move || {
-                    delete_target.get().map(|ch| ch.name.clone()).unwrap_or_default()
+                    delete_target.get().map_or_default(|ch| ch.name.clone())
                 })
                 on_confirm=Callback::new(move |confirmed: bool| {
                     if let Some(ch) = delete_target.get_untracked() {

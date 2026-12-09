@@ -173,7 +173,9 @@ pub async fn assert_picture_and_audio(
     .await;
     assert_eq!(rgb.len(), 320 * 180 * 3);
     let white = rgb
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .filter(|pixel| pixel.iter().all(|value| *value > 180))
         .count();
     if burned {
@@ -209,7 +211,9 @@ pub async fn assert_picture_and_audio(
     )
     .await;
     let samples: Vec<_> = pcm
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|bytes| i16::from_le_bytes([bytes[0], bytes[1]]))
         .collect();
     assert!(samples.len() >= 7000);

@@ -22,25 +22,22 @@ pub(super) fn project_library(response: JellyfinLibraryResponse) -> Option<Jelly
         "tvshows" => LibraryMediaKind::Shows,
         _ => return None,
     };
-    let path_infos = response
-        .library_options
-        .map(|options| {
-            options
-                .path_infos
-                .into_iter()
-                .filter_map(|info| {
-                    let network_path = info.network_path?;
-                    if network_path.trim().is_empty() {
-                        return None;
-                    }
-                    Some(JellyfinPathInfo {
-                        path: info.path.unwrap_or_default(),
-                        network_path,
-                    })
+    let path_infos = response.library_options.map_or_default(|options| {
+        options
+            .path_infos
+            .into_iter()
+            .filter_map(|info| {
+                let network_path = info.network_path?;
+                if network_path.trim().is_empty() {
+                    return None;
+                }
+                Some(JellyfinPathInfo {
+                    path: info.path.unwrap_or_default(),
+                    network_path,
                 })
-                .collect()
-        })
-        .unwrap_or_default();
+            })
+            .collect()
+    });
     Some(JellyfinLibrarySummary {
         item_id: response.item_id?,
         name: response.name.unwrap_or_default(),

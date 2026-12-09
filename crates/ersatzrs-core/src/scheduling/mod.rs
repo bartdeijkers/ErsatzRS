@@ -1694,8 +1694,7 @@ impl PlaylistEnumerator {
         let child_details = child
             .enumerator
             .current()
-            .map(history_details_for_media_item)
-            .unwrap_or_default();
+            .map_or_default(history_details_for_media_item);
         CurrentHistoryContext::Playlist {
             index: self.index,
             child_key: history_key_for_collection_key(&child.collection_key),

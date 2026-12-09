@@ -942,7 +942,7 @@ impl SourceColorParams {
 }
 
 fn trimmed_tag(value: Option<&str>) -> &str {
-    value.map(str::trim).unwrap_or_default()
+    value.map_or_default(str::trim)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -2408,13 +2408,12 @@ fn apply_hdr10_output_conversion(
     let source_tags = request
         .source_video_stream
         .as_ref()
-        .map(|source| SourceColorTags {
+        .map_or_default(|source| SourceColorTags {
             color_range: source.color_params.color_range.clone(),
             color_space: source.color_params.color_space.clone(),
             color_transfer: source.color_params.color_transfer.clone(),
             color_primaries: source.color_params.color_primaries.clone(),
-        })
-        .unwrap_or_default();
+        });
 
     let mut filter = match (transfer, uses_cuda) {
         (SourceTransferKind::Pq, _) => preserve_hdr10_filter(),
@@ -2961,10 +2960,9 @@ fn source_transfer_kind(request: &PipelineRequest) -> SourceTransferKind {
     request
         .source_video_stream
         .as_ref()
-        .map(|source| {
+        .map_or_default(|source| {
             SourceTransferKind::from_transfer_tag(source.color_params.color_transfer.as_deref())
         })
-        .unwrap_or_default()
 }
 
 /// Per-stream HDR10 static-metadata input options for an item.

@@ -341,7 +341,7 @@ fn fields_island(data: &EditorData) -> AnyView {
         view! {
             <form method="post" action=format!("/admin-api/teletext-elements/{}/fields", data.id) data-teletext-fields-form>
                 <input type="hidden" name="revision" value=data.revision.to_string()/>
-                <input type="hidden" name="preview_channel" value=data.preview_channel.map(|c| c.to_string()).unwrap_or_default()/>
+                <input type="hidden" name="preview_channel" value=data.preview_channel.map_or_default(|c| c.to_string())/>
                 <div class=style::table_wrap>
                     <table class=style::fields_table>
                         <thead><tr>

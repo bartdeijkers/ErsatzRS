@@ -82,8 +82,7 @@ fn build_input_overrides(cp: &ColorParams) -> String {
         .color_range
         .as_deref()
         .filter(|value| !value.trim().is_empty())
-        .map(|value| format!("irange={value}:"))
-        .unwrap_or_default();
+        .map_or_default(|value| format!("irange={value}:"));
 
     let transfer = normalized_value(cp.color_transfer.as_deref(), "bt709");
     let primaries = normalized_value(cp.color_primaries.as_deref(), "bt709");

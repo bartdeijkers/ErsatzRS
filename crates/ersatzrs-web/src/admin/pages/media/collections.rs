@@ -207,7 +207,7 @@ fn CollectionsIsland(initial_rows: Vec<CollectionListRow>, initial_total: u64) -
                 dialog_id="collection-delete-dialog"
                 open=delete_open
                 entity_name=Signal::derive(move || {
-                    delete_target.get().map(|row| row.name.clone()).unwrap_or_default()
+                    delete_target.get().map_or_default(|row| row.name.clone())
                 })
                 on_confirm=Callback::new(move |confirmed: bool| {
                     if let Some(row) = delete_target.get_untracked() {

@@ -947,18 +947,14 @@ fn project_to_media_version(_path: &Path, probe: &FfprobeOutput) -> FfprobeMedia
         version,
         streams,
         chapters,
-        format_metadata: probe
-            .format
-            .as_ref()
-            .map(|format| {
-                format
-                    .tags
-                    .iter()
-                    .map(|(key, value)| (key.trim().to_ascii_lowercase(), value.clone()))
-                    .filter(|(key, value)| !key.is_empty() && !value.trim().is_empty())
-                    .collect()
-            })
-            .unwrap_or_default(),
+        format_metadata: probe.format.as_ref().map_or_default(|format| {
+            format
+                .tags
+                .iter()
+                .map(|(key, value)| (key.trim().to_ascii_lowercase(), value.clone()))
+                .filter(|(key, value)| !key.is_empty() && !value.trim().is_empty())
+                .collect()
+        }),
     }
 }
 

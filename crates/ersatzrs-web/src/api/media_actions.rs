@@ -129,8 +129,7 @@ pub async fn list_playlists(
     let rows = groups
         .into_iter()
         .find(|group| group.id == query.group_id)
-        .map(|group| group.playlists)
-        .unwrap_or_default();
+        .map_or_default(|group| group.playlists);
 
     Ok(Json(
         rows.into_iter()

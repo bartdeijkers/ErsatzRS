@@ -198,8 +198,7 @@ fn edition_status(edition: &AtlasEdition, error: &str) -> String {
     } else if error.is_empty() {
         edition
             .accepted
-            .map(|id| format!("{} · {id}", tr(TextKey::AtlasPublished)))
-            .unwrap_or_default()
+            .map_or_default(|id| format!("{} · {id}", tr(TextKey::AtlasPublished)))
     } else {
         super::super::teletext_drafts::draft_status_text(error).to_owned()
     }
@@ -314,10 +313,10 @@ fn workspace(
             {capacity.map(|key|view!{<p role="status">{tr(key)}" "<a href=advanced.clone()>{tr(TextKey::TeletextReadinessCapacity)}</a></p>})}
             <form action="/admin-api/teletext/atlas/save" method="post" data-edition>
                 {hidden("revision",edition.revision.to_string())}{hidden("expected_installation",install)}
-                {hidden("expected_binding_revision",binding.map(|b|b.revision.to_string()).unwrap_or_default())}
-                {hidden("expected_profile_revision",profile.map(|p|p.revision.to_string()).unwrap_or_default())}
+                {hidden("expected_binding_revision",binding.map_or_default(|b|b.revision.to_string()))}
+                {hidden("expected_profile_revision",profile.map_or_default(|p|p.revision.to_string()))}
                 {hidden("channel_id",data.channel_id.to_string())}{hidden("selection",data.authoring_selection.clone().unwrap_or_default())}
-                {hidden("generation",edition.accepted.map(|v|v.to_string()).unwrap_or_default())}{hidden("pending",edition.pending.map(|v|v.to_string()).unwrap_or_default())}
+                {hidden("generation",edition.accepted.map_or_default(|v|v.to_string()))}{hidden("pending",edition.pending.map_or_default(|v|v.to_string()))}
                 {hidden("layout",serde_json::to_string(&pages).unwrap_or_default())}{hidden("tab",tab.to_owned())}
                 <section class="atlas-reader" data-panel="pages" hidden=sources aria-label=tr(TextKey::TeletextPageSetPages)>
                     {index}
@@ -384,8 +383,7 @@ fn page_index(
             .addons
             .iter()
             .find(|addon| addon.addon_id == JUKEBOX_TELETEXT_ADDON)
-            .map(super::addon_name)
-            .unwrap_or_default();
+            .map_or_default(super::addon_name);
         view! { <li><a href=format!("{base}?page={page}")>{format!("{page}  {name}")}</a></li> }
     });
     view! {

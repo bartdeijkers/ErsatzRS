@@ -1500,7 +1500,7 @@ fn AddonListDiskWarningSettings(list_id: Option<i64>) -> impl IntoView {
         let status = query.with_untracked(|params| params.get("disk_warning").unwrap_or_default());
         let failed = result.is_err();
         let saved = status == "saved";
-        let value = result.map(|value| value.to_string()).unwrap_or_default();
+        let value = result.map_or_default(|value| value.to_string());
         let label = tr(if list_id.is_some() {
             TextKey::AddonListDiskWarningGb
         } else {
@@ -1511,7 +1511,7 @@ fn AddonListDiskWarningSettings(list_id: Option<i64>) -> impl IntoView {
                 <div class=style::content>
                     <h2>{tr(TextKey::AddonListDiskWarnings)}</h2>
                     <form method="post" action="/admin-api/addon-lists/disk-warning" class=style::disk_warning_form>
-                        <input type="hidden" name="list_id" value=list_id.map(|id| id.to_string()).unwrap_or_default()/>
+                        <input type="hidden" name="list_id" value=list_id.map_or_default(|id| id.to_string())/>
                         <label class=style::source_field>
                             <span class=style::field_title>{label}</span>
                             <input class=style::boxed_input type="number" name="warning_gb"
@@ -2001,7 +2001,7 @@ fn AddonMediaListsIsland(
                 dialog_id="addon-media-list-delete-dialog"
                 open=delete_open
                 entity_name=Signal::derive(move || {
-                    delete_target.get().map(|row| row.name).unwrap_or_default()
+                    delete_target.get().map_or_default(|row| row.name)
                 })
                 on_confirm=Callback::new(move |confirmed: bool| {
                     if confirmed {
@@ -3405,8 +3405,7 @@ fn artwork_value(artwork: &[AddonMediaListArtwork], role: AddonMediaListArtworkR
     artwork
         .iter()
         .find(|candidate| candidate.role == role)
-        .map(|candidate| candidate.url.clone())
-        .unwrap_or_default()
+        .map_or_default(|candidate| candidate.url.clone())
 }
 
 fn artwork_candidates(
@@ -3993,10 +3992,10 @@ fn PublicationActivity(
                 data-testid="automatic-publication-hold"
                 style:display=move || if hold.with(Option::is_some) { "block" } else { "none" }
             >
-                {move || hold.with(|hold| hold.as_ref().map(|hold| format!(
+                {move || hold.with(|hold| hold.as_ref().map_or_default(|hold| format!(
                     "{}: {} ({})", tr(TextKey::AutoPublicationHeld),
                     tr(auto_publication_hold_text_key(hold.reason)), hold.recorded_at,
-                )).unwrap_or_default())}
+                )))}
             </p>
             <p
                 class=style::empty
@@ -4056,7 +4055,7 @@ fn PublicationActivityJob(
                 </div>
                 <div style:display=if has_outcome { "block" } else { "none" }>
                     <dt>{tr(TextKey::PublicationOutcome)}</dt>
-                    <dd>{outcome.map(tr).unwrap_or_default()}</dd>
+                    <dd>{outcome.map_or_default(tr)}</dd>
                 </div>
             </dl>
             <ol class=style::publication_activity_events>
@@ -4077,32 +4076,25 @@ fn PublicationActivityEvent(event: AddonMediaListPublicationEventRow) -> impl In
         format_progress_timestamp(&occurred_at).unwrap_or_else(|| occurred_at.clone());
     let phase = event
         .phase
-        .map(|phase| tr(publication_phase_text_key(phase)))
-        .unwrap_or_default();
+        .map_or_default(|phase| tr(publication_phase_text_key(phase)));
     let trigger = event
         .enqueue_trigger
-        .map(|trigger| tr(publication_trigger_text_key(trigger)))
-        .unwrap_or_default();
+        .map_or_default(|trigger| tr(publication_trigger_text_key(trigger)));
     let filesystem_transition = event
         .filesystem_transition
-        .map(|transition| tr(publication_filesystem_transition_text_key(transition)))
-        .unwrap_or_default();
+        .map_or_default(|transition| tr(publication_filesystem_transition_text_key(transition)));
     let retry_class = event
         .retry_class
-        .map(|retry_class| tr(publication_retry_class_text_key(retry_class)))
-        .unwrap_or_default();
+        .map_or_default(|retry_class| tr(publication_retry_class_text_key(retry_class)));
     let recovery_action = event
         .recovery_action
-        .map(|action| tr(publication_recovery_action_text_key(action)))
-        .unwrap_or_default();
+        .map_or_default(|action| tr(publication_recovery_action_text_key(action)));
     let error_category = event
         .error_category
-        .map(|category| tr(publication_error_category_text_key(category)))
-        .unwrap_or_default();
+        .map_or_default(|category| tr(publication_error_category_text_key(category)));
     let outcome = event
         .outcome
-        .map(|outcome| tr(publication_outcome_text_key(outcome)))
-        .unwrap_or_default();
+        .map_or_default(|outcome| tr(publication_outcome_text_key(outcome)));
     let has_phase = event.phase.is_some();
     let has_trigger = event.enqueue_trigger.is_some();
     let has_attempt = event.attempt.is_some();
@@ -4404,22 +4396,18 @@ fn AddonMediaListEditorIsland(
     let poll_epoch = RwSignal::new(0_u64);
     let poll_running = RwSignal::new(false);
     let progress_rate_sample = RwSignal::new(None::<(bool, u64, f64)>);
-    let progress_live_summary = RwSignal::new(
-        form.import_progress
-            .as_ref()
-            .map(|progress| {
-                format!(
-                    "{}: {}",
-                    tr(import_progress_phase(
-                        progress,
-                        form.published_revision > 0,
-                        form.detail_import_policy,
-                    )),
-                    progress.discovered_count
-                )
-            })
-            .unwrap_or_default(),
-    );
+    let progress_live_summary =
+        RwSignal::new(form.import_progress.as_ref().map_or_default(|progress| {
+            format!(
+                "{}: {}",
+                tr(import_progress_phase(
+                    progress,
+                    form.published_revision > 0,
+                    form.detail_import_policy,
+                )),
+                progress.discovered_count
+            )
+        }));
     let content_kind_override = RwSignal::new(form.content_kind_override);
     let legacy_chapter_input = form.legacy_chapter_input.clone();
     let presentation_kind = RwSignal::new(form.requested_presentation_kind);
@@ -4471,8 +4459,7 @@ fn AddonMediaListEditorIsland(
     let presentation_error = form
         .presentation_error
         .as_deref()
-        .map(addon_media_list_error_message)
-        .unwrap_or_default();
+        .map_or_default(addon_media_list_error_message);
     let has_presentation_error = !presentation_error.is_empty();
     let review_error = form.review_error.clone().unwrap_or_default();
     let has_review_error = !review_error.is_empty();
@@ -5768,10 +5755,10 @@ fn AddonMediaListEditorIsland(
                     </p>
                     {prepared_media_status(publication_readiness)}
                     <p class=style::workflow_message style:display=if initial_error_key.is_some() { "flex" } else { "none" } role="alert">
-                        {initial_error_key.map(tr).unwrap_or_default()}
+                        {initial_error_key.map_or_default(tr)}
                     </p>
                     <p class=style::workflow_message style:display=if initial_status_key.is_some() { "flex" } else { "none" } role="status">
-                        {initial_status_key.map(tr).unwrap_or_default()}
+                        {initial_status_key.map_or_default(tr)}
                     </p>
                     {move || publication_readiness.with(|readiness| {
                         readiness.publication.clone().and_then(|publication| {
@@ -6178,9 +6165,9 @@ fn AddonMediaListEditorIsland(
                     let capabilities = probe.capabilities.join(", ");
                     let provider_id = probe.provider_id.unwrap_or_default();
                     let list_title = probe.list_title.unwrap_or_default();
-                    let page_complete = probe.page_complete.map(|complete| {
+                    let page_complete = probe.page_complete.map_or_default(|complete| {
                         tr(if complete { TextKey::Yes } else { TextKey::No }).to_owned()
-                    }).unwrap_or_default();
+                    });
                     view! {
                         <div class=style::source_probe role="status" aria-live="polite">
                             <strong>{tr(state_key)}</strong>

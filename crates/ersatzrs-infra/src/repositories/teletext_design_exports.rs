@@ -5,7 +5,6 @@ use ersatzrs_domain::{
     TeletextDesignExportMetadata, TeletextDesignExportReceipt,
     TELETEXT_DESIGN_EXPORT_RECEIPT_VERSION, TELETEXT_EFFECTIVE_DESIGN_DOCUMENT_VERSION,
 };
-use sqlx::Row as _;
 
 use super::*;
 

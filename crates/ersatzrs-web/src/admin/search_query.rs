@@ -377,11 +377,9 @@ mod core_projection {
             });
 
             let media_kind = one_rule(&model.all, &media_kind_indices)
-                .map(QueryComposerRule::primary_value)
-                .unwrap_or_default();
+                .map_or_default(QueryComposerRule::primary_value);
             let genre = one_rule(&model.all, &genre_indices)
-                .map(QueryComposerRule::primary_value)
-                .unwrap_or_default();
+                .map_or_default(QueryComposerRule::primary_value);
             let (year_from, year_to) = one_rule(&model.all, &year_indices).map_or_else(
                 || (String::new(), String::new()),
                 |rule| (rule.primary_value(), rule.secondary_value()),

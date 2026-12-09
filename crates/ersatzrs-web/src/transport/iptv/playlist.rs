@@ -103,12 +103,8 @@ pub fn build_m3u(
         };
 
         let spec = specs.get(&channel.id);
-        let vcodec = spec
-            .map(|s| video_format_name(s.video_format))
-            .unwrap_or_default();
-        let acodec = spec
-            .map(|s| audio_format_name(s.audio_format))
-            .unwrap_or_default();
+        let vcodec = spec.map_or_default(|s| video_format_name(s.video_format));
+        let acodec = spec.map_or_default(|s| audio_format_name(s.audio_format));
         let group = channel.group.as_deref().unwrap_or("");
         let name = &channel.name;
         let number = &channel.number;

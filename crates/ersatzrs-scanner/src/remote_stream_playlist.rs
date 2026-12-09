@@ -1021,8 +1021,7 @@ pub async fn stage_playlist_files(
     } else {
         existing
             .as_ref()
-            .map(|state| state.overrides.clone())
-            .unwrap_or_default()
+            .map_or_default(|state| state.overrides.clone())
     };
     let override_ids = overrides
         .excluded

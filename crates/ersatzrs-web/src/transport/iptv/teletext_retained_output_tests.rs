@@ -5,7 +5,7 @@ use std::{
     task::{Context, Poll},
 };
 
-use tokio::io::{AsyncWriteExt as _, ReadBuf};
+use tokio::io::ReadBuf;
 
 use super::super::{
     retained_stream_buffer::{TERMINAL_FAILURE, TERMINAL_SUCCESS},

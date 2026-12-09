@@ -111,12 +111,8 @@ fn FfmpegProfilesListIsland() -> impl IntoView {
         .into_any()
     });
 
-    let delete_name = Signal::derive(move || {
-        delete_target
-            .get()
-            .map(|p| p.name.clone())
-            .unwrap_or_default()
-    });
+    let delete_name =
+        Signal::derive(move || delete_target.get().map_or_default(|p| p.name.clone()));
 
     view! {
         <div class=style::page>

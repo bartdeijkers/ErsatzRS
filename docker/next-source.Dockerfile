@@ -1,14 +1,14 @@
 # syntax=docker/dockerfile:1.7
 # ADR 0116 reproduction only. Ordinary packaging stages accepted archives.
 # Invoke Docker on the host; no Docker socket is mounted in this build.
-FROM rust:1.97.1-slim-bookworm@sha256:2775a09d208ff0d7c1f50490c45b62db929e87ba1dcbc3f2132ac71a704bcdd3 AS build
+FROM rust:1.100.1-slim-bookworm@sha256:e7e97f5b70b6b2ddad4aa07a235d2cf56863618ea254483aebf9e93fbac6f3bc AS build
 RUN apt-get update && apt-get install -y --no-install-recommends \
     cmake make perl python3 git \
     gcc-arm-linux-gnueabihf libc6-dev-armhf-cross \
     gcc-aarch64-linux-gnu libc6-dev-arm64-cross \
     && rm -rf /var/lib/apt/lists/*
 ARG NEXT_TARGET=x86_64-unknown-linux-gnu
-ARG NEXT_TOOLCHAIN=1.97.1
+ARG NEXT_TOOLCHAIN=1.100.1
 ARG NEXT_BUILD_JOBS=4
 RUN case "$NEXT_TARGET" in x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu|armv7-unknown-linux-gnueabihf) ;; *) exit 1 ;; esac \
     && rustup toolchain install "$NEXT_TOOLCHAIN" --profile minimal \

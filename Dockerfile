@@ -53,7 +53,7 @@ COPY --from=next-artifacts /next/ /
 
 # ─── Stage 1: builder ────────────────────────────────────────────────────────
 # Match the exact Rust toolchain required by the workspace, CI, and releases.
-FROM rust:1.97.1-slim-bookworm AS builder
+FROM rust:1.100.1-slim-bookworm AS builder
 
 # Build-time dependencies for ring / openssl crates used by axum/sqlx
 RUN apt-get update && apt-get install -y --no-install-recommends \

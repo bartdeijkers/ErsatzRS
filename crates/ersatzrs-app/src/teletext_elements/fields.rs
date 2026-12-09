@@ -26,8 +26,7 @@ pub struct FieldMarker {
 pub fn find_field_markers(page: &ElementPage) -> Vec<FieldMarker> {
     let mut markers = Vec::new();
     for (subpage_index, subpage) in page.subpages.iter().enumerate() {
-        for row in 1..=24_usize {
-            let cells = &subpage.rows[row];
+        for (row, cells) in subpage.rows.iter().enumerate().take(25).skip(1) {
             let mut column = 0;
             while column < 40 {
                 if cells[column] != b'%' {
@@ -88,9 +87,7 @@ pub fn bindings_for_markers(
                     || TeletextElementBindingSource::suggest(&marker.name),
                     |binding| binding.source,
                 ),
-                static_text: kept
-                    .map(|binding| binding.static_text.clone())
-                    .unwrap_or_default(),
+                static_text: kept.map_or_default(|binding| binding.static_text.clone()),
             }
         })
         .collect()

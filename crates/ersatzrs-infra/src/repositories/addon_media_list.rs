@@ -7082,8 +7082,7 @@ impl SqliteAddonMediaListRepository {
         let requested = self
             .get_admin_form(id)
             .await?
-            .map(|form| form.requested_presentation_kind)
-            .unwrap_or_default();
+            .map_or_default(|form| form.requested_presentation_kind);
         let (file_name, _) = parent_nfo_for(requested).unwrap_or(("tvshow.nfo", "tvshow"));
         parent_nfo_path_for(&self.0, id, file_name).await
     }

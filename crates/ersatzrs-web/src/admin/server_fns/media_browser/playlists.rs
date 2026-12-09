@@ -789,7 +789,7 @@ pub(in crate::admin::server_fns::media_browser) async fn list_playlists_by_group
     Ok(groups
         .into_iter()
         .find(|group| group.id == playlist_group_id)
-        .map(|group| {
+        .map_or_default(|group| {
             group
                 .playlists
                 .into_iter()
@@ -799,6 +799,5 @@ pub(in crate::admin::server_fns::media_browser) async fn list_playlists_by_group
                     playlist_group_id: row.playlist_group_id,
                 })
                 .collect()
-        })
-        .unwrap_or_default())
+        }))
 }

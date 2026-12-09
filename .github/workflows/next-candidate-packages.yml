@@ -82,8 +82,10 @@ jobs:
           $pythonDirectory | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       # The self-hosted Windows runner has no rustup on its service PATH; set it
       # up as release.yml does. The build step installs the pinned compiler.
-      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: dtolnay/rust-toolchain@master
         if: ${{ matrix.rid == 'win-x64' && inputs.pool != 'github-hosted' }}
+        with:
+          toolchain: "1.100.1"
       - name: Fetch the pinned source
         run: |
           mkdir -p candidate-source candidate-packages

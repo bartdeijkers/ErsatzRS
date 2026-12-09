@@ -238,8 +238,7 @@ pub fn to_fields(element: &GraphicsElement) -> Result<Fields, &'static str> {
             "metadata_refresh_interval_seconds".into(),
             c.drawtext
                 .metadata_refresh_interval_seconds
-                .map(|value| value.to_string())
-                .unwrap_or_default(),
+                .map_or_default(|value| value.to_string()),
         );
         let style = c
             .styles
@@ -269,7 +268,7 @@ pub fn to_fields(element: &GraphicsElement) -> Result<Fields, &'static str> {
         fields.insert("args".into(), c.args.join("\n"));
         fields.insert(
             "script_start_seconds".into(),
-            c.start_seconds.map(|v| v.to_string()).unwrap_or_default(),
+            c.start_seconds.map_or_default(|v| v.to_string()),
         );
     }
     Ok(fields)

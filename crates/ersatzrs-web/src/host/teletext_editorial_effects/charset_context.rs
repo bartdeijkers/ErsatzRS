@@ -51,16 +51,12 @@ pub(super) fn same_cell(
         ) => true,
         (before, after) => before == after,
     };
-    if before.glyph() != after.glyph()
+    Ok(!(before.glyph() != after.glyph()
         || before.disposition() != after.disposition()
         || !reasons_equal
         || before.selected_pair() != after.selected_pair()
         || before.context().usage() != after.context().usage()
-        || before.context().national_substitution() != after.context().national_substitution()
-    {
-        return Ok(false);
-    }
-    Ok(true)
+        || before.context().national_substitution() != after.context().national_substitution()))
 }
 
 fn equivalent_base_space(a: &TeletextExecutedGlyphIntent, b: &TeletextExecutedGlyphIntent) -> bool {

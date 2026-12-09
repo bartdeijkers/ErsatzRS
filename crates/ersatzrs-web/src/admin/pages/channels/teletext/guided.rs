@@ -78,13 +78,14 @@ fn setup_form(data: &ChannelTeletextData, addon: &TeletextAddonData) -> AnyView 
             {hidden("channel_id",data.channel_id.to_string())}
             {hidden("addon_id",addon.addon_id.clone())}
             {hidden("expected_installation",install)}
-            {hidden("expected_binding_revision",binding.map(|b|b.revision.to_string()).unwrap_or_default())}
-            {hidden("expected_profile_revision",profile.map(|p|p.revision.to_string()).unwrap_or_default())}
+            {hidden("expected_binding_revision",binding.map_or_default(|b|b.revision.to_string()))}
+            {hidden("expected_profile_revision",profile.map_or_default(|p|p.revision.to_string()))}
             <p>{tr(TextKey::TeletextGuideSourceSummary)}" "{names}</p>
             {repair.then(|| view! { <p>{tr(TextKey::TeletextGuideRepairHelp)}</p> })}
             <button type="submit" class=btn_class(ButtonVariant::Primary)>{tr(action)}</button>
         </form>
-    }.into_any()
+    }
+    .into_any()
 }
 
 fn preview_controls(channel: &ChannelTeletextData, data: &TeletextDraftPreviewData) -> AnyView {
@@ -109,7 +110,7 @@ fn preview_controls(channel: &ChannelTeletextData, data: &TeletextDraftPreviewDa
         view! {
             <form method="post" action=action>
                 {super::super::teletext_drafts::publication_fields(data,obs)}
-                {hidden("expected_generation_id",obs.current_accepted_id.map(|id|id.to_string()).unwrap_or_default())}
+                {hidden("expected_generation_id",obs.current_accepted_id.map_or_default(|id|id.to_string()))}
                 {obs.replaces_pending.then(|| view! { <p>{tr(TextKey::TeletextPublicationReplacePending)}</p> })}
                 <button type="submit" class=btn_class(ButtonVariant::Primary)>{tr(TextKey::TeletextGuidePublish).replace("{number}",number)}</button>
             </form>
@@ -119,7 +120,7 @@ fn preview_controls(channel: &ChannelTeletextData, data: &TeletextDraftPreviewDa
         <h3>{tr(TextKey::TeletextPreviewTitle)}</h3>
         <nav class=style::actions aria-label=tr(TextKey::TeletextPreviewPage)>{links}</nav>
         {data.image_url.as_ref().map(|url| view! {
-            <img class=style::guide_raster src=url.clone() alt=format!("{} {}",tr(TextKey::TeletextPreviewPage),data.owner.map(|p|p.page.to_string()).unwrap_or_default())/>
+            <img class=style::guide_raster src=url.clone() alt=format!("{} {}",tr(TextKey::TeletextPreviewPage),data.owner.map_or_default(|p|p.page.to_string()))/>
         })}
         {publish}
     }.into_any()
