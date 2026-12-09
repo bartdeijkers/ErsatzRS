@@ -626,6 +626,8 @@ unions, consumers and fallback. The weekly suite detects unexpected coupling;
 known affected behavior must still pass before merge. The 15–30 minute ordinary
 PR target remains a measurement goal, never a timeout that removes required tests.
 
+Light PRs that edit progress records run the progress validator. Changes confined to shipped MPEG-TS wrappers and their bootstrap template definitions select playback, teletext runtime and native regression checks. Mixed bootstrap changes retain broad coverage. Browser matrices run source hydration lint once.
+
 **Domain selection.** [`scripts/ci-domains.py`](scripts/ci-domains.py) maps the
 pull request's changed paths to work:
 

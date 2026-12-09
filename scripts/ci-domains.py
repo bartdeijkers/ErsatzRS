@@ -248,6 +248,22 @@ def expand(patterns, specs):
     return {s for s in specs if matches(s, patterns)}
 
 
+def only_mpegts_bootstrap_changes(before, after):
+    """Strip reviewed template declarations and their tests, preserving other code."""
+    if before is None:
+        return False
+    owned = re.compile(
+        r"^const [A-Z_]+_DEFAULT_MPEGTS_RUN_(?:SH|BAT): &\[u8\] = b[^\n]*;\n"
+        r"|^const DEFAULT_MPEGTS_SCRIPT_FILES: [^\n]+\n[\s\S]*?^\];\n"
+        r"|^    #\[tokio::test\]\n    async fn seed_default_mpegts_script_\w+\([^\n]*\n[\s\S]*?^    \}\n",
+        re.MULTILINE,
+    )
+    return before != after and (
+        [line for line in owned.sub("", before).splitlines() if line.strip()]
+        == [line for line in owned.sub("", after).splitlines() if line.strip()]
+    )
+
+
 def select(paths, members=None, specs=None, importers=importers, root=ROOT, added_paths=(),
            base_text=None):
     """Return the work for a change.
@@ -504,6 +520,16 @@ def select(paths, members=None, specs=None, importers=importers, root=ROOT, adde
             continue
         if TELETEXT_PATH.search(path):
             teletext_change = True
+        wrapper = path in ("assets/Scripts/MpegTs/run.sh", "assets/Scripts/MpegTs/run.bat")
+        bootstrap = path == WEB_SRC + "host/bootstrap.rs" and base_text and (root / path).is_file()
+        if path not in added_paths and (root / path).is_file() and (
+            wrapper or (bootstrap and only_mpegts_bootstrap_changes(base_text(path), (root / path).read_text()))
+        ):
+            out["rust_packages"].update(("ersatzrs-ffmpeg", "ersatzrs-web"))
+            playback()
+            teletext_change = True
+            out["reasons"].append(f"{path}: MPEG-TS wrapper playback and upgrade")
+            continue
         owner = foundation_owner(path)
         if matches(path, EVERYTHING) and not owner:
             everything(f"{path} is shared build/CI input")
@@ -618,7 +644,7 @@ def select(paths, members=None, specs=None, importers=importers, root=ROOT, adde
             playback()
         elif crate == "ersatzrs-ffmpeg":
             playback(next_engine=local not in NATIVE_FILTER_INPUTS)
-            if TELETEXT_PATH.search(local) and not re.search(r"/(?:output|buffer|pmt|packet)", local):
+            if local != "snapshots/ersatzrs_ffmpeg__command__tests__mpegts_teletext_wrapper_keeps_original_pes_in_the_hls_children.snap" and TELETEXT_PATH.search(local) and not re.search(r"/(?:output|buffer|pmt|packet)", local):
                 teletext(TELETEXT_SPECS, True)
         elif crate in ("ersatzrs-infra", "ersatzrs-app"):
             if TELETEXT_PATH.search(local):

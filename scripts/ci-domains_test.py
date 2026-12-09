@@ -25,6 +25,18 @@ def select(*paths, importers=lambda path: None):
 
 
 class DomainSelection(unittest.TestCase):
+    def test_mpegts_wrapper_selects_upgrade_and_playback(self):
+        scope = select("assets/Scripts/MpegTs/run.bat")
+        self.assertFalse(scope["everything"])
+        self.assertTrue(scope["teletext_rust"])
+        self.assertTrue(scope["next"])
+        self.assertIn("ersatzrs-web", scope["rust_packages"])
+        self.assertNotIn("teletext-editor-flow", scope["teletext_specs"])
+        before = 'const OLD_DEFAULT_MPEGTS_RUN_SH: &[u8] = b"old";\nfn other() {}\n'
+        after = before.replace('b"old"', 'b"new"')
+        self.assertTrue(domains.only_mpegts_bootstrap_changes(before, after))
+        self.assertFalse(domains.only_mpegts_bootstrap_changes(before, after + "fn unrelated() {}\n"))
+
     def test_reviewed_cross_domain_consumers_are_retained(self):
         for path, required in (
             ("crates/ersatzrs-web/src/admin/server_fns/media_browser/kinds/remote_streams.rs", "remote-streams"),

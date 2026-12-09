@@ -15,6 +15,8 @@ release section when tagging a release.
 
 ### Fixed
 
+- CI validates changed progress records on documentation PRs and selects playback, caption and template-upgrade checks for MPEG-TS wrapper changes.
+
 - Video no longer lags behind audio after transitions on MPEG-TS channels: the
   MPEG-TS wrapper and the built-in MPEG-TS scripts keep segment timestamps
   (`+igndts` removed), as ErsatzTV does. Unchanged copies of the previous
