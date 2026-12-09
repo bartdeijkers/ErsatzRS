@@ -60,7 +60,8 @@ Edit this file to change the routine; the schedule points at this contract.
 ## 2. Register and triage rows
 
 Append one row per new commit, in order, with the 8-character sha and the exact
-subject. Read the full diff of each commit before you assign a verdict:
+subject. Start each row's notes with the current window tag (for example
+`ucu-18;`). Read the full diff of each commit before you assign a verdict:
 
 | Verdict | Use when | Who decides |
 | --- | --- | --- |
@@ -108,6 +109,14 @@ For every release target from §1, in tag order:
    tag (`git fetch origin main`, `git tag -a vX.Y.Z <sha> -m "ErsatzRS vX.Y.Z"`,
    `git push origin vX.Y.Z`). Then watch the release workflow and report the
    result.
+
+**Window numbering (maintainer, 2026-12-08):** each released upstream minor or
+major (`v26.N.0`, or a new major) closes the current UCU window at its tag
+commit, and the next row opens the next window. UCU-17 ends at v26.15.0 (rows
+310–322) and UCU-18 starts at row 323. When a run registers a minor or major
+release tag, add the closing window and the next open window to the window
+table in `plans/upstream-catch-up.md` in the same PR. Patch releases stay in
+the current window.
 
 If a step waits on the maintainer, later runs only check whether it is done.
 They must not ask again every day.
