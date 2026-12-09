@@ -356,6 +356,18 @@ async function captureScheduled(fixture: TeletextChannelFixture, baseURL: string
   await capture(baseURL, channel, output, authored);
 }
 
+async function captureBothChannels(fixture: TeletextChannelFixture, baseURL: string,
+  firstOutput: string, secondOutput: string): Promise<void> {
+  // Finish both programme-boundary captures before restarting or tearing down the host.
+  const results = await Promise.allSettled([
+    captureScheduled(fixture, baseURL, fixture.channels[0], firstOutput),
+    captureScheduled(fixture, baseURL, fixture.channels[1], secondOutput),
+  ]);
+  for (const result of results) {
+    if (result.status === 'rejected') throw result.reason;
+  }
+}
+
 function scopeAuthority(fixture: TeletextChannelFixture): unknown {
   return {
     publication: [...publicationRows(fixture), ...['TeletextEffectivePublicationRequestCurrent', 'TeletextEffectiveAcceptedGenerationCurrent']
@@ -444,8 +456,7 @@ test('standalone Level 1.5 Lua scopes survive real host restarts and expire to a
     await page.goto(scopedOn); await ready(page, true); await raster(page, 'night', '200');
     await expect(page.getByTestId('teletext-publication')).toHaveAttribute('data-state', 'selected');
     await page.screenshot({ path: testInfo.outputPath('on-after-restart.png') });
-    await captureScheduled(fixture, isolatedWebHost.baseURL, fixture.channels[0], `${prefix}.on.after.ts`);
-    await captureScheduled(fixture, isolatedWebHost.baseURL, fixture.channels[1], `${prefix}.isolated.night.ts`);
+    await captureBothChannels(fixture, isolatedWebHost.baseURL, `${prefix}.on.after.ts`, `${prefix}.isolated.night.ts`);
     await queueScripted(page, fixture, fixture.channels[0], 'reset', null, 6);
     const off = fixture.scriptedIntervals(fixture.channels[0]);
     expect(off).toHaveLength(1); expect(off[0].State).toBe(0); expect(off[0].ProfileId).toBeNull();
@@ -475,8 +486,7 @@ test('standalone Level 1.5 Lua scopes survive real host restarts and expire to a
     await page.goto(scopedOff); await ready(page, true);
     await expect(page.getByTestId('teletext-publication')).toHaveAttribute('data-state', 'unavailable');
     await page.goto(bases[0]); await ready(page, true); await raster(page, 'day', '200');
-    await captureScheduled(fixture, isolatedWebHost.baseURL, fixture.channels[0], `${prefix}.expired.day.ts`);
-    await captureScheduled(fixture, isolatedWebHost.baseURL, fixture.channels[1], `${prefix}.expired.night.ts`);
+    await captureBothChannels(fixture, isolatedWebHost.baseURL, `${prefix}.expired.day.ts`, `${prefix}.expired.night.ts`);
     expect(fixture.calls()).toEqual(['day', 'night', 'night']);
     expect(fixture.unchangedPackage()).toBe(true); expect(errors).toEqual([]);
     writeFileSync(`${prefix}.success.json`, JSON.stringify({ restarts, scopes: { enabled, off }, calls: fixture.calls(), browser: browser.version(),
@@ -561,8 +571,7 @@ test('standalone Level 1.5 future On survives host replacement and expires to ba
     await page.goto(`/channels/${fixture.channels[0]}/teletext?advanced=1`); await ready(page, true);
     const scoped = await prepare(page, fixture, 'Future Lua Night now active', true, true); await publish();
     await raster(page, 'night', '200');
-    await captureScheduled(fixture, isolatedWebHost.baseURL, fixture.channels[0], `${prefix}.active.night.ts`);
-    await captureScheduled(fixture, isolatedWebHost.baseURL, fixture.channels[1], `${prefix}.isolated.night.ts`);
+    await captureBothChannels(fixture, isolatedWebHost.baseURL, `${prefix}.active.night.ts`, `${prefix}.isolated.night.ts`);
     expect(Date.now()).toBeLessThan(finish);
     await expect.poll(() => Date.now() > finish, { timeout: 85_000 }).toBe(true);
     await restart('after-on-expiry');
@@ -570,8 +579,7 @@ test('standalone Level 1.5 future On survives host replacement and expires to ba
     await expect(page.getByTestId('teletext-publication')).toHaveAttribute('data-state', 'unavailable');
     await page.goto(bases[0]); await ready(page, true); await raster(page, 'day', '200');
     await page.screenshot({ path: testInfo.outputPath('future-after-on-expiry.png') });
-    await captureScheduled(fixture, isolatedWebHost.baseURL, fixture.channels[0], `${prefix}.expired.day.ts`);
-    await captureScheduled(fixture, isolatedWebHost.baseURL, fixture.channels[1], `${prefix}.expired.night.ts`);
+    await captureBothChannels(fixture, isolatedWebHost.baseURL, `${prefix}.expired.day.ts`, `${prefix}.expired.night.ts`);
     expect(fixture.scriptedIntervals(fixture.channels[0])).toEqual(on);
     expect(fixture.calls()).toEqual(['day', 'night', 'night']);
     expect(fixture.unchangedPackage()).toBe(true); expect(errors).toEqual([]);
@@ -957,10 +965,11 @@ for (const variant of [{ module: 'en_us', language: 'en-us', js: true, dark: fal
     });
 }
 
-test('standalone Level 1.5 ordinary URL is held for an external client qualification',
+// Skip before Playwright starts the private host fixture for this manual qualification.
+const externalClientTest = process.env.ERSATZRS_TELETEXT_EXTERNAL_CLIENT_DIR ? test : test.skip;
+externalClientTest('standalone Level 1.5 ordinary URL is held for an external client qualification',
   async ({ browser, isolatedWebHost }, testInfo) => {
     const external = process.env.ERSATZRS_TELETEXT_EXTERNAL_CLIENT_DIR;
-    test.skip(!external, 'Requires an owned external-client controller; marker completion is not renderer acceptance.');
     test.skip(process.platform === 'win32' || !process.env.FFMPEG_PATH, 'Requires the existing POSIX synthetic package and FFmpeg9.');
     // Human control needs matching bounded fixture media and operator time.
     // The default 75s hold/60s source, capture and product deadlines stay exact.

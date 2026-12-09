@@ -833,10 +833,12 @@ class CompletedCheckReuse(unittest.TestCase):
                          status="completed", conclusion="skipped")
         self.jobs["jobs"].append(candidate)
         self.jobs["total_count"] += 1
-        self.plan()
-        candidate["conclusion"] = "success"
-        with self.assertRaisesRegex(ValueError, "ordinary full CI job inventory"):
+        for nested in ("Candidate linux-x64", "Audit worker lockfile", "audit"):
+            candidate.update(name=f"Qualify Next candidate / {nested}", conclusion="skipped")
             self.plan()
+            candidate["conclusion"] = "success"
+            with self.assertRaisesRegex(ValueError, "ordinary full CI job inventory"):
+                self.plan()
 
     def test_only_actual_successes_are_reused_and_failed_checks_remain_required(self):
         proof = self.plan()
@@ -897,6 +899,18 @@ class CompletedCheckReuse(unittest.TestCase):
         pending = {(row["suite"], row["project"]) for row in proof["browser_pending"]}
         self.assertEqual(pending, {("general", "chromium"), ("general", "firefox"), ("1.5", "firefox")})
         self.assertEqual(len(proof["browser_passed"]), 1)
+
+    def test_pr_smoke_leaves_all_full_browser_suites_pending(self):
+        evidence = self.ready_pr()
+        jobs = evidence["jobs"]
+        jobs["jobs"] = [row for row in jobs["jobs"] if row["name"] != "Playwright E2E (1.5, chromium)"]
+        row = next(row for row in jobs["jobs"] if row["name"] == "Playwright E2E (general, chromium)")
+        row["name"] = "Playwright E2E (smoke, chromium)"
+        jobs["total_count"] = len(jobs["jobs"])
+        proof = self.plan(**evidence)
+        self.assertEqual(proof["browser_passed"], [])
+        self.assertEqual(len(proof["browser_pending"]), 4)
+        self.assertNotIn("hydration", proof["jobs"])
 
     def test_different_browser_filter_syntax_can_cover_the_same_specs(self):
         evidence = self.ready_pr()
@@ -1157,13 +1171,13 @@ class FocusedAuditSelection(unittest.TestCase):
         self.jobs = dict(zip(parts[1::2], parts[2::2]))
 
     @staticmethod
-    def evaluate(expression, inputs, needs, env=None):
+    def evaluate(expression, inputs, needs, env=None, github=None):
         expression = expression.removeprefix("${{").removesuffix("}}").strip()
         expression = re.sub(r"!(?!=)", " not ", expression)
         expression = expression.replace("&&", " and ").replace("||", " or ")
         return bool(eval(expression.strip(), {"__builtins__": {}}, {
             "inputs": SimpleNamespace(**inputs), "needs": needs,
-            "github": SimpleNamespace(event_name="workflow_dispatch"),
+            "github": github or SimpleNamespace(event_name="workflow_dispatch"),
             "always": lambda: True, "cancelled": lambda: False, "failure": lambda: False, "true": True, "false": False,
             "env": env or SimpleNamespace(),
         }))
@@ -1198,7 +1212,8 @@ class FocusedAuditSelection(unittest.TestCase):
     def test_candidate_packages_are_required_on_selected_full_and_pr_runs(self):
         for lane in ("full", "pr"):
             outputs = {"next_candidate": "true"}
-            self.assertEqual(self.scheduled(lane=lane, selection=outputs), set(self.jobs))
+            self.assertEqual(self.scheduled(lane=lane, selection=outputs),
+                             set(self.jobs) - ({"hydration"} if lane == "pr" else set()))
             self.assertEqual(self.ci_ok_exit(lane, {}, outputs=outputs), 0)
             self.assertNotEqual(self.ci_ok_exit(lane, {"next_candidate_packages": "skipped"}, outputs=outputs), 0)
         result = self.preflight_diff([{"filename": "scripts/release/next-patches/row305/manifest.json",
@@ -1332,7 +1347,7 @@ class FocusedAuditSelection(unittest.TestCase):
                          self.jobs["preflight"].split("name: Select touched domains", 1)[1], re.S | re.M)[1]
         code = "\n".join(line[10:] for line in code.splitlines())
         root = Path(__file__).resolve().parents[1]
-        paths = ("crates/ersatzrs-web/src/admin/pages/libraries/libraries.module.css",
+        paths = ("skills/changelog-entry.md", "crates/ersatzrs-web/src/admin/pages/libraries/libraries.module.css",
                  "xtask/src/affected_checks.rs", "crates/ersatzrs-web/src/admin/pages/channels/teletext_drafts.rs")
         with tempfile.TemporaryDirectory() as tmp:
             changed, selection = Path(tmp, "changed"), Path(tmp, "selection.json")
@@ -1345,14 +1360,17 @@ class FocusedAuditSelection(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 outputs = dict(line.split("=", 1) for line in result.stdout.splitlines())
                 omitted = json.loads(outputs["deselected"])
-                self.assertEqual(self.ci_ok_exit("pr", {job: "skipped" for job in omitted}, outputs=outputs), 0)
+                docs_only = "true" if path.startswith("skills/") else "false"
+                self.assertEqual("clippy" in omitted, docs_only == "true")
+                self.assertEqual(self.ci_ok_exit("pr", {job: "skipped" for job in omitted}, outputs=outputs,
+                                                 docs_only=docs_only), 0)
                 self.assertEqual(set(json.loads(outputs["required_jobs"])), set(self.jobs) - {"ci_ok", *omitted})
-                for row in json.loads(outputs["pr_matrix"])["include"]:
-                    self.assertEqual(row["project"], "chromium")
-                    self.assertIn(row["suite"], {"general", "1.5"})
+                smoke = path.startswith("crates/ersatzrs-web/src/admin/")
+                self.assertEqual(outputs["run_browser"], str(smoke).lower())
+                self.assertEqual("hydration" in omitted, not smoke)
+                self.assertNotIn("pr_matrix", outputs)
                 if "teletext_drafts" in path:
-                    self.assertIn("teletext-editor-flow", outputs["teletext_filter"])
-                    self.assertNotIn("teletext-restart-flow", outputs["teletext_filter"])
+                    self.assertEqual(outputs["build_web"], "true")
             data = json.loads(selection.read_text())
             data["products"]["web"] = False
             selection.write_text(json.dumps(data))
@@ -1367,6 +1385,7 @@ class FocusedAuditSelection(unittest.TestCase):
         self.assertEqual(self.scheduled(next_engine_only=True), {"build", "next_engine"})
         self.assertEqual(self.scheduled(browser_only="both"), {"build", "hydration"})
         for browser in ("chromium", "firefox", "both"):
+            self.assertEqual(self.scheduled(browser_only=browser, browser_case_set="general"), {"build", "hydration"})
             self.assertEqual(self.scheduled(browser_only=browser, browser_case_set="channel-preview"),
                              {"build", "hydration"})
         self.assertEqual(self.scheduled(browser_only="firefox", browser_case_set="teletext-1.5"),
@@ -1416,16 +1435,16 @@ class FocusedAuditSelection(unittest.TestCase):
                                      {"chromium", "firefox"})
 
     @staticmethod
-    def browser_matrix(expression, lane="full", pr_matrix="", resume_matrix="", **inputs):
+    def browser_matrix(expression, lane="full", resume_matrix="", **inputs):
         inputs = dict(dict(teletext_only="none", browser_only="none"), **inputs)
         return eval(expression, {"__builtins__": {}}, {
             "inputs": SimpleNamespace(**inputs), "fromJSON": json.loads,
-            "needs": preflight(lane=lane, pr_matrix=pr_matrix, resume_matrix=resume_matrix),
+            "needs": preflight(lane=lane, resume_matrix=resume_matrix),
         })["include"]
 
     def test_lanes_schedule_only_their_jobs(self):
         everything = set(self.jobs) - {"next_candidate_packages"}
-        self.assertEqual(self.scheduled(lane="pr"), everything)
+        self.assertEqual(self.scheduled(lane="pr"), everything - {"hydration"})
         self.assertEqual(self.scheduled(lane="light"),
                          everything - {"build", "test", "next_engine", "teletext", "hydration"})
         # A pull request that touches no Teletext, Next or browser domain.
@@ -1433,7 +1452,7 @@ class FocusedAuditSelection(unittest.TestCase):
         self.assertEqual(self.scheduled(lane="pr", selection=narrow),
                          everything - {"next_engine", "teletext", "hydration"})
         self.assertEqual(self.scheduled(lane="pr", selection=dict(run_next="false")),
-                         everything - {"next_engine"})
+                         everything - {"next_engine", "hydration"})
         # Focused manual modes never see a selection.
         self.assertEqual(self.scheduled(lane="pr", selection=narrow, teletext_only="all"),
                          {"build", "teletext", "hydration"})
@@ -1462,19 +1481,21 @@ class FocusedAuditSelection(unittest.TestCase):
         self.assertIn('if [[ "$BUILD_SMOKE" == \'true\' ]]; then\n            cargo build --locked --bin ersatzrs-web', build)
         self.assertIn('capabilities+=(--capability smoke-server)', build)
 
-    def test_pull_request_lane_uses_the_selected_chromium_matrix(self):
+    def test_pr_smoke_and_qualification_browser_matrices(self):
         expression = re.search(r"^      matrix: (.+)$", self.jobs["hydration"], re.M)[1]
         expression = expression.removeprefix("${{").removesuffix("}}").strip()
         expression = expression.replace("&&", " and ").replace("||", " or ")
-        selected = json.dumps({"include": [{"suite": "general", "project": "chromium", "port": "18409"}]})
-        self.assertEqual(self.browser_matrix(expression, lane="pr", pr_matrix=selected),
-                         json.loads(selected)["include"])
+        self.assertNotIn("pr_matrix", expression)
+        self.assertIn("hydration", self.scheduled("pr", selection={"run_browser": "true"}))
+        self.assertEqual(self.browser_matrix(expression, lane="pr"),
+                         [{"suite": "smoke", "project": "chromium", "port": "18409"}])
+        self.assertIn("hydration-lint -p ersatzrs-web", self.jobs["build"])
         full = {(row["suite"], row["project"]) for row in self.browser_matrix(expression)}
         self.assertEqual(full, {(suite, project) for suite in ("general", "1.5")
                                 for project in ("chromium", "firefox")})
         # Focused dispatches keep their own matrix whatever the lane.
         self.assertEqual({row["project"] for row in self.browser_matrix(
-            expression, lane="pr", pr_matrix=selected, browser_only="firefox")}, {"firefox"})
+            expression, browser_only="firefox")}, {"firefox"})
 
     def test_browser_suites_wait_for_a_passing_test_job(self):
         body = self.jobs["hydration"]
@@ -1484,31 +1505,34 @@ class FocusedAuditSelection(unittest.TestCase):
         inputs = dict(test_only=False, next_engine_only=False, teletext_only="none", browser_only="none")
         for test_result, expected in (("success", True), ("skipped", False),
                                       ("failure", False), ("cancelled", False)):
-            needs = preflight(lane="pr")
+            needs = preflight(lane="full")
             needs.build = SimpleNamespace(result="success")
             needs.test = SimpleNamespace(result=test_result)
             self.assertEqual(self.evaluate(condition, inputs, needs), expected)
-        needs = preflight(lane="pr", run_test="false")
+        needs = preflight(lane="full", run_test="false")
         needs.build = SimpleNamespace(result="success")
         needs.test = SimpleNamespace(result="skipped")
         self.assertTrue(self.evaluate(condition, inputs, needs))
 
     def ci_ok_exit(self, lane, results, event="pull_request", skip="false", deselected="[]", outputs=None,
-                   resume="", draft="true"):
+                   resume="", draft="true", docs_only=""):
         code = re.search(r"python3 - <<'PY'\n(.*?)^          PY$", self.jobs["ci_ok"], re.S | re.M)[1]
         code = "\n".join(line[10:] for line in code.splitlines())
         needs = {job: {"result": results.get(job, "success"), "outputs": {}}
                  for job in self.jobs if job != "ci_ok"}
         needs["preflight"]["outputs"] = {"skip": skip, "lane": lane, "tree": "", "deselected": deselected}
+        needs["fmt"]["outputs"]["docs_only"] = docs_only
         if lane == "pr":
             omitted = set(json.loads(deselected))
+            if (outputs or {}).get("run_browser") != "true":
+                omitted.add("hydration")
             if (outputs or {}).get("next_candidate") != "true":
                 omitted.add("next_candidate_packages")
             needs["preflight"]["outputs"]["deselected"] = json.dumps(sorted(omitted))
             flags = {key: job not in omitted for job, key in (("test", "run_test"), ("next_engine", "run_next"),
                      ("teletext", "run_teletext"), ("hydration", "run_browser"))}
             flags.update(build_rust=any(flags[key] for key in ("run_test", "run_next", "run_teletext")),
-                         build_web=flags["run_browser"], build_smoke=flags["run_next"])
+                         build_web=True, build_smoke=flags["run_next"])
             needs["preflight"]["outputs"].update({key: str(value).lower() for key, value in flags.items()})
             needs["preflight"]["outputs"]["required_jobs"] = json.dumps(sorted(set(needs) - omitted))
         needs["preflight"]["outputs"].update(outputs or {})
@@ -1591,7 +1615,9 @@ class FocusedAuditSelection(unittest.TestCase):
     def test_ci_ok_accepts_only_the_jobs_a_lane_leaves_out(self):
         light = {"next_engine": "skipped", "teletext": "skipped", "hydration": "skipped"}
         self.assertEqual(self.ci_ok_exit("pr", {}), 0)
-        self.assertNotEqual(self.ci_ok_exit("pr", {"hydration": "skipped"}), 0)
+        self.assertEqual(self.ci_ok_exit("pr", {"hydration": "skipped"}), 0)
+        self.assertNotEqual(self.ci_ok_exit("pr", {"hydration": "skipped"}, outputs={"run_browser": "true"}), 0)
+        self.assertNotEqual(self.ci_ok_exit("full", {"hydration": "skipped"}), 0)
         self.assertNotEqual(self.ci_ok_exit("pr", {"test": "failure"}), 0)
         # Domain selection: exactly the deselected jobs may be skipped.
         self.assertEqual(self.ci_ok_exit("pr", {"next_engine": "skipped"},
@@ -1612,7 +1638,7 @@ class FocusedAuditSelection(unittest.TestCase):
     def test_ci_ok_refuses_absent_contradictory_or_overbroad_selection(self):
         for lane in ("", "unknown"):
             self.assertNotEqual(self.ci_ok_exit(lane, {}), 0)
-        for outputs in ({"run_test": None}, {"run_browser": ""}, {"build_smoke": "false"},
+        for outputs in ({"run_test": None}, {"run_browser": ""}, {"run_browser": "true", "build_web": "false"}, {"build_smoke": "false"},
                         {"required_jobs": "[]"}, {"required_jobs": None}, {"deselected": "null"},
                         {"skip": "true"}):
             with self.subTest(outputs=outputs):
@@ -1661,6 +1687,68 @@ class FocusedAuditSelection(unittest.TestCase):
                     input=json.dumps({"code": code, "pulls": pulls}), text=True, capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(json.loads(result.stdout), expected)
+
+    def test_documentation_only_changes_may_skip_clippy_outside_full_verification(self):
+        self.assertNotIn("clippy", self.scheduled("light", selection={"docs_only": "true"}))
+        for event in ("pull_request", "push"):
+            self.assertEqual(self.ci_ok_exit("light", {"clippy": "skipped"}, event=event,
+                                             docs_only="true", draft="false"), 0)
+            for value in ("false", ""):
+                self.assertNotEqual(self.ci_ok_exit("light", {"clippy": "skipped"}, event=event,
+                                                    docs_only=value, draft="false"), 0)
+        self.assertNotEqual(self.ci_ok_exit("light", {"clippy": "failure"}, docs_only="true", draft="false"), 0)
+        self.assertNotIn("clippy", self.scheduled("pr", selection={"docs_only": "true"}))
+        self.assertNotEqual(self.ci_ok_exit("pr", {"clippy": "skipped"}, docs_only="true"), 0)
+        self.assertIn("clippy", self.scheduled("full", selection={"docs_only": "true"}))
+        self.assertNotEqual(self.ci_ok_exit("full", {"clippy": "skipped"}, docs_only="true"), 0)
+
+    def test_candidate_audit_stops_expensive_jobs_and_next_has_no_browser_dependency(self):
+        def needs(job):
+            return set(re.search(r"^    needs: \[(.+)\]$", self.jobs[job], re.M)[1].split(", "))
+
+        self.assertEqual(needs("next_candidate_packages"), {"preflight", "fmt"})
+        self.assertIn("fmt", needs("build"))
+        self.assertEqual(needs("next_engine"), {"preflight", "build", "next_candidate_packages"})
+        self.assertIn("uses: ./.github/actions/audit-next-worker", self.jobs["fmt"])
+        self.assertIn("audited_sha: ${{ needs.fmt.outputs.audited_sha }}", self.jobs["next_candidate_packages"])
+        condition = re.search(r"^    if: (.+)$", self.jobs["next_engine"], re.M)[1]
+        inputs = dict(test_only=False, teletext_only="none", browser_only="none")
+        for selected, package, expected in (("", "skipped", True), ("true", "success", True),
+                                            ("true", "skipped", False), ("true", "failure", False)):
+            dependencies = preflight(lane="pr", next_candidate=selected)
+            dependencies.build = SimpleNamespace(result="success")
+            dependencies.next_candidate_packages = SimpleNamespace(result=package)
+            self.assertEqual(self.evaluate(condition, inputs, dependencies), expected)
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/next-candidate-packages.yml").read_text()
+        self.assertNotIn("audited_sha:", workflow.split("  workflow_call:")[0])
+        self.assertIn("needs: audit", workflow)
+        audit, package = workflow.split("jobs:\n  audit:\n")[1].split("\n  package:\n")
+        audit_if = re.search(r"^    if: (.+)$", audit, re.M)[1]
+        package_if = re.search(r"^    if: (.+)$", package, re.M)[1]
+        revision = SimpleNamespace(sha=SHA)
+        for candidate, receipt, repeat in (("row305", "", True), ("row305", "other", True),
+                                           ("row305", SHA, False), ("jukebox", SHA, True)):
+            inputs = dict(candidate=candidate, audited_sha=receipt)
+            self.assertEqual(self.evaluate(audit_if, inputs, None, github=revision), repeat)
+            for result in ("success", "skipped", "failure", "cancelled"):
+                dependencies = SimpleNamespace(audit=SimpleNamespace(result=result))
+                expected = result == "success" or (result == "skipped" and not repeat)
+                self.assertEqual(self.evaluate(package_if, inputs, dependencies, github=revision), expected)
+        for path in (".github/actions/audit-next-worker/action.yml", "scripts/release/audit-next-worker.sh",
+                     "scripts/release/prepare-next-source.py"):
+            result = self.preflight_diff([{"status": "modified", "filename": path}])
+            self.assertEqual(json.loads(result.stdout)["output"]["next_candidate"], "true")
+
+    def test_external_actions_are_pinned_to_full_git_revisions(self):
+        github = Path(__file__).resolve().parents[1] / ".github"
+        files = []
+        for extension in ("yml", "yaml"):
+            files.extend((github / "workflows").glob(f"*.{extension}"))
+            files.extend((github / "actions").rglob(f"action.{extension}"))
+        for path in files:
+            for action in re.findall(r"""^\s*(?:-\s+)?uses:[ \t]+["']?([^\s"'#]+)""", path.read_text(), re.M):
+                if not action.startswith("./"):
+                    self.assertRegex(action, r"^[^@]+@[a-f0-9]{40}$", str(path))
 
     def test_small_checks_cannot_be_mistaken_for_pr_behavioral_proof(self):
         omitted = {job: "skipped" for job in ("build", "test", "next_engine", "teletext", "hydration")}
@@ -1729,7 +1817,7 @@ class FocusedAuditSelection(unittest.TestCase):
         self.assertFalse(self.evaluate(expression, base, SimpleNamespace()))
         for key, value in (("test_only", True), ("next_engine_only", True),
                            ("teletext_only", "all"), ("browser_only", "both"),
-                           ("browser_case_set", "channel-preview"), ("browser_case_set", "teletext-1.5"),
+                           ("browser_case_set", "general"), ("browser_case_set", "channel-preview"), ("browser_case_set", "teletext-1.5"),
                            ("browser_case_set", "teletext-runtime"), ("teletext_only", "1.5-rust"), ("reuse_artifacts", "{}"), ("next_case_set", "subtitle-nul")):
             with self.subTest(mode=key):
                 self.assertTrue(self.evaluate(expression, dict(base, **{key: value}), SimpleNamespace()))
@@ -1802,8 +1890,8 @@ class FocusedAuditSelection(unittest.TestCase):
             for step in steps:
                 condition = re.search(r"^        if: (.+)$", step, re.M)
                 if not condition or self.evaluate(condition[1], inputs, preflight(), SimpleNamespace(**build_env)):
-                    active.append(step.splitlines()[0])
-            self.assertEqual(active, ["name: Validate dispatch mode", "uses: actions/checkout@v7", "name: Reuse verified CI artifacts"])
+                    active.append(step.splitlines()[0].split("@")[0])
+            self.assertEqual(active, ["name: Validate dispatch mode", "uses: actions/checkout", "name: Reuse verified CI artifacts"])
         self.assertIn("CI_REUSE_ARTIFACTS: ${{ inputs.reuse_artifacts }}", self.workflow)
         self.assertIn("REUSE_ARTIFACTS: ${{ inputs.reuse_artifacts }}", self.jobs["build"])
 
@@ -1854,7 +1942,7 @@ class FocusedAuditSelection(unittest.TestCase):
         self.assertIn("name: ${{ inputs.reuse_artifacts && 'Verify reused CI artifacts' || 'Build CI artifacts' }}",
                       self.jobs["build"])
         for job in ("test", "next_engine", "teletext", "hydration"):
-            download = self.jobs[job].split("uses: actions/download-artifact@v8\n", 1)[1]
+            download = self.jobs[job].split("uses: actions/download-artifact@", 1)[1]
             condition = re.search(r"^        if: (.+)$", download, re.M)[1]
             for reference in ("", '{"explicit":"reference"}'):
                 for hit in ("true", "false", ""):
