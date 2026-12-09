@@ -5,8 +5,8 @@
   "source_archive_sha256": "f3d3b12edf29f9a96fe31407e0b97dd390a9e36922472e93cbed188523c4afa2",
   "source_lock_sha256": "aa6427d1bba6bcff53672bd55815f60207041d52a700945f4611aa5f9cfaea8d",
   "patched_lock_sha256": "012ce0cf60a7c99e8bd94b2f853c2cb7c6223995c811e01d0e08333f8c85d8d8",
-  "distribution_version": "0.2.10-082ecb35-ersatzrs.1",
-  "rust_toolchain": "1.99.0",
+  "distribution_version": "0.2.10-082ecb35-ersatzrs.2",
+  "rust_toolchain": "1.100.1",
   "adr": "0130;0131;0135",
   "status": "Publication candidate for CI qualification",
   "patches": [
