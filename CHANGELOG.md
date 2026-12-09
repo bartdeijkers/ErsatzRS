@@ -15,11 +15,13 @@ release section when tagging a release.
 
 ### Changed
 
+- The managed Next runtime is now `0.2.10-082ecb35-ersatzrs.2`: the same
+  ErsatzTV Next 0.2.10 source and corrections, rebuilt with Rust 1.100.1 and with
+  serde 1.0.230 and serde_json 1.0.157 (the earlier serde was yanked;
+  RUSTSEC-2026-0649, RUSTSEC-2026-0650).
 - The required Rust toolchain is now 1.100.1. `rust-toolchain.toml`, the
   workspace minimum Rust version, Clippy's MSRV, CI and release workflows and
-  the Docker builders all use it. ErsatzTV Next source builds can now use
-  1.100.1 as well; the published Next 0.2.10 runtime keeps its recorded 1.99.0
-  compiler provenance until it is rebuilt. Code was updated for the new Clippy
+  the Docker builders all use it, and so do the ErsatzTV Next source builds. Code was updated for the new Clippy
   lints; the new `assert_is_empty` and `chunks_exact_to_as_chunks` lints stay
   off for now.
 
