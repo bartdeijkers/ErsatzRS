@@ -11,7 +11,7 @@ expression: "command.arguments.join(\"\\n\")"
 error
 -nostats
 -fflags
-+genpts+discardcorrupt+igndts
++genpts+discardcorrupt
 -readrate
 1.0
 -readrate_initial_burst

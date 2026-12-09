@@ -13,6 +13,13 @@ release section when tagging a release.
 
 ## [Unreleased]
 
+### Fixed
+
+- Video no longer lags behind audio after transitions on MPEG-TS channels: the
+  MPEG-TS wrapper and the built-in MPEG-TS scripts keep segment timestamps
+  (`+igndts` removed), as ErsatzTV does. Unchanged copies of the previous
+  built-in scripts are updated at startup.
+
 ## [1.5.0] - 2026-12-08
 
 ### Added
