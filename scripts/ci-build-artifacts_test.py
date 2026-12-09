@@ -1348,7 +1348,8 @@ class FocusedAuditSelection(unittest.TestCase):
         code = "\n".join(line[10:] for line in code.splitlines())
         root = Path(__file__).resolve().parents[1]
         paths = ("skills/changelog-entry.md", "crates/ersatzrs-web/src/admin/pages/libraries/libraries.module.css",
-                 "xtask/src/affected_checks.rs", "crates/ersatzrs-web/src/admin/pages/channels/teletext_drafts.rs")
+                 "xtask/src/affected_checks.rs", ".github/workflows/next-candidate-packages.yml",
+                 "crates/ersatzrs-web/src/admin/pages/channels/teletext_drafts.rs")
         with tempfile.TemporaryDirectory() as tmp:
             changed, selection = Path(tmp, "changed"), Path(tmp, "selection.json")
             for path in paths:
@@ -1356,10 +1357,15 @@ class FocusedAuditSelection(unittest.TestCase):
                 result = subprocess.run([sys.executable, str(root / "scripts/ci-domains.py"), "select", str(changed)],
                                         text=True, capture_output=True, check=True)
                 selection.write_text(result.stdout)
-                result = subprocess.run([sys.executable, "-c", code, str(selection)], text=True, capture_output=True)
+                candidate = "true" if path == ".github/workflows/next-candidate-packages.yml" else "false"
+                result = subprocess.run([sys.executable, "-c", code, str(selection)], text=True, capture_output=True,
+                                        env=dict(os.environ, NEXT_CANDIDATE=candidate))
                 self.assertEqual(result.returncode, 0, result.stderr)
                 outputs = dict(line.split("=", 1) for line in result.stdout.splitlines())
+                # The workflow exposes this flag from the preceding Preflight step.
+                outputs["next_candidate"] = candidate
                 omitted = json.loads(outputs["deselected"])
+                self.assertEqual("next_candidate_packages" in omitted, candidate == "false")
                 docs_only = "true" if path.startswith("skills/") else "false"
                 self.assertEqual("clippy" in omitted, docs_only == "true")
                 self.assertEqual(self.ci_ok_exit("pr", {job: "skipped" for job in omitted}, outputs=outputs,
