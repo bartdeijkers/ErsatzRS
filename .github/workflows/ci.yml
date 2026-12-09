@@ -171,6 +171,7 @@ jobs:
       pool: ${{ steps.hosted_delivery.outcome == 'success' && 'github-hosted' || steps.pool.outputs.pool }}
       skip: ${{ steps.pr_proof.outputs.skip || steps.select.outputs.skip || steps.duplicate.outputs.skip }}
       lane: ${{ steps.pr_proof.outputs.lane || steps.select.outputs.lane || steps.duplicate.outputs.lane }}
+      progress_changed: ${{ steps.duplicate.outputs.progress_changed }}
       tree: ${{ steps.duplicate.outputs.tree }}
       # Domain selection of a `pr` lane run. Empty for every other lane, which
       # the jobs read as "run".
@@ -270,6 +271,10 @@ jobs:
                   throw new Error('Malformed PR file metadata; refusing to deselect checks');
                 }
                 names.add(file.filename);
+              }
+              const progressPath = path => path?.startsWith('docs/progress/');
+              if (files.some(file => progressPath(file.filename) || progressPath(file.previous_filename))) {
+                core.setOutput('progress_changed', 'true');
               }
               const candidateInput = path => path && (
                 path.startsWith('scripts/release/next-patches/row305/') ||
@@ -1262,7 +1267,9 @@ jobs:
           # These real-time fixtures must join before their early cue ends.
           # Concurrent fixture encoders delay that join and invalidate the
           # precondition, even when every delivered cue matches its exact clock.
-          "$CI_NEXTEST" nextest run --archive-file "$CI_NEXTEST_ARCHIVE" --workspace-remap "$GITHUB_WORKSPACE" --profile ci --run-ignored all --test-threads 1 --no-tests pass -E "$(python3 scripts/ci-teletext-selection.py rust "$TELETEXT_LEVEL" --next-runtime) & (package(=ersatzrs-infra) | package(=ersatzrs-web)) & kind(lib)" 2>&1 | tee ci-artifacts/teletext-${{ matrix.level }}/next-tests.log
+          empty=fail
+          if [[ "$TELETEXT_LEVEL" == "2.5" ]]; then empty=pass; fi
+          "$CI_NEXTEST" nextest run --archive-file "$CI_NEXTEST_ARCHIVE" --workspace-remap "$GITHUB_WORKSPACE" --profile ci --run-ignored all --test-threads 1 --no-tests "$empty" -E "$(python3 scripts/ci-teletext-selection.py rust "$TELETEXT_LEVEL" --next-runtime) & (package(=ersatzrs-infra) | package(=ersatzrs-web)) & kind(lib)" 2>&1 | tee ci-artifacts/teletext-${{ matrix.level }}/next-tests.log
       - name: Collect teletext diagnostics
         if: always()
         run: |
@@ -1363,6 +1370,7 @@ jobs:
             --directory "$RUNNER_TEMP/ci-build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB" \
             --sha "$GITHUB_SHA" --env-file "$GITHUB_ENV" --require-capability matched-web
       - name: Hydration lint
+        if: strategy.job-index == 0
         run: '"$CI_XTASK" hydration-lint -p ersatzrs-web'
       - uses: actions/cache@v6
         if: ${{ (inputs.runner == 'github-hosted' || needs.preflight.outputs.pool == 'github-hosted') }}
@@ -1537,6 +1545,9 @@ jobs:
     runs-on: ${{ fromJSON((needs.preflight.outputs.lane == 'light' || inputs.runner == 'github-hosted' || needs.preflight.outputs.pool == 'github-hosted') && '"ubuntu-24.04"' || '["self-hosted","Linux"]') }}
     steps:
       - uses: actions/checkout@v7
+      - name: Validate changed progress records on light PRs
+        if: needs.preflight.outputs.lane == 'light' && needs.preflight.outputs.progress_changed == 'true'
+        run: cargo xtask progress check
       - name: Check Markdown files exist
         run: |
           test -f README.md

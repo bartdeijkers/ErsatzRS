@@ -65,6 +65,9 @@ class RustOwnership(unittest.TestCase):
 
     def test_ordinary_and_next_runtime_ownership_is_preserved(self):
         self.assertTrue(self.selected("general", "media_is_unchanged", "ersatzrs_web"))
+        handler = "transport::iptv::next_media::tests::prepared_response_propagates_producer_failure"
+        self.assertTrue(self.selected("general", handler, "ersatzrs_web"))
+        self.assertFalse(self.selected("next", handler, "ersatzrs_web"))
         name = "next_engine::process::runtime_tests::teletext_caption_output"
         self.assertFalse(self.selected("1.5", name, "ersatzrs_infra"))
         self.assertTrue(self.selected("1.5", name, "ersatzrs_infra", next_runtime=True))

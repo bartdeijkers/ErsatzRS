@@ -64,7 +64,7 @@ def rust_filter(suite, next_runtime=False):
     if suite == "general":
         return f"not test(next_engine::) & not {teletext}"
     if suite == "next":
-        return f"{next_engine} & not test(fixture_child) & not {teletext}"
+        return f"test(next_engine::) & not test(fixture_child) & not {teletext}"
     if suite == "all":
         return teletext
     selected = f"{teletext} & {'not ' if suite == '1.5' else ''}{enhanced}"
