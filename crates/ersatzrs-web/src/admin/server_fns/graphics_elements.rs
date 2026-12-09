@@ -108,8 +108,7 @@ impl Default for GraphicsElementForm {
                 .drawtext
                 .metadata_refresh_interval_seconds
                 .filter(|seconds| *seconds > 0)
-                .map(|seconds| seconds.clamp(5, 60))
-                .unwrap_or_default(),
+                .map_or_default(|seconds| seconds.clamp(5, 60)),
         }
     }
 }
@@ -311,8 +310,7 @@ async fn get_graphics_element_form_with_repository(
             .drawtext
             .metadata_refresh_interval_seconds
             .filter(|seconds| *seconds > 0)
-            .map(|seconds| seconds.clamp(5, 60))
-            .unwrap_or_default(),
+            .map_or_default(|seconds| seconds.clamp(5, 60)),
     }))
 }
 

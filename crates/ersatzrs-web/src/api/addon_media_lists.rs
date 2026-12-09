@@ -1015,8 +1015,7 @@ pub async fn upload_artwork(State(state): State<AppState>, mut multipart: Multip
                 .artwork
                 .iter()
                 .find(|candidate| candidate.role == role)
-                .map(|candidate| candidate.url.clone())
-                .unwrap_or_default();
+                .map_or_default(|candidate| candidate.url.clone());
             Json(json!({"etag": form.etag, "url": selected})).into_response()
         }
         Err(RepositoryError::NotFound { .. }) => {

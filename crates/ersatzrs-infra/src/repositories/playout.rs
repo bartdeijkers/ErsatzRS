@@ -1488,8 +1488,7 @@ async fn load_item_title_batch_admin(
                     let show = row
                         .try_get::<Option<String>, _>("ShowTitle")
                         .repository()?
-                        .map(|value| format!("{value} - "))
-                        .unwrap_or_default();
+                        .map_or_default(|value| format!("{value} - "));
                     let season = row
                         .try_get::<Option<i64>, _>("SeasonNumber")
                         .repository()?
@@ -1511,8 +1510,7 @@ async fn load_item_title_batch_admin(
                     let artist = row
                         .try_get::<Option<String>, _>("MvArtist")
                         .repository()?
-                        .map(|value| format!("{value} - "))
-                        .unwrap_or_default();
+                        .map_or_default(|value| format!("{value} - "));
                     with_chapter_admin(format!("{artist}{title}"), chapter.as_deref())
                 }
                 None => "[unknown music video]".to_owned(),
@@ -1531,8 +1529,9 @@ async fn load_item_title_batch_admin(
                         .try_get::<Option<String>, _>("SongArtists")
                         .repository()?
                         .filter(|value| !value.trim().is_empty())
-                        .map(|value| format!("{} - ", normalize_song_artists_admin(&value)))
-                        .unwrap_or_default();
+                        .map_or_default(|value| {
+                            format!("{} - ", normalize_song_artists_admin(&value))
+                        });
                     with_chapter_admin(format!("{artists}{title}"), chapter.as_deref())
                 }
                 None => "[unknown song]".to_owned(),

@@ -95,6 +95,7 @@ pub async fn get_internal_stream(
 
 /// Refuse an incompatible configured output before any worker or wrapper starts.
 /// The command builder separately guards copied AV1 discovered from source metadata.
+#[allow(clippy::result_large_err)] // An axum `Response` is the idiomatic handler error here.
 async fn validate_profile_output(
     state: &AppState,
     channel_id: i64,

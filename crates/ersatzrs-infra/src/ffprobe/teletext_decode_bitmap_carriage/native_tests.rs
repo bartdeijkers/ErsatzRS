@@ -217,10 +217,7 @@ async fn retain_initialization(
     assert_eq!(groups(fragments.bootstrap_observation()), case.bootstrap);
     assert_eq!(fragments.following_delay_microseconds(), case.delay);
     assert_eq!(
-        fragments
-            .following_observation()
-            .map(groups)
-            .unwrap_or_default(),
+        fragments.following_observation().map_or_default(groups),
         case.following
     );
     let directory = proof.join(case.name);

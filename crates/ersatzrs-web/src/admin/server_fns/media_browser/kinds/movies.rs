@@ -239,13 +239,12 @@ pub async fn get_movie_details_with_pool(
     let content_ratings: Vec<String> = row
         .try_get::<Option<String>, _>("ContentRating")
         .unwrap_or(None)
-        .map(|cr| {
+        .map_or_default(|cr| {
             cr.split('/')
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .collect()
-        })
-        .unwrap_or_default();
+        });
 
     let genres = load_strings(pool, r#""Genre""#, "MovieMetadataId", metadata_id).await?;
     let tags = load_strings(pool, r#""Tag""#, "MovieMetadataId", metadata_id).await?;
@@ -489,13 +488,12 @@ pub(in crate::admin::server_fns::media_browser) async fn get_show_details_legacy
     let content_ratings: Vec<String> = row
         .try_get::<Option<String>, _>("ContentRating")
         .unwrap_or(None)
-        .map(|cr| {
+        .map_or_default(|cr| {
             cr.split('/')
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .collect()
-        })
-        .unwrap_or_default();
+        });
 
     // Actors ordered by `Order` then `Id` (see `Television/Mapper.cs`).
     let actor_rows = sqlx::query(

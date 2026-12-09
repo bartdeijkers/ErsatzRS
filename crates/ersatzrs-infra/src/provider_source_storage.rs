@@ -333,9 +333,7 @@ fn accounting(root: &Path) -> Result<Accounting, StorageError> {
             ordinary_file(&entry.path())?;
             continue;
         }
-        let (text, kind) = name
-            .split_once('.')
-            .map_or((name.as_str(), "directory"), |value| value);
+        let (text, kind) = name.split_once('.').unwrap_or((name.as_str(), "directory"));
         let id = Uuid::parse_str(text).map_err(|_| StorageError::Invalid)?;
         if id.simple().to_string() != text {
             return Err(StorageError::Invalid);

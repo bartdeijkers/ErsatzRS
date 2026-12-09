@@ -195,6 +195,7 @@ fn icon_response(icon: ersatzrs_app::AddonIconRead) -> Response {
         .into_response()
 }
 
+#[allow(clippy::result_large_err)] // An axum `Response` is the idiomatic handler error here.
 async fn read_single_file(
     mut multipart: Multipart,
     limit: usize,

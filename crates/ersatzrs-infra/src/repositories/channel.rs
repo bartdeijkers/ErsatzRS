@@ -842,8 +842,7 @@ async fn load_epg_preview_states(
     for channel in channels {
         let playout_ids = playouts_by_channel
             .get(&channel.playout_context.source_channel_id)
-            .map(Vec::as_slice)
-            .unwrap_or_default();
+            .map_or_default(Vec::as_slice);
         let source_now = channel.playout_context.source_time(now)?;
         let playout_id = select_epg_playout(playout_ids, &rows_by_playout, source_now);
         let programmes = playout_id

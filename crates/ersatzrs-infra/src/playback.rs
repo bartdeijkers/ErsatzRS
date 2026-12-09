@@ -4261,8 +4261,7 @@ fn decode_source_display_metadata(
     let metadata_state = decode_playback_column::<Option<i32>>(row, "DolbyVisionMetadataState")
         .ok()
         .flatten()
-        .map(ersatzrs_domain::DolbyVisionMetadataState::from_i32)
-        .unwrap_or_default();
+        .map_or_default(ersatzrs_domain::DolbyVisionMetadataState::from_i32);
     let metadata_hint = decode_playback_column::<Option<String>>(row, "DolbyVisionMetadataHint")
         .ok()
         .flatten();

@@ -152,8 +152,9 @@ jobs:
           '@ | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/release-windows-guard.py"
           python "$env:RUNNER_TEMP/release-windows-guard.py"
           if ($LASTEXITCODE -ne 0) { throw 'Windows archive recovery guard failed' }
-      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: "1.100.1"
           targets: x86_64-pc-windows-msvc
       - name: Download accepted web assets
         uses: actions/download-artifact@v8

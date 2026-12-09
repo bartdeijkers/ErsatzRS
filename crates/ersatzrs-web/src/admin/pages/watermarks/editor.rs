@@ -505,8 +505,7 @@ fn WatermarkEditorForm(initial_data: WatermarkEditorData) -> impl IntoView {
                         <img
                             src=move || {
                                 image_path.get()
-                                    .map(|p| format!("/artwork/watermarks/{p}"))
-                                    .unwrap_or_default()
+                                    .map_or_default(|p| format!("/artwork/watermarks/{p}"))
                             }
                             class=style::img_preview
                             alt=tr(TextKey::WatermarkPreview)
@@ -828,8 +827,7 @@ fn WatermarkEditorForm(initial_data: WatermarkEditorData) -> impl IntoView {
                     <img
                         src=move || {
                             preview_data(preview_result.get())
-                                .map(|preview| preview.data_url)
-                                .unwrap_or_default()
+                                .map_or_default(|preview| preview.data_url)
                         }
                         class=style::preview_img
                         style:display=move || {
@@ -878,7 +876,7 @@ fn WatermarkEditorForm(initial_data: WatermarkEditorData) -> impl IntoView {
                 >
                     {move || {
                         preview_data(preview_result.get())
-                            .map(|preview| {
+                            .map_or_default(|preview| {
                                 format!(
                                     "{}: {}×{} px · {}×{} px",
                                     tr(TextKey::NativeAssetDimensions),
@@ -888,7 +886,6 @@ fn WatermarkEditorForm(initial_data: WatermarkEditorData) -> impl IntoView {
                                     preview.rendered_height,
                                 )
                             })
-                            .unwrap_or_default()
                     }}
                 </p>
             </div>
@@ -985,29 +982,25 @@ fn preview_data(result: PreviewLoadState) -> Option<WatermarkAssetPreview> {
 }
 
 fn preview_dimension(result: PreviewLoadState, width: bool) -> String {
-    preview_data(result)
-        .map(|preview| {
-            if width {
-                preview.asset_width
-            } else {
-                preview.asset_height
-            }
-            .to_string()
-        })
-        .unwrap_or_default()
+    preview_data(result).map_or_default(|preview| {
+        if width {
+            preview.asset_width
+        } else {
+            preview.asset_height
+        }
+        .to_string()
+    })
 }
 
 fn preview_rendered_dimension(result: PreviewLoadState, width: bool) -> String {
-    preview_data(result)
-        .map(|preview| {
-            if width {
-                preview.rendered_width
-            } else {
-                preview.rendered_height
-            }
-            .to_string()
-        })
-        .unwrap_or_default()
+    preview_data(result).map_or_default(|preview| {
+        if width {
+            preview.rendered_width
+        } else {
+            preview.rendered_height
+        }
+        .to_string()
+    })
 }
 
 /// Uploads a file from an HTML input element to `/admin-api/watermarks/image`.

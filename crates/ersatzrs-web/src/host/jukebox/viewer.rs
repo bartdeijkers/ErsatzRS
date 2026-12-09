@@ -141,7 +141,7 @@ async fn respond(state: &AppState, channel: i64, headers: &HeaderMap, wanted: Vi
         path: &path,
         theme,
     };
-    let code = wanted.code.as_deref().map(str::trim).unwrap_or_default();
+    let code = wanted.code.as_deref().map_or_default(str::trim);
     let entry = edition
         .as_ref()
         .and_then(|e| e.entries.iter().find(|entry| entry.code == code));

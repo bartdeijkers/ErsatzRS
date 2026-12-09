@@ -288,14 +288,13 @@ pub async fn list_block_playout_history(
             Ok(BlockPlayoutHistoryRow {
                 id: row.id,
                 start: format_datetime(row.start),
-                finish: row.finish.map(format_datetime).unwrap_or_default(),
+                finish: row.finish.map_or_default(format_datetime),
                 key: row.key,
                 details: row.details,
                 playback_order: playback_order_name(row.playback_order),
                 collection_type: key_json
                     .get("CollectionType")
-                    .map(collection_type_name)
-                    .unwrap_or_default(),
+                    .map_or_default(collection_type_name),
                 collection_name: row.collection_name,
                 media_item_type: row.media_item_type,
                 media_item_title: row.media_item_title,
@@ -342,7 +341,7 @@ pub async fn load_owned_preview_status(
         selected_at: status.selected_at.unwrap_or(status.created_at),
         error_code: status.error_code.unwrap_or_default(),
         return_url: status.return_url,
-        log: status.log.map(|log| log.text).unwrap_or_default(),
+        log: status.log.map_or_default(|log| log.text),
     }))
 }
 
@@ -1808,15 +1807,13 @@ async fn list_block_playout_history_with_pool(
                 .try_get::<Option<String>, _>("Finish")
                 .ok()
                 .flatten()
-                .map(format_datetime)
-                .unwrap_or_default(),
+                .map_or_default(format_datetime),
             key: key.clone(),
             details,
             playback_order: playback_order_name(row.try_get("PlaybackOrder").unwrap_or_default()),
             collection_type: key_json_from_str(&key)
                 .get("CollectionType")
-                .map(collection_type_name)
-                .unwrap_or_default(),
+                .map_or_default(collection_type_name),
             collection_name: collection_name_from_key(pool, &key_json_from_str(&key)).await?,
             media_item_type,
             media_item_title,

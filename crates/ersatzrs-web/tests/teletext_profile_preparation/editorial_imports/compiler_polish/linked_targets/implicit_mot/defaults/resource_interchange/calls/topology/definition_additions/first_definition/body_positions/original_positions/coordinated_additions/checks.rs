@@ -180,10 +180,10 @@ pub(super) async fn revision(
     drop(preview);
     drop(restored);
     let exported = export_stored(fixture, stored).await;
-    for index in 0..2 {
+    for (index, records) in expected.records.iter().enumerate().take(2) {
         assert_eq!(
             file_records(&exported, support::name(&exported, identity(index))),
-            expected.records[index]
+            *records
         );
     }
     assert_retained_storage(fixture, flow).await;

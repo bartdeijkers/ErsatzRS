@@ -249,7 +249,7 @@ fn SmartCollectionsIsland(
                 dialog_id="smart-collection-delete-dialog"
                 open=delete_open
                 entity_name=Signal::derive(move || {
-                    delete_target.get().map(|row| row.name.clone()).unwrap_or_default()
+                    delete_target.get().map_or_default(|row| row.name.clone())
                 })
                 on_confirm=Callback::new(move |confirmed: bool| {
                     if let Some(row) = delete_target.get_untracked() {
@@ -919,7 +919,7 @@ fn SmartCollectionComposer(
                             <a href=canonical_search_href>{tr(TextKey::SearchSmartCollection)}</a>
                         </div>
                         <strong class=style::preview_count>
-                            {move || preview.get().and_then(Result::ok).map(|results| search_result_total(&results)).unwrap_or_default()}
+                            {move || preview.get().and_then(Result::ok).map_or_default(|results| search_result_total(&results))}
                         </strong>
                         <span>{tr(TextKey::MatchingItems)}</span>
                         <p

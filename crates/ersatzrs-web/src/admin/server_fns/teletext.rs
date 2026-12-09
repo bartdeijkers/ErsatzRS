@@ -450,8 +450,7 @@ async fn load_custom_pages(
         guide_layout.as_deref(),
     ))
     .await
-    .map(|plan| plan.issues)
-    .unwrap_or_default();
+    .map_or_default(|plan| plan.issues);
     let issue_for = |link_id: i64| {
         use ersatzrs_app::teletext_elements::broadcast::CustomPageIssueKind as K;
         issues
@@ -470,8 +469,7 @@ async fn load_custom_pages(
         library
             .iter()
             .find(|element| element.id == element_id)
-            .map(|element| teletext_element_page_label(element.page_number))
-            .unwrap_or_default()
+            .map_or_default(|element| teletext_element_page_label(element.page_number))
     };
     Ok(TeletextCustomPagesData {
         links: links
@@ -482,10 +480,7 @@ async fn load_custom_pages(
                 element_id: link.element_id,
                 name: link.element_name.clone(),
                 page: teletext_element_page_label(link.effective_page_number),
-                page_override: link
-                    .page_number
-                    .map(teletext_element_page_label)
-                    .unwrap_or_default(),
+                page_override: link.page_number.map_or_default(teletext_element_page_label),
                 default_page: default_page(link.element_id),
                 enabled: link.enabled,
                 issue: issue_for(link.id).map(|(code, _)| code.to_owned()),
@@ -515,8 +510,8 @@ pub const TELETEXT_GUIDE_SELECTION_SETTING: &str = "teletext.guide_selection";
 /// Parse the saved guide selection map; malformed content reads as empty.
 #[must_use]
 pub fn parse_guide_selection(raw: &str) -> std::collections::BTreeMap<i64, Vec<i64>> {
-    serde_json::from_str::<std::collections::BTreeMap<String, Vec<i64>>>(raw)
-        .map(|map| {
+    serde_json::from_str::<std::collections::BTreeMap<String, Vec<i64>>>(raw).map_or_default(
+        |map| {
             map.into_iter()
                 .filter_map(|(key, ids)| {
                     let key = key.parse::<i64>().ok().filter(|key| *key > 0)?;
@@ -524,8 +519,8 @@ pub fn parse_guide_selection(raw: &str) -> std::collections::BTreeMap<i64, Vec<i
                     Some((key, ids))
                 })
                 .collect()
-        })
-        .unwrap_or_default()
+        },
+    )
 }
 
 #[cfg(feature = "ssr")]
@@ -763,8 +758,7 @@ async fn load_addon(
             .unwrap_or_else(|| addon_id.to_owned()),
         name_labels: installed
             .as_ref()
-            .map(|addon| addon.manifest.name.clone())
-            .unwrap_or_default(),
+            .map_or_default(|addon| addon.manifest.name.clone()),
         installed: installed.is_some(),
         availability: availability(installation.availability).to_owned(),
         installation: installation.snapshot.map(Into::into),

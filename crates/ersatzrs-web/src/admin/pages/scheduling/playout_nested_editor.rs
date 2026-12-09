@@ -381,7 +381,7 @@ fn alternate_editor(
             <label class=style::label for="program-schedule">{tr(TextKey::Schedule)}</label>
             <select id="program-schedule" class=style::select prop:value=item.program_schedule_id.to_string() on:change=move |event| {
                 let id = event_target_value(&event).parse::<i64>().unwrap_or(0);
-                let name = schedules.iter().find(|schedule| schedule.id == id).map(|schedule| schedule.name.clone()).unwrap_or_default();
+                let name = schedules.iter().find(|schedule| schedule.id == id).map_or_default(|schedule| schedule.name.clone());
                 update_selected(items, selected, move |row: &mut PlayoutAlternateScheduleItemForm| {
                     row.program_schedule_id = id;
                     row.program_schedule_name.clone_from(&name);
@@ -548,8 +548,7 @@ fn date_inputs(
             </select>
             <select class=style::select disabled=move || !filter.get().limit_to_date_range prop:value=move || {
                 if start { filter.get().start_year } else { filter.get().end_year }
-                    .map(|value| value.to_string())
-                    .unwrap_or_default()
+                    .map_or_default(|value| value.to_string())
             } on:change=move |event| {
                 let value = event_target_value(&event).parse::<i32>().ok();
                 filter.update(|filter| if start { filter.start_year = value } else { filter.end_year = value });
@@ -786,7 +785,7 @@ fn add_template(
             index: i32::try_from(rows.len() + 1).unwrap_or(i32::MAX),
             template_group_id: group_id,
             template_id: template.as_ref().map_or(0, |template| template.id),
-            template_name: template.map(|template| template.name).unwrap_or_default(),
+            template_name: template.map_or_default(|template| template.name),
             deco_template_group_id: None,
             deco_template_id: None,
             deco_template_name: None,

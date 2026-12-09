@@ -872,24 +872,25 @@ impl ClassicContext {
                 .and_then(|anchor| anchor.context.as_deref())
                 .and_then(|context| serde_json::from_str::<ClassicAnchorContext>(context).ok())
                 .unwrap_or_default(),
-            PlayoutBuildMode::Refresh => restored_checkpoint
-                .as_ref()
-                .map(|checkpoint| ClassicAnchorContext {
-                    version: classic_anchor_context_version(),
-                    smart_shuffle: checkpoint.smart_shuffle.clone(),
-                    random_rotation_cycle_predecessors: checkpoint
-                        .random_rotation_cycle_predecessors
-                        .clone(),
-                    ..checkpoint
-                        .anchor
-                        .context
-                        .as_deref()
-                        .and_then(|context| {
-                            serde_json::from_str::<ClassicAnchorContext>(context).ok()
-                        })
-                        .unwrap_or_default()
-                })
-                .unwrap_or_default(),
+            PlayoutBuildMode::Refresh => {
+                restored_checkpoint
+                    .as_ref()
+                    .map_or_default(|checkpoint| ClassicAnchorContext {
+                        version: classic_anchor_context_version(),
+                        smart_shuffle: checkpoint.smart_shuffle.clone(),
+                        random_rotation_cycle_predecessors: checkpoint
+                            .random_rotation_cycle_predecessors
+                            .clone(),
+                        ..checkpoint
+                            .anchor
+                            .context
+                            .as_deref()
+                            .and_then(|context| {
+                                serde_json::from_str::<ClassicAnchorContext>(context).ok()
+                            })
+                            .unwrap_or_default()
+                    })
+            }
             PlayoutBuildMode::Reset => ClassicAnchorContext::default(),
         };
         let random_count_state = anchor_context.random_count_state.or_else(|| {

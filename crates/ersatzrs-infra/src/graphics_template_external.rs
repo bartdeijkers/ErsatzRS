@@ -90,7 +90,7 @@ pub(super) async fn epg(
                 "Description": item.content.description.unwrap_or_default(),
                 "Rating": item.content.content_rating.unwrap_or_default(),
                 "Categories": item.content.genres,
-                "Date": item.content.year.map(|year| year.to_string()).unwrap_or_default(),
+                "Date": item.content.year.map_or_default(|year| year.to_string()),
                 "Start": item.start.to_rfc3339(),
                 "Stop": item.finish.to_rfc3339(),
             })

@@ -366,8 +366,7 @@ impl ChannelForm {
             mirror_source_channel_id: form.mirror_source_channel_id.unwrap_or_default(),
             playout_offset_hours: form
                 .playout_offset
-                .map(|duration| i32::try_from(duration.num_hours()).unwrap_or(0))
-                .unwrap_or_default(),
+                .map_or_default(|duration| i32::try_from(duration.num_hours()).unwrap_or(0)),
             streaming_engine: form.streaming_engine,
             next_engine_text_subtitle_mode: form.next_engine_text_subtitle_mode,
             streaming_mode: form.streaming_mode,

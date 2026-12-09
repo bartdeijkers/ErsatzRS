@@ -114,7 +114,7 @@ fn OtherVideoDetailView(other_video: OtherVideoDetailRow) -> impl IntoView {
     } else {
         ""
     };
-    let year_text = year.map(|y| y.to_string()).unwrap_or_default();
+    let year_text = year.map_or_default(|y| y.to_string());
     let year_style = if year_text.is_empty() {
         "display:none"
     } else {

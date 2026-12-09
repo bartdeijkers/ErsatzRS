@@ -271,8 +271,7 @@ fn manager_body(
                 .iter()
                 .find(|repository| repository.id == id)
         })
-        .map(|repository| repository.name.clone())
-        .unwrap_or_default();
+        .map_or_default(|repository| repository.name.clone());
     let browse_cards = data
         .available
         .iter()
@@ -698,8 +697,7 @@ fn AddonDetailIsland(
             installed
                 .as_ref()
                 .and_then(|item| item.last_check_at.as_deref())
-                .map(format_check_timestamp)
-                .unwrap_or_default(),
+                .map_or_default(format_check_timestamp),
         ),
     };
     let check_action = Action::new(move |id: &String| {
@@ -726,8 +724,7 @@ fn AddonDetailIsland(
                 installed
                     .last_check_at
                     .as_deref()
-                    .map(format_check_timestamp)
-                    .unwrap_or_default(),
+                    .map_or_default(format_check_timestamp),
             );
             feedback.enabled.set(installed.enabled);
         }
@@ -788,24 +785,19 @@ fn AddonDetailIsland(
             })
         })
         .flatten();
-    let stored = installed
-        .as_ref()
-        .map(|item| {
-            item.settings
-                .iter()
-                .cloned()
-                .map(|setting| (setting.key.clone(), setting))
-                .collect::<BTreeMap<_, _>>()
-        })
-        .unwrap_or_default();
+    let stored = installed.as_ref().map_or_default(|item| {
+        item.settings
+            .iter()
+            .cloned()
+            .map(|setting| (setting.key.clone(), setting))
+            .collect::<BTreeMap<_, _>>()
+    });
     let setting_definitions = installed
         .as_ref()
-        .map(|item| item.manifest.settings.clone())
-        .unwrap_or_default();
+        .map_or_default(|item| item.manifest.settings.clone());
     let panels = installed
         .as_ref()
-        .map(|item| item.manifest.panels.clone())
-        .unwrap_or_default();
+        .map_or_default(|item| item.manifest.panels.clone());
     let addon_id_for_check = addon_id.clone();
     let addon_id_for_settings = addon_id.clone();
     let addon_id_for_toggle = addon_id.clone();
@@ -934,7 +926,7 @@ fn AddonDetailIsland(
                                 <p data-testid="addon-tool-maintenance-status">{tr(status)}</p>
                                 <p>{format!("{}: {} → {}", tr(TextKey::Version), attempt.before_version.as_deref().unwrap_or("—"), attempt.after_version.as_deref().unwrap_or("—"))}</p>
                                 <p class=style::muted>{attempt.updated_at.clone()}</p>
-                                <p data-testid="addon-tool-maintenance-remediation" hidden=remediation.is_none()>{remediation.map(tr).unwrap_or_default()}</p>
+                                <p data-testid="addon-tool-maintenance-remediation" hidden=remediation.is_none()>{remediation.map_or_default(tr)}</p>
                                 <p hidden=attempt.diagnostic_code.as_deref().ne(&Some("tool-cleanup-required"))>
                                     <code data-testid="addon-tool-offline-recovery-command">{crate::admin::i18n::ADDON_TOOL_OFFLINE_RECOVERY_COMMAND}</code>
                                 </p>

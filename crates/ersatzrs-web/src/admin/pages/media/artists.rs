@@ -113,9 +113,7 @@ fn ArtistDetailView(artist: ArtistDetailRow) -> impl IntoView {
     let music_video_playlist_open = RwSignal::new(false);
     let schedule_open = RwSignal::new(false);
     let title_for_thumb = title.clone();
-    let bio_text = biography
-        .map(|value| truncate_chars(&value, 400))
-        .unwrap_or_default();
+    let bio_text = biography.map_or_default(|value| truncate_chars(&value, 400));
     let bio_style = if bio_text.trim().is_empty() {
         "display:none"
     } else {

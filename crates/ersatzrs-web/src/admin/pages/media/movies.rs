@@ -183,7 +183,7 @@ fn MovieDetailView(movie: MovieDetailRow) -> impl IntoView {
     } else {
         ""
     };
-    let year_text = year.map(|y| y.to_string()).unwrap_or_default();
+    let year_text = year.map_or_default(|y| y.to_string());
     let year_style = if year_text.is_empty() {
         "display:none"
     } else {
@@ -495,11 +495,8 @@ fn MovieStreamSelectionPanel(
         ""
     };
     let initial_source = sources.first();
-    let selected_version = RwSignal::new(
-        initial_source
-            .map(|source| source.media_version_id)
-            .unwrap_or_default(),
-    );
+    let selected_version =
+        RwSignal::new(initial_source.map_or_default(|source| source.media_version_id));
     let selected_video = RwSignal::new(
         initial_source
             .and_then(|source| default_stream_index(source, 1))
@@ -520,8 +517,7 @@ fn MovieStreamSelectionPanel(
             sources
                 .iter()
                 .find(|source| source.media_version_id == selected_version.get())
-                .map(|source| source.streams.clone())
-                .unwrap_or_default()
+                .map_or_default(|source| source.streams.clone())
         })
     });
     let make_selection = move || PinnedStreamSelectionForm {

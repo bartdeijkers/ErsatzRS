@@ -278,6 +278,5 @@ fn selected_i64(value: i64) -> String {
 fn selected_option_i64(value: Option<i64>) -> String {
     value
         .filter(|id| *id > 0)
-        .map(|id| id.to_string())
-        .unwrap_or_default()
+        .map_or_default(|id| id.to_string())
 }

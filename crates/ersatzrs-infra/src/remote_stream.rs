@@ -1241,8 +1241,7 @@ pub fn spawn_ffmpeg_with_remote_input(
         );
         let secrets = producer
             .as_ref()
-            .map(remote_stream_environment_secrets)
-            .unwrap_or_default();
+            .map_or_default(remote_stream_environment_secrets);
         let suppress_diagnostics = producer
             .as_ref()
             .is_some_and(command_has_file_backed_secret);

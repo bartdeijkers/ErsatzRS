@@ -607,8 +607,7 @@ fn parse_bool(value: Option<&String>) -> bool {
 
 fn parse_string_list(value: Option<&String>) -> Vec<String> {
     value
-        .map(String::as_str)
-        .unwrap_or_default()
+        .map_or_default(String::as_str)
         .split(',')
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -624,8 +623,7 @@ fn parse_optional_string(value: Option<&String>) -> Option<String> {
 
 fn parse_id_list(value: Option<&String>) -> Vec<i64> {
     value
-        .map(String::as_str)
-        .unwrap_or_default()
+        .map_or_default(String::as_str)
         .split(',')
         .filter_map(|value| value.trim().parse::<i64>().ok())
         .collect()

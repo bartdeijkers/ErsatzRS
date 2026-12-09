@@ -101,8 +101,7 @@ fn persisted_stream_rejection(
         .try_get::<Option<i32>, _>("DolbyVisionMetadataState")
         .ok()
         .flatten()
-        .map(ersatzrs_domain::DolbyVisionMetadataState::from_i32)
-        .unwrap_or_default();
+        .map_or_default(ersatzrs_domain::DolbyVisionMetadataState::from_i32);
     if metadata_state == ersatzrs_domain::DolbyVisionMetadataState::Incomplete {
         let hint = row
             .try_get::<Option<String>, _>("DolbyVisionMetadataHint")

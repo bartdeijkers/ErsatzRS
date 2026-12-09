@@ -287,7 +287,7 @@ fn PlaylistsIsland(initial_page: PlaylistPageData) -> impl IntoView {
                 dialog_id="playlist-delete-dialog"
                 open=delete_open
                 entity_name=Signal::derive(move || {
-                    delete_target.get().map(|(_, _, name)| name).unwrap_or_default()
+                    delete_target.get().map_or_default(|(_, _, name)| name)
                 })
                 on_confirm=Callback::new(move |confirmed: bool| {
                     if confirmed {
@@ -400,15 +400,13 @@ fn PlaylistEditorIsland(
     let name = RwSignal::new(
         initial_form
             .as_ref()
-            .map(|form| form.name.clone())
-            .unwrap_or_default(),
+            .map_or_default(|form| form.name.clone()),
     );
     let is_system = RwSignal::new(initial_form.as_ref().is_some_and(|form| form.is_system));
     let items: RwSignal<Vec<PlaylistItemForm>> = RwSignal::new(
         initial_form
             .as_ref()
-            .map(|form| form.items.clone())
-            .unwrap_or_default(),
+            .map_or_default(|form| form.items.clone()),
     );
     let options = RwSignal::new(initial_options);
     let selected = RwSignal::new(None::<usize>);

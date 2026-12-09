@@ -224,10 +224,7 @@ async fn save_guide_selection(
         .get_optional_setting(TELETEXT_GUIDE_SELECTION_SETTING)
         .await
         .map_err(|_| "storage")?;
-    let mut map = raw
-        .as_deref()
-        .map(parse_guide_selection)
-        .unwrap_or_default();
+    let mut map = raw.as_deref().map_or_default(parse_guide_selection);
     // Drop entries for channels that no longer exist so the map stays bounded.
     map.retain(|channel, _| known.contains(channel));
     map.insert(channel, ids);

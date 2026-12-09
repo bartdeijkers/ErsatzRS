@@ -23,7 +23,7 @@ pub(super) fn selection(w: &Workspace) -> AnyView {
         <section class="form-section" id="selection" data-testid="addon-selection">
             <h2>{tr(TextKey::AddonSelection)}</h2><p>{tr(TextKey::AddonSelectionHelp)}</p>
             {w.form.selection.review_required.then(||view!{<p class="notice" role="status" data-testid="addon-selection-review-required">{tr(TextKey::AddonSelectionReviewRequired)}</p>})}
-            <dl class="facts"><div><dt>{tr(TextKey::AddonSelectionEvaluatedAt)}</dt><dd>{w.form.selection.evaluated_at.map(|t|t.to_rfc3339()).unwrap_or_default()}</dd></div><div><dt>{tr(TextKey::AddonSelectionCutoff)}</dt><dd data-testid="addon-selection-saved-cutoff">{w.form.selection.cutoff_at.map(|t|t.to_rfc3339()).unwrap_or_default()}</dd></div></dl>
+            <dl class="facts"><div><dt>{tr(TextKey::AddonSelectionEvaluatedAt)}</dt><dd>{w.form.selection.evaluated_at.map_or_default(|t|t.to_rfc3339())}</dd></div><div><dt>{tr(TextKey::AddonSelectionCutoff)}</dt><dd data-testid="addon-selection-saved-cutoff">{w.form.selection.cutoff_at.map_or_default(|t|t.to_rfc3339())}</dd></div></dl>
             {checkbox("selection_enabled",TextKey::AddonSelectionEnabled,d.field("settings","selection_enabled",saved.policy.is_some().to_string())=="true")}
             {checkbox("selection_paused",TextKey::AddonSelectionPause,d.field("settings","selection_paused",saved.refresh_paused.to_string())=="true")}
             <div class="grid-2">{[
@@ -31,13 +31,13 @@ pub(super) fn selection(w: &Workspace) -> AnyView {
                 ("selection_newest_count",TextKey::AddonSelectionNewest,policy.newest_count.map(u64::from)),
                 ("selection_minimum_seconds",TextKey::AddonSelectionMinimum,policy.minimum_seconds),
                 ("selection_maximum_seconds",TextKey::AddonSelectionMaximum,policy.maximum_seconds),
-            ].into_iter().map(|(name,key,n)| input(name,key,d.field("settings",name,n.map(|n|n.to_string()).unwrap_or_default()),"number")).collect_view()}</div>
+            ].into_iter().map(|(name,key,n)| input(name,key,d.field("settings",name,n.map_or_default(|n|n.to_string())),"number")).collect_view()}</div>
             {textarea("selection_include_terms",TextKey::AddonSelectionInclude,d.field("settings","selection_include_terms",policy.include_terms.join("\n")))}
             {textarea("selection_exclude_terms",TextKey::AddonSelectionExclude,d.field("settings","selection_exclude_terms",policy.exclude_terms.join("\n")))}
             {button("preview-selection",TextKey::Preview,false)}
             {preview.map(|p| view! {
                 <div data-testid="addon-selection-preview" aria-live="polite">
-                    <dl class="facts"><div><dt>{tr(TextKey::AddonSelectionActive)}</dt><dd>{p.accepted_count}</dd></div><div><dt>{tr(TextKey::AddonSelectionArchived)}</dt><dd>{p.decisions.len().saturating_sub(p.accepted_count)}</dd></div><div><dt>{tr(TextKey::AddonSelectionCutoff)}</dt><dd>{p.cutoff_at.map(|t|t.to_rfc3339()).unwrap_or_default()}</dd></div></dl>
+                    <dl class="facts"><div><dt>{tr(TextKey::AddonSelectionActive)}</dt><dd>{p.accepted_count}</dd></div><div><dt>{tr(TextKey::AddonSelectionArchived)}</dt><dd>{p.decisions.len().saturating_sub(p.accepted_count)}</dd></div><div><dt>{tr(TextKey::AddonSelectionCutoff)}</dt><dd>{p.cutoff_at.map_or_default(|t|t.to_rfc3339())}</dd></div></dl>
                     <p>{tr(TextKey::AddonSelectionPreviewHelp)}</p>
                     <table><thead><tr><th>{tr(TextKey::Title)}</th><th>{tr(TextKey::Status)}</th></tr></thead><tbody>{p.decisions.into_iter().take(100).map(|item|view!{<tr><td><a href=format!("/media/addon-lists/{}/items/{}",w.form.id,item.item_id)>{item.title}</a></td><td>{tr(reason_key(item.reason))}</td></tr>}).collect_view()}</tbody></table>
                 </div>

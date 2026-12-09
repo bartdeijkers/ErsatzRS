@@ -803,9 +803,7 @@ fn sample(now: DateTime<Utc>) -> Value {
 }
 
 fn checked(value: Value, now: DateTime<Utc>) -> bool {
-    serde_json::from_value::<Handoff>(value)
-        .ok()
-        .is_some_and(|handoff| validate(&handoff, now).is_ok())
+    serde_json::from_value::<Handoff>(value).is_ok_and(|handoff| validate(&handoff, now).is_ok())
 }
 
 #[test]

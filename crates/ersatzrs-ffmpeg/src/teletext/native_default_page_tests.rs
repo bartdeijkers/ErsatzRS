@@ -1,6 +1,5 @@
 //! Literal packet presence, metadata and fallback checks for native defaults.
 
-use super::native_default_page::*;
 use super::*;
 use ersatzrs_domain::*;
 

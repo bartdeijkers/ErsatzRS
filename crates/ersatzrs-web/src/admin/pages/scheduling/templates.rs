@@ -335,7 +335,7 @@ fn TemplatesIsland(
                     <input
                         type="hidden"
                         name="id"
-                        value=move || copy_target.get().map(|row| row.id.to_string()).unwrap_or_default()
+                        value=move || copy_target.get().map_or_default(|row| row.id.to_string())
                     />
                     <label class=style::label for="copy-template-group">{tr(TextKey::NewTemplateGroup)}</label>
                     <select
@@ -404,8 +404,7 @@ fn TemplatesIsland(
                 entity_name=Signal::derive(move || {
                     delete_group_target
                         .get()
-                        .map(|(_, name)| name)
-                        .unwrap_or_default()
+                        .map_or_default(|(_, name)| name)
                 })
                 on_confirm=Callback::new(move |confirmed: bool| {
                     if let Some((id, _)) = delete_group_target.get_untracked() {
@@ -425,8 +424,7 @@ fn TemplatesIsland(
                 entity_name=Signal::derive(move || {
                     delete_template_target
                         .get()
-                        .map(|(_, name)| name)
-                        .unwrap_or_default()
+                        .map_or_default(|(_, name)| name)
                 })
                 on_confirm=Callback::new(move |confirmed: bool| {
                     if let Some((id, _)) = delete_template_target.get_untracked() {

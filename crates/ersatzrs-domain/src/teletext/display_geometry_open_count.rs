@@ -49,7 +49,7 @@ pub(super) fn endpoint_storage_bytes(instances: usize) -> Option<usize> {
 
 pub(super) fn endpoint_work(instances: usize) -> Option<usize> {
     let count = instances.checked_mul(2)?;
-    let levels = usize::BITS - count.leading_zeros();
+    let levels = count.bit_width();
     count.checked_mul(levels as usize + 1)
 }
 

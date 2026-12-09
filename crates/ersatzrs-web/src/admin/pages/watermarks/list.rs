@@ -168,12 +168,8 @@ fn WatermarksListIsland() -> impl IntoView {
         .into_any()
     });
 
-    let delete_name = Signal::derive(move || {
-        delete_target
-            .get()
-            .map(|r| r.name.clone())
-            .unwrap_or_default()
-    });
+    let delete_name =
+        Signal::derive(move || delete_target.get().map_or_default(|r| r.name.clone()));
 
     view! {
         <div class=style::page>

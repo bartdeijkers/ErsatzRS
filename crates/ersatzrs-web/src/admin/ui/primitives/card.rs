@@ -159,9 +159,7 @@ pub fn MediaCard(
             />
         }
     });
-    let menu_media_item_id = menu_media_item_id
-        .map(|id| id.to_string())
-        .unwrap_or_default();
+    let menu_media_item_id = menu_media_item_id.map_or_default(|id| id.to_string());
 
     view! {
         <div class=style::card on:click=on_card_click>
