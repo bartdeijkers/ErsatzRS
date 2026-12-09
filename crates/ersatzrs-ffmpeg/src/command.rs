@@ -154,13 +154,15 @@ fn segmenter_wrapper_command(
         loglevel_error(),
         no_stats(),
         match policy {
-            WrapperInput::Ordinary => standard_format_flags(),
+            // Upstream c7be907d: the wrapper keeps segment DTS (no `igndts`)
+            // so video does not lag behind audio after transitions.
+            WrapperInput::Ordinary => PipelineStep::global(
+                "segmenter_wrapper_format_flags",
+                ["-fflags", "+genpts+discardcorrupt"],
+            ),
             WrapperInput::Teletext => PipelineStep::global(
                 "source_teletext_format_flags",
-                [
-                    "-fflags",
-                    "+genpts+discardcorrupt+igndts+preserve_teletext_pts",
-                ],
+                ["-fflags", "+genpts+discardcorrupt+preserve_teletext_pts"],
             ),
             WrapperInput::PacedBitmap => PipelineStep::global(
                 "paced_bitmap_format_flags",
@@ -757,8 +759,7 @@ mod tests {
                 .iter()
                 .position(|option| option == "-fflags")
                 .unwrap();
-            assert_eq!(expected[flags + 1], "+genpts+discardcorrupt+igndts");
-            expected[flags + 1] = "+genpts+discardcorrupt".into();
+            assert_eq!(expected[flags + 1], "+genpts+discardcorrupt");
             assert_eq!(command.arguments, expected);
             let mut discarded_dts = command.clone();
             discarded_dts.arguments[flags + 1] = "+genpts+discardcorrupt+igndts".into();

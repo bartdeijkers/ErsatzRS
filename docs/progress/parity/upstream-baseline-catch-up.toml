@@ -63,13 +63,6 @@ source/runtime identities, failed history and acceptance receipts.
 """
 
 [[debt]]
-id = 'ucu18-mpegts-wrapper-keep-dts'
-description = 'Port upstream c7be907d (row 329): the MPEG-TS segmenter wrapper and the embedded MpegTs run.sh/run.bat stop passing +igndts, so video no longer lags behind audio after transitions on MPEG-TS channels.'
-discovered = '2026-12-09'
-evidence = 'Upstream StandardFormatFlags gains ignoreDts (default true) and WrapSegmenter passes ignoreDts: false; the run scripts drop +igndts. ErsatzRS emits +genpts+discardcorrupt+igndts in the ordinary wrapper (standard_format_flags), +igndts+preserve_teletext_pts in the teletext wrapper and +igndts in assets/Scripts/MpegTs. Plan: keep standard_format_flags for the other pipelines, give the wrapper paths a flag set without igndts, keep the paced-bitmap and muxrate output-policy recognition unambiguous (it currently relies on the flag set), upgrade unchanged shipped script templates, refresh the FFmpeg argv snapshots and run cargo xtask smoke plus the TSDuck playback gate before merge.'
-resolved = false
-
-[[debt]]
 id = 'ucu18-next-probe-error-health'
 description = 'Check whether ErsatzRS Health includes the Next accel/encoder probe error in software-encode warnings, as upstream HardwareAccelerationHealthCheck does since 575e83b5, and port the message detail if it is missing.'
 discovered = '2026-12-02'

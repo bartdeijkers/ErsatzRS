@@ -36,6 +36,8 @@ const READBURST_DEFAULT_MPEGTS_RUN_SH: &[u8] = b"#! /bin/sh\n\n\"$ETV_FFMPEG_PAT
 const READBURST_DEFAULT_MPEGTS_RUN_BAT: &[u8] = b"\xEF\xBB\xBF@echo off\n\n\"%ETV_FFMPEG_PATH%\" -nostdin -threads 1 -hide_banner -loglevel error -nostats -fflags +genpts+discardcorrupt+igndts -readrate 1.0 -readrate_initial_burst 6 -i \"%ETV_HLS_URL%\" -map 0 -c copy -muxrate {{ MuxRate }} -pcr_period {{ PcrPeriod }} -metadata service_provider=\"ErsatzTV\" -metadata service_name=\"%ETV_CHANNEL_NAME%\" -f mpegts pipe:1\n";
 const SPARSE_DEFAULT_MPEGTS_RUN_SH: &[u8] = b"#! /bin/sh\n\n\"$ETV_FFMPEG_PATH\" -nostdin -threads 1 -hide_banner -loglevel error -nostats -fflags +genpts+discardcorrupt+igndts -readrate 1.0 -readrate_initial_burst 6 -i \"$ETV_HLS_URL\" -map 0 -c copy -max_interleave_delta 100000 -muxrate {{ MuxRate }} -pcr_period {{ PcrPeriod }} -metadata service_provider=\"ErsatzTV\" -metadata service_name=\"$ETV_CHANNEL_NAME\" -f mpegts pipe:1\n";
 const SPARSE_DEFAULT_MPEGTS_RUN_BAT: &[u8] = b"\xEF\xBB\xBF@echo off\n\n\"%ETV_FFMPEG_PATH%\" -nostdin -threads 1 -hide_banner -loglevel error -nostats -fflags +genpts+discardcorrupt+igndts -readrate 1.0 -readrate_initial_burst 6 -i \"%ETV_HLS_URL%\" -map 0 -c copy -max_interleave_delta 100000 -muxrate {{ MuxRate }} -pcr_period {{ PcrPeriod }} -metadata service_provider=\"ErsatzTV\" -metadata service_name=\"%ETV_CHANNEL_NAME%\" -f mpegts pipe:1\n";
+const TELETEXT_DEFAULT_MPEGTS_RUN_SH: &[u8] = b"#! /bin/sh\n\n\"$ETV_FFMPEG_PATH\" -nostdin -threads 1 -hide_banner -loglevel error -nostats -fflags +genpts+discardcorrupt+igndts{{ TeletextTimestampFlag }} -readrate 1.0 -readrate_initial_burst 6 -i \"$ETV_HLS_URL\" -map 0 -c copy -max_interleave_delta 100000 -muxrate {{ MuxRate }} -pcr_period {{ PcrPeriod }} -metadata service_provider=\"ErsatzTV\" -metadata service_name=\"$ETV_CHANNEL_NAME\" -f mpegts pipe:1\n";
+const TELETEXT_DEFAULT_MPEGTS_RUN_BAT: &[u8] = b"\xEF\xBB\xBF@echo off\n\n\"%ETV_FFMPEG_PATH%\" -nostdin -threads 1 -hide_banner -loglevel error -nostats -fflags +genpts+discardcorrupt+igndts{{ TeletextTimestampFlag }} -readrate 1.0 -readrate_initial_burst 6 -i \"%ETV_HLS_URL%\" -map 0 -c copy -max_interleave_delta 100000 -muxrate {{ MuxRate }} -pcr_period {{ PcrPeriod }} -metadata service_provider=\"ErsatzTV\" -metadata service_name=\"%ETV_CHANNEL_NAME%\" -f mpegts pipe:1\n";
 const DEFAULT_MPEGTS_SCRIPT_FILES: &[DefaultMpegTsScriptFile] = &[
     DefaultMpegTsScriptFile {
         name: "mpegts.yml",
@@ -51,6 +53,7 @@ const DEFAULT_MPEGTS_SCRIPT_FILES: &[DefaultMpegTsScriptFile] = &[
             PCR_DEFAULT_MPEGTS_RUN_SH,
             READBURST_DEFAULT_MPEGTS_RUN_SH,
             SPARSE_DEFAULT_MPEGTS_RUN_SH,
+            TELETEXT_DEFAULT_MPEGTS_RUN_SH,
         ],
     },
     DefaultMpegTsScriptFile {
@@ -62,6 +65,7 @@ const DEFAULT_MPEGTS_SCRIPT_FILES: &[DefaultMpegTsScriptFile] = &[
             PCR_DEFAULT_MPEGTS_RUN_BAT,
             READBURST_DEFAULT_MPEGTS_RUN_BAT,
             SPARSE_DEFAULT_MPEGTS_RUN_BAT,
+            TELETEXT_DEFAULT_MPEGTS_RUN_BAT,
         ],
     },
 ];
@@ -1424,6 +1428,28 @@ mod tests {
                 .await
                 .unwrap();
             assert!(updated.contains("{{ TeletextTimestampFlag }}"));
+        }
+    }
+
+    #[tokio::test]
+    async fn seed_default_mpegts_script_upgrades_shipped_igndts_templates() {
+        let root = tempfile::tempdir().unwrap();
+        let batch = std::str::from_utf8(TELETEXT_DEFAULT_MPEGTS_RUN_BAT)
+            .unwrap()
+            .replace('\n', "\r\n");
+        tokio::fs::write(root.path().join("run.bat"), batch)
+            .await
+            .unwrap();
+        tokio::fs::write(root.path().join("run.sh"), TELETEXT_DEFAULT_MPEGTS_RUN_SH)
+            .await
+            .unwrap();
+        seed_default_mpegts_script_in(root.path()).await.unwrap();
+        for name in ["run.bat", "run.sh"] {
+            let updated = tokio::fs::read_to_string(root.path().join(name))
+                .await
+                .unwrap();
+            assert!(updated.contains("+genpts+discardcorrupt{{ TeletextTimestampFlag }}"));
+            assert!(!updated.contains("igndts"));
         }
     }
 
