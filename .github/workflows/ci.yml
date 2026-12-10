@@ -319,7 +319,7 @@ jobs:
                   files.filter(file => ['added', 'copied'].includes(file.status))
                     .map(file => file.filename).join('\n'),
                 );
-                core.info('Ordinary PR checks cover touched domains. Admin UI and hydration changes also run one Chromium smoke.');
+                core.info('Ordinary PR checks cover touched domains. Admin UI and hydration changes also run the standard Chromium smoke set.');
               }
               return;
             }
@@ -1478,7 +1478,9 @@ jobs:
           export PATH="$ffmpeg_bin_dir:$PATH"
           playwright_args=(--project="$BROWSER_PROJECT")
           if [[ "$BROWSER_SUITE" == 'smoke' ]]; then
-            playwright_args+=(tests/e2e/hydration-startup.spec.ts --grep 'admin controls initialize even when the browser grants no idle callbacks$')
+            # Standard admin smoke set (SMOKE_SPECS in scripts/ci-domains.py):
+            # route/evidence contract, hydration startup and every island route.
+            playwright_args+=(tests/e2e/admin-route-contract.spec.ts tests/e2e/hydration-startup.spec.ts tests/e2e/island-hydration.spec.ts)
           elif [[ -n "$BROWSER_ONLY" && "$BROWSER_ONLY" != 'none' ]]; then
             recovery_args="$(python3 scripts/ci-teletext-selection.py browser-recovery "$BROWSER_CASE_SET")"
             mapfile -t selected_cases <<< "$recovery_args"

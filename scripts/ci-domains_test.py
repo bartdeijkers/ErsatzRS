@@ -628,6 +628,18 @@ class DomainSelection(unittest.TestCase):
         paths = ["docs/guide.md", "crates/ersatzrs-web/public/channel-preview.js"]
         self.assertTrue(select(*paths)["pr_smoke"])
 
+    def test_pr_smoke_runs_the_standard_smoke_set(self):
+        # The automatic PR browser check runs exactly the standard admin smoke
+        # set, and changing any of its specs schedules that check.
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        line = re.search(r"if \[\[ \"\$BROWSER_SUITE\" == 'smoke' \]\]; then\n(?:\s*#[^\n]*\n)*\s*playwright_args\+=\(([^)]*)\)",
+                         workflow)[1]
+        self.assertEqual(line.split(), [f"tests/e2e/{spec}.spec.ts" for spec in domains.SMOKE_SPECS])
+        self.assertNotIn("--grep", line)
+        for spec in domains.SMOKE_SPECS:
+            self.assertTrue((ROOT / f"tests/e2e/{spec}.spec.ts").is_file(), spec)
+            self.assertTrue(domains.needs_pr_smoke([f"tests/e2e/{spec}.spec.ts"], ROOT, None), spec)
+
     def test_command_line_and_workflow_selection_step(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         code = re.search(r"python3 - \"\$RUNNER_TEMP/selection.json\" >> \"\$GITHUB_OUTPUT\" <<'PY'\n(.*?)^          PY$",
@@ -638,6 +650,8 @@ class DomainSelection(unittest.TestCase):
                 dict(lane="pr", run_next="false", run_teletext="false", run_browser="true", build_web="true"),
             "crates/ersatzrs-web/src/lib.rs": dict(lane="pr", run_browser="true", build_web="true"),
             "tests/e2e/hydration-startup.spec.ts": dict(lane="pr", run_browser="true"),
+            "tests/e2e/island-hydration.spec.ts": dict(lane="pr", run_browser="true"),
+            "tests/e2e/admin-route-contract.spec.ts": dict(lane="pr", run_browser="true"),
             "tests/e2e/collections.spec.ts": dict(lane="pr", run_browser="false"),
             "docs/readme-only.md": dict(lane="light", run_browser="false"),
             "Cargo.toml": dict(lane="pr", run_next="true", run_teletext="false", run_browser="false", build_web="true"),

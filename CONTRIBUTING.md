@@ -160,8 +160,9 @@ explicitly in the relevant changelog entry.
 Development pushes and drafts run the small CI checks. A verified documentation-only
 diff skips Clippy. Code changes retain workspace/all-target Clippy. Ready PRs
 add checks for changed behavior, its consumers and integration boundaries.
-Ordinary ready PRs run one required Chromium smoke for admin UI or hydration
-changes. Use a focused dispatch for other browser tests. Heavy and full
+Ordinary ready PRs run the required standard Chromium smoke set (route
+contract, hydration startup and whole-app island hydration) for admin UI or
+hydration changes. Use a focused dispatch for other browser tests. Heavy and full
 qualification cover the general and Level 1.5 suites in both browsers. `CI ok` remains
 required; a draft cannot carry a passing merge check into its ready run.
 Main pushes run small checks and report prior integration proof. A green small

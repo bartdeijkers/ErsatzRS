@@ -575,7 +575,7 @@ waive tests. Add new gate jobs to `ci_ok.needs` and the selector's required set.
 |---|---|---|
 | **CI**, `light` | development push without a matching open PR | Format, Cargo deny, Commit lint, documentation/CI policy checks and workspace/all-target Clippy for changes outside documentation |
 | **PR checks**, `light` | draft, documentation-only ready PR, or ready PR with no behavioral consumers | the same small checks; no test archives, server/WASM artifacts or runtime suites |
-| **PR checks**, `pr` | ready code PR | small checks plus affected Rust/reverse-dependent tests, required integration domains and one Chromium smoke for admin UI or hydration changes |
+| **PR checks**, `pr` | ready code PR | small checks plus affected Rust/reverse-dependent tests, required integration domains and the standard Chromium smoke set for admin UI or hydration changes |
 | **PR checks**, `light` | every push to main | small checks and an explicit report of prior exact-tree PR/full proof; no automatic full fallback |
 | **Full verification**, `full` | Monday 01:00 UTC or explicit dispatch | every required general/base domain and Chromium/Firefox |
 | `skip` | a qualified complete proof already covers the requested execution | reuse the existing proof; this is not fresh execution |
@@ -665,16 +665,20 @@ pull request's changed paths to work:
   qualification execute the base suite in both browsers. Level 2.5 requires
   an explicit optional dispatch.
 - **Automatic PR browser check.** Changes to admin pages, shared controls,
-  served web assets, the web build or locked hydration dependencies select one Chromium case from
-  `hydration-startup.spec.ts`. It opens `/settings/addons`, withholds idle
-  callbacks and clicks Save to verify the hydrated form handles invalid input.
-  It is required by `CI ok` when selected. Other ordinary PRs skip Playwright.
+  served web assets, the web build or locked hydration dependencies run the
+  standard admin smoke set (`SMOKE_SPECS` in `scripts/ci-domains.py`) in
+  Chromium: `admin-route-contract.spec.ts` (every router page has hydration
+  evidence), `hydration-startup.spec.ts` (startup with idle callbacks withheld,
+  pending WASM and early navigation) and `island-hydration.spec.ts` (every
+  island route returns HTTP 200 and hydrates without page errors). The set
+  takes about a minute and contains no teletext-specific specs. It is required
+  by `CI ok` when selected. Other ordinary PRs skip Playwright.
 - `Next engine`: runtime/transport and shared pipeline inputs. The audited
   native audio-filter helpers do not select Next merely through FFmpeg crate
   membership; unknown reach still selects broad coverage.
 - Preflight reports the affected general and teletext specs for targeted
   investigation and manual testing. A long list of affected specs still
-  schedules at most the single automatic smoke. The full browser suites run
+  schedules at most the automatic standard smoke set. The full browser suites run
   during Heavy and full qualification.
 - Admin page ownership is read from the sources by
   [`scripts/ci-browser-evidence.py`](scripts/ci-browser-evidence.py), not from
