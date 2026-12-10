@@ -7784,6 +7784,35 @@ mod tests {
     }
 
     #[test]
+    fn editor_errors_and_system_group_names_follow_the_ui_culture() {
+        for definition in crate::admin::languages::LANGUAGES {
+            let language = UiLanguage::from_config(definition.code);
+            assert_eq!(
+                media_source_error_text(
+                    language,
+                    "error running server function: Local library 42 was not found"
+                ),
+                text(language, TextKey::LocalLibraryNotFound).replace("{id}", "42"),
+            );
+            assert_eq!(
+                watermark_error_text(
+                    language,
+                    "error running server function: Watermark not found"
+                ),
+                watermark_error_text(language, "Watermark not found"),
+            );
+            assert_eq!(
+                playlist_group_name(language, "Add-on Lists", true),
+                text(language, TextKey::AddonMediaLists)
+            );
+            assert_eq!(
+                playlist_group_name(language, "Add-on Lists", false),
+                "Add-on Lists"
+            );
+        }
+    }
+
+    #[test]
     fn all_languages_translate_each_key() {
         let mut keys = HashSet::new();
         for key in ALL_TEXT_KEYS {
