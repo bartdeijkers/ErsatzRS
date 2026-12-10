@@ -679,56 +679,66 @@ async function editorConcept(pages: Page[], fixture: TeletextChannelFixture, url
   if (repeat) await repeatEditorConcept(pages, fixture, urls, js, testInfo, original, night);
 }
 
-async function localized(page: Page, fixture: TeletextChannelFixture, url: string, theme: 'day' | 'night',
+async function checkLocalizedPage(page: Page, fixture: TeletextChannelFixture, theme: 'day' | 'night',
+  state: 'unrequested' | 'pending' | 'selected', js: boolean, dark: boolean, culture: string,
+  text: (key: string) => string, testInfo: { outputPath(name: string): string }): Promise<void> {
+  await expect(page.locator('[data-theme]').first()).toHaveAttribute('data-theme', dark ? 'dark' : 'light');
+  const publishAdvanced = page.getByTestId('teletext-publish-advanced');
+  if (await publishAdvanced.getAttribute('open') === null) await publishAdvanced.locator(':scope > summary').click();
+  const active = page.getByTestId('teletext-effective-authoring');
+  await expect(active).toHaveAttribute('data-state', 'available');
+  await expect(active.getByRole('heading')).toHaveText(text('TeletextEffectiveAuthoringTitle'));
+  await expect(active).toContainText(text('TeletextEffectiveAuthoringHelp'));
+  await expect(active).toContainText(text('TeletextEffectiveScopeExpiry'));
+  await expect(active.locator('[name="entry_addon_id"] option').filter({ hasText: 'Synthetic teletext themes' })).toHaveAttribute('value', fixture.addonId);
+  await expect(page.getByTestId('teletext-authoring-form').getByRole('button')).toBeDisabled();
+  await assertPreview(page, theme);
+  const publicationView = page.getByTestId('teletext-publication');
+  await expect(publicationView).toHaveAttribute('data-state', state);
+  const key = { unrequested: 'TeletextPublicationUnrequested', pending: 'TeletextPublicationPending', selected: 'TeletextPublicationSelected' }[state];
+  await expect(page.getByTestId('teletext-publication-status')).toHaveText(text(key));
+  if (state === 'selected') {
+    await expect(page.getByTestId('teletext-publication-publish-form').getByRole('button')).toBeDisabled();
+    // Selection is not a fabricated sink acknowledgement.
+    await expect(publicationView).not.toHaveAttribute('data-state', 'applied');
+  }
+  const editor = page.getByTestId('teletext-editor-controls');
+  await expect(editor).toHaveAttribute('data-state', 'available');
+  await expect(editor).toContainText(text('TeletextEditorHelp'));
+  await expect(editor).toContainText(text('TeletextEditorOwnershipHelp'));
+  await expect(editor).toContainText(text('TeletextEditorTemplateHelp'));
+  await expect(editor.getByTestId('teletext-editor-export-all-form').getByRole('button'))
+    .toHaveText(text('TeletextEditorExportSet'));
+  await expect(editor.getByTestId('teletext-editor-export-page-form').getByRole('button'))
+    .toHaveText(text('TeletextEditorExportPage'));
+  await expect(editor.getByTestId('teletext-editor-import-form').getByRole('button', {
+    name: text('TeletextEditorImport'), exact: true,
+  }))
+    .toHaveText(text('TeletextEditorImport'));
+  await expect(editor.getByTestId('teletext-resource-bank-add-form'))
+    .toHaveAttribute('action', '/admin-api/teletext/design/add-resource-bank');
+  await expect(editor.getByTestId('teletext-resource-bank-add-form').getByRole('button'))
+    .toHaveText(text('TeletextResourceBankAction'));
+  await expect(editor.locator('form')).toHaveCount(4);
+  await page.getByTestId('teletext-preview-model').locator('ul a').click(); await ready(page, js);
+  await assertPreview(page, theme, '201');
+  if ((culture === 'en-us' || culture === 'nl') && state === 'selected') {
+    const target = page.getByTestId('teletext-publication-status');
+    await target.scrollIntoViewIfNeeded(); await expect(target).toBeInViewport();
+    await page.screenshot({ path: testInfo.outputPath(`${culture}-${theme}-selected.png`), fullPage: false });
+  }
+}
+
+async function checkLocalizedChannels(pages: Page[], urls: string[], fixture: TeletextChannelFixture,
   state: 'unrequested' | 'pending' | 'selected', js: boolean, dark: boolean,
   testInfo: { outputPath(name: string): string }): Promise<void> {
   for (const [culture, module] of cultures) {
-    await language(page, culture, dark); await page.goto(url); await ready(page, js);
+    // The preference belongs to the host. Check both channels before changing it again.
+    await language(pages[0], culture, dark);
     const text = translations(module);
-    await expect(page.locator('[data-theme]').first()).toHaveAttribute('data-theme', dark ? 'dark' : 'light');
-    const publishAdvanced = page.getByTestId('teletext-publish-advanced');
-    if (await publishAdvanced.getAttribute('open') === null) await publishAdvanced.locator(':scope > summary').click();
-    const active = page.getByTestId('teletext-effective-authoring');
-    await expect(active).toHaveAttribute('data-state', 'available');
-    await expect(active.getByRole('heading')).toHaveText(text('TeletextEffectiveAuthoringTitle'));
-    await expect(active).toContainText(text('TeletextEffectiveAuthoringHelp'));
-    await expect(active).toContainText(text('TeletextEffectiveScopeExpiry'));
-    await expect(active.locator('[name="entry_addon_id"] option').filter({ hasText: 'Synthetic teletext themes' })).toHaveAttribute('value', fixture.addonId);
-    await expect(page.getByTestId('teletext-authoring-form').getByRole('button')).toBeDisabled();
-    await assertPreview(page, theme);
-    const publicationView = page.getByTestId('teletext-publication');
-    await expect(publicationView).toHaveAttribute('data-state', state);
-    const key = { unrequested: 'TeletextPublicationUnrequested', pending: 'TeletextPublicationPending', selected: 'TeletextPublicationSelected' }[state];
-    await expect(page.getByTestId('teletext-publication-status')).toHaveText(text(key));
-    if (state === 'selected') {
-      await expect(page.getByTestId('teletext-publication-publish-form').getByRole('button')).toBeDisabled();
-      // Selection is not a fabricated sink acknowledgement.
-      await expect(publicationView).not.toHaveAttribute('data-state', 'applied');
-    }
-    const editor = page.getByTestId('teletext-editor-controls');
-    await expect(editor).toHaveAttribute('data-state', 'available');
-    await expect(editor).toContainText(text('TeletextEditorHelp'));
-    await expect(editor).toContainText(text('TeletextEditorOwnershipHelp'));
-    await expect(editor).toContainText(text('TeletextEditorTemplateHelp'));
-    await expect(editor.getByTestId('teletext-editor-export-all-form').getByRole('button'))
-      .toHaveText(text('TeletextEditorExportSet'));
-    await expect(editor.getByTestId('teletext-editor-export-page-form').getByRole('button'))
-      .toHaveText(text('TeletextEditorExportPage'));
-    await expect(editor.getByTestId('teletext-editor-import-form').getByRole('button', {
-      name: text('TeletextEditorImport'), exact: true,
-    }))
-      .toHaveText(text('TeletextEditorImport'));
-    await expect(editor.getByTestId('teletext-resource-bank-add-form'))
-      .toHaveAttribute('action', '/admin-api/teletext/design/add-resource-bank');
-    await expect(editor.getByTestId('teletext-resource-bank-add-form').getByRole('button'))
-      .toHaveText(text('TeletextResourceBankAction'));
-    await expect(editor.locator('form')).toHaveCount(4);
-    await page.getByTestId('teletext-preview-model').locator('ul a').click(); await ready(page, js);
-    await assertPreview(page, theme, '201');
-    if ((culture === 'en-us' || culture === 'nl') && state === 'selected') {
-      const target = page.getByTestId('teletext-publication-status');
-      await target.scrollIntoViewIfNeeded(); await expect(target).toBeInViewport();
-      await page.screenshot({ path: testInfo.outputPath(`${culture}-${theme}-selected.png`), fullPage: false });
+    for (const [index, page] of pages.entries()) {
+      await page.goto(urls[index]); await ready(page, js);
+      await checkLocalizedPage(page, fixture, index === 0 ? 'day' : 'night', state, js, dark, culture, text, testInfo);
     }
   }
 }
@@ -833,7 +843,7 @@ for (const js of [true, false]) for (const dark of [false, true]) {
       const versions = fixture.database.prepare('SELECT "DocumentVersion" FROM "TeletextDesignRevision" WHERE "DesignId" IN (?,?) ORDER BY "DesignId"')
         .all(...fixture.designs().map(design => design.Id));
       expect(versions).toEqual([{ DocumentVersion: 2 }, { DocumentVersion: 2 }]);
-      for (const [index, theme] of [[0, 'day'], [1, 'night']] as const) await localized(pages[index], fixture, urls[index], theme, 'unrequested', js, dark, testInfo);
+      await checkLocalizedChannels(pages, urls, fixture, 'unrequested', js, dark, testInfo);
       expect(safety(fixture)).toEqual(safe);
       await language(pages[0], 'en-us', dark);
       for (const [index, page] of pages.entries()) {
@@ -849,7 +859,7 @@ for (const js of [true, false]) for (const dark of [false, true]) {
         expect(publication(fixture)).toEqual(beforeCapture);
         expect(safety(fixture)).toEqual(safe);
       }
-      for (const [index, theme] of [[0, 'day'], [1, 'night']] as const) await localized(pages[index], fixture, urls[index], theme, 'pending', js, dark, testInfo);
+      await checkLocalizedChannels(pages, urls, fixture, 'pending', js, dark, testInfo);
       await language(pages[0], 'en-us', dark);
       for (const [index, page] of pages.entries()) {
         await page.goto(urls[index]); await ready(page, js);
@@ -859,7 +869,7 @@ for (const js of [true, false]) for (const dark of [false, true]) {
         await expect(page.getByTestId('teletext-feedback')).toHaveAttribute('data-code', 'publication-selected');
       }
       expect(publication(fixture).map(rows => rows.length)).toEqual([2, 2, 2, 2]);
-      for (const [index, theme] of [[0, 'day'], [1, 'night']] as const) await localized(pages[index], fixture, urls[index], theme, 'selected', js, dark, testInfo);
+      await checkLocalizedChannels(pages, urls, fixture, 'selected', js, dark, testInfo);
       expect(safety(fixture)).toEqual(safe);
       expect(fixture.calls()).toEqual(['day', 'night']);
       await responsive(pages[0], testInfo);

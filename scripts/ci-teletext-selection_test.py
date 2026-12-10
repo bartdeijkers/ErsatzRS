@@ -126,6 +126,11 @@ class BrowserRecovery(unittest.TestCase):
         self.assertIsNone(re.search(args[2], "plays a real Hx264/AAC preview derivative through Hls.js"))
         self.assertIsNone(re.search(args[2], "Next converted captions are authenticated and toggle real browser cues"))
 
+    def test_general_dispatch_runs_the_full_general_browser_filter(self):
+        result = subprocess.run([sys.executable, str(ROOT / "scripts/ci-teletext-selection.py"),
+                                 "browser-recovery", "general"], text=True, capture_output=True, check=True)
+        self.assertEqual(result.stdout.strip(), selection.browser_filter("general"))
+
     def test_level15_recovery_reuses_the_complete_existing_suite_filter(self):
         args = selection.browser_recovery_args("teletext-1.5")
         self.assertEqual(args, [selection.browser_filter("1.5")])
@@ -159,7 +164,7 @@ class BrowserRecovery(unittest.TestCase):
         for args in (("next-recovery", "next"), ("next-recovery", "subtitle-nul", "--next-runtime"),
                      ("rust", "subtitle-nul"), ("browser", "subtitle-nul"),
                      ("browser-recovery", "subtitle-nul"), ("next-recovery", "unknown"),
-                     ("browser-recovery", "unknown"), ("browser-recovery", "general"),
+                     ("browser-recovery", "unknown"), ("browser-recovery", "general", "--next-runtime"),
                      ("rust", "channel-preview"), ("browser", "channel-preview"),
                      ("rust", "teletext-1.5"), ("browser", "teletext-1.5"),
                      ("rust", "teletext-runtime"), ("browser", "teletext-runtime"),

@@ -134,6 +134,43 @@ class DomainSelection(unittest.TestCase):
         self.assertIn("teletext-decoder-health", result["teletext_specs"])
         self.assertNotIn("teletext-editor-flow", result["teletext_specs"])
 
+    def test_docs_only_compares_the_entire_git_range_including_renames(self):
+        for guide in (".github/copilot-instructions.md", ".agents/skills/parity-slice/SKILL.md",
+                      "skills/parity-slice.md", "scripts/e2e/README.md"):
+            self.assertTrue(domains.clippy_docs_only(["README.md", guide]))
+        for source in ("docs/example.rs", "docs/example/Cargo.toml", "assets/served.md", "fixtures/response.md"):
+            self.assertFalse(domains.clippy_docs_only(["README.md", source]))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+
+            git("init", "--quiet")
+            git("config", "user.email", "ci@example.test")
+            git("config", "user.name", "CI fixture")
+            (root / "worker.rs").write_text("baseline")
+            git("add", ".")
+            git("commit", "-qm", "base")
+            base = git("rev-parse", "HEAD")
+
+            def docs_only():
+                return subprocess.check_output([sys.executable, ROOT / "scripts/ci-domains.py",
+                                                "docs-only", base], cwd=root, text=True).strip()
+
+            self.assertEqual(docs_only(), "docs_only=false")
+            (root / "README.md").write_text("docs")
+            git("add", ".")
+            git("commit", "-qm", "docs")
+            self.assertEqual(docs_only(), "docs_only=true")
+            git("mv", "worker.rs", "notes.md")
+            git("commit", "-qm", "mixed change")
+            self.assertEqual(docs_only(), "docs_only=false")
+            base = git("rev-parse", "HEAD")
+            (root / "CHANGELOG.md").write_text("embedded")
+            git("add", ".")
+            git("commit", "-qm", "embedded changelog")
+            self.assertEqual(docs_only(), "docs_only=false")
+
     def test_embedded_changelog_is_frontend_input_not_a_documentation_skip(self):
         result = domains.select(["CHANGELOG.md"])
         self.assertEqual(result["rust_packages"], [])
@@ -579,6 +616,18 @@ class DomainSelection(unittest.TestCase):
         self.assertTrue(pattern.search("tests/e2e/collections.spec.ts"))
         self.assertFalse(pattern.search("tests/e2e/collection-detail.spec.ts"))
 
+    def test_hydration_dependency_upgrade_and_mixed_changes(self):
+        lock = '[[package]]\nname = "tachys"\nversion = "1"\n[[package]]\nname = "sqlx"\nversion = "1"\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for package, expected in (("tachys", True), ("sqlx", False)):
+                (root / "Cargo.lock").write_text(lock.replace(f'name = "{package}"\nversion = "1"',
+                                                            f'name = "{package}"\nversion = "2"'))
+                self.assertEqual(domains.needs_pr_smoke(["Cargo.lock"], root, lambda _: lock), expected)
+            self.assertTrue(domains.needs_pr_smoke(["Cargo.lock"], root, None))
+        paths = ["docs/guide.md", "crates/ersatzrs-web/public/channel-preview.js"]
+        self.assertTrue(select(*paths)["pr_smoke"])
+
     def test_command_line_and_workflow_selection_step(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         code = re.search(r"python3 - \"\$RUNNER_TEMP/selection.json\" >> \"\$GITHUB_OUTPUT\" <<'PY'\n(.*?)^          PY$",
@@ -586,11 +635,14 @@ class DomainSelection(unittest.TestCase):
         code = "\n".join(line[10:] for line in code.splitlines())
         cases = {
             "crates/ersatzrs-web/src/admin/pages/watermarks/list.rs":
-                dict(lane="pr", run_next="false", run_teletext="false", run_browser="true"),
+                dict(lane="pr", run_next="false", run_teletext="false", run_browser="true", build_web="true"),
+            "crates/ersatzrs-web/src/lib.rs": dict(lane="pr", run_browser="true", build_web="true"),
+            "tests/e2e/hydration-startup.spec.ts": dict(lane="pr", run_browser="true"),
+            "tests/e2e/collections.spec.ts": dict(lane="pr", run_browser="false"),
             "docs/readme-only.md": dict(lane="light", run_browser="false"),
-            "Cargo.toml": dict(lane="pr", run_next="true", run_teletext="false", run_browser="true"),
+            "Cargo.toml": dict(lane="pr", run_next="true", run_teletext="false", run_browser="false", build_web="true"),
             "crates/ersatzrs-domain/src/teletext/page.rs":
-                dict(lane="pr", run_next="true", run_teletext="true", run_browser="true"),
+                dict(lane="pr", run_next="true", run_teletext="true", run_browser="false", build_web="true"),
         }
         with tempfile.TemporaryDirectory() as tmp:
             for path, expected in cases.items():
@@ -606,9 +658,8 @@ class DomainSelection(unittest.TestCase):
                     outputs = dict(line.split("=", 1) for line in out.splitlines())
                     for key, value in expected.items():
                         self.assertEqual(outputs[key], value, outputs)
-                    matrix = json.loads(outputs["pr_matrix"])["include"]
-                    self.assertEqual(bool(matrix), outputs["run_browser"] == "true")
-                    self.assertTrue(all(row["project"] == "chromium" for row in matrix))
+                    self.assertNotIn("pr_matrix", outputs)
+                    self.assertEqual("hydration" in json.loads(outputs["deselected"]), outputs["run_browser"] == "false")
                     deselected = set(json.loads(outputs["deselected"]))
                     self.assertEqual("next_engine" in deselected, outputs["run_next"] == "false")
 

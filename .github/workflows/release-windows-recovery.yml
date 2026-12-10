@@ -44,13 +44,13 @@ jobs:
       SOURCE_SHA: ${{ inputs.source_sha }}
       ASSETS_RUN: ${{ inputs.assets_run }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           clean: false
       - name: Retain release CI verifier
         shell: pwsh
         run: Copy-Item scripts/release/ci-evidence.py "$env:RUNNER_TEMP/release-ci-evidence.py"
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.source_sha }}
           # Keep the accepted native build; do not delete the runner's warm target.
@@ -152,12 +152,12 @@ jobs:
           '@ | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/release-windows-guard.py"
           python "$env:RUNNER_TEMP/release-windows-guard.py"
           if ($LASTEXITCODE -ne 0) { throw 'Windows archive recovery guard failed' }
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: "1.100.1"
           targets: x86_64-pc-windows-msvc
       - name: Download accepted web assets
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: web-assets
           path: release-web-assets
@@ -186,14 +186,14 @@ jobs:
         run: scripts/release/verify-web-bundle.sh
       - name: Azure login for signing (optional)
         if: ${{ env.AZURE_CLIENT_ID != '' }}
-        uses: azure/login@v3
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       - name: Sign Windows binaries (optional)
         if: ${{ env.AZURE_CLIENT_ID != '' }}
-        uses: azure/trusted-signing-action@v2
+        uses: azure/trusted-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2
         with:
           endpoint: https://eus.codesigning.azure.net/
           trusted-signing-account-name: ErsatzRS

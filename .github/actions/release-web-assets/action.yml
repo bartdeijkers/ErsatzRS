@@ -3,7 +3,7 @@ description: Build matched release web assets from the checked-out host source.
 runs:
   using: composite
   steps:
-    - uses: dtolnay/rust-toolchain@master
+    - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
       with:
         toolchain: "1.100.1"
         targets: wasm32-unknown-unknown
@@ -38,7 +38,7 @@ runs:
         cp -R crates/ersatzrs-web/public/. release-web-assets/site/
         test -f release-web-assets/site/bundle.css
     - name: Upload web assets
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       with:
         name: web-assets
         path: release-web-assets/

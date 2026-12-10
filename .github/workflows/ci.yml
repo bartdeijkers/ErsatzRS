@@ -77,7 +77,7 @@ on:
           - '2.5'
           - 1.5-rust
       browser_only:
-        description: Run the bounded recovery case set in selected browsers (partial CI; incompatible with other focused modes)
+        description: Run browser tests on demand in selected browsers (partial CI; incompatible with other focused modes)
         type: choice
         required: false
         default: none
@@ -87,12 +87,13 @@ on:
           - firefox
           - both
       browser_case_set:
-        description: Bounded browser recovery cases (nondefault sets require browser_only)
+        description: Browser suite or recovery cases (nondefault sets require browser_only)
         type: choice
         required: false
         default: fixtures
         options:
           - fixtures
+          - general
           - channel-preview
           - teletext-1.5
           - teletext-runtime
@@ -151,8 +152,8 @@ env:
   CI_REUSE_ARTIFACTS: ${{ inputs.reuse_artifacts }}
 
 jobs:
-  # light: compile-free checks plus full Clippy/deny; no runtime/test artifacts.
-  # pr: reviewed behavioral domains, Rust reverse dependents and Chromium.
+  # light: format, policy, deny and Clippy for changes outside documentation.
+  # pr: selected native checks, matched web builds and source hydration lint.
   # full: explicit qualification and the independent weekly workflow.
   # skip: a qualified complete proof already covers the requested execution.
   # Main always runs small checks, reporting exact-tree behavioral provenance
@@ -186,11 +187,9 @@ jobs:
       build_rust: ${{ steps.select.outputs.build_rust }}
       build_web: ${{ steps.select.outputs.build_web }}
       build_smoke: ${{ steps.select.outputs.build_smoke }}
-      pr_matrix: ${{ steps.select.outputs.pr_matrix }}
       nextest_filter: ${{ steps.select.outputs.nextest_filter }}
       archive_packages: ${{ steps.select.outputs.archive_packages }}
-      general_filter: ${{ steps.resume.outputs.general_filter || steps.select.outputs.general_filter }}
-      teletext_filter: ${{ steps.select.outputs.teletext_filter }}
+      general_filter: ${{ steps.resume.outputs.general_filter }}
       deselected: ${{ steps.select.outputs.deselected }}
       required_jobs: ${{ steps.select.outputs.required_jobs }}
     steps:
@@ -208,7 +207,7 @@ jobs:
         env:
           CI_QUICK_ONLY: ${{ inputs.quick_only }}
           CI_FULL_LANE: ${{ inputs.full_lane }}
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         with:
           script: |
             const lane = (name) => {
@@ -278,7 +277,9 @@ jobs:
               }
               const candidateInput = path => path && (
                 path.startsWith('scripts/release/next-patches/row305/') ||
-                ['.github/workflows/next-candidate-packages.yml', 'scripts/e2e/next-invalid-item-dossier.py',
+                ['.github/workflows/next-candidate-packages.yml', '.github/actions/audit-next-worker/action.yml',
+                 'scripts/release/prepare-next-source.py', 'scripts/release/audit-next-worker.sh',
+                 'scripts/e2e/next-invalid-item-dossier.py',
                  'scripts/release/unpack-next-candidate.py'].includes(path));
               if (files.some(file => candidateInput(file.filename) || candidateInput(file.previous_filename))) {
                 core.setOutput('next_candidate', 'true');
@@ -318,7 +319,7 @@ jobs:
                   files.filter(file => ['added', 'copied'].includes(file.status))
                     .map(file => file.filename).join('\n'),
                 );
-                core.info('pull_request runs the PR lane (touched domains, browsers in Chromium only).');
+                core.info('Ordinary PR checks cover touched domains. Admin UI and hydration changes also run one Chromium smoke.');
               }
               return;
             }
@@ -390,7 +391,7 @@ jobs:
             core.setOutput('integration_proven', 'false');
             lane('light');
             core.notice('No prior exact-tree proof: small main checks only; full qualification remains required before release.');
-      - uses: actions/github-script@v9
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         name: Report main integration evidence
         if: github.event_name == 'push' && github.ref_name == 'main'
         env:
@@ -400,7 +401,7 @@ jobs:
             await core.summary.addRaw(process.env.PROVEN === 'true'
               ? 'Exact-tree PR/full behavioral proof found; running small checks.'
               : 'No exact-tree behavioral proof found. Small CI is not integration or release acceptance. Run full qualification before release.').write();
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         if: ${{ steps.duplicate.outputs.lane == 'pr' || inputs.resume_run }}
         # Source-shape validation needs the actual merge-result source files.
         with:
@@ -503,46 +504,37 @@ jobs:
           import json, os, sys
           s = json.load(open(sys.argv[1]))
           print(json.dumps(s, indent=1), file=sys.stderr)
-          if not (all(type(s[key]) is bool for key in ("next", "teletext_rust", "teletext_browser"))
+          if not (all(type(s[key]) is bool for key in ("next", "teletext_rust", "teletext_browser", "pr_smoke"))
                   and all(type(s["products"][key]) is bool for key in ("rust", "web", "smoke_server"))
                   and ((s["nextest_filter"] == "none()") == (not s["rust_packages"]))):
               raise ValueError("Invalid PR selection types or Rust filter")
           general = s["general_specs"] == "all" or bool(s["general_specs"])
-          rows = []
-          if general:
-              rows.append({"suite": "general", "project": "chromium", "port": "18409"})
-          if s["teletext_browser"]:
-              if not (s["teletext_filter"] and s["teletext_specs"]):
-                  raise ValueError("Selected teletext suite has no explicit specs")
-              rows.append({"suite": "1.5", "project": "chromium", "port": "18411"})
-          if general and s["general_specs"] != "all" and not s["general_filter"]:
-              raise ValueError("Selected general suite has no explicit specs")
           if s["products"] != {"rust": bool(s["rust_packages"] or s["next"] or s["teletext_rust"]),
-                               "web": bool(rows), "smoke_server": s["next"]}:
+                               "web": s["pr_smoke"] or general or s["teletext_browser"], "smoke_server": s["next"]}:
               raise ValueError("Selected products and consumers disagree")
-          deselected = [job for job, on in (("test", bool(s["rust_packages"])), ("next_engine", s["next"]), ("teletext", s["teletext_rust"]),
-                                            ("hydration", bool(rows)), ("next_candidate_packages", s["next"] and os.environ.get("NEXT_CANDIDATE") == "true")) if not on]
-          nothing = not (s["products"]["rust"] or rows)
+          deselected = [job for job, on in (("clippy", not s["docs_only"]), ("test", bool(s["rust_packages"])), ("next_engine", s["next"]), ("teletext", s["teletext_rust"]),
+                                            ("next_candidate_packages", s["next"] and os.environ.get("NEXT_CANDIDATE") == "true")) if not on]
+          if not s["pr_smoke"]:
+              deselected.append("hydration")
+          nothing = not (s["products"]["rust"] or s["products"]["web"])
           print(f"lane={'light' if nothing else 'pr'}")
           print('skip=false')
           print(f"run_next={str(s['next']).lower()}")
           print(f"run_teletext={str(s['teletext_rust']).lower()}")
-          print(f"run_browser={str(bool(rows)).lower()}")
+          print(f"run_browser={str(s['pr_smoke']).lower()}")
           print(f"run_test={str(bool(s['rust_packages'])).lower()}")
           print(f"build_rust={str(s['products']['rust']).lower()}")
           print(f"build_web={str(s['products']['web']).lower()}")
           print(f"build_smoke={str(s['products']['smoke_server']).lower()}")
-          print("pr_matrix=" + json.dumps({"include": rows}, separators=(",", ":")))
           print(f"nextest_filter={s['nextest_filter']}")
           print("archive_packages=" + " ".join(s["archive_packages"]))
-          print(f"general_filter={s['general_filter']}")
-          print(f"teletext_filter={s['teletext_filter']}")
           print("deselected=" + json.dumps(sorted(deselected), separators=(",", ":")))
           jobs = {"preflight", "fmt", "clippy", "build", "test", "next_engine", "next_candidate_packages", "teletext", "hydration", "deny", "commitlint", "docs"}
           print("required_jobs=" + json.dumps(sorted(jobs - set(deselected)), separators=(",", ":")))
           PY
           {
             echo "### Selected CI domains"
+            echo "Browser specs below identify affected coverage. Only pr_smoke schedules Playwright on ordinary PRs."
             echo '```json'
             cat "$RUNNER_TEMP/selection.json"
             echo '```'
@@ -557,7 +549,7 @@ jobs:
         # The pool choice is an optimisation: whatever goes wrong here, the run
         # keeps the self-hosted pool instead of failing.
         continue-on-error: true
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
           RUNNER_STATUS_TOKEN: ${{ secrets.CI_RUNNER_STATUS_TOKEN }}
         with:
@@ -619,12 +611,30 @@ jobs:
     name: Format
     needs: preflight
     if: needs.preflight.outputs.skip != 'true'
-    runs-on: ${{ fromJSON((needs.preflight.outputs.lane == 'light' || inputs.runner == 'github-hosted' || needs.preflight.outputs.pool == 'github-hosted') && '"ubuntu-24.04"' || '["self-hosted","Linux"]') }}
+    runs-on: ubuntu-24.04
+    outputs:
+      docs_only: ${{ steps.scope.outputs.docs_only }}
+      audited_sha: ${{ steps.worker_audit.outputs.audited_sha }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0 # Compare new Clippy allows with the PR base or push predecessor.
-      - uses: dtolnay/rust-toolchain@master
+      - name: Identify documentation-only changes
+        id: scope
+        if: needs.preflight.outputs.lane == 'light' || needs.preflight.outputs.lane == 'pr'
+        env:
+          BEFORE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          base="${PR_BASE:-$BEFORE}"
+          if [[ -z "$base" || "$base" =~ ^0+$ ]]; then
+            base=$(git merge-base "origin/$DEFAULT_BRANCH" HEAD) || exit 0
+          fi
+          if git rev-parse --verify --quiet "$base^{commit}" >/dev/null; then
+            python3 scripts/ci-domains.py docs-only "$base" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: "1.100.1"
       - run: cargo fmt --all -- --check
@@ -641,16 +651,23 @@ jobs:
           fi
           python3 scripts/check_new_clippy_allows.py --base "$base"
 
+      - name: Audit the patched Next worker lockfile
+        id: worker_audit
+        if: (needs.preflight.outputs.lane == 'pr' || needs.preflight.outputs.lane == 'full') && needs.preflight.outputs.next_candidate == 'true' && needs.preflight.outputs.run_next != 'false'
+        uses: ./.github/actions/audit-next-worker
+        with:
+          manifest: scripts/release/next-patches/row305/manifest.json
+
   clippy:
     name: Clippy
     runs-on: ${{ fromJSON((inputs.runner == 'github-hosted' || needs.preflight.outputs.pool == 'github-hosted') && '"ubuntu-24.04"' || '["self-hosted","Linux"]') }}
     # Gate on the fast fmt job so a formatting failure doesn't burn a full
     # clippy build on the serial self-hosted runner.
     needs: [preflight, fmt]
-    if: ${{ !inputs.audit_only && needs.preflight.outputs.reuse_clippy != 'true' }}
+    if: ${{ !inputs.audit_only && (needs.preflight.outputs.lane == 'full' || needs.fmt.outputs.docs_only != 'true') && needs.preflight.outputs.reuse_clippy != 'true' }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@master
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: "1.100.1"
       - name: Reset persistent target-dir (manual escape hatch)
@@ -661,7 +678,7 @@ jobs:
       # (see the comment above `env:`), so restoring a remote cache on top
       # of it there would risk overwriting fresher local objects with a
       # staler blob for no benefit.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         if: ${{ (inputs.runner == 'github-hosted' || needs.preflight.outputs.pool == 'github-hosted') }}
         with:
           # Self-hosted runner shares $CARGO_HOME/bin with the developer
@@ -731,7 +748,7 @@ jobs:
           if next_case_set != 'all' and os.environ['NEXT_ONLY'] != 'true':
               raise SystemExit('Next recovery case set requires next_engine_only')
           case_set = os.environ['BROWSER_CASE_SET']
-          if case_set not in ('fixtures', 'channel-preview', 'teletext-1.5', 'teletext-runtime'):
+          if case_set not in ('fixtures', 'general', 'channel-preview', 'teletext-1.5', 'teletext-runtime'):
               raise SystemExit('Unknown browser recovery case set')
           if case_set != 'fixtures' and os.environ['BROWSER_ONLY'] in ('', 'none'):
               raise SystemExit('Browser recovery case set requires browser_only')
@@ -744,7 +761,7 @@ jobs:
               if sum(modes) == 0 and set(references) != {'rust', 'web'}:
                   raise SystemExit('Full CI reuse requires both Rust and matched web references')
           PYCODE
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Free hosted runner disk and memory
         # A standard hosted runner has 4 vCPUs, 16 GB RAM and about 14 GB of
         # free disk; a full workspace test build exceeds that, and the runner
@@ -777,7 +794,7 @@ jobs:
             python3 scripts/ci-build-artifacts.py reuse --kind "$kind" --sha "$GITHUB_SHA" \
               --archive "ci-artifacts/$kind.tar.gz" --output-file "$GITHUB_OUTPUT" "${coverage[@]}"
           done
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         if: ${{ !inputs.reuse_artifacts }}
         with:
           toolchain: "1.100.1"
@@ -785,7 +802,7 @@ jobs:
       - name: Reset persistent target-dir (manual escape hatch)
         if: ${{ inputs.reset_target_dir == true && !inputs.reuse_artifacts }}
         run: rm -rf "$CARGO_TARGET_DIR"
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         if: ${{ (inputs.runner == 'github-hosted' || needs.preflight.outputs.pool == 'github-hosted') && !inputs.reuse_artifacts }}
         with:
           key: ci-build
@@ -860,6 +877,9 @@ jobs:
           cargo nextest archive --locked "${scope[@]}" "${archive_targets[@]}" --archive-file ci-artifacts/build-rust/nextest.tar.zst
           python3 scripts/ci-build-artifacts.py pack --kind rust --directory ci-artifacts/build-rust \
             --archive ci-artifacts/rust.tar.gz --sha "$GITHUB_SHA" "${capabilities[@]}"
+      - name: Lint hydration sources for the PR web build
+        if: needs.preflight.outputs.lane == 'pr' && env.BUILD_WEB == 'true'
+        run: '"$CARGO_TARGET_DIR/debug/xtask" hydration-lint -p ersatzrs-web'
       - name: Build matched server and complete Leptos site
         if: env.BUILD_WEB == 'true'
         env:
@@ -900,14 +920,14 @@ jobs:
         run: |
           python3 scripts/ci-build-artifacts.py publish-local --kind web --archive ci-artifacts/web.tar.gz \
             --sha "$GITHUB_SHA" --cache-key "$CI_ARTIFACT_KEY"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: env.BUILD_RUST == 'true'
         with:
           name: ${{ steps.identity.outputs.rust_artifact }}
           path: ci-artifacts/rust.tar.gz
           compression-level: 0
           retention-days: 7
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: env.BUILD_WEB == 'true'
         with:
           name: ${{ steps.identity.outputs.web_artifact }}
@@ -939,7 +959,7 @@ jobs:
       # Set only by a `pr` lane run: the touched crates and their dependents.
       NEXTEST_FILTER: ${{ needs.preflight.outputs.nextest_filter }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Fetch local rust artifact
         id: local_artifact
         if: ${{ (inputs.runner != 'github-hosted' && needs.preflight.outputs.pool != 'github-hosted') }}
@@ -950,7 +970,7 @@ jobs:
           python3 scripts/ci-build-artifacts.py fetch-local --kind rust --archive ci-input/rust.tar.gz \
             --sha "$GITHUB_SHA" --cache-key "$CI_ARTIFACT_KEY" --expected-digest "$CI_ARTIFACT_DIGEST" \
             --output-file "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         if: ${{ !inputs.reuse_artifacts && steps.local_artifact.outputs.hit != 'true' }}
         with:
           name: ${{ needs.build.outputs.rust_artifact }}
@@ -961,22 +981,29 @@ jobs:
             --directory "$RUNNER_TEMP/ci-build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB" \
             --sha "$GITHUB_SHA" --env-file "$GITHUB_ENV" --require-capability rust-tests
       - name: General Rust regressions
+        id: general_tests
         run: |
+          rm -f target/nextest/ci/junit.xml "$CARGO_TARGET_DIR/nextest/ci/junit.xml"
           # A `pr` lane run narrows the selection to the touched crates and
           # every crate that depends on them; other lanes run it whole.
           "$CI_NEXTEST" nextest run --archive-file "$CI_NEXTEST_ARCHIVE" --workspace-remap "$GITHUB_WORKSPACE" \
             --profile ci --no-tests fail \
             -E "($(python3 scripts/ci-teletext-selection.py rust general)) & (${NEXTEST_FILTER:-all()})"
       - name: Collect test timings
-        if: always()
+        id: timings
+        if: always() && (steps.general_tests.outcome == 'success' || steps.general_tests.outcome == 'failure')
         run: |
           mkdir -p ci-artifacts
           report="target/nextest/ci/junit.xml"
           if [ ! -f "$report" ]; then report="$CARGO_TARGET_DIR/nextest/ci/junit.xml"; fi
           if [ -f "$report" ]; then cp "$report" ci-artifacts/junit.xml; fi
+      - name: Summarize Rust cases
+        if: ${{ always() && steps.timings.outcome == 'success' && hashFiles('ci-artifacts/junit.xml') != '' }}
+        continue-on-error: true
+        run: python3 scripts/ci-feedback.py junit ci-artifacts/junit.xml >> "$GITHUB_STEP_SUMMARY"
       - name: Upload test timings
-        if: always()
-        uses: actions/upload-artifact@v7
+        if: always() && steps.timings.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: test-timings-${{ github.run_id }}-${{ github.run_attempt }}
           path: ci-artifacts/junit.xml
@@ -989,10 +1016,11 @@ jobs:
 
   next_candidate_packages:
     name: Qualify Next candidate
-    needs: [preflight, build, test, clippy, deny, teletext, hydration]
-    if: ${{ always() && !cancelled() && !failure() && needs.build.result == 'success' && needs.preflight.outputs.next_candidate == 'true' && needs.preflight.outputs.run_next != 'false' && !inputs.test_only && !inputs.next_engine_only && (!inputs.teletext_only || inputs.teletext_only == 'none') && (!inputs.browser_only || inputs.browser_only == 'none') }}
+    needs: [preflight, fmt]
+    if: ${{ needs.preflight.outputs.next_candidate == 'true' && (needs.preflight.outputs.lane == 'pr' || needs.preflight.outputs.lane == 'full') && needs.preflight.outputs.run_next != 'false' && !inputs.test_only && !inputs.next_engine_only && (!inputs.teletext_only || inputs.teletext_only == 'none') && (!inputs.browser_only || inputs.browser_only == 'none') }}
     uses: ./.github/workflows/next-candidate-packages.yml
     with:
+      audited_sha: ${{ needs.fmt.outputs.audited_sha }}
       pool: ${{ github.event.pull_request.head.repo.fork && 'github-hosted' || inputs.runner || needs.preflight.outputs.pool || 'self-hosted' }}
 
   next_engine:
@@ -1010,7 +1038,7 @@ jobs:
       NEXTEST_TEST_THREADS: "1"
       ERSATZRS_FFMPEG_RELEASE_TAG: v2.0.10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Fetch local rust artifact
         id: local_artifact
         if: ${{ (inputs.runner != 'github-hosted' && needs.preflight.outputs.pool != 'github-hosted') }}
@@ -1021,7 +1049,7 @@ jobs:
           python3 scripts/ci-build-artifacts.py fetch-local --kind rust --archive ci-input/rust.tar.gz \
             --sha "$GITHUB_SHA" --cache-key "$CI_ARTIFACT_KEY" --expected-digest "$CI_ARTIFACT_DIGEST" \
             --output-file "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         if: ${{ !inputs.reuse_artifacts && steps.local_artifact.outputs.hit != 'true' }}
         with:
           name: ${{ needs.build.outputs.rust_artifact }}
@@ -1102,6 +1130,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends --yes libvpl2 fonts-noto-cjk
       - name: Next components, real-engine decoding and HTTP EOF
+        id: next_components
         env:
           NEXT_CASE_SET: ${{ inputs.next_case_set || 'all' }}
         run: |
@@ -1134,7 +1163,7 @@ jobs:
           ERSATZRS_SMOKE_PORT="$smoke_port" "$CI_XTASK" smoke --server-bin "$CI_SMOKE_SERVER" --next-convert --keep-temp 2>&1 | tee ci-artifacts/next-engine/smoke-convert.log
       - name: Fetch the Linux candidate built in this run
         if: needs.next_candidate_packages.result == 'success'
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: next-row305-linux-x64
           path: ci-input/next-row305
@@ -1179,9 +1208,22 @@ jobs:
           if background_reports.is_dir():
               shutil.copytree(background_reports, destination / 'background-ffmpeg-reports', dirs_exist_ok=True)
           PYCODE
+      - name: Summarize Next cases
+        if: always() && (steps.next_components.outcome == 'success' || steps.next_components.outcome == 'failure')
+        continue-on-error: true
+        working-directory: ci-artifacts/next-engine
+        run: |
+          if [[ -f components-junit.xml ]] && ! cmp -s components-junit.xml junit.xml; then
+            echo '#### Next components' >> "$GITHUB_STEP_SUMMARY"
+            python3 ../../scripts/ci-feedback.py junit --runtime components-junit.xml >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [[ -f junit.xml ]]; then
+            echo '#### Latest Next test execution' >> "$GITHUB_STEP_SUMMARY"
+            python3 ../../scripts/ci-feedback.py junit --runtime junit.xml >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Upload Next diagnostics
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: next-engine-${{ github.run_id }}-${{ github.run_attempt }}
           path: ci-artifacts/next-engine/
@@ -1208,7 +1250,7 @@ jobs:
       NEXTEST_TEST_THREADS: "4"
       ERSATZRS_FFMPEG_RELEASE_TAG: v2.0.10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Fetch local rust artifact
         id: local_artifact
         if: ${{ (inputs.runner != 'github-hosted' && needs.preflight.outputs.pool != 'github-hosted') }}
@@ -1219,7 +1261,7 @@ jobs:
           python3 scripts/ci-build-artifacts.py fetch-local --kind rust --archive ci-input/rust.tar.gz \
             --sha "$GITHUB_SHA" --cache-key "$CI_ARTIFACT_KEY" --expected-digest "$CI_ARTIFACT_DIGEST" \
             --output-file "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         if: ${{ !inputs.reuse_artifacts && steps.local_artifact.outputs.hit != 'true' }}
         with:
           name: ${{ needs.build.outputs.rust_artifact }}
@@ -1250,6 +1292,7 @@ jobs:
           python3 scripts/e2e/stage-rtsp-test-server.py --output "$TMPDIR/rtsp-server" | tee ci-artifacts/teletext-${{ matrix.level }}/rtsp-test-server.log
           echo "ERSATZRS_NEXT_TEST_RTSP_SERVER=$TMPDIR/rtsp-server/mediamtx" >> "$GITHUB_ENV"
       - name: Teletext workspace regressions
+        id: teletext_tests
         run: |
           "$CI_NEXTEST" nextest run --archive-file "$CI_NEXTEST_ARCHIVE" --workspace-remap "$GITHUB_WORKSPACE" --profile ci -E "$(python3 scripts/ci-teletext-selection.py rust "$TELETEXT_LEVEL")" 2>&1 | tee ci-artifacts/teletext-${{ matrix.level }}/tests.log
       - name: Preserve workspace test timings
@@ -1284,9 +1327,22 @@ jobs:
           for index, log in enumerate(pathlib.Path(os.environ.get('TMPDIR', os.environ['RUNNER_TEMP'])).glob('ersatzrs-smoke-*/ersatzrs-web-smoke.log')):
               shutil.copyfile(log, destination / f'host-{index}.log')
           PYCODE
+      - name: Summarize teletext cases
+        if: always() && (steps.teletext_tests.outcome == 'success' || steps.teletext_tests.outcome == 'failure')
+        continue-on-error: true
+        working-directory: ci-artifacts/teletext-${{ matrix.level }}
+        run: |
+          if [[ -f workspace-junit.xml ]]; then
+            echo '#### Teletext workspace tests' >> "$GITHUB_STEP_SUMMARY"
+            python3 ../../scripts/ci-feedback.py junit workspace-junit.xml >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [[ -f junit.xml ]]; then
+            echo '#### Teletext runtime tests' >> "$GITHUB_STEP_SUMMARY"
+            python3 ../../scripts/ci-feedback.py junit --runtime junit.xml >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Upload teletext diagnostics
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: teletext-${{ matrix.level }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ci-artifacts/teletext-${{ matrix.level }}/
@@ -1300,7 +1356,7 @@ jobs:
     # suites start only after Test passed (or was not selected), so a red
     # Rust run stops before hours of browser time.
     needs: [preflight, build, test]
-    if: ${{ always() && !cancelled() && needs.build.result == 'success' && (needs.test.result == 'success' || (needs.test.result == 'skipped' && (needs.preflight.outputs.run_test == 'false' || (inputs.teletext_only && inputs.teletext_only != 'none') || (inputs.browser_only && inputs.browser_only != 'none')))) && needs.preflight.outputs.lane != 'light' && needs.preflight.outputs.run_browser != 'false' && !inputs.test_only && !inputs.next_engine_only && inputs.teletext_only != '1.5-rust' }}
+    if: ${{ always() && !cancelled() && needs.build.result == 'success' && (needs.test.result == 'success' || (needs.test.result == 'skipped' && (needs.preflight.outputs.run_test == 'false' || (inputs.teletext_only && inputs.teletext_only != 'none') || (inputs.browser_only && inputs.browser_only != 'none')))) && needs.preflight.outputs.lane != 'light' && (needs.preflight.outputs.lane != 'pr' || needs.preflight.outputs.run_browser == 'true') && needs.preflight.outputs.run_browser != 'false' && !inputs.test_only && !inputs.next_engine_only && inputs.teletext_only != '1.5-rust' }}
     # Default: general and1.5; experimental2.5 requires teletext_only=2.5/all.
     # One job per selected suite/project. Each suite uses a single worker because
     # it mutates shared application state in its test database (TEST.md): each
@@ -1310,9 +1366,7 @@ jobs:
     # than by `--shard` also keeps every `mode: 'serial'` group whole inside
     # one job.
     #
-    # Pull requests (lane `pr`) run Chromium only, and only the suites and
-    # specs of the domains they touch; Firefox and the rest run weekly on main
-    # (lane `full`) and on manual dispatch.
+    # Heavy and full verification cover both browsers. Focused dispatches use the selected project.
     #
     # Selected suite/project combinations run serially within this workflow. Both self-hosted
     # runners share one machine, so simultaneous browser suites compete for
@@ -1334,7 +1388,7 @@ jobs:
     strategy:
       fail-fast: false
       max-parallel: 1
-      matrix: ${{ fromJSON(needs.preflight.outputs.resume_matrix || inputs.browser_only == 'chromium' && '{"include":[{"suite":"recovery","project":"chromium","port":"18409"}]}' || inputs.browser_only == 'firefox' && '{"include":[{"suite":"recovery","project":"firefox","port":"18410"}]}' || inputs.browser_only == 'both' && '{"include":[{"suite":"recovery","project":"chromium","port":"18409"},{"suite":"recovery","project":"firefox","port":"18410"}]}' || inputs.teletext_only == 'all' && '{"include":[{"suite":"1.5","project":"chromium","port":"18411"},{"suite":"1.5","project":"firefox","port":"18412"},{"suite":"2.5","project":"chromium","port":"18413"},{"suite":"2.5","project":"firefox","port":"18414"}]}' || inputs.teletext_only == '1.5' && '{"include":[{"suite":"1.5","project":"chromium","port":"18411"},{"suite":"1.5","project":"firefox","port":"18412"}]}' || inputs.teletext_only == '2.5' && '{"include":[{"suite":"2.5","project":"chromium","port":"18413"},{"suite":"2.5","project":"firefox","port":"18414"}]}' || needs.preflight.outputs.lane == 'pr' && needs.preflight.outputs.pr_matrix || '{"include":[{"suite":"general","project":"chromium","port":"18409"},{"suite":"general","project":"firefox","port":"18410"},{"suite":"1.5","project":"chromium","port":"18411"},{"suite":"1.5","project":"firefox","port":"18412"}]}') }}
+      matrix: ${{ fromJSON(needs.preflight.outputs.lane == 'pr' && '{"include":[{"suite":"smoke","project":"chromium","port":"18409"}]}' || needs.preflight.outputs.resume_matrix || inputs.browser_only == 'chromium' && '{"include":[{"suite":"recovery","project":"chromium","port":"18409"}]}' || inputs.browser_only == 'firefox' && '{"include":[{"suite":"recovery","project":"firefox","port":"18410"}]}' || inputs.browser_only == 'both' && '{"include":[{"suite":"recovery","project":"chromium","port":"18409"},{"suite":"recovery","project":"firefox","port":"18410"}]}' || inputs.teletext_only == 'all' && '{"include":[{"suite":"1.5","project":"chromium","port":"18411"},{"suite":"1.5","project":"firefox","port":"18412"},{"suite":"2.5","project":"chromium","port":"18413"},{"suite":"2.5","project":"firefox","port":"18414"}]}' || inputs.teletext_only == '1.5' && '{"include":[{"suite":"1.5","project":"chromium","port":"18411"},{"suite":"1.5","project":"firefox","port":"18412"}]}' || inputs.teletext_only == '2.5' && '{"include":[{"suite":"2.5","project":"chromium","port":"18413"},{"suite":"2.5","project":"firefox","port":"18414"}]}' || '{"include":[{"suite":"general","project":"chromium","port":"18409"},{"suite":"general","project":"firefox","port":"18410"},{"suite":"1.5","project":"chromium","port":"18411"},{"suite":"1.5","project":"firefox","port":"18412"}]}') }}
     env:
       # Keep CI independent from the maintainer's live admin server on 8409.
       ERSATZRS_E2E_PORT: ${{ matrix.port }}
@@ -1348,7 +1402,7 @@ jobs:
       ERSATZRS_TELETEXT_E2E_FFMPEG_SHA256: bb2f58a41e252d115f878e84340317a17caa440e801a4c54126b60b9dcff8cb4
       ERSATZRS_TELETEXT_E2E_FFPROBE_SHA256: 926fa9331508b8b8b20695fa749ea3fb70a0d17cf0877778420faf711719e403
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Fetch local web artifact
         id: local_artifact
         if: ${{ (inputs.runner != 'github-hosted' && needs.preflight.outputs.pool != 'github-hosted') }}
@@ -1359,7 +1413,7 @@ jobs:
           python3 scripts/ci-build-artifacts.py fetch-local --kind web --archive ci-input/web.tar.gz \
             --sha "$GITHUB_SHA" --cache-key "$CI_ARTIFACT_KEY" --expected-digest "$CI_ARTIFACT_DIGEST" \
             --output-file "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         if: ${{ !inputs.reuse_artifacts && steps.local_artifact.outputs.hit != 'true' }}
         with:
           name: ${{ needs.build.outputs.web_artifact }}
@@ -1370,9 +1424,9 @@ jobs:
             --directory "$RUNNER_TEMP/ci-build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB" \
             --sha "$GITHUB_SHA" --env-file "$GITHUB_ENV" --require-capability matched-web
       - name: Hydration lint
-        if: strategy.job-index == 0
+        if: strategy.job-index == 0 && needs.preflight.outputs.lane != 'pr'
         run: '"$CI_XTASK" hydration-lint -p ersatzrs-web'
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: ${{ (inputs.runner == 'github-hosted' || needs.preflight.outputs.pool == 'github-hosted') }}
         with:
           path: ~/.npm
@@ -1387,6 +1441,9 @@ jobs:
       - name: Install browser system libraries
         if: ${{ (inputs.runner == 'github-hosted' || needs.preflight.outputs.pool == 'github-hosted') }}
         run: npx --yes playwright install --with-deps ${{ matrix.project }}
+      - name: Install Chromium for the self-hosted PR smoke
+        if: matrix.suite == 'smoke' && inputs.runner != 'github-hosted' && needs.preflight.outputs.pool != 'github-hosted'
+        run: npx playwright install chromium
       - name: Stage pinned playback runtimes
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1398,14 +1455,16 @@ jobs:
           echo "ETV_NEXT_FOLDER=$runtime_tmp/next" >> "$GITHUB_ENV"
           echo "ERSATZRS_FFMPEG_DIR=$runtime_tmp/ffmpeg" >> "$GITHUB_ENV"
       - name: Playwright E2E suite or bounded fixture recovery
+        id: browser_tests
         env:
           COMBINED_CANDIDATE: ${{ needs.preflight.outputs.next_candidate }}
           BROWSER_ONLY: ${{ inputs.browser_only }}
           BROWSER_PROJECT: ${{ matrix.project }}
           BROWSER_SUITE: ${{ matrix.suite }}
+          ERSATZRS_SKIP_PW_INSTALL: ${{ matrix.suite == 'smoke' && '1' || '0' }}
           BROWSER_CASE_SET: ${{ inputs.browser_case_set || 'fixtures' }}
           PR_GENERAL_FILTER: ${{ needs.preflight.outputs.general_filter }}
-          PR_TELETEXT_FILTER: ${{ needs.preflight.outputs.teletext_filter }}
+          PR_TELETEXT_FILTER: '' # Full base suite for same-tree qualification proof.
           # RUST_LOG also reaches the pinned Next child; preserve its DEBUG diagnostics.
           # teletext_output=debug records each window's due times and, on a
           # delivery-deadline failure, its stage, packet index, due, deadline
@@ -1418,22 +1477,21 @@ jobs:
           ffmpeg_bin_dir="$(dirname "$FFMPEG_PATH")"
           export PATH="$ffmpeg_bin_dir:$PATH"
           playwright_args=(--project="$BROWSER_PROJECT")
-          if [[ -n "$BROWSER_ONLY" && "$BROWSER_ONLY" != 'none' ]]; then
+          if [[ "$BROWSER_SUITE" == 'smoke' ]]; then
+            playwright_args+=(tests/e2e/hydration-startup.spec.ts --grep 'admin controls initialize even when the browser grants no idle callbacks$')
+          elif [[ -n "$BROWSER_ONLY" && "$BROWSER_ONLY" != 'none' ]]; then
             recovery_args="$(python3 scripts/ci-teletext-selection.py browser-recovery "$BROWSER_CASE_SET")"
             mapfile -t selected_cases <<< "$recovery_args"
             playwright_args+=("${selected_cases[@]}")
           elif [[ "$BROWSER_SUITE" == 'general' && -n "$PR_GENERAL_FILTER" ]]; then
-            # A `pr` lane run: only the specs of the touched admin areas plus
-            # the hydration smoke set (scripts/ci-domains.py).
+            # Replay bounded general cases from a verified full-run recovery.
             playwright_args+=("$PR_GENERAL_FILTER")
-          elif [[ "$BROWSER_SUITE" == '1.5' && -n "$PR_TELETEXT_FILTER" ]]; then
-            playwright_args+=("$PR_TELETEXT_FILTER")
           else
             playwright_args+=("$(python3 scripts/ci-teletext-selection.py browser "$BROWSER_SUITE")")
           fi
           # CPU-bound real-time budgets run only on runners with more than four
           # CPUs; elsewhere they are reported as skipped, never relaxed.
-          if [[ -z "$BROWSER_ONLY" || "$BROWSER_ONLY" == 'none' ]] && ! python3 scripts/ci-capacity-proofs.py capable; then
+          if [[ "$BROWSER_SUITE" != smoke && ( -z "$BROWSER_ONLY" || "$BROWSER_ONLY" == 'none' ) ]] && ! python3 scripts/ci-capacity-proofs.py capable; then
             playwright_args+=(--grep-invert "$(python3 scripts/ci-capacity-proofs.py browser-grep)")
             python3 scripts/ci-capacity-proofs.py report browser | tee -a "$GITHUB_STEP_SUMMARY"
             echo "::notice title=Capacity proofs skipped::This runner has $(nproc) CPUs; the browser capacity proofs need more than four."
@@ -1450,9 +1508,19 @@ jobs:
                 tests/e2e/hdhr-jwt.spec.ts --project=chromium --output="$result_dir/artifacts"
             done
           fi
+      - name: Summarize browser cases
+        if: always() && (steps.browser_tests.outcome == 'success' || steps.browser_tests.outcome == 'failure')
+        continue-on-error: true
+        run: |
+          for report in "$ERSATZRS_E2E_RESULT_DIR/playwright-results.json" test-results-migration/*/playwright-results.json; do
+            if [[ -f "$report" ]]; then
+              printf '\n#### %s\n\n' "$(dirname "$report")" >> "$GITHUB_STEP_SUMMARY"
+              python3 scripts/ci-feedback.py playwright "$report" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
       - name: Upload Playwright diagnostics
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: playwright-e2e-${{ matrix.suite }}-${{ matrix.project }}
           path: |
@@ -1467,8 +1535,8 @@ jobs:
     if: needs.fmt.result == 'success'
     runs-on: ${{ fromJSON((inputs.runner == 'github-hosted' || needs.preflight.outputs.pool == 'github-hosted') && '"ubuntu-24.04"' || '["self-hosted","Linux"]') }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@master
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: "1.100.1"
       - name: Install cargo-deny
@@ -1488,7 +1556,7 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       - name: Resolve commit lint range
@@ -1523,7 +1591,7 @@ jobs:
           fi
       # Only needed on the GitHub-hosted fallback path: self-hosted runs
       # already have a warm ~/.npm cache from the shared, persistent $HOME.
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: ${{ (needs.preflight.outputs.lane == 'light' || inputs.runner == 'github-hosted' || needs.preflight.outputs.pool == 'github-hosted') }}
         with:
           path: ~/.npm
@@ -1544,7 +1612,7 @@ jobs:
     if: ${{ !inputs.audit_only && needs.preflight.outputs.skip != 'true' }}
     runs-on: ${{ fromJSON((needs.preflight.outputs.lane == 'light' || inputs.runner == 'github-hosted' || needs.preflight.outputs.pool == 'github-hosted') && '"ubuntu-24.04"' || '["self-hosted","Linux"]') }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Validate changed progress records on light PRs
         if: needs.preflight.outputs.lane == 'light' && needs.preflight.outputs.progress_changed == 'true'
         run: cargo xtask progress check
@@ -1561,6 +1629,7 @@ jobs:
           python3 scripts/ci-teletext-selection_test.py
           python3 scripts/ci-domains_test.py
           python3 scripts/ci-browser-evidence_test.py
+          python3 scripts/ci-feedback_test.py
           python3 scripts/e2e/host-lock_test.py
           python3 scripts/ci-capacity-proofs_test.py
           python3 scripts/ci-build-artifacts_test.py
@@ -1588,6 +1657,9 @@ jobs:
     needs: [preflight, fmt, clippy, build, test, next_engine, next_candidate_packages, teletext, hydration, deny, commitlint, docs]
     if: ${{ always() && !inputs.audit_only && !inputs.test_only && !inputs.next_engine_only && (!inputs.teletext_only || inputs.teletext_only == 'none') && (!inputs.browser_only || inputs.browser_only == 'none') }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
     steps:
       - name: Require every gate job to pass
         env:
@@ -1620,6 +1692,8 @@ jobs:
           # The weekly run has no new commit range to lint.
           optional = {"commitlint"} if os.environ["EVENT_NAME"] == "schedule" else set()
           candidate_required = lane in ("full", "pr") and outputs.get("next_candidate") == "true" and outputs.get("run_next") != "false"
+          if lane == "light" and needs["fmt"]["outputs"].get("docs_only") == "true":
+              optional.add("clippy")
           if not candidate_required:
               optional.add("next_candidate_packages")
           raw_proof = outputs.get("resumed_checks", "")
@@ -1676,12 +1750,14 @@ jobs:
                   sys.exit("::error::Missing or invalid PR selection flags")
               selected = {key: outputs[key] == "true" for key in flags}
               if (selected["build_rust"] != any(selected[key] for key in ("run_test", "run_next", "run_teletext"))
-                  or selected["build_web"] != selected["run_browser"]
+                  or (selected["run_browser"] and not selected["build_web"])
                   or selected["build_smoke"] != selected["run_next"]
                   or not (selected["build_rust"] or selected["build_web"])):
                   sys.exit("::error::PR consumers and build products disagree")
               omitted = {job for job, key in (("test", "run_test"), ("next_engine", "run_next"),
                          ("teletext", "run_teletext"), ("hydration", "run_browser")) if not selected[key]}
+              if needs["fmt"]["outputs"].get("docs_only") == "true":
+                  omitted.add("clippy")
               if not candidate_required:
                   omitted.add("next_candidate_packages")
               # An explicit required set must account for every current gate.
@@ -1700,6 +1776,21 @@ jobs:
               sys.exit("::error::Draft pull request: the fast lane passed. Mark it ready for review to run the full PR lane.")
           print(f"All gate jobs passed ({lane} lane).")
           PY
+      - name: Check out the CI report script
+        if: always()
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: scripts/ci-feedback.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Report job times and the first failure
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LANE: ${{ needs.preflight.outputs.lane || 'preflight incomplete' }}
+        run: python3 scripts/ci-feedback.py jobs "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$LANE" >> "$GITHUB_STEP_SUMMARY"
       - name: Record the tested tree
         if: ${{ github.event_name == 'pull_request' && needs.preflight.outputs.tree != '' }}
         env:
@@ -1708,7 +1799,7 @@ jobs:
         run: printf '%s\n%s\n' "$TREE" "$RUN_URL" > ci-tree.txt
       # Read by Preflight on the push to main: the merged tree passed the PR
       # lane; main runs small checks and the weekly run covers the rest.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: ${{ github.event_name == 'pull_request' && needs.preflight.outputs.tree != '' }}
         with:
           name: ci-tree-${{ needs.preflight.outputs.tree }}
@@ -1723,13 +1814,13 @@ jobs:
         run: printf '%s\n%s\n%s\n' "$TREE" "$RUN_URL" "$RESUMED_CHECKS" > ci-full.txt
       # Read by Preflight on the weekly run: skip it when main's tree already
       # passed a full run.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: ${{ needs.preflight.outputs.lane == 'full' && needs.preflight.outputs.tree != '' }}
         with:
           name: ci-full-${{ needs.preflight.outputs.tree }}
           path: ci-full.txt
           retention-days: 14
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: ${{ needs.preflight.outputs.lane == 'full' && needs.next_candidate_packages.result == 'success' && needs.preflight.outputs.tree != '' }}
         with:
           name: ci-next-qualified-${{ needs.preflight.outputs.tree }}

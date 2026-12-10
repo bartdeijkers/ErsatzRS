@@ -103,8 +103,8 @@ When running broad cargo commands directly, check first with
 ## CI runner selection
 
 Clippy, dependency auditing and behavioral verification use the repository's
-self-hosted Linux pool by default; the small lane's format, policy/documentation
-and commit-message jobs run independently on hosted Ubuntu. To run any branch manually on GitHub-hosted Ubuntu after
+self-hosted Linux pool by default. Format runs on hosted Ubuntu. The small lane
+also runs policy/documentation and commit-message jobs there. To run any branch manually on GitHub-hosted Ubuntu after
 this workflow is present on `main`, dispatch it with:
 
 ```bash
@@ -435,10 +435,11 @@ A Linux job is not acceptance for the other supported platforms.
 
 ### Teletext CI checks
 
-Default required CI runs the **Teletext 1.5** Rust job and four serial browser
-jobs: **general** and **1.5**, each in Chromium and Firefox. Pull requests run
-only the Chromium jobs of the domains they touch; the weekly run covers both
-browsers (see [CI lanes](#ci-lanes)). **Teletext 2.5**
+Heavy checks and full qualification run **Teletext 1.5** Rust and four serial
+browser jobs covering **general** and **1.5** in Chromium and Firefox.
+Ordinary ready PRs run one Chromium hydration smoke when the admin UI or its
+hydration inputs change. Other browser checks can be requested on demand
+(see [CI lanes](#ci-lanes)). **Teletext 2.5**
 Rust and both **2.5** browser jobs are optional experimental checks, selected
 only by explicit `teletext_only=2.5` or `teletext_only=all` dispatch. Push/PR and
 normal dispatch do not schedule them. Tests/selectors remain intact, with
@@ -572,9 +573,9 @@ waive tests. Add new gate jobs to `ci_ok.needs` and the selector's required set.
 
 | Workflow / lane | Trigger | Required work |
 |---|---|---|
-| **CI**, `light` | development push without a matching open PR | Format, full workspace/all-target Clippy, Cargo deny, Commit lint, documentation/CI policy checks |
+| **CI**, `light` | development push without a matching open PR | Format, Cargo deny, Commit lint, documentation/CI policy checks and workspace/all-target Clippy for changes outside documentation |
 | **PR checks**, `light` | draft, documentation-only ready PR, or ready PR with no behavioral consumers | the same small checks; no test archives, server/WASM artifacts or runtime suites |
-| **PR checks**, `pr` | ready code PR | small checks plus affected Rust/reverse-dependent tests, required integration domains and selected Chromium specs |
+| **PR checks**, `pr` | ready code PR | small checks plus affected Rust/reverse-dependent tests, required integration domains and one Chromium smoke for admin UI or hydration changes |
 | **PR checks**, `light` | every push to main | small checks and an explicit report of prior exact-tree PR/full proof; no automatic full fallback |
 | **Full verification**, `full` | Monday 01:00 UTC or explicit dispatch | every required general/base domain and Chromium/Firefox |
 | `skip` | a qualified complete proof already covers the requested execution | reuse the existing proof; this is not fresh execution |
@@ -589,9 +590,34 @@ The independent `.github/workflows/full-verification.yml` entry delegates to
 the same engine. Existing `ci.yml` manual full/focused recovery inputs remain
 available. Quick, PR, weekly, full-manual and focused-recovery concurrency groups
 are separate; repeated updates replace superseded work within their group.
-Format, documentation/policy checks and commit lint in the small lane use hosted
-Ubuntu so they do not wait behind self-hosted runtime tests. Clippy and deny
-retain the warm self-hosted pool and existing offline-runner fallback.
+Format uses hosted Ubuntu in every lane. For a development push or ordinary PR, its full Git
+diff determines whether Clippy is needed. It checks both paths of a rename.
+An empty or unknown comparison keeps Clippy. Documentation ownership follows
+the domain selector, including structured progress records. Contributor instructions,
+skill guides, and the reviewed package and tooling readmes also skip Clippy while
+retaining their own contract checks. Embedded `CHANGELOG.md` and served assets retain Clippy.
+Full verification always includes Clippy (fresh or qualified recovery proof).
+
+On a candidate revision, Format also audits the patched worker lockfile before
+application builds and the four-platform candidate matrix start. Standalone
+candidate dispatches run the same audit. Normal Next tests can start when their
+Rust archive is ready. Candidate playback additionally requires successful
+candidate packages from the same run.
+
+**Reading CI feedback.** The `CI ok` summary links the first failed step and
+the executed jobs. It reports elapsed time and summed runner minutes separately.
+Rust and browser summaries show slow cases and local reproduction commands for
+failed cases. Job logs and diagnostic artifacts remain available. The integration
+owner can replay an attempt's summary with
+`python3 scripts/ci-feedback.py jobs OWNER/REPO RUN_ID ATTEMPT LANE`.
+For the 15–30 minute merge-readiness target, use the
+[ten-PR measurement definition](plans/domain-scoped-pr-ci.md#8-performance-measurement-and-acceptance).
+
+External Actions and reusable composite steps use full commit SHAs. Dependabot
+maintains their version references. When updating Rust, the maintainer responsible
+for the toolchain change also reviews the `dtolnay/rust-toolchain` action SHA,
+which is excluded from automatic updates because that repository also publishes
+compiler-version branches.
 
 A successful PR records its tested merge tree. Main reports whether its tree has
 completed successful PR/full proof, but runs only small checks either way.
@@ -620,7 +646,7 @@ unions, consumers and fallback. The weekly suite detects unexpected coupling;
 known affected behavior must still pass before merge. The 15–30 minute ordinary
 PR target remains a measurement goal, never a timeout that removes required tests.
 
-Light PRs that edit progress records run the progress validator. Changes confined to shipped MPEG-TS wrappers and their bootstrap template definitions select playback, teletext runtime and native regression checks. Mixed bootstrap changes retain broad coverage. Browser matrices run source hydration lint once.
+Light PRs that edit progress records run the progress validator. Changes confined to shipped MPEG-TS wrappers and their bootstrap template definitions select playback, teletext runtime and native regression checks. Mixed bootstrap changes retain broad coverage. PR web builds run source hydration lint once. Full and focused browser matrices run the lint in their first job.
 
 **Domain selection.** [`scripts/ci-domains.py`](scripts/ci-domains.py) maps the
 pull request's changed paths to work:
@@ -633,29 +659,23 @@ pull request's changed paths to work:
   Wrappers lose that exemption when their source shape gains native behavior.
   Mixed Rust modules and server functions keep native coverage. A selected
   general Rust filter that matches zero tests fails.
-- **Teletext checks need a teletext change** (maintainer decision,
-  2026-11-20). The `Teletext 1.5` Rust job and the base teletext browser suite
-  run only when a non-documentation path names teletext (`teletext`, `drcs`,
-  `zvbi`, `tti_`) or a changed browser fixture is imported by a teletext spec.
-  Playback, Next, FFmpeg, shared UI, translations and broad build/CI inputs no
-  longer select them; the selected suites themselves are not shortened. The
-  weekly full run and the manual `teletext_only` dispatch keep covering
-  teletext for other changes. The only exception is `teletext-decoder-health`
-  for source-storage changes, whose provider Health scenarios no other spec
-  proves. When a teletext change selects them:
-- Teletext browser tests: whole authoring, editor and runtime specs, including
-  explicit cross-family and shared dependencies. Crate membership alone does
-  not select them. Shared hydration selects every affected browser family;
-  source Health also retains the provider assertions in `teletext-decoder-health`.
-  Native teletext inputs retain the required Level 1.5 Rust job. Experimental
-  Level 2.5 remains an explicit optional dispatch.
+- The **Teletext 1.5** Rust job runs for teletext changes. The selector also
+  reports affected base teletext specs, including cross-family consumers and
+  the provider assertions in `teletext-decoder-health`. Heavy and full
+  qualification execute the base suite in both browsers. Level 2.5 requires
+  an explicit optional dispatch.
+- **Automatic PR browser check.** Changes to admin pages, shared controls,
+  served web assets, the web build or locked hydration dependencies select one Chromium case from
+  `hydration-startup.spec.ts`. It opens `/settings/addons`, withholds idle
+  callbacks and clicks Save to verify the hydrated form handles invalid input.
+  It is required by `CI ok` when selected. Other ordinary PRs skip Playwright.
 - `Next engine`: runtime/transport and shared pipeline inputs. The audited
   native audio-filter helpers do not select Next merely through FFmpeg crate
   membership; unknown reach still selects broad coverage.
-- General Playwright specs: the specs of the touched admin pages, crates or
-  explicitly owned service modules, changed specs themselves and direct or
-  transitive consumers of a changed helper, plus a hydration smoke set. Unknown
-  helper reach selects all required browsers. Whole specs preserve serial groups.
+- Preflight reports the affected general and teletext specs for targeted
+  investigation and manual testing. A long list of affected specs still
+  schedules at most the single automatic smoke. The full browser suites run
+  during Heavy and full qualification.
 - Admin page ownership is read from the sources by
   [`scripts/ci-browser-evidence.py`](scripts/ci-browser-evidence.py), not from
   a hand table. A spec belongs to the page modules whose routes it (or a helper
@@ -879,6 +899,8 @@ run after the original failure, including both TCP publication cases.
 ```bash
 gh workflow run ci.yml --ref <branch> -f runner=self-hosted -f browser_only=both
 # Use browser_only=chromium or browser_only=firefox to recover just one project.
+# Run the general Playwright suite on demand in both browsers:
+gh workflow run ci.yml --ref <branch> -f browser_only=both -f browser_case_set=general
 # Retry only the error-slate and real H.264/AAC preview cases:
 gh workflow run ci.yml --ref <branch> -f runner=self-hosted \
   -f browser_only=chromium -f browser_case_set=channel-preview
@@ -903,8 +925,8 @@ browser and external-client prerequisites remain unchanged; listed cases are
 not necessarily executed when those prerequisites are absent. Other authoring,
 editor and already-passing lifecycle cases are excluded. Each set runs
 through the existing matrix with `max-parallel: 1`, preserving serial execution
-and avoiding resource contention between browser projects. Normal CI runs all
-six general/1.5/2.5 browser jobs. The `CI (Browser recovery)` title identifies
+and avoiding resource contention between browser projects. Heavy and full qualification require four
+general/1.5 browser jobs. Level 2.5 is available by explicit dispatch. The `CI (Browser recovery)` title identifies
 partial evidence and cannot suppress full CI through Preflight. Its
 browser-specific
 concurrency group preserves other running gates and case sets. On a shared host, wait for an
@@ -1290,9 +1312,9 @@ ERSATZRS_SITE_ROOT=target/site \
   scripts/release/verify-web-bundle.sh
 ```
 
-For a deeper, browser-level check, normal CI runs the full Playwright admin E2E
-suite by default through `scripts/e2e/playwright-e2e.sh`, as one job per
-Playwright project (see [TEST.md](TEST.md)). The wrapper first regenerates `public/bundle.css` with the
+Heavy and full qualification run the required Playwright admin E2E suites
+through `scripts/e2e/playwright-e2e.sh`, as one job per
+suite and browser (see [TEST.md](TEST.md)). The wrapper first regenerates `public/bundle.css` with the
 pinned Stylance CLI, because a clean checkout paired with a persistent Cargo
 target can reuse the web build-script result without recreating that generated
 file. After `cargo leptos build`, it synchronizes the complete authoritative
