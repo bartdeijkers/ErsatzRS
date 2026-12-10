@@ -43,7 +43,7 @@ async fn routers_with_pool() -> (
         ersatzrs_infra::db::DatabaseBackend::Sqlite,
         crate::host::state::SystemStartup {
             database_ready: true,
-            schema_status: Default::default(),
+            schema_status: ersatzrs_infra::db::DatabaseSchemaStatus::default(),
         },
         ersatzrs_ffmpeg::FfmpegRuntimeReport::for_tests(),
         uuid::Uuid::nil(),

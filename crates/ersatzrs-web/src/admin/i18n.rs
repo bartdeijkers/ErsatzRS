@@ -6723,12 +6723,23 @@ fn javascript_audio_health_message(language: UiLanguage, message: &str, brief: &
         )
 }
 
-fn runtime_health_message(
+fn static_health_message(
     language: UiLanguage,
     title: &str,
     message: &str,
     brief: &str,
 ) -> Option<&'static str> {
+    for (check, key) in [
+        (
+            "SQLite Connection Defaults",
+            TextKey::HealthSqliteDefaultsOk,
+        ),
+        ("Search Projection", TextKey::HealthSearchProjectionOk),
+    ] {
+        if title == check && message == text(UiLanguage::English, key) {
+            return Some(text(language, key));
+        }
+    }
     let key = match (title, message, brief) {
         ("FFmpeg Capabilities", _, "AV1 output requires native HLS") => {
             TextKey::Av1OutputCompatibility
@@ -7231,17 +7242,6 @@ pub fn health_check_message_text(
     } else {
         message
     };
-    for (check, key) in [
-        (
-            "SQLite Connection Defaults",
-            TextKey::HealthSqliteDefaultsOk,
-        ),
-        ("Search Projection", TextKey::HealthSearchProjectionOk),
-    ] {
-        if title == check && displayed_message == text(UiLanguage::English, key) {
-            return text(language, key).to_owned();
-        }
-    }
     if let Some(localized) =
         jellyfin_stream_indexes_health_message(language, title, displayed_message)
     {
@@ -7255,7 +7255,7 @@ pub fn health_check_message_text(
         return localized;
     }
     if let Some(localized) =
-        runtime_health_message(language, title, displayed_message, brief_message)
+        static_health_message(language, title, displayed_message, brief_message)
     {
         return localized.to_owned();
     }
