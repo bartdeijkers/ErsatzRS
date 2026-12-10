@@ -684,6 +684,13 @@ def select(paths, members=None, specs=None, importers=importers, root=ROOT, adde
                 teletext(TELETEXT_SPECS, True)
             else:
                 everything(f"{path}: shared/unmapped web runtime")
+        elif path in (
+            "crates/ersatzrs-addon-contract/src/teletext_pages_request.rs",
+            "crates/ersatzrs-addon-contract/src/teletext_pages_request_tests.rs",
+            "crates/ersatzrs-addon-contract/tests/teletext_pages_request.rs",
+        ):
+            # The host sends this request to a teletext page producer.
+            teletext(TELETEXT_SPECS, True)
         elif owner == "teletext":
             teletext(TELETEXT_SPECS, True)
             playback()
