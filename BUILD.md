@@ -676,6 +676,9 @@ pull request's changed paths to work:
 - `Next engine`: runtime/transport and shared pipeline inputs. The audited
   native audio-filter helpers do not select Next merely through FFmpeg crate
   membership; unknown reach still selects broad coverage.
+  Changes confined to the add-on teletext page request or its existing tests
+  select the contract crate, its Rust reverse dependents and Teletext 1.5.
+  Changes to the shared add-on manifest or remote-stream contract also select Next.
 - Preflight reports the affected general and teletext specs for targeted
   investigation and manual testing. A long list of affected specs still
   schedules at most the automatic standard smoke set. The full browser suites run

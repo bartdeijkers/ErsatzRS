@@ -484,6 +484,28 @@ class DomainSelection(unittest.TestCase):
         for module in evidence.route_modules():
             self.assertTrue((ROOT / module).is_file(), module)
 
+    def test_addon_page_requests_select_teletext_and_reverse_dependents(self):
+        crate = "ersatzrs-addon-contract"
+        for module in ("src/teletext_pages_request.rs", "src/teletext_pages_request_tests.rs",
+                       "tests/teletext_pages_request.rs"):
+            with self.subTest(module=module):
+                result = select(f"crates/{crate}/{module}")
+                self.assertEqual(result["rust_packages"], [crate])
+                self.assertEqual(domains.nextest_filter(result["rust_packages"], MEMBERS),
+                                 "rdeps(ersatzrs-addon-contract)")
+                self.assertTrue(result["teletext_rust"])
+                self.assertIn("teletext-guide-authoring-flow", result["teletext_specs"])
+                self.assertFalse(result["next"])
+                self.assertFalse(domains.build_products(result)["smoke_server"])
+
+    def test_shared_addon_inputs_keep_next_even_with_a_page_request_change(self):
+        src = "crates/ersatzrs-addon-contract/src/"
+        for module in ("remote_stream_retained_play.rs", "lib.rs"):
+            with self.subTest(module=module):
+                self.assertTrue(select(src + module)["next"])
+                mixed = select(src + "teletext_pages_request.rs", src + module)
+                self.assertTrue(mixed["next"] and mixed["teletext_rust"])
+
     def test_teletext_and_next_paths_select_their_jobs(self):
         teletext = select("crates/ersatzrs-infra/src/addon_teletext_command.rs")
         self.assertTrue(teletext["teletext_rust"] and teletext["teletext_browser"])

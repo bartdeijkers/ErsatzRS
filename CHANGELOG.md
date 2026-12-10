@@ -28,6 +28,8 @@ release section when tagging a release.
   built-in scripts are updated at startup.
 ### Changed
 
+- PRs confined to the add-on teletext page request and its tests skip the Next
+  engine job while retaining Rust consumer tests and Teletext 1.5 coverage.
 - Documentation-only pushes and ordinary pull requests skip Clippy. Ordinary
   ready PRs run the standard Chromium smoke set (route contract, hydration
   startup and every island route) for admin UI or hydration changes. Wider
