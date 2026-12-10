@@ -1293,12 +1293,18 @@ fn localized(values: &BTreeMap<String, String>) -> String {
 
 fn permissions_view(capabilities: &[String], permissions: &AddonPermissions) -> AnyView {
     let capabilities = format!("{}: {}", tr(TextKey::Capabilities), capabilities.join(", "));
+    let access = yes_no(permissions.media_read);
+    let media = if permissions.sidecar_suffixes.is_empty() {
+        access.to_owned()
+    } else {
+        format!("{access} ({})", permissions.sidecar_suffixes.join(", "))
+    };
     view! {
         <div class=style::permissions data-testid="addon-permissions">
             <h3>{tr(TextKey::Permissions)}</h3>
             <HelpDisclosure title=tr(TextKey::TechnicalDetails)><p>{capabilities}</p></HelpDisclosure>
             <p>{format!("{}: {}", tr(TextKey::AddonPermissionNetworkHelp), value_or_no(&permissions.network_hosts))}</p>
-            <p>{format!("{}: {}", tr(TextKey::AddonPermissionMediaHelp), yes_no(permissions.media_read))}</p>
+            <p>{format!("{}: {}", tr(TextKey::AddonPermissionMediaHelp), media)}</p>
             <p>{format!("{}: {}", tr(TextKey::AddonPermissionFfmpegHelp), yes_no(permissions.managed_ffmpeg))}</p>
             <p>{format!("{}: {}", tr(TextKey::AddonPermissionCommandHelp), value_or_no(&permissions.external_commands))}</p>
             <p data-testid="addon-tool-update-permission">{format!("{}: {}", tr(TextKey::AddonToolUpdatePermission), value_or_no(&permissions.tool_update))}</p>

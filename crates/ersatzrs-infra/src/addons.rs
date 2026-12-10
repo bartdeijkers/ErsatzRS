@@ -3291,6 +3291,13 @@ fn added_permissions(previous: &AddonManifest, next: &AddonManifest) -> Option<S
             .filter(|command| !previous_commands.contains(command.as_str()))
             .map(|command| format!("external command {command}")),
     );
+    added.extend(
+        next.permissions
+            .sidecar_suffixes
+            .iter()
+            .filter(|suffix| !previous.permissions.sidecar_suffixes.contains(suffix))
+            .map(|suffix| format!("media sidecar {suffix}")),
+    );
     if next.permissions.media_read && !previous.permissions.media_read {
         added.push("media read access".to_owned());
     }
@@ -3681,6 +3688,17 @@ async fn complete_addon_command(
         runtime,
     )?;
     check_resolution_fence(fence)?;
+    if matches!(operation, "pages" | "check")
+        && installation.manifest.permissions.media_read
+        && installation
+            .manifest
+            .has_capability(ersatzrs_addon_contract::CAPABILITY_MEDIA_SIDECARS_V1)
+    {
+        environment.insert(
+            "ERSATZRS_ADDON_SIDECAR_SUFFIXES".into(),
+            installation.manifest.permissions.sidecar_suffixes.join(","),
+        );
+    }
     if operation == "pages"
         && installation
             .manifest

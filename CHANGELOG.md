@@ -54,6 +54,8 @@ release section when tagging a release.
 
 ### Added
 
+- Media-reading add-ons can declare their sidecar file extensions. For the on-air segment of a teletext channel, the host supplies matching local companion files after a library scan, including after a fresh install.
+
 - The jukebox request page that viewers open from the channel's QR code now
   speaks the viewer's language, asks them to confirm the video before
   requesting it, and follows each request in four plain steps (received,
