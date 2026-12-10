@@ -62,7 +62,7 @@ mod tests {
         let identity = json!({"playout_id":1,"first_item_id":2});
         let segment = |id, from, to| {
             json!({"item_id":id, "media_item_id":id, "start":from,
-            "finish":to,"in_point_milliseconds":0,"out_point_milliseconds":1800000})
+            "finish":to,"in_point_milliseconds":0,"out_point_milliseconds":1_800_000})
         };
         let programme = json!({"identity":identity,"start":start,"stop":stop,"title":"Same title",
             "custom_title":null,"sub_title":null,"description":null,
