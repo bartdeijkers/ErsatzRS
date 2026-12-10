@@ -10,8 +10,11 @@ updates:
     patterns: ["*"]
     multi-ecosystem-group: dependency-rollup
   - package-ecosystem: github-actions
-    directory: /
+    directories:
+      - /
+      - "/.github/actions/*"
     patterns: ["*"]
     multi-ecosystem-group: dependency-rollup
     ignore:
+      # The toolchain maintainer reviews this SHA with each Rust update (BUILD.md).
       - dependency-name: dtolnay/rust-toolchain

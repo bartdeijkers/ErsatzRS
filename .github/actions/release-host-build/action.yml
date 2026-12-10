@@ -19,7 +19,7 @@ runs:
       run: |
         # WSL bash cannot execute GitHub Actions' Windows temp script paths.
         "C:\Program Files\Git\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-    - uses: dtolnay/rust-toolchain@master
+    - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
       with:
         toolchain: "1.100.1"
         targets: ${{ inputs.target }}
@@ -30,7 +30,7 @@ runs:
       shell: bash
       run: cargo install cross --locked
     - name: Download web assets
-      uses: actions/download-artifact@v8
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
       with:
         name: web-assets
         path: release-web-assets

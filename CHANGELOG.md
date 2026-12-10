@@ -23,6 +23,13 @@ release section when tagging a release.
   built-in scripts are updated at startup.
 ### Changed
 
+- Documentation-only pushes and ordinary pull requests skip Clippy. Ordinary
+  ready PRs run one Chromium smoke for admin UI or hydration changes. Wider
+  browser coverage runs on demand, in Heavy checks and in full qualification. CI now
+  checks Next worker advisories before building candidates, and Next playback
+  can run alongside browser tests. Job summaries link failures and show slow
+  tests. External Actions are pinned to exact revisions.
+
 - Ready pull requests that require heavy checks build and test their revision in one workflow, including affected Next candidate packages.
 
 - The managed Next runtime is now `0.2.10-082ecb35-ersatzrs.2`: the same

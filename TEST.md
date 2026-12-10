@@ -28,12 +28,12 @@ References:
 
 ## What runs where
 
-- **CI (every push and PR)**: the SQLite test layers,
-  `cargo xtask architecture-lint`, and
-  `cargo xtask hydration-lint -p ersatzrs-web`. The browser island
-  hydration smoke also runs in CI when the
-  diff touches web, Leptos, E2E, workflow, Cargo, Node, or hydration policy
-  files.
+- **CI** selects checks from the event and the complete diff. A documentation-only
+  PR runs policy checks and skips Clippy. Code PRs run the selected Rust
+  and integration checks. An ordinary ready PR that touches the admin UI or
+  hydration also runs one Chromium smoke. Heavy and full verification cover
+  both browsers.
+  See [CI lanes](BUILD.md#ci-lanes) for triggers, selection and release evidence.
 - **Focused/local dev**: use `./run.sh test -p <crate>` as the required runner
   and append a test filter when one regression is sufficient. Agent command
   hooks reject direct `cargo test` invocations. The
@@ -548,8 +548,9 @@ another local Leptos build cannot replace the candidate's hydration assets.
 
 Because that single worker is a correctness requirement rather than a tuning
 choice, CI runs the wrapper separately per selected suite and browser. Ready
-PRs run relevant whole specs in Chromium. Weekly/full release-candidate CI
-retains general and Level 1.5 suites in Chromium and Firefox; Level 2.5 remains
+PRs run one Chromium case for admin UI or hydration changes. Use focused
+dispatch for additional browser coverage. Heavy, weekly and full release-candidate
+CI run the general and Level 1.5 suites in Chromium and Firefox; Level 2.5 remains
 an explicit optional dispatch. See [CI domain selection](BUILD.md#ci-lanes)
 for ownership, conservative fallback and product requirements.
 Each job invokes the wrapper
@@ -608,8 +609,8 @@ This is the durable guard against the recurring class of regression where a
 shell-level island, a shared primitive, the router, or a Cargo dependency
 aborts hydration and silently kills the click handlers on otherwise-unrelated
 pages (e.g. the stop/delete buttons on `/channels`, refresh/row-select on
-`/playouts`). The default CI Playwright job includes this spec in both
-configured browser projects; run the narrower smoke manually before every
+`/playouts`). Heavy and full qualification include this spec in both
+browser projects; run the narrower smoke manually before every
 release and before closing broad admin UI hydration work:
 
 ```bash

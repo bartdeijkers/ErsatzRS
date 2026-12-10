@@ -19,6 +19,9 @@ on:
           - github-hosted
   workflow_call:
     inputs:
+      audited_sha:
+        description: Revision whose row305 lockfile passed the calling Format job
+        type: string
       candidate:
         type: string
         default: row305
@@ -28,7 +31,18 @@ on:
 permissions:
   contents: read
 jobs:
+  audit:
+    name: Audit worker lockfile
+    if: inputs.audited_sha != github.sha || inputs.candidate != 'row305'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/audit-next-worker
+        with:
+          manifest: ${{ inputs.candidate == 'jukebox' && 'scripts/release/next-patches/jukebox/manifest-jukebox.json' || 'scripts/release/next-patches/row305/manifest.json' }}
   package:
+    needs: audit
+    if: ${{ !cancelled() && (needs.audit.result == 'success' || (needs.audit.result == 'skipped' && inputs.candidate == 'row305' && inputs.audited_sha == github.sha)) }}
     name: Candidate ${{ matrix.rid }}
     strategy:
       max-parallel: 1
@@ -52,14 +66,14 @@ jobs:
     steps:
       # The packaging steps read only scripts/ and docker/. A full checkout
       # exceeds the Windows path limit on hosted runners.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           sparse-checkout: |
             scripts
             docker
       # The self-hosted Windows runner cannot install a tool-cache Python
       # without administrator rights; use its installed Python as release.yml does.
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         if: ${{ !(matrix.rid == 'win-x64' && inputs.pool != 'github-hosted') }}
         with:
           python-version: '3.12'
@@ -82,7 +96,7 @@ jobs:
           $pythonDirectory | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       # The self-hosted Windows runner has no rustup on its service PATH; set it
       # up as release.yml does. The build step installs the pinned compiler.
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         if: ${{ matrix.rid == 'win-x64' && inputs.pool != 'github-hosted' }}
         with:
           toolchain: "1.100.1"
@@ -91,27 +105,6 @@ jobs:
           mkdir -p candidate-source candidate-packages
           url=$(python -c 'import json,os; print(json.load(open(os.environ["REVIEW"]))["source_archive_url"])')
           curl -fsSL --retry 3 "$url" -o candidate-source/source.tar.gz
-      - name: Install the worker advisory checker
-        if: matrix.rid == 'linux-x64' && inputs.pool == 'github-hosted'
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-deny@0.21.0
-      # install-action waits for a sudo prompt on the self-hosted runner. Build
-      # the pinned checker into a job-local root, leaving the runner's own
-      # cargo-deny for the CI Cargo deny job untouched.
-      - name: Build the worker advisory checker
-        if: matrix.rid == 'linux-x64' && inputs.pool != 'github-hosted'
-        run: |
-          root="$RUNNER_TEMP/candidate-cargo-deny"
-          cargo install cargo-deny --version 0.21.0 --locked --root "$root"
-          echo "$root/bin" >> "$GITHUB_PATH"
-      - name: Audit the new worker lockfile
-        if: matrix.rid == 'linux-x64'
-        run: |
-          python scripts/release/prepare-next-source.py --source-archive candidate-source/source.tar.gz \
-            --output candidate-audit --manifest "$REVIEW"
-          cd candidate-audit
-          cargo deny --locked check advisories
       - name: Build and execute the Linux worker
         if: matrix.rid != 'win-x64'
         run: |
@@ -163,7 +156,7 @@ jobs:
           python scripts/release/package-next-source.py --manifest "$REVIEW" --rid "$RID" \
             --payload candidate-payload --source-provenance candidate-payload/ersatzrs-source.json \
             --rustc "$(tr -d '\r' < candidate-payload/rustc-version.txt)" --output candidate-packages
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ env.REVIEW == 'scripts/release/next-patches/jukebox/manifest-jukebox.json' && 'next-jukebox' || 'next-row305' }}-${{ matrix.rid }}
           path: candidate-packages/

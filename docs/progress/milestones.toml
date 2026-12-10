@@ -41356,7 +41356,7 @@ acceptance = '''
 Maintainer approval 2026-11-11: implement the reviewed CI advice and retain this
 finite completion list across context compaction.
 CIS-01: development pushes and drafts run format, full workspace/all-target
-Clippy, Cargo deny, commit lint and documentation checks without test archives,
+Clippy for changes outside documentation, Cargo deny, commit lint and documentation checks without test archives,
 server/WASM builds or runtime suites. Avoid duplicate push/PR execution; cancel
 superseded work per branch without cancelling independent full qualification.
 Keep inexpensive checks available independently of the heavy runner queue.
@@ -41369,6 +41369,10 @@ broad within a proven domain, and global/unknown-domain impact stays full.
 Mappings are repository-owned and regression-tested, never arbitrary PR labels
 or agent assertions. New/deleted inputs remain broad until reviewed. Never drop
 a known affected test to satisfy a time budget. Count compile and queue costs.
+Maintainer amendment 2026-12-09: ordinary ready PRs run exactly one Chromium
+smoke for admin UI or hydration changes. Other browser checks run on request,
+in Heavy checks and during existing full qualification. A passing PR smoke
+leaves all four full browser suites pending for qualification.
 CIS-03: merges run small checks and verify prior exact-tree PR evidence; no
 automatic full-suite fallback after merge. Untested integrations/direct pushes
 must be explicitly identified and require PR verification before release.
@@ -41482,6 +41486,29 @@ The 15-30 minute cohort goal and historical DCI/BSE open evidence remain open.
 Remaining mandatory evidence for CIS-04: the first Full verification run, by
 maintainer decision the scheduled run of Monday 2026-11-16 01:00 UTC (no manual
 dispatch); record its outcome, required jobs and timing, then close CIS-04.
+
+2026-12-09 maintainer amendment to CIS-01: ordinary documentation-only changes
+skip Clippy. An unknown or mixed diff retains it. Full qualification includes
+workspace/all-target Clippy. Contributor guides retain their other selected checks.
+Heavy checks run 48325525007 is the performance reference: 387.7 minutes elapsed,
+267.0 summed runner minutes, with Next starting 358.2 minutes after the run began.
+The early candidate audit passed the current row305 lockfile and rejected the
+lockfile from failed run 48266997834. The local workflow now gates application and
+candidate builds on that audit and releases ordinary Next when its build is ready.
+The authoring proof sets the host language once per locale for both channels.
+Concurrent authoring page loads produced intermittent unavailable previews in the
+local trial, so both pages are checked sequentially. The two restart scenarios
+capture independent real streams concurrently and retain their programme-boundary
+and output assertions.
+Local verification: 224 CI regression tests passed. All eight Chromium/Firefox
+authoring variants passed with nine cultures. Summed case times were 546.7s
+and 936.4s, versus 557.9s and 881.2s in the Heavy reference. The two Chromium
+restart cases passed in 154.0s and 175.8s versus 199.5s each in the reference.
+The future-scope restart also passed in 176.2s after the capture helper was
+adjusted to finish both streams before propagating a failure from either one.
+These are different executions and do not establish a workflow speedup.
+Observe actual scheduling and time to first failure in the next applicable GitHub
+run; the reference predates these changes.
 '''
 
 

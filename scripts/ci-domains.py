@@ -3,8 +3,8 @@
 
 The pull request lane runs only what a change can break: the Rust tests of the
 touched crates and every crate that depends on them, the Teletext and Next jobs
-when their domain is touched, and the Playwright specs of the touched admin
-pages plus a small hydration smoke set. Page ownership is read from the
+when their domain is touched, and one Chromium smoke for admin UI or hydration
+changes. The selection also reports affected specs. Page ownership is read from the
 sources (scripts/ci-browser-evidence.py): a spec belongs to the page modules
 whose routes it names, and a shared module to the pages that use its public
 items. A server-function module without a reviewed area selects the pages
@@ -25,6 +25,7 @@ import posixpath
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,7 +43,7 @@ _evidence_spec.loader.exec_module(_evidence)
 EVERYTHING = (
     "Cargo.toml", "Cargo.lock", "rust-toolchain*", ".cargo/*", ".config/*", "deny.toml",
     "package.json", "package-lock.json", "playwright.config.ts", "tsconfig*.json",
-    ".github/workflows/ci.yml", ".github/workflows/ci-fast.yml",
+    ".github/workflows/ci.yml", ".github/workflows/ci-fast.yml", ".github/workflows/next-candidate-packages.yml",
     ".github/workflows/full-verification.yml", ".github/workflows/heavy-checks.yml", ".github/workflows/qualify-host-packages.yml", ".github/workflows/release.yml", ".github/actions/*", "scripts/ci-*", "scripts/e2e/*", "scripts/release/*", "scripts/calibration/*",
     "run.sh", "run.ps1", "run.cmd", "assets/*", "migrations/*",
     # Foundation crates every other crate builds on.
@@ -162,6 +163,51 @@ def documentation_path(path):
             or "/" not in path and path.endswith(".md"))
 
 
+def clippy_docs_only(paths):
+    # Skill mirrors and package readmes have contract tests of their own.
+    # Only exempt their documentation from linting, keeping those tests selected.
+    guides = {".github/copilot-instructions.md", ".github/pull_request_template.md",
+              "scripts/e2e/README.md", "docker/smoke/README.md", "crates/ersatzrs-addon-contract/README.md"}
+    for path in paths:
+        if path.endswith(".rs") or Path(path).name in {"Cargo.toml", "Cargo.lock"}:
+            return False
+        if documentation_path(path) or path in guides:
+            continue
+        if not (path.startswith(("skills/", ".agents/skills/")) and path.endswith(".md")):
+            return False
+    return bool(paths)
+
+
+# Direct inputs to the admin UI, its served WASM bundle and the smoke itself.
+# Backend ownership can suggest broader specs without scheduling a PR browser.
+PR_SMOKE_PATHS = (
+    WEB_SRC + "admin/*", "crates/ersatzrs-web/public/*", WEB_SRC + "lib.rs",
+    WEB_SRC + "host/router.rs", WEB_SRC + "host/assets.rs", "crates/ersatzrs-web/build.rs",
+    "crates/ersatzrs-web/Cargo.toml", ".cargo/config.toml", ".github/actions/release-web-assets/*",
+    "scripts/release/verify-web-bundle.sh", "scripts/e2e/hydration-smoke.sh", "tests/e2e/hydration.ts",
+    "tests/e2e/hydration-startup.spec.ts",
+)
+
+
+def needs_pr_smoke(paths, root, base_text):
+    if any(matches(path, PR_SMOKE_PATHS) for path in paths):
+        return True
+    if "Cargo.lock" not in paths:
+        return False
+
+    # A lockfile-only upgrade can change the code shipped in the WASM bundle.
+    # Compare hydration packages so unrelated dependency updates stay browser-free.
+    def hydration_packages(source):
+        return [package for package in tomllib.loads(source)["package"]
+                if matches(package["name"], ("leptos*", "wasm-bindgen*", "server_fn*", "web-sys",
+                                             "js-sys", "tachys", "hydration_context", "reactive_graph"))]
+
+    before = base_text("Cargo.lock") if base_text else None
+    if before is None or not (root / "Cargo.lock").is_file():
+        return True
+    return hydration_packages(before) != hydration_packages((root / "Cargo.lock").read_text())
+
+
 def presentation_wrapper(path, root=ROOT):
     relative = path.removeprefix(WEB_SRC + "admin/pages/")
     if relative not in PRESENTATION_WRAPPERS:
@@ -278,8 +324,10 @@ def select(paths, members=None, specs=None, importers=importers, root=ROOT, adde
     specs = spec_names() if specs is None else specs
     general = [s for s in specs if re.search(_suites.browser_filter("general"), s + ".spec.ts")]
     base = [s for s in specs if re.search(_suites.browser_filter("1.5"), s + ".spec.ts")]
-    out = dict(everything=False, rust_packages=set(), teletext_rust=False, teletext_browser=False,
-               next=False, general_specs=set(), teletext_specs=set(), domains=set(), reasons=[])
+    out = dict(everything=False, docs_only=clippy_docs_only(paths),
+               pr_smoke=needs_pr_smoke(paths, root, base_text),
+               rust_packages=set(), teletext_rust=False,
+               teletext_browser=False, next=False, general_specs=set(), teletext_specs=set(), domains=set(), reasons=[])
     teletext_change = False
     # Non-teletext behavior that only a base teletext spec proves stays selected.
     kept_teletext_specs = set()
@@ -714,7 +762,7 @@ def build_products(selection):
     """Demand follows consumers, including helpers inside each required product."""
     return {
         "rust": bool(selection["rust_packages"] or selection["next"] or selection["teletext_rust"]),
-        "web": bool(selection["general_specs"] or selection["teletext_specs"]),
+        "web": bool(selection["pr_smoke"] or selection["general_specs"] or selection["teletext_specs"]),
         "smoke_server": selection["next"],
     }
 
@@ -773,12 +821,19 @@ def revision_text(revision):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("command", choices=("select", "closure", "archive-targets"))
-    parser.add_argument("files", type=Path, help="changed paths (select) or cargo metadata JSON (closure)")
+    parser.add_argument("command", choices=("select", "closure", "archive-targets", "docs-only"))
+    parser.add_argument("files", type=Path, help="changed paths (select), base revision (docs-only), or cargo metadata JSON")
     parser.add_argument("packages", nargs="*", help="closure: the packages to close over")
     parser.add_argument("--added-files", type=Path, help="new paths from the complete PR diff")
     parser.add_argument("--base-rev", help="revision holding the files as they were before the change")
     args = parser.parse_args()
+    if args.command == "docs-only":
+        # Compare both sides of renames. Empty and unknown ranges require Clippy.
+        changed = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z",
+                                           str(args.files), "HEAD", "--"])
+        paths = changed.decode("utf-8", errors="surrogateescape").split("\0")[:-1]
+        print("docs_only=" + str(clippy_docs_only(paths)).lower())
+        return
     if args.command in ("closure", "archive-targets"):
         query = reverse_closure if args.command == "closure" else archive_target_flags
         print(" ".join(query(args.packages, json.loads(args.files.read_text()))))

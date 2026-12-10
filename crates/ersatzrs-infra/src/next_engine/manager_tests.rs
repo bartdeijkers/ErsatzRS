@@ -164,6 +164,14 @@ fn managed_next_manifest_maps_six_exact_packages_and_retains_patch_identity() {
     for patch in value["patches"].as_array().unwrap() {
         let file = patch["file"].as_str().unwrap();
         let retirement = patch["retire_when"].as_str().unwrap();
+        if file == "0014-update-serde-lockfile.patch" {
+            // This patch changes only Cargo.lock. Its retirement depends on both upstream pins.
+            assert_eq!(
+                retirement,
+                "Upstream Next locks serde 1.0.230 or newer and serde_json 1.0.157 or newer."
+            );
+            continue;
+        }
         // This patch carries a regression fixture. Retire it when the upstream
         // suite covers all three cases recorded for that fixture.
         if file == "0013-preserve-xmltv-regression.patch" {

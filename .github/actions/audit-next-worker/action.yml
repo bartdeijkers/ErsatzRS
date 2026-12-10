@@ -1,0 +1,23 @@
+name: Audit Next worker
+description: Check the reviewed and patched worker lockfile before building candidates
+inputs:
+  manifest:
+    description: Reviewed candidate manifest
+    required: true
+outputs:
+  audited_sha:
+    description: Git revision whose worker audit passed
+    value: ${{ steps.audit.outputs.sha }}
+runs:
+  using: composite
+  steps:
+    - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2
+      with:
+        tool: cargo-deny@0.21.0
+    - id: audit
+      shell: bash
+      env:
+        REVIEW: ${{ inputs.manifest }}
+      run: |
+        bash scripts/release/audit-next-worker.sh "$REVIEW"
+        echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"

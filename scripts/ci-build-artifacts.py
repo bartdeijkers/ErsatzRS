@@ -457,7 +457,8 @@ def resume_plan(run, jobs, repository, sha, old_workflow, new_workflow,
     # GitHub can report a skipped reusable workflow in an ordinary full run.
     # Accept only skipped candidate jobs here. Active candidate runs have their
     # own package and runtime evidence and cannot supply ordinary resume proof.
-    candidate_jobs = {"Qualify Next candidate", "Qualify Next candidate / package",
+    candidate_jobs = {"Qualify Next candidate", "Qualify Next candidate / package", "Qualify Next candidate / audit",
+                      "Qualify Next candidate / Audit worker lockfile",
                       *(f"Qualify Next candidate / Candidate {rid}" for rid in
                         ("linux-x64", "linux-arm64", "linux-arm", "win-x64"))}
     required.update(name for name in candidate_jobs
@@ -466,7 +467,7 @@ def resume_plan(run, jobs, repository, sha, old_workflow, new_workflow,
     if pr:
         inventory_ok = (producers == {"Build CI artifacts"}
                         and {"Preflight", "CI ok"} <= set(by_name)
-                        and set(by_name) <= required | producers
+                        and set(by_name) <= required | producers | {"Playwright E2E (smoke, chromium)"}
                         and all(by_name[name].get("run_attempt") == run.get("run_attempt")
                                 for name in ("Build CI artifacts", "Preflight", "CI ok")))
     else:
