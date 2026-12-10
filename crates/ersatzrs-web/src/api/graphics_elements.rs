@@ -65,7 +65,8 @@ pub async fn author(State(state): State<AppState>, Form(fields): Form<Fields>) -
         Err(error) if intent == "preview" => (
             StatusCode::UNPROCESSABLE_ENTITY,
             Html(format!(
-                "<p role=\"alert\">{}</p>",
+                "<p lang=\"{}\" role=\"alert\">{}</p>",
+                language.code(),
                 error_text(language, code(&error))
             )),
         )
@@ -162,7 +163,7 @@ async fn process(
     };
     if intent == "preview" {
         let preview = repository.render_preview(&request).await?;
-        return Ok(Html(format!(r#"<!doctype html><html><head><meta name="viewport" content="width=device-width"><title>{}</title></head><body><p data-graphics-render-time>{}</p><img style="max-width:100%;height:auto;background:repeating-conic-gradient(#bbb 0% 25%,#ddd 0% 50%) 0/16px 16px" alt="{}" src="data:image/png;base64,{}" data-graphics-render-output></body></html>"#,text(language,TextKey::GraphicsRealPreview),escape_html(&preview.local_time),text(language,TextKey::GraphicsRealPreview),STANDARD.encode(preview.png))).into_response());
+        return Ok(Html(format!(r#"<!doctype html><html lang="{}"><head><meta name="viewport" content="width=device-width"><title>{}</title></head><body><p data-graphics-render-time>{}</p><img style="max-width:100%;height:auto;background:repeating-conic-gradient(#bbb 0% 25%,#ddd 0% 50%) 0/16px 16px" alt="{}" src="data:image/png;base64,{}" data-graphics-render-output></body></html>"#,language.code(),text(language,TextKey::GraphicsRealPreview),escape_html(&preview.local_time),text(language,TextKey::GraphicsRealPreview),STANDARD.encode(preview.png))).into_response());
     }
     if intent != "save" && intent != "import" {
         return Err(invalid());

@@ -759,6 +759,10 @@ pub(in crate::admin::server_fns::media_browser) async fn list_all_playlist_group
     use crate::host::state::AppState;
 
     let state = expect_context::<AppState>();
+    let language = crate::admin::server_fns::settings::load_ui_language_for_api(
+        state.application.ports().admin_settings(),
+    )
+    .await?;
     Ok(state
         .application
         .list_playlist_groups()
@@ -767,7 +771,8 @@ pub(in crate::admin::server_fns::media_browser) async fn list_all_playlist_group
         .into_iter()
         .map(|row| PlaylistGroupOption {
             id: row.id,
-            name: row.name,
+            name: crate::admin::i18n::playlist_group_name(language, &row.name, row.is_system)
+                .to_owned(),
         })
         .collect())
 }

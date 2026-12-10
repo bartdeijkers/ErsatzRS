@@ -198,6 +198,13 @@ pub struct FillerSelectRead {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FillerPlaylistGroupRead {
+    pub id: EntityId,
+    pub name: String,
+    pub is_system: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FillerPlaylistRead {
     pub id: EntityId,
     pub name: String,
@@ -212,7 +219,7 @@ pub struct FillerEditorOptionsRead {
     pub television_shows: Vec<FillerSelectRead>,
     pub television_seasons: Vec<FillerSelectRead>,
     pub artists: Vec<FillerSelectRead>,
-    pub playlist_groups: Vec<FillerSelectRead>,
+    pub playlist_groups: Vec<FillerPlaylistGroupRead>,
     pub playlists: Vec<FillerPlaylistRead>,
 }
 
@@ -1081,7 +1088,8 @@ pub async fn get_filler_editor_options(
             .collect(),
         playlist_groups: groups
             .iter()
-            .map(|row| FillerSelectRead {
+            .map(|row| FillerPlaylistGroupRead {
+                is_system: row.is_system,
                 id: row.id,
                 name: row.name.clone(),
             })

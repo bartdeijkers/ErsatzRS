@@ -238,13 +238,13 @@ pub fn LocalLibraryEditorPage() -> impl IntoView {
     let initial = Resource::new(lib_id, |id| async move {
         match id {
             Some(id) => get_local_library_form(id).await,
-            None => Ok(LocalLibraryForm::new_defaults()),
+            None => Ok(LocalLibraryForm::new_defaults(tr(TextKey::NewLocalLibrary))),
         }
     });
 
     view! {
         <Suspense fallback=admin_loading_resource_view>
-            {move || initial.get().map(|result| admin_result_view(result, |initial_form| {
+            {move || initial.get().map(|result| admin_result_view(result.map_err(media_source_error_message), |initial_form| {
                 view! { <LocalLibraryEditorForm initial_form=initial_form/> }.into_any()
             }))}
         </Suspense>

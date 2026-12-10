@@ -6,11 +6,14 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_router::hooks::use_params_map;
 
-use crate::admin::i18n::{delete_failed, media_browser_error_message, tr, TextKey};
+use crate::admin::i18n::{
+    delete_failed, media_browser_error_message, playlist_group_name, tr, use_i18n, TextKey,
+};
 use crate::admin::server_fns::media_browser::{
     create_playlist, create_playlist_group, delete_playlist, delete_playlist_group,
     get_playlist_page, preview_playlist_playout, PlaylistEditorForm, PlaylistEditorOptions,
-    PlaylistItemForm, PlaylistItemOption, PlaylistPageData, PlaylistPreviewRow, PlaylistRow,
+    PlaylistGroupRow, PlaylistItemForm, PlaylistItemOption, PlaylistPageData, PlaylistPreviewRow,
+    PlaylistRow,
 };
 #[cfg(feature = "ssr")]
 use crate::admin::server_fns::media_browser::{get_playlist_editor, get_playlist_editor_options};
@@ -23,6 +26,10 @@ use crate::admin::ui::primitives::{
 
 use crate::admin::ui::primitives::button::CancelLink;
 stylance::import_crate_style!(style, "src/admin/pages/media/playlists.module.css");
+
+fn group_display_name(group: &PlaylistGroupRow) -> String {
+    playlist_group_name(use_i18n(), &group.name, group.is_system).to_owned()
+}
 
 const COLLECTION_TYPE_COLLECTION: i32 = 0;
 const COLLECTION_TYPE_TELEVISION_SHOW: i32 = 1;
@@ -209,7 +216,7 @@ fn PlaylistsIsland(initial_page: PlaylistPageData) -> impl IntoView {
                                         }
                                     >
                                         {page.groups.iter().map(|group| view! {
-                                            <option value=group.id.to_string()>{group.name.clone()}</option>
+                                            <option value=group.id.to_string()>{group_display_name(group)}</option>
                                         }).collect_view()}
                                     </select>
                                 </div>
@@ -243,7 +250,7 @@ fn PlaylistsIsland(initial_page: PlaylistPageData) -> impl IntoView {
                                 <div class=style::playlist_tree>
                                     {page.groups.into_iter().map(|group| {
                                         let group_id = group.id;
-                                        let group_name = group.name.clone();
+                                        let group_name = group_display_name(&group);
                                         let group_name_for_delete = group.name.clone();
                                         let disabled = group.is_system;
                                         view! {

@@ -3,8 +3,6 @@
 //! The page stays server-rendered: all actions are ordinary links, so there is
 //! no island or JavaScript-only fallback to keep in sync.
 
-use std::collections::BTreeMap;
-
 use ersatzrs_addon_contract::AddonMediaListOptionDefinition;
 use ersatzrs_domain::{
     AddonMediaListContentKind, AddonMediaListItemAvailability, AddonMediaListOptionValue,
@@ -13,7 +11,9 @@ use ersatzrs_domain::{
 use leptos::prelude::*;
 use leptos_router::hooks::use_params_map;
 
-use crate::admin::i18n::{episode_display_subtitle, text, tr, use_i18n, TextKey, UiLanguage};
+use crate::admin::i18n::{
+    episode_display_subtitle, manifest_text, text, tr, use_i18n, TextKey, UiLanguage,
+};
 use crate::admin::server_fns::media_browser::{
     get_remote_stream_details, RemoteStreamChannelRow, RemoteStreamChapterRow,
     RemoteStreamDetailRow, RemoteStreamOwnerRow, RemoteStreamPlaybackHealthStatusRow,
@@ -307,10 +307,10 @@ fn owner_card(owner: RemoteStreamOwnerRow, language: UiLanguage) -> AnyView {
                 .iter()
                 .filter_map(|definition| {
                     let value = owner.published_effective_options.get(&definition.key)?;
-                    let label = localized_option_text(&definition.label, language)
+                    let label = manifest_text(&definition.label, language)
                         .unwrap_or(&definition.key)
                         .to_owned();
-                    let description = localized_option_text(&definition.description, language)
+                    let description = manifest_text(&definition.description, language)
                         .unwrap_or_default()
                         .to_owned();
                     Some((
@@ -432,28 +432,6 @@ const fn track_kind_text_key(kind: i32) -> TextKey {
     }
 }
 
-fn localized_option_text(values: &BTreeMap<String, String>, language: UiLanguage) -> Option<&str> {
-    values
-        .iter()
-        .find(|(locale, _)| option_locale_matches(locale, language))
-        .or_else(|| {
-            values
-                .iter()
-                .find(|(locale, _)| locale.eq_ignore_ascii_case("en-US"))
-        })
-        .or_else(|| values.iter().next())
-        .map(|(_, value)| value.as_str())
-}
-
-fn option_locale_matches(locale: &str, language: UiLanguage) -> bool {
-    let normalized = locale.trim().to_ascii_lowercase();
-    if language == UiLanguage::English {
-        normalized == "en" || normalized.starts_with("en-")
-    } else {
-        UiLanguage::from_config(&normalized) == language
-    }
-}
-
 fn option_value_text(
     definition: &AddonMediaListOptionDefinition,
     value: &AddonMediaListOptionValue,
@@ -466,7 +444,7 @@ fn option_value_text(
             .choices
             .iter()
             .find(|choice| choice.value == *value)
-            .and_then(|choice| localized_option_text(&choice.label, language))
+            .and_then(|choice| manifest_text(&choice.label, language))
             .map_or_else(|| value.replace('_', " "), str::to_owned),
     }
 }
@@ -475,7 +453,7 @@ fn option_value_text(
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::localized_option_text;
+    use super::manifest_text;
     use crate::admin::i18n::UiLanguage;
 
     #[test]
@@ -485,17 +463,17 @@ mod tests {
             ("nl-NL".to_owned(), "Nederlands".to_owned()),
         ]);
         assert_eq!(
-            localized_option_text(&localized, UiLanguage::Dutch),
+            manifest_text(&localized, UiLanguage::Dutch),
             Some("Nederlands")
         );
         assert_eq!(
-            localized_option_text(&localized, UiLanguage::from_config("de-DE")),
+            manifest_text(&localized, UiLanguage::from_config("de-DE")),
             Some("English")
         );
 
         let first_only = BTreeMap::from([("fr-FR".to_owned(), "Français".to_owned())]);
         assert_eq!(
-            localized_option_text(&first_only, UiLanguage::from_config("de-DE")),
+            manifest_text(&first_only, UiLanguage::from_config("de-DE")),
             Some("Français")
         );
     }

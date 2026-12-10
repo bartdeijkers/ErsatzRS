@@ -229,6 +229,10 @@ pub async fn get_filler_preset_editor_options() -> Result<FillerPresetEditorOpti
     use crate::host::state::AppState;
 
     let state = expect_context::<AppState>();
+    let language = crate::admin::server_fns::settings::load_ui_language_for_api(
+        state.application.ports().admin_settings(),
+    )
+    .await?;
     state
         .application
         .get_filler_editor_options()
@@ -263,7 +267,15 @@ pub async fn get_filler_preset_editor_options() -> Result<FillerPresetEditorOpti
             playlist_groups: options
                 .playlist_groups
                 .into_iter()
-                .map(select_from_read)
+                .map(|row| FillerPresetSelectOption {
+                    id: row.id,
+                    name: crate::admin::i18n::playlist_group_name(
+                        language,
+                        &row.name,
+                        row.is_system,
+                    )
+                    .to_owned(),
+                })
                 .collect(),
             playlists: options
                 .playlists

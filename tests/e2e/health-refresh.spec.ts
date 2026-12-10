@@ -212,7 +212,7 @@ test.describe('shared health results', () => {
         await page.keyboard.press('Enter');
         await expect(page.getByRole('main')).toBeFocused();
         const automatic = page.getByRole('checkbox', { name: 'Update automatically after a media scan' });
-        const row = page.getByRole('row').filter({ has: page.getByText('File Not Found', { exact: true }) });
+        const row = page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'File not found', exact: true }) });
         await expect(row).toBeVisible();
         await expect(row).not.toContainText(`MediaItem ${id}`);
         if (javaScriptEnabled) {

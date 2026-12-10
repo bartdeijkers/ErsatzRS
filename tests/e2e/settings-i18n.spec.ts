@@ -21,6 +21,7 @@ type RouteExpectation = {
 type LanguageExpectation = {
   code: string;
   save: string;
+  frenchOption: string;
   defaultSubtitleLanguage: string;
   fallbackSubtitleLanguage: string;
   routes: RouteExpectation[];
@@ -29,6 +30,7 @@ type LanguageExpectation = {
 const languages: LanguageExpectation[] = [
   {
     code: 'en-us',
+    frenchOption: 'French',
     save: 'Save Settings',
     defaultSubtitleLanguage: 'Default Subtitle Language',
     fallbackSubtitleLanguage: 'Fallback Subtitle Language',
@@ -45,21 +47,18 @@ const languages: LanguageExpectation[] = [
       { path: '/settings/playout', heading: 'Playout', marker: 'Skip Missing Items' },
       { path: '/settings/ui', heading: 'UI', marker: 'Theme' },
       { path: '/settings/xmltv', heading: 'XMLTV', marker: 'XMLTV Time Zone' },
-      // `?view=sources` is load-bearing: the "Add-on repositories" marker
-      // heads the repository list, which the manager renders only in the
-      // Sources view. It used to be a caption in the page header, visible on
-      // every view, so the default route was enough. Every language entry
-      // below points at the same view for the same reason.
+      // Package installation is available in the add-on manager's Sources view.
       {
         path: '/settings/addons?view=sources',
         heading: 'Add-ons',
-        marker: 'Add-on repositories',
+        marker: 'Install from file',
         settingsSave: false,
       },
     ],
   },
   {
     code: 'pl',
+    frenchOption: 'francuski',
     save: 'Zapisz ustawienia',
     defaultSubtitleLanguage: 'Domyślny język napisów',
     fallbackSubtitleLanguage: 'Zapasowy język napisów',
@@ -105,14 +104,15 @@ const languages: LanguageExpectation[] = [
       {
         path: '/settings/addons?view=sources',
         heading: 'Dodatki',
-        marker: 'Repozytoria dodatków',
-        englishMarker: 'Add-on repositories',
+        marker: 'Zainstaluj z pliku',
+        englishMarker: 'Install from file',
         settingsSave: false,
       },
     ],
   },
   {
     code: 'pt-br',
+    frenchOption: 'francês',
     save: 'Salvar configurações',
     defaultSubtitleLanguage: 'Idioma de legenda padrão',
     fallbackSubtitleLanguage: 'Idioma de legenda alternativo',
@@ -158,14 +158,15 @@ const languages: LanguageExpectation[] = [
       {
         path: '/settings/addons?view=sources',
         heading: 'Complementos',
-        marker: 'Repositórios de complementos',
-        englishMarker: 'Add-on repositories',
+        marker: 'Instalar de arquivo',
+        englishMarker: 'Install from file',
         settingsSave: false,
       },
     ],
   },
   {
     code: 'nl',
+    frenchOption: 'Frans',
     save: 'Instellingen opslaan',
     defaultSubtitleLanguage: 'Standaardtaal voor ondertitels',
     fallbackSubtitleLanguage: 'Terugvaltaal voor ondertitels',
@@ -211,14 +212,15 @@ const languages: LanguageExpectation[] = [
       {
         path: '/settings/addons?view=sources',
         heading: 'Add-ons',
-        marker: 'Add-onrepositories',
-        englishMarker: 'Add-on repositories',
+        marker: 'Installeren vanuit bestand',
+        englishMarker: 'Install from file',
         settingsSave: false,
       },
     ],
   },
   {
     code: 'fr-fr',
+    frenchOption: 'français',
     save: 'Enregistrer les paramètres',
     defaultSubtitleLanguage: 'Langue de sous-titres par défaut',
     fallbackSubtitleLanguage: 'Langue de sous-titres de secours',
@@ -264,14 +266,15 @@ const languages: LanguageExpectation[] = [
       {
         path: '/settings/addons?view=sources',
         heading: 'Extensions',
-        marker: 'Dépôts d’extensions',
-        englishMarker: 'Add-on repositories',
+        marker: 'Installer depuis un fichier',
+        englishMarker: 'Install from file',
         settingsSave: false,
       },
     ],
   },
   {
     code: 'de-de',
+    frenchOption: 'Französisch',
     save: 'Einstellungen speichern',
     defaultSubtitleLanguage: 'Standardsprache für Untertitel',
     fallbackSubtitleLanguage: 'Ersatzsprache für Untertitel',
@@ -322,14 +325,15 @@ const languages: LanguageExpectation[] = [
       {
         path: '/settings/addons?view=sources',
         heading: 'Add-ons',
-        marker: 'Add-on-Repositorys',
-        englishMarker: 'Add-on repositories',
+        marker: 'Aus Datei installieren',
+        englishMarker: 'Install from file',
         settingsSave: false,
       },
     ],
   },
   {
     code: 'it-it',
+    frenchOption: 'francese',
     save: 'Salva impostazioni',
     defaultSubtitleLanguage: 'Lingua sottotitoli predefinita',
     fallbackSubtitleLanguage: 'Lingua sottotitoli di riserva',
@@ -341,11 +345,12 @@ const languages: LanguageExpectation[] = [
       { path: '/settings/playout', heading: 'Playout', marker: 'Salta gli elementi mancanti', englishMarker: 'Skip Missing Items' },
       { path: '/settings/ui', heading: 'Interfaccia utente', marker: 'Tema', englishMarker: 'Theme' },
       { path: '/settings/xmltv', heading: 'XMLTV', marker: 'XMLTV Fuso orario', englishMarker: 'XMLTV Time Zone' },
-      { path: '/settings/addons?view=sources', heading: 'Componenti aggiuntivi', marker: 'Repository dei componenti aggiuntivi', englishMarker: 'Add-on repositories', settingsSave: false },
+      { path: '/settings/addons?view=sources', heading: 'Componenti aggiuntivi', marker: 'Installa da file', englishMarker: 'Install from file', settingsSave: false },
     ],
   },
   {
     code: 'es-419',
+    frenchOption: 'francés',
     save: 'Guardar configuración',
     defaultSubtitleLanguage: 'Idioma de subtítulos por defecto',
     fallbackSubtitleLanguage: 'Idioma de subtítulos de respaldo',
@@ -391,14 +396,15 @@ const languages: LanguageExpectation[] = [
       {
         path: '/settings/addons?view=sources',
         heading: 'Complementos',
-        marker: 'Repositorios de complementos',
-        englishMarker: 'Add-on repositories',
+        marker: 'Instalar desde archivo',
+        englishMarker: 'Install from file',
         settingsSave: false,
       },
     ],
   },
   {
     code: 'es-es',
+    frenchOption: 'francés',
     save: 'Guardar configuración',
     defaultSubtitleLanguage: 'Idioma de subtítulos por defecto',
     fallbackSubtitleLanguage: 'Idioma de subtítulos de respaldo',
@@ -444,8 +450,8 @@ const languages: LanguageExpectation[] = [
       {
         path: '/settings/addons?view=sources',
         heading: 'Complementos',
-        marker: 'Repositorios de complementos',
-        englishMarker: 'Add-on repositories',
+        marker: 'Instalar desde archivo',
+        englishMarker: 'Install from file',
         settingsSave: false,
       },
     ],
@@ -500,6 +506,8 @@ test.describe('settings i18n parity', () => {
         await expect(page.locator(ERROR_SURFACE_SELECTOR).filter({ visible: true })).toHaveCount(0);
 
         if (route.path === '/settings/ffmpeg') {
+          await expect(page.locator('select[name="preferred_audio_language_code"] option[value="fre"]'))
+            .toHaveText(language.frenchOption);
           await expect(
             page.getByText(language.defaultSubtitleLanguage, { exact: true }),
           ).toBeVisible();

@@ -2,7 +2,9 @@
 use leptos::prelude::*;
 use leptos_router::hooks::{use_params_map, use_query_map};
 
-use crate::admin::i18n::{channel_streaming_mode_label, tr, TextKey};
+use crate::admin::i18n::{
+    channel_streaming_mode_label, media_language_name, tr, use_i18n, TextKey,
+};
 use crate::admin::server_fns::channels::{
     get_channel_editor_data, ChannelEditorData, ChannelMirrorOption, ChannelSelectOption,
 };
@@ -100,7 +102,11 @@ fn channel_editor_form(initial_data: ChannelEditorData, form_error: String) -> i
         channel_id != 0 && initial_data.playout_count > 0 && initial_form.playout_source == 0;
 
     let number = RwSignal::new(initial_form.number);
-    let name = RwSignal::new(initial_form.name);
+    let name = RwSignal::new(if channel_id == 0 {
+        tr(TextKey::NewChannel).to_owned()
+    } else {
+        initial_form.name
+    });
     let group = RwSignal::new(initial_form.group);
     let categories = RwSignal::new(initial_form.categories);
     let transcode_mode = RwSignal::new(initial_form.transcode_mode);
@@ -568,12 +574,14 @@ fn mirror_channel_options(options: &[ChannelMirrorOption], channel_id: i64) -> V
 }
 
 fn language_options(options: &[ChannelSelectOption]) -> Vec<(String, String)> {
+    let language = use_i18n();
     let mut result = vec![(String::new(), tr(TextKey::NoneOption).to_string())];
-    result.extend(
-        options
-            .iter()
-            .map(|option| (option.value.clone(), option.label.clone())),
-    );
+    result.extend(options.iter().map(|option| {
+        (
+            option.value.clone(),
+            media_language_name(language, &option.value, &option.label),
+        )
+    }));
     result
 }
 

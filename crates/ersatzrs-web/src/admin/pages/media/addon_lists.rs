@@ -363,7 +363,7 @@ async fn upload_metadata_artwork(
     let file = input
         .files()
         .and_then(|files| files.get(0))
-        .ok_or_else(|| "no file was selected".to_owned())?;
+        .ok_or_else(|| tr(TextKey::NoFileSelected).to_owned())?;
     let form_data = FormData::new().map_err(|error| format!("{error:?}"))?;
     form_data
         .append_with_str("list_id", &list_id.to_string())

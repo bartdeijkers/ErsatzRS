@@ -1512,8 +1512,11 @@ mod tests {
                 .await
                 .unwrap()
                 .unwrap();
-            let value: serde_json::Value =
-                serde_json::from_str(&media_item_info_json_from_admin(info).unwrap()).unwrap();
+            let value: serde_json::Value = serde_json::from_str(
+                &media_item_info_json_from_admin(info, crate::admin::i18n::UiLanguage::English)
+                    .unwrap(),
+            )
+            .unwrap();
             assert_eq!(value["Streams"][0]["DvProfile"], 8);
             if light.is_some() {
                 assert_eq!(value["Streams"][0]["Rotation"], 270);

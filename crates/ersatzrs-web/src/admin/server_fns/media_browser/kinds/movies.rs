@@ -664,18 +664,11 @@ pub(in crate::admin::server_fns::media_browser) async fn get_media_item_info_jso
         state.application.ports().admin_settings(),
     )
     .await?;
-    media_item_info_json_from_admin_with_language(info, language)
+    media_item_info_json_from_admin(info, language)
 }
 
 #[cfg(feature = "ssr")]
 pub fn media_item_info_json_from_admin(
-    info: ersatzrs_core::repositories::AdminMediaItemInfo,
-) -> Result<String, ServerFnError> {
-    media_item_info_json_from_admin_with_language(info, crate::admin::i18n::use_i18n())
-}
-
-#[cfg(feature = "ssr")]
-fn media_item_info_json_from_admin_with_language(
     info: ersatzrs_core::repositories::AdminMediaItemInfo,
     language: crate::admin::i18n::UiLanguage,
 ) -> Result<String, ServerFnError> {

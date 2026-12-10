@@ -12,7 +12,7 @@ pub struct RequestTheme {
     pub addon_id: String,
     pub key: String,
     pub name: String,
-    pub addon_name: String,
+    pub addon_names: std::collections::BTreeMap<String, String>,
 }
 
 fn manifest(json: &str) -> Option<AddonManifest> {
@@ -34,11 +34,6 @@ pub async fn request_themes(pool: &DbPool) -> Result<Vec<RequestTheme>> {
         let Some(manifest) = manifest(&json) else {
             continue;
         };
-        let addon_name = manifest
-            .name
-            .get("en-US")
-            .cloned()
-            .unwrap_or_else(|| addon_id.clone());
         for (key, theme) in manifest.jukebox_request_themes {
             if is_jukebox_request_theme_key(&key)
                 && is_safe_jukebox_request_stylesheet(&theme.stylesheet)
@@ -47,7 +42,7 @@ pub async fn request_themes(pool: &DbPool) -> Result<Vec<RequestTheme>> {
                     addon_id: addon_id.clone(),
                     key,
                     name: theme.name,
-                    addon_name: addon_name.clone(),
+                    addon_names: manifest.name.clone(),
                 });
             }
         }

@@ -50,19 +50,9 @@ pub fn AddonListOptions(list_id: i64, item_ids: Vec<i64>) -> impl IntoView {
 
 #[cfg(feature = "ssr")]
 pub(crate) fn localized(values: &std::collections::BTreeMap<String, String>) -> String {
-    let language = use_i18n().code();
-    let lookup = |wanted: &str| {
-        values
-            .iter()
-            .find(|(culture, _)| culture.eq_ignore_ascii_case(wanted))
-            .map(|(_, value)| value)
-    };
-    lookup(language)
-        .or_else(|| lookup(language.split('-').next().unwrap_or(language)))
-        .or_else(|| lookup("en-US"))
-        .or_else(|| lookup("en"))
-        .cloned()
+    crate::admin::i18n::manifest_text(values, use_i18n())
         .unwrap_or_default()
+        .to_owned()
 }
 
 #[cfg(feature = "ssr")]

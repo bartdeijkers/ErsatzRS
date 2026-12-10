@@ -207,13 +207,13 @@ fn render_mpeg_troubleshooting(context: MpegTroubleshootingContext) -> AnyView {
             .availability
             .version
             .clone()
-            .unwrap_or_else(|| "available".to_owned())
+            .unwrap_or_else(|| tr(TextKey::Available).to_owned())
     } else {
         context
             .availability
             .error
             .clone()
-            .unwrap_or_else(|| "not available".to_owned())
+            .unwrap_or_else(|| tr(TextKey::Unavailable).to_owned())
     };
 
     view! {
@@ -580,18 +580,25 @@ fn render_playback_troubleshooting(
     preview: Option<OwnedPreviewView>,
 ) -> AnyView {
     let is_media_item = context.mode == PlaybackTroubleshootingMode::MediaItem;
-    let is_channel = context.mode == PlaybackTroubleshootingMode::Channel;
-    let title = if context.title.trim().is_empty() {
-        if is_channel {
-            "Channel Settings".to_owned()
-        } else {
-            format!("{} Settings", tr(TextKey::Playback))
-        }
-    } else if is_channel {
-        format!("Channel Settings - {}", context.title)
-    } else {
-        format!("{} Settings - {}", context.kind, context.title)
+    let subject = match context.mode {
+        PlaybackTroubleshootingMode::Channel => TextKey::Channel,
+        PlaybackTroubleshootingMode::Missing => TextKey::Playback,
+        PlaybackTroubleshootingMode::MediaItem => match context.kind.as_str() {
+            "Movie" => TextKey::Movie,
+            "Music Video" => TextKey::MusicVideo,
+            "Other Video" => TextKey::OtherVideo,
+            "Episode" => TextKey::Episode,
+            "Image" => TextKey::Image,
+            "Song" => TextKey::Song,
+            "Remote Stream" => TextKey::RemoteStream,
+            _ => TextKey::MediaItem,
+        },
     };
+    let mut title = tr(TextKey::TroubleshootingSettingsFor).replace("{subject}", tr(subject));
+    if !context.title.trim().is_empty() {
+        title.push_str(" - ");
+        title.push_str(&context.title);
+    }
     let default_seek = (context.duration_seconds / 2).max(0).to_string();
     let sample_href = format!(
         "/api/troubleshoot/playback/sample/{}",

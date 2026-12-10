@@ -1409,8 +1409,9 @@ async fn upload(
 fn size_error(state: &AppState) -> Response {
     let owner = Owner::new();
     let html=owner.with(|| {
-        provide_context(crate::admin::i18n::load_language_initial_for_state(state));
-        view!{<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"/><title>{tr(TextKey::AddonWorkspaceSizeLimit)}</title></head><body><main><h1>{tr(TextKey::AddonWorkspaceSizeLimit)}</h1><p>"8 MiB · "{tr(TextKey::AddonWorkspacePageSize)}</p></main></body></html>}.to_html()
+        let language = crate::admin::i18n::load_language_initial_for_state(state);
+        provide_context(language);
+        view!{<!DOCTYPE html><html lang=language.code()><head><meta name="viewport" content="width=device-width, initial-scale=1"/><title>{tr(TextKey::AddonWorkspaceSizeLimit)}</title></head><body><main><h1>{tr(TextKey::AddonWorkspaceSizeLimit)}</h1><p>"8 MiB · "{tr(TextKey::AddonWorkspacePageSize)}</p></main></body></html>}.to_html()
     });
     (StatusCode::PAYLOAD_TOO_LARGE, axum::response::Html(html)).into_response()
 }

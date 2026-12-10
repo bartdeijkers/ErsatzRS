@@ -7,7 +7,8 @@ use leptos::prelude::*;
 use leptos_router::hooks::{use_params_map, use_query_map};
 
 use crate::admin::i18n::{
-    media_item_fallback_label, schedule_error_message, schedule_item_fallback_label, tr, TextKey,
+    media_item_fallback_label, media_language_name, schedule_error_message,
+    schedule_item_fallback_label, tr, use_i18n, TextKey,
 };
 use crate::admin::server_fns::schedules::{
     copy_schedule, defer_schedule_items, delete_schedule, get_schedule_form,
@@ -1931,13 +1932,15 @@ fn language_picker<F>(
 where
     F: Fn(String) + 'static,
 {
+    let language = use_i18n();
     view! {
         <label class=style::field>
             <span>{label}</span>
             <select class=style::select prop:value=selected.unwrap_or_default() on:change=move |event| on_change(event_target_value(&event))>
                 <option value="">{tr(TextKey::NoneOption)}</option>
-                {options.into_iter().map(|option| view! {
-                    <option value=option.code>{option.name}</option>
+                {options.into_iter().map(move |option| {
+                    let name = media_language_name(language, &option.code, &option.name);
+                    view! { <option value=option.code>{name}</option> }
                 }).collect_view()}
             </select>
         </label>

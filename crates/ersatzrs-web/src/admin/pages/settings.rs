@@ -1,6 +1,8 @@
 use leptos::prelude::*;
 
-use crate::admin::i18n::{log_level_text, supported_ui_language_options, tr, use_i18n, TextKey};
+use crate::admin::i18n::{
+    log_level_text, media_language_name, supported_ui_language_options, tr, use_i18n, TextKey,
+};
 use crate::admin::server_fns::settings::{
     load_ffmpeg_settings, load_hdhr_settings, load_logging_settings, load_playout_settings,
     load_scanner_settings, load_ui_settings, load_xmltv_settings, ActiveTranscodeCapacityStatus,
@@ -659,6 +661,7 @@ fn playback_language_options(
     selected: &str,
     und_label: TextKey,
 ) -> Vec<SelectOption> {
+    let language = use_i18n();
     let mut options = vec![SelectOption {
         value: "und".to_owned(),
         label: tr(und_label).to_owned(),
@@ -667,7 +670,10 @@ fn playback_language_options(
         languages
             .iter()
             .filter(|option| option.value != "und")
-            .cloned(),
+            .map(|option| SelectOption {
+                value: option.value.clone(),
+                label: media_language_name(language, &option.value, &option.label),
+            }),
     );
 
     let selected = selected.trim();
