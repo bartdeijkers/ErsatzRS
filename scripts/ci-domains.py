@@ -3,8 +3,8 @@
 
 The pull request lane runs only what a change can break: the Rust tests of the
 touched crates and every crate that depends on them, the Teletext and Next jobs
-when their domain is touched, and one Chromium smoke for admin UI or hydration
-changes. The selection also reports affected specs. Page ownership is read from the
+when their domain is touched, and the standard Chromium smoke set (SMOKE_SPECS)
+for admin UI or hydration changes. The selection also reports affected specs. Page ownership is read from the
 sources (scripts/ci-browser-evidence.py): a spec belongs to the page modules
 whose routes it names, and a shared module to the pages that use its public
 items. A server-function module without a reviewed area selects the pages
@@ -185,8 +185,8 @@ PR_SMOKE_PATHS = (
     WEB_SRC + "host/router.rs", WEB_SRC + "host/assets.rs", "crates/ersatzrs-web/build.rs",
     "crates/ersatzrs-web/Cargo.toml", ".cargo/config.toml", ".github/actions/release-web-assets/*",
     "scripts/release/verify-web-bundle.sh", "scripts/e2e/hydration-smoke.sh", "tests/e2e/hydration.ts",
-    "tests/e2e/hydration-startup.spec.ts",
-)
+    "tests/e2e/isolated-web-host.ts",
+) + tuple(f"tests/e2e/{spec}.spec.ts" for spec in SMOKE_SPECS)
 
 
 def needs_pr_smoke(paths, root, base_text):

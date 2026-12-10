@@ -31,7 +31,8 @@ References:
 - **CI** selects checks from the event and the complete diff. A documentation-only
   PR runs policy checks and skips Clippy. Code PRs run the selected Rust
   and integration checks. An ordinary ready PR that touches the admin UI or
-  hydration also runs one Chromium smoke. Heavy and full verification cover
+  hydration also runs the standard Chromium smoke set (route contract,
+  hydration startup and whole-app island hydration). Heavy and full verification cover
   both browsers.
   See [CI lanes](BUILD.md#ci-lanes) for triggers, selection and release evidence.
 - **Focused/local dev**: use `./run.sh test -p <crate>` as the required runner
@@ -609,8 +610,8 @@ This is the durable guard against the recurring class of regression where a
 shell-level island, a shared primitive, the router, or a Cargo dependency
 aborts hydration and silently kills the click handlers on otherwise-unrelated
 pages (e.g. the stop/delete buttons on `/channels`, refresh/row-select on
-`/playouts`). Heavy and full qualification include this spec in both
-browser projects; run the narrower smoke manually before every
+`/playouts`). It is part of the standard PR smoke set in Chromium, and Heavy
+and full qualification include it in both browser projects; run the narrower smoke manually before every
 release and before closing broad admin UI hydration work:
 
 ```bash

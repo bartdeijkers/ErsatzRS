@@ -29,7 +29,8 @@ release section when tagging a release.
 ### Changed
 
 - Documentation-only pushes and ordinary pull requests skip Clippy. Ordinary
-  ready PRs run one Chromium smoke for admin UI or hydration changes. Wider
+  ready PRs run the standard Chromium smoke set (route contract, hydration
+  startup and every island route) for admin UI or hydration changes. Wider
   browser coverage runs on demand, in Heavy checks and in full qualification. CI now
   checks Next worker advisories before building candidates, and Next playback
   can run alongside browser tests. Job summaries link failures and show slow
