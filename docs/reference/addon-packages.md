@@ -190,3 +190,24 @@ A local repository offer is derived directly from `addon.toml` and a
 deterministic content-tree hash. Installation succeeds only while the source
 still matches that scanned fingerprint. Direct add-on ZIP installation has no
 repository cross-check and records the locally supplied archive digest instead.
+
+## Local media sidecars
+
+An add-on declares `media.sidecars.v1`, `permissions.media_read = true`
+and `permissions.sidecar_suffixes` (for example `[".notes.json"]`). Each of
+up to eight distinct suffixes is at most 48 ASCII bytes, starts with a dot,
+and consists of lowercase letters, digits or hyphens in nonempty dot-separated
+components. The ZIP review displays the declared suffixes and an upgrade
+requesting another suffix requires review.
+
+On an admitted `teletext.pages.v3` channel invocation the host can supply
+`current_sidecars` with integer `channel_id`, integer `media_item_id` and
+`paths`, an array of absolute paths to existing regular files. The host
+replaces the media file's last extension with each declared suffix. For
+example, `Feature.cut.mkv` and `.notes.json` identify `Feature.cut.notes.json`.
+Both IDs refer to the current guide capture. Gaps, ambiguous intervals, other
+guide channels and missing local data yield an absent context or empty paths.
+Alternate file versions may contribute several paths. The add-on owns their
+contents and conflict handling. The resolved package receives its declared
+suffixes in `ERSATZRS_ADDON_SIDECAR_SUFFIXES` during Check and Pages.
+See [ADR 0148](../adr/0148-addon-media-sidecar-discovery.md).

@@ -129,6 +129,7 @@ pub fn build_request_for_schema(
         .collect::<Result<_, _>>()?;
     Ok(wire::TeletextPagesRequest {
         jukebox_catalog: None,
+        current_sidecars: None,
         schema_version: expected_schema,
         page_layout: context
             .page_layout

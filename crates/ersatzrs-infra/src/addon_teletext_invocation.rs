@@ -6,6 +6,9 @@
 //! Receipts retain observations, not immutable package bytes, validated pages or
 //! publication authority.
 
+#[path = "addon_teletext_current_sidecars.rs"]
+mod current_sidecars;
+
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -483,7 +486,7 @@ async fn invoke_with_fence(
     let request =
         TeletextPagesRequest::from_json_for_schema(&invocation.input, contract.schema_version())
             .map_err(|_| TeletextInvocationError::InvalidRequest)?;
-    if request.jukebox_catalog.is_some() {
+    if request.jukebox_catalog.is_some() || request.current_sidecars.is_some() {
         return Err(TeletextInvocationError::InvalidRequest);
     }
     let generation = request.generation;
@@ -665,11 +668,10 @@ async fn invoke_owned(
     };
     // The resolution future borrows only read-only inputs; its complete result
     // is retained before moving the raw request into the command owner.
-    if command
-        .environment
-        .contains_key("ERSATZRS_ADDON_JUKEBOX_CATALOG")
+    if let Some(input) =
+        optional_page_input(&invocation, &command, contract, fence.deadline).await?
     {
-        invocation.input = jukebox_page_input(&invocation, fence.deadline).await?;
+        invocation.input = input;
     }
     let outcome = execute(
         command,
@@ -698,6 +700,31 @@ async fn invoke_owned(
     })
 }
 
+async fn optional_page_input(
+    invocation: &Invocation,
+    command: &ResolvedAddonCommand,
+    contract: TeletextPageContract,
+    deadline: Instant,
+) -> Result<Option<Vec<u8>>, TeletextInvocationError> {
+    let jukebox = command
+        .environment
+        .contains_key("ERSATZRS_ADDON_JUKEBOX_CATALOG");
+    let suffixes = command
+        .environment
+        .get("ERSATZRS_ADDON_SIDECAR_SUFFIXES")
+        .filter(|_| contract == TeletextPageContract::V3);
+    if !jukebox && suffixes.is_none() {
+        return Ok(None);
+    }
+    tokio::time::timeout_at(
+        deadline,
+        enriched_page_input(invocation, jukebox, suffixes.map(String::as_str)),
+    )
+    .await
+    .map_err(|_| TeletextInvocationError::TimedOut)?
+    .map(Some)
+}
+
 // A present null value describes a channel without a current collection.
 #[derive(serde::Serialize)]
 struct JukeboxPageInput<'a> {
@@ -706,29 +733,38 @@ struct JukeboxPageInput<'a> {
     jukebox_catalog: Option<ersatzrs_addon_contract::TeletextJukeboxCatalog>,
 }
 
-async fn jukebox_page_input(
+async fn enriched_page_input(
     invocation: &Invocation,
-    deadline: Instant,
+    jukebox: bool,
+    suffixes: Option<&str>,
 ) -> Result<Vec<u8>, TeletextInvocationError> {
     let channel = invocation
         .effective_selection
         .as_ref()
         .map(|s| s.channel_id)
         .or_else(|| invocation.selection.as_ref().map(|s| s.channel_id))
+        .or_else(|| invocation.draft.as_ref().map(|s| s.channel))
         .ok_or(TeletextInvocationError::AdmissionRejected)?;
-    let guide = TeletextPagesRequest::from_json_for_schema(&invocation.input, 3)
+    let mut guide = TeletextPagesRequest::from_json_for_schema(&invocation.input, 3)
         .map_err(|_| TeletextInvocationError::InvalidRequest)?;
-    let jukebox_catalog = tokio::time::timeout_at(
-        deadline,
-        crate::jukebox_viewer::teletext_catalog(&invocation.pool, channel, guide.captured_at),
-    )
-    .await
-    .map_err(|_| TeletextInvocationError::TimedOut)?
-    .map_err(|_| TeletextInvocationError::AdmissionRejected)?;
-    let bytes = serde_json::to_vec(&JukeboxPageInput {
-        guide: &guide,
-        jukebox_catalog,
-    })
+    if let Some(suffixes) = suffixes {
+        guide.current_sidecars =
+            current_sidecars::resolve(&invocation.pool, &guide, channel, suffixes)
+                .await
+                .map_err(|_| TeletextInvocationError::AdmissionRejected)?;
+    }
+    let bytes = if jukebox {
+        let jukebox_catalog =
+            crate::jukebox_viewer::teletext_catalog(&invocation.pool, channel, guide.captured_at)
+                .await
+                .map_err(|_| TeletextInvocationError::AdmissionRejected)?;
+        serde_json::to_vec(&JukeboxPageInput {
+            guide: &guide,
+            jukebox_catalog,
+        })
+    } else {
+        serde_json::to_vec(&guide)
+    }
     .map_err(|_| TeletextInvocationError::InvalidRequest)?;
     if bytes.len() > MAX_TELETEXT_PAGES_INPUT_BYTES {
         return Err(TeletextInvocationError::InvalidRequest);

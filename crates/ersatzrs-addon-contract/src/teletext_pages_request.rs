@@ -64,6 +64,23 @@ pub struct TeletextJukeboxEntry {
     pub artist: String,
 }
 
+/// Discovered package-declared sidecars of the captured on-air segment. Never log paths.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TeletextCurrentSidecars {
+    pub channel_id: i64,
+    pub media_item_id: i64,
+    pub paths: Vec<String>,
+}
+
+impl std::fmt::Debug for TeletextCurrentSidecars {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TeletextCurrentSidecars")
+            .field("path_count", &self.paths.len())
+            .finish_non_exhaustive()
+    }
+}
+
 /// Supplied guide context, without semantic validation or invocation authority.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -83,6 +100,9 @@ pub struct TeletextPagesRequest {
     /// Read-only public selections for an opted-in channel producer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jukebox_catalog: Option<TeletextJukeboxCatalog>,
+    /// Injected only by the host for an opted-in producer with media read permission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_sidecars: Option<TeletextCurrentSidecars>,
 }
 
 impl TeletextPagesRequest {
@@ -168,6 +188,18 @@ impl TeletextPagesRequest {
 
     fn validate_wire_bounds(&self, expected_schema: u32) -> Result<(), TeletextPagesRequestError> {
         validate_expected_schema(expected_schema)?;
+        if let Some(media) = &self.current_sidecars {
+            if expected_schema != 3
+                || media.channel_id <= 0
+                || media.media_item_id <= 0
+                || media.paths.len() > 128
+                || media.paths.iter().any(|path| {
+                    path.is_empty() || path.len() > 4096 || path.chars().any(char::is_control)
+                })
+            {
+                return Err(TeletextPagesRequestError::InvalidJson);
+            }
+        }
         if let Some(catalog) = &self.jukebox_catalog {
             let mut used = std::collections::BTreeSet::new();
             if expected_schema != 3

@@ -51,6 +51,7 @@ fn channel() -> TeletextGuideChannelWire {
 fn request() -> TeletextPagesRequest {
     TeletextPagesRequest {
         jukebox_catalog: None,
+        current_sidecars: None,
         page_layout: None,
         schema_version: TELETEXT_PAGES_V1_REQUEST_SCHEMA_VERSION,
         generation: "Opaque generation".to_owned(),
@@ -612,4 +613,23 @@ fn trusted_request_v2_keeps_duplicate_nullable_and_instant_contracts() {
         TeletextPagesRequest::from_json_for_schema(&serde_json::to_vec(&offset).unwrap(), 2),
         Err(TeletextPagesRequestError::InvalidJson)
     );
+}
+
+#[test]
+fn current_sidecars_are_optional_bounded_v3_input() {
+    let mut guide = request();
+    guide.current_sidecars = Some(TeletextCurrentSidecars {
+        channel_id: 1,
+        media_item_id: 2,
+        paths: vec!["feature.notes".into()],
+    });
+    assert!(guide.to_json().is_err());
+    guide.schema_version = 3;
+    let bytes = guide.to_json_for_schema(3).unwrap();
+    assert_eq!(
+        TeletextPagesRequest::from_json_for_schema(&bytes, 3).unwrap(),
+        guide
+    );
+    guide.current_sidecars.as_mut().unwrap().paths = vec!["feature.notes".into(); 129];
+    assert!(guide.to_json_for_schema(3).is_err());
 }

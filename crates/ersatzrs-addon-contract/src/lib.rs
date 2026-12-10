@@ -101,6 +101,8 @@ pub fn parse_jukebox_cooldown_minutes(value: &str) -> Option<u32> {
 
 /// Supply the current channel's public jukebox catalogue to its v3 page producer.
 pub const CAPABILITY_JUKEBOX_TELETEXT_CATALOG_V1: &str = "jukebox.teletext-catalog.v1";
+/// Optional discovery of declared companion files in local media libraries.
+pub const CAPABILITY_MEDIA_SIDECARS_V1: &str = "media.sidecars.v1";
 /// Host-rendered declarative add-on panel schema.
 pub const CAPABILITY_DECLARATIVE_PANEL_V1: &str = "declarative-panel.v1";
 /// Maximum UTF-8 bytes for provider/list/item identities stored and indexed by the host.
@@ -1843,7 +1845,7 @@ impl AddonManifest {
             }
             entrypoint.validate()?;
         }
-        self.permissions.validate()?;
+        self.validate_permissions()?;
 
         let mut setting_keys = BTreeSet::new();
         for setting in &self.settings {
@@ -1880,6 +1882,18 @@ impl AddonManifest {
             }
         }
         Ok(())
+    }
+
+    fn validate_permissions(&self) -> Result<(), ContractError> {
+        if self.has_capability(CAPABILITY_MEDIA_SIDECARS_V1)
+            == self.permissions.sidecar_suffixes.is_empty()
+        {
+            return invalid(
+                "permissions.sidecar_suffixes",
+                "media.sidecars.v1 requires declared sidecar suffixes",
+            );
+        }
+        self.permissions.validate()
     }
 
     /// Host-only repeat policy fields do not affect executable readiness.
@@ -2740,6 +2754,9 @@ pub struct AddonPermissions {
     pub network_hosts: Vec<String>,
     /// Whether media input paths are supplied to the process.
     pub media_read: bool,
+    /// Exact compound extensions this package asks the host to discover beside local media.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sidecar_suffixes: Vec<String>,
     /// Whether the host supplies its managed `FFmpeg`/`ffprobe` paths.
     pub managed_ffmpeg: bool,
     /// External executable names expected by the package.
@@ -2759,6 +2776,27 @@ impl AddonPermissions {
     pub fn validate(&self) -> Result<(), ContractError> {
         if self.network_hosts.len() > 100 || self.external_commands.len() > 100 {
             return invalid("permissions", "too many declared permissions");
+        }
+        let mut suffixes = BTreeSet::new();
+        if self.sidecar_suffixes.len() > 8
+            || (!self.sidecar_suffixes.is_empty() && !self.media_read)
+            || self.sidecar_suffixes.iter().any(|suffix| {
+                suffix.len() > 48
+                    || !suffixes.insert(suffix)
+                    || !suffix.strip_prefix('.').is_some_and(|tail| {
+                        tail.split('.').all(|part| {
+                            !part.is_empty()
+                                && part.bytes().all(|b| {
+                                    b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'
+                                })
+                        })
+                    })
+            })
+        {
+            return invalid(
+                "permissions.sidecar_suffixes",
+                "declare up to eight distinct lowercase file extensions with media_read",
+            );
         }
         if self.tool_update.len() > MAX_TOOL_UPDATE_PERMISSIONS {
             return invalid("permissions.tool_update", "too many executable settings");
@@ -4855,6 +4893,30 @@ mod tests {
                 },
             ],
         }
+    }
+
+    #[test]
+    fn sidecars_require_a_read_permission_and_exact_declared_suffixes() {
+        let mut manifest = valid_manifest();
+        manifest.capabilities.push(AddonCapability {
+            id: CAPABILITY_MEDIA_SIDECARS_V1.to_owned(),
+            options: Vec::new(),
+        });
+        assert!(manifest.validate().is_err());
+        manifest.permissions.sidecar_suffixes = vec![".notes.json".into(), ".labels".into()];
+        manifest.permissions.media_read = false;
+        assert!(manifest.validate().is_err());
+        manifest.permissions.media_read = true;
+        manifest.validate().unwrap();
+        for bad in ["../other", ".*", ".a/b", ".a..b", ".a:b", "."] {
+            manifest.permissions.sidecar_suffixes = vec![bad.into()];
+            assert!(manifest.validate().is_err(), "{bad}");
+        }
+        manifest.permissions.sidecar_suffixes = vec![".notes".into(); 2];
+        assert!(manifest.validate().is_err());
+        manifest.capabilities.pop();
+        manifest.permissions.sidecar_suffixes.truncate(1);
+        assert!(manifest.validate().is_err());
     }
 
     fn manifest_with_option_schema() -> AddonManifest {
