@@ -1107,7 +1107,9 @@ action confirms its global scope, validates both documents with the runtime
 parsers before writing, and replaces a valid hand-tuned setting only after a
 separate confirmation. The profile equals the policy pair the production
 TV-guide bundle is qualified with in the integrated tests, and a unit test
-keeps the two identical. See
+keeps the two identical. An administrator can also restore a saved authoring
+and output policy pair. The same runtime validation and global confirmation
+apply, and both settings are committed in one transaction. See
 [teletext capacity profiles](../reference/teletext-capacity-profiles.md).
 
 Native command construction refuses a selected source-teletext bitmap Burn

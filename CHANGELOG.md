@@ -13,6 +13,10 @@ release section when tagging a release.
 
 ## [Unreleased]
 
+### Added
+
+- Restore global teletext capacity from saved authoring and output JSON files in the channel broadcast check. Both files are validated and saved together.
+
 ### Fixed
 
 - Restored saving multiple timed blocks in a day template, including repeated uses of the same block. Block items now retain the selected playback order and the title and expression of a search query.

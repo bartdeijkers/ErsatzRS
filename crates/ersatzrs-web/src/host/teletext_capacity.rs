@@ -156,28 +156,53 @@ pub(crate) async fn apply_profile(
     replace: bool,
 ) -> Result<(), &'static str> {
     let profile = profile(id).ok_or("invalid")?;
-    for kind in [Kind::Authoring, Kind::Output] {
-        if !kind.valid(kind.source(profile)) {
-            return Err("invalid");
+    apply_pair(application, profile.authoring, profile.output, replace).await
+}
+
+// Serialize the replacement check and write across concurrent admin submissions.
+static CAPACITY_WRITER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Validate uploaded documents with the runtime parsers and publish both settings atomically.
+pub(crate) async fn apply_pair(
+    application: &ApplicationServices,
+    authoring: &str,
+    output: &str,
+    replace: bool,
+) -> Result<(), &'static str> {
+    let pair = [
+        (Kind::Authoring, authoring, "invalid-authoring"),
+        (Kind::Output, output, "invalid-output"),
+    ];
+    for (kind, raw, error) in pair {
+        if !kind.valid(raw) {
+            return Err(error);
         }
     }
-    let mut writes = Vec::new();
-    for kind in [Kind::Authoring, Kind::Output] {
-        match observe(application, kind).await {
-            TeletextPolicyState::Unreadable => return Err("storage"),
-            TeletextPolicyState::Profile(current) if current == profile.id => {}
-            TeletextPolicyState::Custom | TeletextPolicyState::Profile(_) if !replace => {
+
+    let _writer = CAPACITY_WRITER.lock().await;
+    let mut changes = Vec::new();
+    for (kind, raw, error) in pair {
+        let desired = serde_json::from_str::<Value>(raw).map_err(|_| error)?;
+        let current = application
+            .get_optional_setting(kind.key())
+            .await
+            .map_err(|_| "storage")?;
+        if let Some(current) = current {
+            if serde_json::from_str::<Value>(&current).is_ok_and(|value| value == desired) {
+                continue;
+            }
+            if !replace && kind.valid(&current) {
                 return Err("policy-exists");
             }
-            _ => writes.push(kind),
         }
+        changes.push(ersatzrs_app::commands::SetAdminSetting {
+            key: kind.key(),
+            value: raw.trim_end().to_owned(),
+        });
     }
-    for kind in writes {
+    if !changes.is_empty() {
         application
-            .set_admin_setting(ersatzrs_app::commands::SetAdminSetting {
-                key: kind.key(),
-                value: kind.source(profile).trim_end().to_owned(),
-            })
+            .set_admin_settings(changes)
             .await
             .map_err(|_| "storage")?;
     }

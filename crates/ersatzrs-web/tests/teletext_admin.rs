@@ -170,6 +170,17 @@ impl Fixture {
     }
 
     async fn post_raw(&self, path: &str, body: String, expected: StatusCode) -> String {
+        self.post_body(path, "application/x-www-form-urlencoded", body, expected)
+            .await
+    }
+
+    async fn post_body(
+        &self,
+        path: &str,
+        content_type: &str,
+        body: String,
+        expected: StatusCode,
+    ) -> String {
         let response = self
             .app
             .clone()
@@ -177,7 +188,7 @@ impl Fixture {
                 Request::builder()
                     .method("POST")
                     .uri(path)
-                    .header("content-type", "application/x-www-form-urlencoded")
+                    .header("content-type", content_type)
                     .extension(axum::extract::ConnectInfo(
                         "127.0.0.1:8409".parse::<std::net::SocketAddr>().unwrap(),
                     ))
@@ -726,6 +737,79 @@ async fn hand_tuned_policies_are_replaced_only_after_a_separate_confirmation() {
         "/channels/1/teletext?saved=capacity"
     );
     assert_eq!(readiness(&fixture, 1).await.output_policy, "profile");
+}
+
+async fn import_capacity_files(
+    fixture: &Fixture,
+    authoring: &str,
+    output: &str,
+    replace: bool,
+) -> String {
+    use std::fmt::Write as _;
+    let mut body = String::new();
+    for (field, json) in [("authoring", authoring), ("output", output)] {
+        write!(body, "--pair\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"policy.json\"\r\nContent-Type: application/json\r\n\r\n{json}\r\n").unwrap();
+    }
+    body.push_str("--pair\r\nContent-Disposition: form-data; name=\"confirm_scope\"\r\n\r\n1\r\n");
+    if replace {
+        body.push_str("--pair\r\nContent-Disposition: form-data; name=\"replace\"\r\n\r\n1\r\n");
+    }
+    body.push_str("--pair--\r\n");
+    fixture
+        .post_body(
+            "/admin-api/teletext/capacity/1/import",
+            "multipart/form-data; boundary=pair",
+            body,
+            StatusCode::SEE_OTHER,
+        )
+        .await
+}
+
+#[tokio::test]
+async fn capacity_import_validates_both_files_before_replacing_the_pair() {
+    let fixture = Fixture::new().await;
+    fixture
+        .post(CAPACITY_PATH, capacity_form(1, true, false))
+        .await;
+    let original_authoring = setting(&fixture, AUTHORING_POLICY).await.unwrap();
+    let original_output = setting(&fixture, OUTPUT_POLICY).await.unwrap();
+    let mut authoring: serde_json::Value = serde_json::from_str(&original_authoring).unwrap();
+    authoring["operation_timeout_ms"] = json!(29000);
+    let authoring = authoring.to_string();
+    let mut output: serde_json::Value = serde_json::from_str(&original_output).unwrap();
+    output["recovery_timeout_ms"] = json!(4000);
+    let output = output.to_string();
+
+    assert!(import_capacity_files(&fixture, &authoring, "{}", true)
+        .await
+        .ends_with("error=invalid-output"));
+    assert!(import_capacity_files(&fixture, &authoring, &output, false)
+        .await
+        .ends_with("error=policy-exists"));
+    assert_eq!(
+        setting(&fixture, AUTHORING_POLICY).await,
+        Some(original_authoring)
+    );
+    assert_eq!(
+        setting(&fixture, OUTPUT_POLICY).await,
+        Some(original_output)
+    );
+
+    for replace in [true, false] {
+        assert!(
+            import_capacity_files(&fixture, &authoring, &output, replace)
+                .await
+                .ends_with("saved=capacity")
+        );
+    }
+    assert_eq!(
+        setting(&fixture, AUTHORING_POLICY).await.as_deref(),
+        Some(authoring.as_str())
+    );
+    assert_eq!(
+        setting(&fixture, OUTPUT_POLICY).await.as_deref(),
+        Some(output.as_str())
+    );
 }
 
 #[tokio::test]

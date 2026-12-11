@@ -26,6 +26,13 @@ explicitly from the channel teletext page (**Teletext readiness** →
 The status shown is `absent`, `profile`, `custom` (valid but hand-tuned),
 `invalid` or `unreadable`. Raw policy text is never shown.
 
+To restore a backup, open **Import capacity files** in the same broadcast check.
+Select the authoring and output JSON files in their respective fields, confirm
+the global scope and confirm replacement when changing an existing valid
+policy. The server validates both files with the runtime parsers and commits
+them in one transaction. Reimporting equivalent policies is idempotent.
+A valid pair that differs from a named profile appears as custom.
+
 ## `tvguide-16`: TV guide (Level 1/1.5), up to 16 pages per generation
 
 Source: `crates/ersatzrs-web/src/host/teletext_capacity/`.
