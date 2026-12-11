@@ -117,14 +117,22 @@ fn capacity(channel_id: i64, readiness: &TeletextReadinessData) -> AnyView {
             }
         })
         .collect_view();
-    let replace = custom.then(|| {
+    let replace = |key| {
         view! {
             <label>
                 <input type="checkbox" name="replace" value="1" style=INLINE_CHECK/>
-                {tr(TextKey::TeletextCapacityReplace)}
+                {tr(key)}
             </label>
         }
-    });
+    };
+    let confirm = || {
+        view! {
+            <label>
+                <input type="checkbox" name="confirm_scope" value="1" required style=INLINE_CHECK/>
+                {tr(TextKey::TeletextCapacityConfirmScope)}
+            </label>
+        }
+    };
     view! {
         <div id="teletext-capacity" data-testid="teletext-capacity" data-authoring=states[0] data-output=states[1]>
             {summary}
@@ -134,15 +142,31 @@ fn capacity(channel_id: i64, readiness: &TeletextReadinessData) -> AnyView {
                 <label for="teletext-capacity-profile">{tr(TextKey::TeletextReadinessCapacity)}</label>
                 <select id="teletext-capacity-profile" name="profile">{options}</select>
                 <p class=style::help>{tr(TextKey::TeletextCapacityApplyHelp)}</p>
-                <label>
-                    <input type="checkbox" name="confirm_scope" value="1" required style=INLINE_CHECK/>
-                    {tr(TextKey::TeletextCapacityConfirmScope)}
-                </label>
-                {replace}
+                {confirm()}
+                {custom.then(|| replace(TextKey::TeletextCapacityReplace))}
                 <button type="submit" class=btn_class(ButtonVariant::Primary)>
                     {tr(TextKey::TeletextCapacityApply)}
                 </button>
             </form>
+            <details>
+                <summary>{tr(TextKey::TeletextCapacityImport)}</summary>
+                <form method="post" enctype="multipart/form-data"
+                    action=format!("/admin-api/teletext/capacity/{channel_id}/import")
+                    class=style::binding_form data-testid="teletext-capacity-import">
+                    <label>"teletext.authoring.policy.json"
+                        <input type="file" name="authoring" accept=".json,application/json" required/>
+                    </label>
+                    <label>"teletext.output.policy.json"
+                        <input type="file" name="output" accept=".json,application/json" required/>
+                    </label>
+                    {confirm()}
+                    {(custom || states.contains(&"profile"))
+                        .then(|| replace(TextKey::TeletextCapacityImportReplace))}
+                    <button type="submit" class=btn_class(ButtonVariant::Primary)>
+                        {tr(TextKey::TeletextCapacityImport)}
+                    </button>
+                </form>
+            </details>
         </div>
     }
     .into_any()

@@ -2168,6 +2168,24 @@ impl ApplicationServices {
         commands::set_admin_setting(command, self.ports.admin_settings()).await
     }
 
+    /// Persist already-validated settings in one transaction.
+    pub async fn set_admin_settings(&self, settings: Vec<commands::SetAdminSetting>) -> Result<()> {
+        let changes = settings
+            .into_iter()
+            .map(
+                |setting| ersatzrs_core::repositories::SettingsMutation::Set {
+                    key: setting.key.to_owned(),
+                    value: setting.value,
+                },
+            )
+            .collect();
+        self.ports
+            .admin_settings()
+            .apply_mutations(changes)
+            .await
+            .map_err(Into::into)
+    }
+
     /// Persist or clear one optional admin setting.
     pub async fn set_optional_admin_setting(
         &self,
