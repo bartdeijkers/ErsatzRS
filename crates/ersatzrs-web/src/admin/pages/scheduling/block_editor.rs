@@ -1051,38 +1051,19 @@ fn ItemEditor(
         show_suggest.set(false);
     });
 
-    // Sync pb_order → items
-    Effect::new(move |prev: Option<()>| {
-        if prev.is_none() {
-            return;
-        }
-        let order = pb_order.get();
-        items.update(|v| {
-            if let Some(i) = v.get_mut(idx) {
-                i.playback_order = order;
-            }
+    let commit_search = move || {
+        let title = search_title.get_untracked();
+        let query = search_query_val.get_untracked();
+        update_item(items, idx, |row| {
+            row.collection_name = if title.is_empty() {
+                query.clone()
+            } else {
+                title.clone()
+            };
+            row.search_title = (!title.is_empty()).then_some(title);
+            row.search_query = (!query.is_empty()).then_some(query);
         });
-    });
-
-    // Sync search fields → items
-    Effect::new(move |prev: Option<()>| {
-        if prev.is_none() {
-            return;
-        }
-        let title = search_title.get();
-        let query = search_query_val.get();
-        items.update(|v| {
-            if let Some(i) = v.get_mut(idx) {
-                i.search_title = if title.is_empty() { None } else { Some(title) };
-                i.search_query = if query.is_empty() { None } else { Some(query) };
-                i.collection_name = i
-                    .search_title
-                    .clone()
-                    .or_else(|| i.search_query.clone())
-                    .unwrap_or_default();
-            }
-        });
-    });
+    };
 
     // Fetch suggestions when col_query changes
     Effect::new(move |_| {
@@ -1314,6 +1295,7 @@ fn ItemEditor(
                     disabled=move || col_type.get() != collection_type::SEARCH_QUERY
                     prop:value=move || search_title.get()
                     on:input=move |e| search_title.set(event_target_value(&e))
+                    on:change=move |_| commit_search()
                 />
             </div>
             <div
@@ -1329,6 +1311,7 @@ fn ItemEditor(
                     disabled=move || col_type.get() != collection_type::SEARCH_QUERY
                     prop:value=move || search_query_val.get()
                     on:input=move |e| search_query_val.set(event_target_value(&e))
+                    on:change=move |_| commit_search()
                 />
             </div>
 
@@ -1340,6 +1323,7 @@ fn ItemEditor(
                     on:change=move |e| {
                         if let Ok(v) = event_target_value(&e).parse::<i32>() {
                             pb_order.set(v);
+                            update_item(items, idx, |row| row.playback_order = v);
                         }
                     }
                 >
