@@ -128,6 +128,7 @@ fn BlockEditorForm(
 
     // ── Items state ─────────────────────────────────────────────────────
     let items: RwSignal<Vec<BlockItemForm>> = RwSignal::new(initial_items);
+    let search_labels = Trigger::new();
 
     // ── Selected item index (into items vec) ────────────────────────────
     let selected_idx: RwSignal<Option<usize>> = RwSignal::new(None);
@@ -375,7 +376,18 @@ fn BlockEditorForm(
                                                 item.playback_order,
                                                 item.collection_type,
                                             );
-                                            let col_name = item.collection_name.clone();
+                                            let col_name = move || {
+                                                if item.collection_type == collection_type::SEARCH_QUERY {
+                                                    search_labels.track();
+                                                    items.with_untracked(|rows| {
+                                                        rows.get(idx)
+                                                            .map(|row| row.collection_name.clone())
+                                                            .unwrap_or_default()
+                                                    })
+                                                } else {
+                                                    item.collection_name.clone()
+                                                }
+                                            };
                                             view! {
                                                 <tr
                                                     class=if is_selected { style::row_selected } else { "" }
@@ -472,7 +484,7 @@ fn BlockEditorForm(
                     {move || {
                         selected_idx.get().and_then(|idx| {
                             items.get().into_iter().nth(idx).map(|item| {
-                                view! { <ItemEditor item=item idx=idx items=items options=options.clone()/> }
+                                view! { <ItemEditor item=item idx=idx items=items search_labels=search_labels options=options.clone()/> }
                             })
                         })
                     }}
@@ -1006,6 +1018,7 @@ fn ItemEditor(
     item: BlockItemForm,
     idx: usize,
     items: RwSignal<Vec<BlockItemForm>>,
+    search_labels: Trigger,
     options: BlockEditorOptions,
 ) -> impl IntoView {
     use crate::admin::server_fns::blocks::{
@@ -1054,7 +1067,9 @@ fn ItemEditor(
     let commit_search = move || {
         let title = search_title.get_untracked();
         let query = search_query_val.get_untracked();
-        update_item(items, idx, |row| {
+        // Updating the entire editor here would replace the focused text field.
+        items.update_untracked(|rows| {
+            let Some(row) = rows.get_mut(idx) else { return };
             row.collection_name = if title.is_empty() {
                 query.clone()
             } else {
@@ -1063,6 +1078,7 @@ fn ItemEditor(
             row.search_title = (!title.is_empty()).then_some(title);
             row.search_query = (!query.is_empty()).then_some(query);
         });
+        search_labels.notify();
     };
 
     // Fetch suggestions when col_query changes
@@ -1294,8 +1310,10 @@ fn ItemEditor(
                     placeholder=tr(TextKey::OptionalDisplayTitle)
                     disabled=move || col_type.get() != collection_type::SEARCH_QUERY
                     prop:value=move || search_title.get()
-                    on:input=move |e| search_title.set(event_target_value(&e))
-                    on:change=move |_| commit_search()
+                    on:input=move |e| {
+                        search_title.set(event_target_value(&e));
+                        commit_search();
+                    }
                 />
             </div>
             <div
@@ -1310,8 +1328,10 @@ fn ItemEditor(
                     placeholder=tr(TextKey::BlockSearchQueryPlaceholder)
                     disabled=move || col_type.get() != collection_type::SEARCH_QUERY
                     prop:value=move || search_query_val.get()
-                    on:input=move |e| search_query_val.set(event_target_value(&e))
-                    on:change=move |_| commit_search()
+                    on:input=move |e| {
+                        search_query_val.set(event_target_value(&e));
+                        commit_search();
+                    }
                 />
             </div>
 
