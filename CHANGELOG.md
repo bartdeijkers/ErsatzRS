@@ -40,6 +40,9 @@ release section when tagging a release.
   can run alongside browser tests. Job summaries link failures and show slow
   tests. External Actions are pinned to exact revisions.
 
+- Browser CI serves a smaller WebAssembly module and retains the original
+  function names in a separate diagnostic artifact.
+
 - Ready pull requests that require heavy checks build and test their revision in one workflow, including affected Next candidate packages.
 
 - The managed Next runtime is now `0.2.10-082ecb35-ersatzrs.2`: the same

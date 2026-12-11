@@ -240,6 +240,12 @@ all selected execution jobs on the selected Linux runner pool:
   site assets and CI helpers. It is produced only when browsers are selected;
   every selected Playwright job consumes that same matched product.
 
+The CI producer removes the WASM custom `name` section before hashing and
+packing the web artifact. Browser traces can therefore show function indices.
+For symbol lookup, the producer uploads the original module for seven days
+in a companion artifact with the same name and a `-debug` suffix. For a
+recovery run, use the artifact from the original producer run and attempt.
+
 The producer retains the native/test and Leptos build graphs as distinct build
 products. Hosted native linker flags never reach the WASM build. General Rust,
 Next and teletext jobs execute nextest archives without compiling again. The
