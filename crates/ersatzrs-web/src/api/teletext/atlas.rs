@@ -18,6 +18,9 @@ use axum::{
     Json,
 };
 use ersatzrs_app::teletext_elements::TeletextElementError;
+use ersatzrs_core::repositories::{
+    TeletextGuideRefreshRole, TeletextGuideRefreshStatus, MAX_TELETEXT_GUIDE_SOURCE_TEXT_BYTES,
+};
 use ersatzrs_domain::{TeletextPageAddress, TeletextSubcode};
 use serde::Deserialize;
 use std::{collections::BTreeSet, time::Instant};
@@ -309,6 +312,14 @@ async fn guide_binding_change(
     ))
 }
 
+fn reusable_guide(generation: i64, current: Option<(i64, TeletextGuideRefreshStatus)>) -> bool {
+    matches!(
+        current,
+        Some((id, TeletextGuideRefreshStatus::Fresh | TeletextGuideRefreshStatus::Stale))
+            if id == generation
+    )
+}
+
 async fn publish(state: &AppState, form: &Submission) -> ControlResult<i64> {
     let until = deadline();
 
@@ -336,7 +347,26 @@ async fn publish(state: &AppState, form: &Submission) -> ControlResult<i64> {
             && current.selection.as_deref() == Some(&form.selection)
             && current.publication_key.as_ref() == Some(&key)
         {
-            return Ok(id);
+            // An unchanged layout can outlive its guide. Only an explicit save
+            // may reprepare it through the normal publication checks below.
+            if !guide_on || data.current_guide_available != Some(true) {
+                return Ok(id);
+            }
+            let current_guide = state
+                .application
+                .observe_current_guide_refresh(
+                    form.channel_id,
+                    TeletextGuideRefreshRole::Base,
+                    MAX_TELETEXT_GUIDE_SOURCE_TEXT_BYTES,
+                )
+                .await
+                .map_err(|_| "unavailable")?;
+            if reusable_guide(
+                id,
+                current_guide.map(|g| (g.seed.generation.id, g.status(ersatzrs_time::Utc::now()))),
+            ) {
+                return Ok(id);
+            }
         }
     }
     let change = guide_binding_change(state, &data, form, guide_on).await?;
@@ -615,4 +645,20 @@ pub async fn save_theme(State(state): State<AppState>, Form(form): Form<ThemeFor
         "/teletext-elements?theme=error#guide-theme"
     })
     .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{reusable_guide, TeletextGuideRefreshStatus as Status};
+
+    #[test]
+    fn unchanged_layout_requires_a_servable_guide_for_the_accepted_generation() {
+        assert!(reusable_guide(7, Some((7, Status::Fresh))));
+        assert!(reusable_guide(7, Some((7, Status::Stale))));
+        assert!(!reusable_guide(7, Some((6, Status::Fresh))));
+        assert!(!reusable_guide(7, None));
+        for status in [Status::Unavailable, Status::Revoked, Status::NeedsReview] {
+            assert!(!reusable_guide(7, Some((7, status))));
+        }
+    }
 }
