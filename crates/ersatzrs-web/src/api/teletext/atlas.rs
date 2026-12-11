@@ -320,6 +320,32 @@ fn reusable_guide(generation: i64, current: Option<(i64, TeletextGuideRefreshSta
     )
 }
 
+// An unchanged layout can outlive its guide. Only an explicit save may
+// reprepare it through the normal publication checks.
+async fn can_reuse_edition(
+    state: &AppState,
+    data: &ChannelTeletextData,
+    guide_on: bool,
+    generation: i64,
+) -> ControlResult<bool> {
+    if !guide_on || data.current_guide_available != Some(true) {
+        return Ok(true);
+    }
+    let current = state
+        .application
+        .observe_current_guide_refresh(
+            data.channel_id,
+            TeletextGuideRefreshRole::Base,
+            MAX_TELETEXT_GUIDE_SOURCE_TEXT_BYTES,
+        )
+        .await
+        .map_err(|_| "unavailable")?;
+    Ok(reusable_guide(
+        generation,
+        current.map(|g| (g.seed.generation.id, g.status(ersatzrs_time::Utc::now()))),
+    ))
+}
+
 async fn publish(state: &AppState, form: &Submission) -> ControlResult<i64> {
     let until = deadline();
 
@@ -346,27 +372,9 @@ async fn publish(state: &AppState, form: &Submission) -> ControlResult<i64> {
         if jukebox_start(&data)?.is_none()
             && current.selection.as_deref() == Some(&form.selection)
             && current.publication_key.as_ref() == Some(&key)
+            && can_reuse_edition(state, &data, guide_on, id).await?
         {
-            // An unchanged layout can outlive its guide. Only an explicit save
-            // may reprepare it through the normal publication checks below.
-            if !guide_on || data.current_guide_available != Some(true) {
-                return Ok(id);
-            }
-            let current_guide = state
-                .application
-                .observe_current_guide_refresh(
-                    form.channel_id,
-                    TeletextGuideRefreshRole::Base,
-                    MAX_TELETEXT_GUIDE_SOURCE_TEXT_BYTES,
-                )
-                .await
-                .map_err(|_| "unavailable")?;
-            if reusable_guide(
-                id,
-                current_guide.map(|g| (g.seed.generation.id, g.status(ersatzrs_time::Utc::now()))),
-            ) {
-                return Ok(id);
-            }
+            return Ok(id);
         }
     }
     let change = guide_binding_change(state, &data, form, guide_on).await?;
