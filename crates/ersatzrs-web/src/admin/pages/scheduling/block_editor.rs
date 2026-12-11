@@ -380,9 +380,7 @@ fn BlockEditorForm(
                                                 if item.collection_type == collection_type::SEARCH_QUERY {
                                                     search_labels.track();
                                                     items.with_untracked(|rows| {
-                                                        rows.get(idx)
-                                                            .map(|row| row.collection_name.clone())
-                                                            .unwrap_or_default()
+                                                        rows.get(idx).map_or_default(|row| row.collection_name.clone())
                                                     })
                                                 } else {
                                                     item.collection_name.clone()
