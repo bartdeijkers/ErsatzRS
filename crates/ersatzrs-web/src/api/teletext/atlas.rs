@@ -346,6 +346,19 @@ async fn can_reuse_edition(
     ))
 }
 
+async fn checked_edition(state: &AppState, form: &Submission) -> ControlResult<AtlasEdition> {
+    let current = atlas::edition(&state.application, form.channel_id)
+        .await
+        .map_err(|e| e.code())?;
+    if current.revision != form.revision
+        || current.accepted != super::optional_positive(&form.generation)?
+        || current.pending != super::optional_positive(&form.pending)?
+    {
+        return Err("conflict");
+    }
+    Ok(current)
+}
+
 async fn publish(state: &AppState, form: &Submission) -> ControlResult<i64> {
     let until = deadline();
 
@@ -354,17 +367,9 @@ async fn publish(state: &AppState, form: &Submission) -> ControlResult<i64> {
     let guide_on = form.guide_on.as_deref() == Some("1");
     let (guides, elements) = validate_layout(&data, &pages, guide_on)?;
     let layout = serde_json::to_string(&guides).map_err(|_| "invalid-input")?;
-    let generation = super::optional_positive(&form.generation)?;
-    let pending = super::optional_positive(&form.pending)?;
-    let current = atlas::edition(&state.application, form.channel_id)
-        .await
-        .map_err(|e| e.code())?;
-    if current.revision != form.revision
-        || current.accepted != generation
-        || current.pending != pending
-    {
-        return Err("conflict");
-    }
+    let current = checked_edition(state, form).await?;
+    let generation = current.accepted;
+    let pending = current.pending;
     let key = publication_key(&data, &pages, &elements, guide_on)?;
     if let Some(id) = generation {
         // A repertoire can change independently of the Atlas layout and the
