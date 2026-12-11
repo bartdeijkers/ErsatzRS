@@ -322,12 +322,17 @@ test.describe('real block preview parity', () => {
     await page.getByPlaceholder('e.g. genre:action').fill('type:movie');
     const order = page.getByRole('combobox').filter({ has: page.locator('option', { hasText: /^Shuffle$/ }) });
     await order.selectOption({ label: 'Shuffle' });
+    const flags = page.getByRole('row').filter({ hasText: 'Evening movies' }).getByRole('checkbox');
+    await flags.first().click();
+    await flags.last().click();
     await page.getByRole('button', { name: 'Save Block', exact: true }).click();
     await page.waitForURL('**/blocks');
     await page.goto(`/blocks/${seed.blockId}`);
     await waitForHydration(page);
     const row = page.getByRole('row').filter({ hasText: 'Evening movies' });
     await expect(row).toContainText('Shuffle');
+    await expect(flags.first()).not.toBeChecked();
+    await expect(flags.last()).toBeChecked();
     await row.locator('td').first().click();
     await expect(page.getByPlaceholder('e.g. genre:action')).toHaveValue('type:movie');
   });

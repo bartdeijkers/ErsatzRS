@@ -400,6 +400,7 @@ fn BlockEditorForm(
                                                         <input
                                                             type="checkbox"
                                                             prop:checked=item.include_in_program_guide
+                                                            on:click=|event| event.stop_propagation()
                                                             on:change=move |e| {
                                                                 let checked = event_target_checked(&e);
                                                                 items.update(|v| {
@@ -414,6 +415,7 @@ fn BlockEditorForm(
                                                         <input
                                                             type="checkbox"
                                                             prop:checked=item.disable_watermarks
+                                                            on:click=|event| event.stop_propagation()
                                                             on:change=move |e| {
                                                                 let checked = event_target_checked(&e);
                                                                 items.update(|v| {

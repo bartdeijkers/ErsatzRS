@@ -19,7 +19,8 @@ release section when tagging a release.
 
 ### Fixed
 
-- Restored saving multiple timed blocks in a day template, including repeated uses of the same block. Block items now retain the selected playback order and the title and expression of a search query.
+- Restored saving multiple timed blocks in a day template, including repeated uses of the same block. Block items now retain the playback order, search title and query, programme guide visibility and watermark settings.
+- Browsers revalidate the admin JavaScript and WebAssembly files together after an upgrade to keep interactive controls working.
 - Fixed attaching a published jukebox to a channel with the default request theme or a custom request alert.
 
 - Admin lists remember the rows per page chosen for each overview, including All. The playout list and its programme details remember separate sizes.
