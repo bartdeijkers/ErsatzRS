@@ -15,6 +15,8 @@ release section when tagging a release.
 
 ### Fixed
 
+- Admin lists remember the rows per page chosen for each overview, including All. The playout list and its programme details remember separate sizes.
+
 - The jukebox request page follows the language selected in Settings → UI on
   every device, including confirmations, request history and validation messages.
 - The selected admin language also applies to audio and subtitle choices,

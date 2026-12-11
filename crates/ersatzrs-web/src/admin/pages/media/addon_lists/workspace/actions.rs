@@ -160,6 +160,15 @@ pub async fn post(State(state): State<AppState>, request: Request<Body>) -> Resp
             tr(key).to_owned()
         }));
     }
+    let page_size_cookie = if intent == "page-size" && result.is_ok() {
+        let path = format!("/media/addon-lists/{}", submission.draft.list_id);
+        let preference = super::PageSizePreference::new("addon_items", &path);
+        u32::try_from(submission.draft.page_size)
+            .ok()
+            .and_then(|size| header::HeaderValue::from_str(&preference.cookie(size)).ok())
+    } else {
+        None
+    };
     let context_state = state.clone();
     let options = crate::host::config::leptos_configuration().leptos_options;
     parts.method = Method::GET;
@@ -173,6 +182,9 @@ pub async fn post(State(state): State<AppState>, request: Request<Body>) -> Resp
         move || crate::admin::app::shell(options.clone(), state.clone()),
     );
     let mut response = render(Request::from_parts(parts, Body::empty())).await;
+    if let Some(cookie) = page_size_cookie {
+        response.headers_mut().append(header::SET_COOKIE, cookie);
+    }
     response.headers_mut().insert(
         header::CACHE_CONTROL,
         header::HeaderValue::from_static("no-store"),

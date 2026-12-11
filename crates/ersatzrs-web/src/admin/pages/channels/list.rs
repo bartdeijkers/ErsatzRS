@@ -1,4 +1,5 @@
 #![allow(clippy::too_many_lines)]
+use crate::admin::ui::primitives::pagination_preference::{PageSizePreference, STANDARD_SIZES};
 use leptos::prelude::*;
 
 use super::preview::ChannelPreviewPlayer;
@@ -22,28 +23,34 @@ use crate::admin::ui::primitives::{
 
 stylance::import_crate_style!(style, "src/admin/pages/channels/list.module.css");
 
+const ROWS: PageSizePreference = PageSizePreference::new("channels", "/channels");
 const PAGE_SIZE: u32 = 10;
 
 #[component]
 pub fn ChannelsListPage() -> impl IntoView {
-    let content = Suspend::new(async {
+    let page_size = ROWS.initial(PAGE_SIZE, &STANDARD_SIZES);
+    let content = Suspend::new(async move {
         let initial = async {
-            let rows = list_channel_rows(false, 0, PAGE_SIZE).await?;
+            let rows = list_channel_rows(false, 0, page_size).await?;
             let count = count_channels(false).await?;
             Ok::<_, ServerFnError>((rows, count))
         }
         .await;
         admin_result_view(initial, |(rows, count)| {
-            view! { <ChannelsListIsland initial_rows=rows initial_count=count/> }.into_any()
+            view! { <ChannelsListIsland initial_page_size=page_size initial_rows=rows initial_count=count/> }.into_any()
         })
     });
     view! { {content} }
 }
 
 #[island]
-fn ChannelsListIsland(initial_rows: Vec<ChannelListRow>, initial_count: u64) -> impl IntoView {
+fn ChannelsListIsland(
+    initial_page_size: u32,
+    initial_rows: Vec<ChannelListRow>,
+    initial_count: u64,
+) -> impl IntoView {
     let show_disabled = RwSignal::new(false);
-    let params = RwSignal::new(PageParams::new(PAGE_SIZE));
+    let params = RwSignal::new(PageParams::new(initial_page_size));
     let load_toast = use_toast();
     let rows = RwSignal::new(Some(initial_rows));
     let count = RwSignal::new(Some(initial_count));
@@ -317,6 +324,7 @@ fn ChannelsListIsland(initial_rows: Vec<ChannelListRow>, initial_count: u64) -> 
                     </div>
 
                     <PagedTable
+                        preference=ROWS
                         rows=rows
                         total=total
                         params=params

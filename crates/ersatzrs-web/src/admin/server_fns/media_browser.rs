@@ -2214,9 +2214,8 @@ impl MediaBrowserKind {
     ];
 }
 
-#[cfg(feature = "ssr")]
 impl MediaBrowserKind {
-    const fn media_kind(self) -> &'static str {
+    pub(crate) const fn media_kind(self) -> &'static str {
         match self {
             Self::Movie => "movie",
             Self::Show => "show",
@@ -2231,6 +2230,7 @@ impl MediaBrowserKind {
         }
     }
 
+    #[cfg(feature = "ssr")]
     /// `CollectionType` value used when inserting `PlaylistItem` rows.
     /// Matches `ErsatzTV.Core/Domain/CollectionType.cs`.
     const fn collection_type(self) -> i32 {

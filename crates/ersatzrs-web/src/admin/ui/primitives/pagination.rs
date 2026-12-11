@@ -5,7 +5,7 @@ use crate::admin::ui::primitives::icon::{icon_style, IconName};
 
 stylance::import_crate_style!(style, "src/admin/ui/primitives/pagination.module.css");
 
-const DEFAULT_PAGE_SIZE_OPTIONS: [u32; 5] = [10, 25, 50, 100, 0];
+use crate::admin::ui::primitives::pagination_preference::STANDARD_SIZES;
 
 /// Effective size for client-side slicing and page counts; zero selects all rows.
 pub const fn page_size_limit(page_size: u32) -> u64 {
@@ -24,7 +24,7 @@ pub struct PaginationFormField {
 }
 
 fn resolved_page_size_options(options: Option<Vec<u32>>, current: u32) -> Vec<u32> {
-    let mut options = options.unwrap_or_else(|| DEFAULT_PAGE_SIZE_OPTIONS.to_vec());
+    let mut options = options.unwrap_or_else(|| STANDARD_SIZES.to_vec());
     options.push(0);
     if !options.contains(&current) {
         options.push(current);
@@ -117,7 +117,7 @@ pub fn PaginationControls(
                 }
             >
                 {options.into_iter().map(|size| view! {
-                    <option value=size.to_string()>
+                    <option value=size.to_string() selected=size == page_size.get_untracked()>
                         {if size == 0 { tr(TextKey::All).to_owned() } else { size.to_string() }}
                     </option>
                 }).collect_view()}
@@ -204,6 +204,7 @@ pub fn PaginationLinks(
     page_size_action: String,
     #[prop(default = Vec::new())] page_size_fields: Vec<PaginationFormField>,
     #[prop(default = None)] page_size_options: Option<Vec<u32>>,
+    #[prop(default = false)] remember_page_size: bool,
     /// `false` renders only the counter and page links, for a repeated pager
     /// below long result lists; the page-size choice stays in the top pager.
     #[prop(default = true)]
@@ -222,6 +223,7 @@ pub fn PaginationLinks(
         >
             {show_page_size.then(|| view! {
                 <form method="get" action=page_size_action class=style::page_size_form data-pagination-form>
+                    {remember_page_size.then(|| view! { <input type="hidden" name="remember_page_size" value="1"/> })}
                     {page_size_fields.into_iter().map(|field| view! {
                         <input type="hidden" name=field.name value=field.value/>
                     }).collect_view()}

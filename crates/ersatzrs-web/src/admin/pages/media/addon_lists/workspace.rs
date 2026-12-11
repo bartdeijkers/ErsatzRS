@@ -18,6 +18,9 @@ stylance::import_crate_style!(
     "src/admin/pages/media/addon_lists/workspace.module.css"
 );
 
+#[cfg(feature = "ssr")]
+use crate::admin::ui::primitives::pagination_preference::{PageSizePreference, STANDARD_SIZES};
+
 pub const FORM: &str = "addon-list-workspace";
 
 /// Browser-owned input, never a substitute for server authorization or revisions.
@@ -151,10 +154,13 @@ pub fn AddonListWorkspacePage() -> impl IntoView {
             let Some(form) = form else {
                 return view! { <p role="alert">{super::tr(super::TextKey::AddonMediaListNotFound)}</p> }.into_any();
             };
+            let path = format!("/media/addon-lists/{id}");
+            let preference = PageSizePreference::new("addon_items", &path);
+            let default_size = preference.initial(10, &STANDARD_SIZES) as usize;
             let mut submission = use_context::<Submission>().unwrap_or_else(|| Submission {
                 draft: Draft {
                     list_id: id, revision: form.draft_revision,
-                    page_size: query.with_untracked(|q| q.get("page_size").and_then(|s| s.parse().ok()).filter(|n| [0,10,25,50,100].contains(n)).unwrap_or(10)),
+                    page_size: query.with_untracked(|q| q.get("page_size").and_then(|s| s.parse().ok()).filter(|n| [0,10,25,50,100].contains(n)).unwrap_or(default_size)),
                     page: query.with_untracked(|q| q.get("page").and_then(|s| s.parse::<usize>().ok()).unwrap_or(0)),
                     query: query.with_untracked(|q| q.get("q").unwrap_or_default()),
                     category: query.with_untracked(|q| q.get("review_category").unwrap_or_default()),
@@ -165,7 +171,7 @@ pub fn AddonListWorkspacePage() -> impl IntoView {
                 arrival_error: query.with_untracked(|q|q.get("error").filter(|s|s=="save").map(|_|super::TextKey::AddonWorkspaceAddIncomplete)),
                 ..Submission::default()
             });
-            if submission.draft.list_id != id { submission = Submission { draft: Draft { list_id:id, revision:form.draft_revision, page_size:10, ..Draft::default() }, ..Submission::default() }; }
+            if submission.draft.list_id != id { submission = Submission { draft: Draft { list_id:id, revision:form.draft_revision, page_size:default_size, ..Draft::default() }, ..Submission::default() }; }
             if !submission.draft.groups.contains_key("playback") {
                 let state = expect_context::<crate::host::state::AppState>();
                 let baseline = tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(

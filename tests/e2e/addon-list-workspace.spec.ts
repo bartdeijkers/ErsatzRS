@@ -220,11 +220,13 @@ for (const javaScriptEnabled of [false, true]) {
 
     test('shows every page size and saves an exact off-page selection with undo', async ({browser,baseURL},info)=>{
       const seed=seedMetadataEditor(info);
-      for(let i=2;i<165;i++) {
-        const id=seed.secondItemId+i;
-        const title=`Archive item ${String(i+1).padStart(3,'0')}`;
-        sqlite(`INSERT INTO "AddonMediaListItem" ("Id","AddonMediaListId","ProviderId","DisplayTitle","Kind","Rank","Title","Included","ProviderMetadataJson") VALUES (${id},${seed.listId},'workspace-${i}','${sqlEscape(title)}',4,${i},'${sqlEscape(title)}',1,'{"title":"${sqlEscape(title)}"}');`);
-      }
+      const rows = Array.from({ length: 163 }, (_, offset) => {
+        const rank = offset + 2;
+        const id = seed.secondItemId + rank;
+        const title = sqlEscape(`Archive item ${String(rank + 1).padStart(3, '0')}`);
+        return `(${id},${seed.listId},'workspace-${rank}','${title}',4,${rank},'${title}',1,'{"title":"${title}"}')`;
+      });
+      sqlite(`INSERT INTO "AddonMediaListItem" ("Id","AddonMediaListId","ProviderId","DisplayTitle","Kind","Rank","Title","Included","ProviderMetadataJson") VALUES ${rows.join(',')};`);
       const context=await browser.newContext({baseURL,javaScriptEnabled});const page=await context.newPage(); if(javaScriptEnabled) hydratedPages.add(page);
       await page.goto(`/media/addon-lists/${seed.listId}`);
       await settled(page);
@@ -247,6 +249,9 @@ for (const javaScriptEnabled of [false, true]) {
       await expect(page.locator('#workspace-errors')).toHaveCount(0);
       expect(sqlite(`SELECT COUNT(*) FROM "AddonMediaListItem" WHERE "AddonMediaListId"=${seed.listId} AND json_extract("MetadataOverrideJson",'$.season')=3;`)).toBe('2');
       await choose(page,'page_size','0');
+      await expect(page.locator('.episode-row')).toHaveCount(165);
+      await page.goto(`/media/addon-lists/${seed.listId}`);
+      await expect(page.locator('[name="page_size"]')).toHaveValue('0');
       await expect(page.locator('.episode-row')).toHaveCount(165);
       await context.close();
     });

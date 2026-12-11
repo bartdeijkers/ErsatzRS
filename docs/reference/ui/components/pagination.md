@@ -33,6 +33,11 @@ Both variants share range calculation, localized labels, markup, and CSS.
   preferences. It selects every matching row, resets the page to the start,
   reports one page and disables both navigation controls. The existing `All`
   translation supplies its label in every supported culture.
+- Each overview remembers its own size. Pages with an existing server-side
+  preference retain it. Other lists use a persistent browser cookie and apply
+  the saved size to the initial render. Playout list and detail sizes are
+  independent, as are the item lists of individual add-on lists. An explicit
+  media URL size overrides the saved value for that visit.
 - Media-card selection and bulk actions remain outside the pagination landmark.
 - The layout wraps by content pressure and left-aligns at narrow widths without
   requiring horizontal page scrolling.

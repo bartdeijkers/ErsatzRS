@@ -29,6 +29,7 @@ use crate::admin::ui::primitives::letter_bar::{
     letter_bucket, FragmentLetterAnchor, LetterBar, LetterJump,
 };
 use crate::admin::ui::primitives::pagination::{PaginationFormField, PaginationLinks};
+use crate::admin::ui::primitives::pagination_preference::PageSizePreference;
 use crate::admin::ui::primitives::resource_state::{
     admin_loading_resource_view, admin_result_view,
 };
@@ -44,7 +45,6 @@ mod card_style {
 }
 
 const DEFAULT_PAGE_SIZE: u32 = 100;
-const PAGE_SIZE_OPTIONS: [u32; 5] = [10, 25, 50, 100, 0];
 const BASE_PATH: &str = "/media/remote/streams";
 
 #[component]
@@ -53,8 +53,13 @@ pub fn RemoteStreamsPage() -> impl IntoView {
     let params = use_params_map();
 
     let query = query_map.with_untracked(|p| p.get("query").unwrap_or_default());
-    let page_size =
-        query_map.with_untracked(|p| requested_page_size(p.get("page_size"), DEFAULT_PAGE_SIZE));
+    let page_size = query_map.with_untracked(|p| {
+        PageSizePreference::new("remote_stream", BASE_PATH).resolve_query(
+            p.get("page_size").as_deref(),
+            p.get("remember_page_size").as_deref() == Some("1"),
+            DEFAULT_PAGE_SIZE,
+        )
+    });
     let page = params.with_untracked(|p| {
         p.get("page")
             .and_then(|s| s.parse::<u32>().ok())
@@ -537,7 +542,7 @@ fn Pager(query: String, page: u32, page_size: u32, total: u64) -> impl IntoView 
                 next_href=next_href
                 page_size_action=BASE_PATH.to_owned()
                 page_size_fields=page_size_fields
-                page_size_options=Some(PAGE_SIZE_OPTIONS.to_vec())
+                remember_page_size=true
             />
         </div>
     }
@@ -559,13 +564,6 @@ fn page_href(query: &str, page: u32, page_size: u32) -> String {
     }
     let _ = write!(url, "page_size={page_size}");
     url
-}
-
-fn requested_page_size(value: Option<String>, default: u32) -> u32 {
-    value
-        .and_then(|value| value.parse::<u32>().ok())
-        .filter(|value| PAGE_SIZE_OPTIONS.contains(value))
-        .unwrap_or(default)
 }
 
 #[component]
@@ -819,7 +817,7 @@ fn remote_stream_card_subtitle(row: &MediaCardRow) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{active_tag, page_href, requested_page_size, tag_query_href};
+    use super::{active_tag, page_href, tag_query_href};
 
     #[test]
     fn active_tag_round_trips_the_facet_link_query() {
@@ -849,11 +847,5 @@ mod tests {
             page_href("library_id:7", 1, 50),
             "/media/remote/streams/page/2?query=library_id%3A7&page_size=50"
         );
-    }
-
-    #[test]
-    fn remote_stream_page_size_accepts_only_control_options() {
-        assert_eq!(requested_page_size(Some("25".to_owned()), 100), 25);
-        assert_eq!(requested_page_size(Some("999".to_owned()), 100), 100);
     }
 }

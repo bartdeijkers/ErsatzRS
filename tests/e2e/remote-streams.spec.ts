@@ -598,6 +598,8 @@ LIMIT 1;
     await expect(noJsPage).toHaveURL(/page_size=50/);
     expect(changedPageHtml).toContain('Nurburgring broadcast');
     await expect(noJsPage.getByRole('link', { name: /next/i })).toHaveCount(0);
+    await noJsPage.goto('/media/remote/streams');
+    await expect(noJsPage.getByRole('combobox', { name: 'Rows per page' })).toHaveValue('50');
 
     await context.close();
   });

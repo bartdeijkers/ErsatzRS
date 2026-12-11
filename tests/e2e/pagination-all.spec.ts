@@ -52,18 +52,19 @@ test('All loads every row, resets the page, and preserves saved list preferences
     await page.request.post('/admin-api/settings/ui/save', {
       form: { language: 'en-us', is_dark_mode: 'true' }, maxRedirects: 0,
     });
+    const waitForHydration = () => expect.poll(() => page.evaluate(() =>
+      (window as Window & { __ersatzrs_hydrated?: boolean }).__ersatzrs_hydrated)).toBe(true);
     const routes = [
-      ['/channels', 'Channel', false], ['/ffmpeg', 'FFmpegProfile', false],
-      ['/media/collections', 'Collection', false], ['/media/smart-collections', 'SmartCollection', false],
-      ['/media/multi-collections', 'MultiCollection', true], ['/media/rerun-collections', 'RerunCollection', true],
-      ['/media/filler/presets', 'FillerPreset', true], ['/schedules', 'ProgramSchedule', true],
-      ['/playouts', 'Playout', false],
+      ['/channels', 'Channel'], ['/ffmpeg', 'FFmpegProfile'],
+      ['/media/collections', 'Collection'], ['/media/smart-collections', 'SmartCollection'],
+      ['/media/multi-collections', 'MultiCollection'], ['/media/rerun-collections', 'RerunCollection'],
+      ['/media/filler/presets', 'FillerPreset'], ['/schedules', 'ProgramSchedule'],
+      ['/playouts', 'Playout'],
     ] as const;
-    for (const [route, table, saved] of routes) {
+    for (const [route, table] of routes) {
       await test.step(route, async () => {
         await page.goto(route);
-        await expect.poll(() => page.evaluate(() =>
-          (window as Window & { __ersatzrs_hydrated?: boolean }).__ersatzrs_hydrated)).toBe(true);
+        await waitForHydration();
         const choice = page.locator('[data-pagination-page-size]').first();
         const pager = page.locator('[data-pagination]').first();
         const rows = page.locator('main table').first().locator('tbody tr:visible');
@@ -78,15 +79,31 @@ test('All loads every row, resets the page, and preserves saved list preferences
         await expect(pager).toContainText('Page 1 of 1');
         await expect(pager.getByRole('button', { name: 'Previous page', exact: true })).toBeDisabled();
         await expect(pager.getByRole('button', { name: 'Next page', exact: true })).toBeDisabled();
-        if (saved) {
-          await page.reload();
-          await expect(choice).toHaveValue('0');
-          await expect(rows).toHaveCount(total);
-        }
+        await page.reload();
+        await waitForHydration();
+        await expect(choice).toHaveValue('0');
+        await expect(rows).toHaveCount(total);
         await choice.selectOption('10');
         await expect(rows).toHaveCount(10);
       });
     }
+    const choice = page.locator('[data-pagination-page-size]').first();
+    const detailChoice = page.locator('[data-pagination-page-size]').nth(1);
+    await page.locator('main table').first().locator('tbody tr td').first().click();
+    await detailChoice.selectOption('50');
+    await page.reload();
+    await expect(choice).toHaveValue('10');
+    await expect(detailChoice).toHaveValue('50');
+
+    await page.goto('/channels');
+    await expect(choice).toHaveValue('10');
+    await waitForHydration();
+    await choice.selectOption('25');
+    await page.goto('/ffmpeg/profiles');
+    await expect(choice).toHaveValue('10');
+    await page.goto('/channels');
+    await expect(choice).toHaveValue('25');
+    await expect(page.locator('main table tbody tr:visible')).toHaveCount(25);
     expect(errors).toEqual([]);
   } finally {
     cleanup();
