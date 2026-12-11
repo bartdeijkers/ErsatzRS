@@ -36,8 +36,8 @@ function sqlite(sql: string): string {
   }).trim();
 }
 
-function seedPreview(testInfo: TestInfo): PreviewSeed {
-  const base = projectBase(testInfo);
+function seedPreview(testInfo: TestInfo, offset = 0): PreviewSeed {
+  const base = projectBase(testInfo) + offset;
   const blockGroupId = base + 1;
   const blockId = base + 2;
   const collectionId = base + 3;
@@ -310,6 +310,27 @@ async function exerciseDraftPreview(
 
 test.describe('real block preview parity', () => {
   test.skip(!dbPath, 'E2E_DB_PATH or ERSATZRS_DB_PATH is required to seed block previews');
+
+  test('saves a search query and its playback order through the block editor', async ({ page }, testInfo) => {
+    const seed = seedPreview(testInfo, 100);
+    await forceEnglish(page);
+    await page.goto(`/blocks/${seed.blockId}`);
+    await waitForHydration(page);
+    await page.getByRole('button', { name: /add block item/i }).click();
+    await page.getByLabel('Collection Type', { exact: true }).selectOption({ label: 'Search Query' });
+    await page.getByPlaceholder('Optional display title...').fill('Evening movies');
+    await page.getByPlaceholder('e.g. genre:action').fill('type:movie');
+    const order = page.getByRole('combobox').filter({ has: page.locator('option', { hasText: /^Shuffle$/ }) });
+    await order.selectOption({ label: 'Shuffle' });
+    await page.getByRole('button', { name: 'Save Block', exact: true }).click();
+    await page.waitForURL('**/blocks');
+    await page.goto(`/blocks/${seed.blockId}`);
+    await waitForHydration(page);
+    const row = page.getByRole('row').filter({ hasText: 'Evening movies' });
+    await expect(row).toContainText('Shuffle');
+    await row.locator('td').first().click();
+    await expect(page.getByPlaceholder('e.g. genre:action')).toHaveValue('type:movie');
+  });
 
   test('previews unsaved draft state through the real scheduler in responsive layouts', async ({
     browser,

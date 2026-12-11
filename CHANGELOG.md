@@ -15,6 +15,9 @@ release section when tagging a release.
 
 ### Fixed
 
+- Restored saving multiple timed blocks in a day template, including repeated uses of the same block. Block items now retain the selected playback order and the title and expression of a search query.
+- Fixed attaching a published jukebox to a channel with the default request theme or a custom request alert.
+
 - The jukebox request page follows the language selected in Settings → UI on
   every device, including confirmations, request history and validation messages.
 - The selected admin language also applies to audio and subtitle choices,

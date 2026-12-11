@@ -2,7 +2,7 @@ use axum::{
     extract::{Form, State},
     response::Redirect,
 };
-use serde::{de, Deserialize, Deserializer};
+use serde::Deserialize;
 
 use crate::{
     admin::server_fns::templates::{
@@ -130,18 +130,14 @@ pub async fn copy_template_form(
 }
 
 #[derive(Debug, Default, Deserialize)]
+#[serde(try_from = "Vec<(String, String)>")]
 pub struct TemplateItemsSaveForm {
     template_id: i64,
     group_id: i64,
-    #[serde(default)]
     name: String,
-    #[serde(default, deserialize_with = "deserialize_string_vec")]
     item_block_id: Vec<String>,
-    #[serde(default, deserialize_with = "deserialize_string_vec")]
     item_block_name: Vec<String>,
-    #[serde(default, deserialize_with = "deserialize_string_vec")]
     item_start_minutes: Vec<String>,
-    #[serde(default, deserialize_with = "deserialize_string_vec")]
     item_duration_minutes: Vec<String>,
 }
 
@@ -202,46 +198,48 @@ fn parse_i64(value: Option<&String>) -> Option<i64> {
     value.and_then(|value| value.trim().parse().ok())
 }
 
-fn deserialize_string_vec<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    struct StringVecVisitor;
+// A browser sends one value per input, repeating each item key for each row.
+impl TryFrom<Vec<(String, String)>> for TemplateItemsSaveForm {
+    type Error = &'static str;
 
-    impl<'de> de::Visitor<'de> for StringVecVisitor {
-        type Value = Vec<String>;
-
-        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            formatter.write_str("a string or a sequence of strings")
-        }
-
-        fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            Ok(vec![value.to_string()])
-        }
-
-        fn visit_string<E>(self, value: String) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            Ok(vec![value])
-        }
-
-        fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
-        where
-            A: de::SeqAccess<'de>,
-        {
-            let mut values = Vec::new();
-            while let Some(value) = seq.next_element::<String>()? {
-                values.push(value);
+    fn try_from(fields: Vec<(String, String)>) -> Result<Self, Self::Error> {
+        let mut form = Self::default();
+        let mut template_id = None;
+        let mut group_id = None;
+        let mut name = None;
+        for (key, value) in fields {
+            match key.as_str() {
+                "template_id" if template_id.is_none() => {
+                    template_id = Some(value.parse().map_err(|_| "invalid template ID")?);
+                }
+                "group_id" if group_id.is_none() => {
+                    group_id = Some(value.parse().map_err(|_| "invalid group ID")?);
+                }
+                "name" if name.is_none() => name = Some(value),
+                "template_id" | "group_id" | "name" => return Err("duplicate template field"),
+                "item_block_id" => form.item_block_id.push(value),
+                "item_block_name" => form.item_block_name.push(value),
+                "item_start_minutes" => form.item_start_minutes.push(value),
+                "item_duration_minutes" => form.item_duration_minutes.push(value),
+                _ => {}
             }
-            Ok(values)
         }
+        let count = form.item_block_id.len();
+        if [
+            form.item_block_name.len(),
+            form.item_start_minutes.len(),
+            form.item_duration_minutes.len(),
+        ]
+        .into_iter()
+        .any(|length| length != count)
+        {
+            return Err("incomplete template row");
+        }
+        form.template_id = template_id.ok_or("missing template ID")?;
+        form.group_id = group_id.ok_or("missing group ID")?;
+        form.name = name.unwrap_or_default();
+        Ok(form)
     }
-
-    deserializer.deserialize_any(StringVecVisitor)
 }
 
 #[cfg(test)]
@@ -287,6 +285,25 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].block_id, 5);
         assert_eq!(items[0].block_name, "good");
+    }
+
+    #[test]
+    fn template_items_form_decodes_repeated_browser_inputs() {
+        let form: TemplateItemsSaveForm = serde_urlencoded::from_str(concat!(
+            "template_id=7&group_id=3&name=Day",
+            "&item_block_id=10&item_block_name=First+Block&item_start_minutes=0&item_duration_minutes=60",
+            "&item_block_id=10&item_block_name=First+Block&item_start_minutes=60&item_duration_minutes=60",
+            "&item_block_id=12&item_block_name=News&item_start_minutes=120&item_duration_minutes=30"
+        )).unwrap();
+        let items = form.to_items();
+        assert_eq!(
+            items
+                .iter()
+                .map(|item| (item.block_id, item.start_minutes))
+                .collect::<Vec<_>>(),
+            [(10, 0), (10, 60), (12, 120)]
+        );
+        assert_eq!(items[1].block_name, "First Block");
     }
 
     #[test]
