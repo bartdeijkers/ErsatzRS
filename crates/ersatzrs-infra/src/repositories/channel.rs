@@ -1722,16 +1722,7 @@ fn is_external_logo_url(value: &str) -> bool {
 }
 
 fn is_valid_channel_number(value: &str) -> bool {
-    let value = value.trim();
-    let Some((whole, fractional)) = value.split_once('.') else {
-        return !value.is_empty() && value.chars().all(|ch| ch.is_ascii_digit());
-    };
-
-    !whole.is_empty()
-        && whole.chars().all(|ch| ch.is_ascii_digit())
-        && (1..=2).contains(&fractional.len())
-        && fractional.chars().all(|ch| ch.is_ascii_digit())
-        && !fractional.contains('.')
+    ersatzrs_domain::is_valid_channel_number(value.trim())
 }
 
 fn map_channel(row: &DbRow) -> Result<Channel> {

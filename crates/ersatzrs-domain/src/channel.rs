@@ -4,6 +4,27 @@ use uuid::Uuid;
 
 use crate::{EntityId, FFmpegProfile, FillerPreset, GraphicsElement, StreamingMode};
 
+/// Channel numbers are decimal digits with an optional one- or two-digit subchannel.
+/// Form handlers normalize whitespace before checking the number.
+#[must_use]
+pub fn is_valid_channel_number(value: &str) -> bool {
+    let mut parts = value.split('.');
+    let Some(main) = parts.next() else {
+        return false;
+    };
+    if main.is_empty() || !main.chars().all(|character| character.is_ascii_digit()) {
+        return false;
+    }
+    parts.next().is_none_or(|subchannel| {
+        !subchannel.is_empty()
+            && subchannel.len() <= 2
+            && subchannel
+                .chars()
+                .all(|character| character.is_ascii_digit())
+            && parts.next().is_none()
+    })
+}
+
 /// Persisted channel engine selection, matching upstream Legacy=0 and Next=1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum StreamingEngine {

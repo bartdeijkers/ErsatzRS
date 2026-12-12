@@ -1933,6 +1933,8 @@ pub enum TextKey {
     TeletextGuideMaintenanceEmpty,
     TeletextGuideMaintenanceSummary,
     TeletextGuideMaintenanceUnavailable,
+    TeletextGuideAttentionChannels,
+    TeletextGuidePreviewUnavailable,
     TeletextGuideMissingAuthorization,
     TeletextPublicationTitle,
     TeletextPublicationHelp,
@@ -4860,6 +4862,8 @@ pub const ALL_TEXT_KEYS: &[TextKey] = &[
     TextKey::TeletextGuideMaintenanceEmpty,
     TextKey::TeletextGuideMaintenanceSummary,
     TextKey::TeletextGuideMaintenanceUnavailable,
+    TextKey::TeletextGuideAttentionChannels,
+    TextKey::TeletextGuidePreviewUnavailable,
     TextKey::TeletextGuideMissingAuthorization,
     TextKey::TeletextPublicationTitle,
     TextKey::TeletextPublicationHelp,
@@ -7094,6 +7098,21 @@ fn localize_guide_maintenance_authorization(language: UiLanguage, message: &str)
 }
 
 fn localize_guide_maintenance_counts(language: UiLanguage, message: &str) -> Option<String> {
+    let (message, channels) = match message.split_once(" Check guides on channels: ") {
+        Some((base, suffix)) => {
+            let numbers = suffix.strip_suffix('.')?;
+            if numbers.len() > 16 * 18
+                || numbers.split(", ").count() > 16
+                || !numbers
+                    .split(", ")
+                    .all(|n| n.len() <= 16 && ersatzrs_domain::is_valid_channel_number(n))
+            {
+                return None;
+            }
+            (base, Some(numbers))
+        }
+        None => (message, None),
+    };
     let body = message
         .strip_prefix("Stored guide maintenance: ")?
         .strip_suffix(". This is not stream delivery or client-display evidence.")?
@@ -7140,6 +7159,12 @@ fn localize_guide_maintenance_counts(language: UiLanguage, message: &str) -> Opt
             count.to_string()
         };
         result = result.replace(&format!("{{{name}}}"), &localized);
+    }
+    if let Some(numbers) = channels {
+        result.push(' ');
+        result.push_str(
+            &text(language, TextKey::TeletextGuideAttentionChannels).replace("{numbers}", numbers),
+        );
     }
     Some(result)
 }
@@ -9210,6 +9235,13 @@ mod tests {
                 assert!(localized.contains(value), "{}", definition.code);
             }
             let missing = format!("{canonical} Missing Base guide refresh authorization: 17. Reprepare the Base guide, request publication and publish explicitly; ordinary audio/video playback remains available.");
+            let channels = missing.replace(
+                " Missing Base",
+                " Check guides on channels: 7, 17.02. Missing Base",
+            );
+            let localized_channels = teletext_guide_maintenance_message(language, &channels);
+            assert!(localized_channels.contains("7, 17.02"));
+            assert!(!localized_channels.contains('{'));
             let localized_missing = teletext_guide_maintenance_message(language, &missing);
             assert!(localized_missing.contains(
                 &text(language, TextKey::TeletextGuideMissingAuthorization)
@@ -9218,6 +9250,12 @@ mod tests {
             assert!(!localized_missing.contains('{'));
             for input in [
                 "synthetic-private-payload".to_owned(),
+                format!("{canonical} Check guides on channels: 12, private."),
+                format!("{canonical} Check guides on channels: 10.123."),
+                format!(
+                    "{canonical} Check guides on channels: {}.",
+                    ["1"; 17].join(", ")
+                ),
                 canonical.replace("fresh=1", "fresh=257"),
                 canonical.replace("incomplete=true", "incomplete=unknown"),
             ] {

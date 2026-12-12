@@ -21,6 +21,7 @@ release section when tagging a release.
 
 - Saving an unchanged teletext guide now rebuilds an unavailable generation when automatic guide refresh is enabled.
 - Health warns when an enabled Block channel has no scheduled items. Planned gaps between blocks do not trigger this warning.
+- Health lists affected channel numbers for stale, unavailable or blocked TV guides. Current guide preview errors suggest checking the page address and guide maintenance.
 - Restored saving multiple timed blocks in a day template, including repeated uses of the same block. Block items now retain the playback order, search title and query, programme guide visibility and watermark settings.
 - Browsers revalidate the admin JavaScript and WebAssembly files together after an upgrade to keep interactive controls working.
 - Fixed attaching a published jukebox to a channel with the default request theme or a custom request alert.
