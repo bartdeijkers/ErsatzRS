@@ -50,12 +50,20 @@ async function preview(page:Page,form:Locator,info:TestInfo,label:string,expectV
   let displayDeadline: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([
-      expect(image).toHaveAttribute('src', freshSource!, { timeout: 5000 }),
+      // A child-frame locator started during a POST navigation can remain
+      // bound to the outgoing Firefox document. Read the current document
+      // from its stable, same-origin parent on each poll instead.
+      expect.poll(() => iframe.evaluate((node: HTMLIFrameElement) => {
+        const output = node.contentDocument?.querySelector<HTMLImageElement>('[data-graphics-render-output]');
+        return output?.complete && output.naturalWidth > 0 ? output.getAttribute('src') : null;
+      }), { timeout: 5000 }).toBe(freshSource),
       new Promise((_, reject) => { displayDeadline = setTimeout(() => reject(new Error('Native preview did not display its returned PNG within eight seconds')), 8000); }),
     ]);
   } finally { clearTimeout(displayDeadline); }
   await expect(image).toBeVisible();
-  const png=Buffer.from((await image.getAttribute('src'))!.split(',')[1],'base64');
+  const displayed = await image.getAttribute('src');
+  expect(displayed).toBe(freshSource);
+  const png=Buffer.from(displayed!.split(',')[1],'base64');
   expect(png.subarray(0,8)).toEqual(Buffer.from([137,80,78,71,13,10,26,10]));
   const pixels=execFileSync(ffmpeg,['-v','error','-f','image2pipe','-i','pipe:0','-frames:v','1','-f','rawvideo','-pix_fmt','rgba','pipe:1'],{input:png,timeout:15000,maxBuffer:8*1024*1024});
   expect(pixels.length).toBe(320*180*4);
