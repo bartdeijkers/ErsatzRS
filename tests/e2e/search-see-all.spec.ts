@@ -231,6 +231,12 @@ test.describe('P7C-03 search and See All parity', () => {
         await search.press('Enter');
         await expect(page).toHaveURL(/query=ucu10-unmatched-/);
         await expect(page.getByText(`${seed.query} episode 1`, { exact: true })).toHaveCount(0);
+        const wider = page.getByRole('link', {name:'Include alternate versions and extras'});
+        await expect(wider).toBeVisible();
+        await wider.click();
+        await expect(page).toHaveURL(/content_kind%3Aalternate_version/);
+        await expect(wider).toHaveCount(0);
+        expect(new URL(page.url()).searchParams.get('query')).toContain(`ucu10-unmatched-${testInfo.project.name}`);
         await page.goto('/media/smart-collections');
         if (javascriptEnabled) await waitForHydration(page);
         const row = page.locator('tr').filter({ hasText: name });

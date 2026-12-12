@@ -3823,6 +3823,8 @@ TextKey::NonPlayableItems => "Niet-afspeelbare items",
         }
         TextKey::MusicVideos => "Muziekvideo's",
         TextKey::NewCollectionName => "Nieuwe collectienaam",
+        TextKey::SearchPrimaryOnly => "Je zoekt alleen naar primaire versies.",
+        TextKey::SearchIncludeVersions => "Ook alternatieve versies en extra’s zoeken",
         TextKey::NoMediaMatched => "Geen media gevonden.",
         TextKey::NoItemsToAdd => "Geen items om toe te voegen.",
         TextKey::NoItemsToPreview => "Geen items voor voorbeeld.",

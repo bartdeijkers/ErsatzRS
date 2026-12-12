@@ -3826,6 +3826,8 @@ TextKey::NonPlayableItems => "Pozycje nieodtwarzalne",
         }
         TextKey::MusicVideos => "Teledyski",
         TextKey::NewCollectionName => "Nazwa nowej kolekcji",
+        TextKey::SearchPrimaryOnly => "Wyszukiwanie obejmuje tylko wersje główne.",
+        TextKey::SearchIncludeVersions => "Uwzględnij wersje alternatywne i dodatki",
         TextKey::NoMediaMatched => "Nie znaleziono pasujących multimediów.",
         TextKey::NoItemsToAdd => "Brak elementów do dodania.",
         TextKey::NoItemsToPreview => "Brak elementów do podglądu.",

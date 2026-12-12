@@ -16,6 +16,7 @@ release section when tagging a release.
 ### Added
 
 - Restore global teletext capacity from saved authoring and output JSON files in the channel broadcast check. Both files are validated and saved together.
+- Search results show when only primary versions are included and offer a link to include alternate versions and extras without changing saved queries.
 
 ### Fixed
 

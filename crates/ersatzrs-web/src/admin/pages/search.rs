@@ -265,7 +265,14 @@ pub fn SearchPage() -> impl IntoView {
             <Suspense fallback=admin_loading_resource_view>
                 {move || {
                     data.get().map(|result| admin_result_view(result, |results| {
+                        let wider = results.all_versions_query.as_deref().map(search_query_href);
                         view! {
+                            {wider.map(|href| view! {
+                                <p class=style::filter_count>
+                                    {tr(TextKey::SearchPrimaryOnly)}" "
+                                    <a class=style::clear_filters href=href>{tr(TextKey::SearchIncludeVersions)}</a>
+                                </p>
+                            })}
                             <SearchIsland query=initial_query.clone() results=results/>
                         }
                         .into_any()
