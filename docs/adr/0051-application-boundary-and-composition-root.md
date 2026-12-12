@@ -37,14 +37,11 @@ all SQL and typed row decoding; and the native composition root is the sole web
 owner of concrete adapter construction. Production admin/API handlers have no
 raw pool dependency. The completed architecture baseline reports zero direct
 admin SQL constructors, raw admin-pool consumers, error-to-default loaders,
-and row-decode defaults. An architecture review reopened the implementation
-claim because the IPTV transport still owns one active-playout SQL query and
-persisted-row decoding path, while architecture-lint audits only the admin and
-API adapter trees. The same review found that `ARCHITECTURE.md` assigns the
-playout engines to `ersatzrs-scheduler`, contradicting both the implemented
-core-policy boundary and this ADR's durable-work-consumer definition. The
-accepted decision is unchanged; the linked application-layer debt records the
-required extraction, guard expansion, and contract correction.
+and row-decode defaults. The active IPTV query and persisted
+row decoding now live in the playout repository. IPTV, HLS and preview use
+the same storage-neutral selection. The architecture overview places the
+playout engines in core and the durable worker in the scheduler. Extending
+the admin and API ratchet to transport remains open.
 
 ## Context
 

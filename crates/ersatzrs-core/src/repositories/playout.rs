@@ -8,6 +8,44 @@ use ersatzrs_time::{DateTime, Utc};
 use super::Result;
 use crate::scheduling::SchedulingResult;
 
+/// Active media on the requested channel's clock, after projecting any mirror
+/// offset. External schedules do not have a persisted item or file identity.
+pub struct ActivePlayback {
+    pub playout_item_id: i64,
+    pub jukebox_request_id: Option<i64>,
+    pub media_path: String,
+    pub media_item_id: i64,
+    pub media_version_id: i64,
+    pub media_file_id: i64,
+    pub content_duration: std::time::Duration,
+    pub in_point: std::time::Duration,
+    pub out_point: std::time::Duration,
+    pub playout_start: DateTime<Utc>,
+    pub playout_finish: DateTime<Utc>,
+    pub disable_watermarks: bool,
+    pub preferred_audio_language_code: Option<String>,
+    pub preferred_audio_title: Option<String>,
+    pub preferred_subtitle_language_code: Option<String>,
+    pub subtitle_mode: Option<ersatzrs_domain::ChannelSubtitleMode>,
+    pub has_pinned_stream_selection: bool,
+    pub video_stream_index: Option<i32>,
+    pub audio_stream_index: Option<i32>,
+    pub subtitle_stream_index: Option<i32>,
+    pub remote: Option<ActiveRemoteStream>,
+}
+
+/// Declared source before publication selection or runtime add-on resolution.
+/// Keep URLs and fallback queries out of diagnostic representations.
+pub struct ActiveRemoteStream {
+    pub id: EntityId,
+    pub url: Option<String>,
+    pub addon: Option<String>,
+    pub duration: Option<String>,
+    pub fallback_query: Option<String>,
+    pub liveness: ersatzrs_domain::RemoteStreamLiveness,
+    pub is_live: bool,
+}
+
 /// Persisted source-comparison or refresh work, including delayed retries.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PlayoutPendingWork {
@@ -175,6 +213,14 @@ pub struct SequentialPlayoutAdmin {
 
 #[async_trait]
 pub trait PlayoutRepository: Send + Sync {
+    /// Resolve the item containing the target instant (inclusive start,
+    /// exclusive finish). Missing media is distinct from malformed state.
+    async fn active_playback(
+        &self,
+        channel_id: EntityId,
+        now: DateTime<Utc>,
+    ) -> Result<Option<ActivePlayback>>;
+
     async fn get_with_anchor(&self, id: EntityId) -> Result<Playout>;
     /// Load the authoritative scheduler kind for a bounded admin action.
     /// Storage adapters should avoid loading the entire published timeline.

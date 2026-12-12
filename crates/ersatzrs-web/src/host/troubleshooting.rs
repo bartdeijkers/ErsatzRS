@@ -516,9 +516,14 @@ async fn start_channel_playback_preview(
         return Err(PreviewNotFound("channel is disabled").into());
     }
     let start_time = requested_preview_start(query.start.as_deref())?;
-    let active = stream::load_active_media_path(&state.pool, channel.id, start_time)
-        .await?
-        .ok_or(PreviewNotFound("channel has no active playout item"))?;
+    let active = stream::load_active_media_path(
+        &state.repositories.playout,
+        &state.pool,
+        channel.id,
+        start_time,
+    )
+    .await?
+    .ok_or(PreviewNotFound("channel has no active playout item"))?;
     let start_time = programme_preview_time(
         query,
         parse_sqlite_utc_timestamp(&active.playout_start)

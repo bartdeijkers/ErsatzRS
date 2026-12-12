@@ -19,6 +19,7 @@ use ersatzrs_time::{DateTime, Utc};
 use sqlx::{Pool, Row, Transaction};
 
 use super::common::upsert_sql;
+mod active;
 mod publication;
 pub use publication::PendingPlayoutBuild;
 mod classic_timeline;
@@ -44,6 +45,14 @@ impl SqlitePlayoutRepository {
 #[allow(clippy::too_many_lines)]
 #[async_trait]
 impl PlayoutRepository for SqlitePlayoutRepository {
+    async fn active_playback(
+        &self,
+        channel_id: EntityId,
+        now: DateTime<Utc>,
+    ) -> Result<Option<ersatzrs_core::repositories::ActivePlayback>> {
+        active::load(&self.0, channel_id, now).await
+    }
+
     async fn schedule_kind_admin(
         &self,
         id: EntityId,

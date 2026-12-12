@@ -1451,6 +1451,27 @@ covers both stall points.
 resolved    = true
 
 [[debt]]
+feature = 'application-use-case-layer'
+id          = 'transport-active-playout-query-owns-sql'
+description = 'P2: Move the active IPTV playout-item SQL and persisted-row decoding out of `ersatzrs-web` transport code and expose the lookup through a storage-neutral core repository or application query implemented by infrastructure.'
+discovered  = '2026-09-02'
+adr         = '0051'
+evidence    = '`crates/ersatzrs-web/src/transport/iptv/stream.rs::load_active_media_path` executes a raw `PlayoutItem`/`MediaVersion`/`MediaFile` query and decodes the persistence projection inside the protocol adapter. Closure requires the transport to consume a typed application/core result, infrastructure to own the SQL and strict row decoding, and focused IPTV plus repository regressions to preserve mirror-time, media-version, stream-selection, Remote Stream, and valid-absence behavior.'
+resolved    = true
+resolution = '''
+The existing playout repository port now provides active_playback. Its SQLite
+implementation in repositories/playout/active.rs keeps the original query,
+projects mirror time, and validates source flags, timestamps and durations.
+The transport consumes the typed selection before resolving the publication
+or provider. The pinned upstream ForChannelAndTime uses the same inclusive
+start and exclusive finish. The existing ErsatzRS overlapping-item order is
+unchanged. Migrated repository tests exercise pinned alternate versions,
+audio and subtitle indexes, language, boundaries and corrupt state. Focused
+web tests cover valid absence, live URLs, malformed flags and a delayed
+mirror. Combined recovery checkout passed smoke and TSDuck playback gates.
+'''
+
+[[debt]]
 feature     = 'application-use-case-layer'
 id          = 'app-crate-is-unused-placeholder'
 description = 'ersatzrs-app is a one-line placeholder with no dependencies or consumers even though ARCHITECTURE.md assigns it responsibility for coordinating use cases.'

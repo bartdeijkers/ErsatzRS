@@ -159,12 +159,12 @@ pub use media_source::{
 };
 pub use metadata::MetadataRepository;
 pub use playout::{
-    PlayoutAlternateScheduleItemAdmin, PlayoutAlternateSchedulesAdmin, PlayoutCreateAdmin,
-    PlayoutCreateChannelAdmin, PlayoutCreateScheduleAdmin, PlayoutDateFilterAdmin,
-    PlayoutDecoAdmin, PlayoutDecoGroupAdmin, PlayoutDetailAdminItem, PlayoutKindEditorAdmin,
-    PlayoutListAdminRow, PlayoutNestedChildOptionAdmin, PlayoutNestedOptionAdmin,
-    PlayoutPendingWork, PlayoutRepository, PlayoutTemplateItemAdmin, PlayoutTemplatesAdmin,
-    SequentialPlayoutAdmin,
+    ActivePlayback, ActiveRemoteStream, PlayoutAlternateScheduleItemAdmin,
+    PlayoutAlternateSchedulesAdmin, PlayoutCreateAdmin, PlayoutCreateChannelAdmin,
+    PlayoutCreateScheduleAdmin, PlayoutDateFilterAdmin, PlayoutDecoAdmin, PlayoutDecoGroupAdmin,
+    PlayoutDetailAdminItem, PlayoutKindEditorAdmin, PlayoutListAdminRow,
+    PlayoutNestedChildOptionAdmin, PlayoutNestedOptionAdmin, PlayoutPendingWork, PlayoutRepository,
+    PlayoutTemplateItemAdmin, PlayoutTemplatesAdmin, SequentialPlayoutAdmin,
 };
 pub use program_schedule::{
     ProgramScheduleRepository, ScheduleAdminForm, ScheduleAdminRow, ScheduleDeferredChange,

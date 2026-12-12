@@ -75,7 +75,7 @@ use axum::{
 use ersatzrs_core::hls::{HlsSessionHandle, HlsSessionRegistry};
 use ersatzrs_core::path_replacement::{replace_path, PathPlatform, PathReplacement};
 use ersatzrs_core::repositories::{
-    ChannelRepository, ConfigRepository, MediaSourceRepository, RepositoryError,
+    ChannelRepository, ConfigRepository, MediaSourceRepository, PlayoutRepository, RepositoryError,
 };
 use ersatzrs_domain::{
     Channel, ChannelStreamSelectorMode, ChannelSubtitleMode, EmbyMediaSource,
@@ -91,7 +91,6 @@ use ersatzrs_ffmpeg::{
     WatermarkOpacityClock, MPEGTS_PCR_PERIOD_MS,
 };
 use ersatzrs_infra::addons::AddonRuntimeContext;
-use ersatzrs_infra::channel_playout::load_channel_playout_context;
 use ersatzrs_infra::db::DbPool;
 use ersatzrs_infra::dynamic_text::{shutdown_dynamic_text_controllers, DynamicTextController};
 use ersatzrs_infra::ffmpeg_capabilities::{
@@ -115,10 +114,10 @@ use ersatzrs_infra::playback::{
 };
 use ersatzrs_infra::published_interval_source::IntervalPlaybackContext;
 use ersatzrs_infra::remote_stream::{
-    decode_persisted_liveness, redact_remote_stream_output, remote_stream_input_file,
-    remote_stream_playback_start, remote_stream_producer, resolve_remote_stream_with_addons,
-    spawn_ffmpeg_with_remote_input, RemoteStreamCommand, RemoteStreamDefinition,
-    RemoteStreamProcess, RemoteStreamSource, RemoteStreamSpawnContext, ResolvedRemoteStream,
+    redact_remote_stream_output, remote_stream_input_file, remote_stream_playback_start,
+    remote_stream_producer, resolve_remote_stream_with_addons, spawn_ffmpeg_with_remote_input,
+    RemoteStreamCommand, RemoteStreamDefinition, RemoteStreamProcess, RemoteStreamSource,
+    RemoteStreamSpawnContext, ResolvedRemoteStream,
 };
 use ersatzrs_infra::remote_stream::{
     spawn_ffmpeg_with_prepared_remote_input, PreparedRemoteStreamInput,
@@ -130,7 +129,6 @@ use ersatzrs_infra::transcode_capacity::{
     DEFAULT_ACTIVE_TRANSCODE_LIMIT,
 };
 use ersatzrs_time::{DateTime, NaiveDateTime, Timelike, Utc};
-use sqlx::Row;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 #[cfg(test)]
 use tokio::process::Command;
@@ -4783,140 +4781,23 @@ fn legacy_cursor_matches(
         && parse_sqlite_utc_timestamp(&active.playout_finish) == Some(cursor.finish)
 }
 
-#[allow(clippy::too_many_lines)]
 pub(crate) async fn load_active_media_path(
+    playouts: &dyn PlayoutRepository,
     pool: &DbPool,
     channel_id: i64,
     now: DateTime<Utc>,
 ) -> Result<Option<ActivePlayoutItem>, RepositoryError> {
-    let Some(playout_context) = load_channel_playout_context(pool, channel_id).await? else {
+    let Some(item) = playouts.active_playback(channel_id, now).await? else {
         return Ok(None);
     };
-    let source_now = playout_context.source_time(now)?;
-    let now_text = encode_sql_datetime(source_now);
-    let row = sqlx::query(
-        r#"SELECT mf."Path" AS "MediaPath",
-                  mf."Id" AS "MediaFileId",
-                  pi."Id" AS "PlayoutItemId",
-                  pi."JukeboxRequestId",
-                  pi."MediaItemId" AS "MediaItemId",
-                  mv."Id" AS "MediaVersionId",
-                  mv."Duration" AS "ContentDuration",
-                  pi."InPoint" AS "InPoint",
-                  pi."OutPoint" AS "OutPoint",
-                  pi."Start" AS "PlayoutStart",
-                  pi."Finish" AS "PlayoutFinish",
-                  pi."DisableWatermarks" AS "DisableWatermarks",
-                  pi."PreferredAudioLanguageCode" AS "PreferredAudioLanguageCode",
-                  pi."PreferredAudioTitle" AS "PreferredAudioTitle",
-                  pi."PreferredSubtitleLanguageCode" AS "PreferredSubtitleLanguageCode",
-                  pi."SubtitleMode" AS "SubtitleMode",
-                  pi."MediaVersionId" AS "PinnedMediaVersionId",
-                  pi."VideoStreamIndex" AS "VideoStreamIndex",
-                  pi."AudioStreamIndex" AS "AudioStreamIndex",
-                  pi."SubtitleStreamIndex" AS "SubtitleStreamIndex",
-                  rs."Url" AS "RemoteUrl",
-                  rs."Id" AS "RemoteStreamId",
-                  rs."AddonId" AS "RemoteAddonId",
-                  rs."Script" AS "RemoteLegacyScript",
-                  rs."Duration" AS "RemoteDuration",
-                  rs."FallbackQuery" AS "RemoteFallbackQuery",
-                  rs."Liveness" AS "RemoteLiveness",
-                  rs."IsLive" AS "RemoteIsLive"
-           FROM "PlayoutItem" pi
-           JOIN "Playout" p ON p."Id" = pi."PlayoutId"
-           JOIN "MediaVersion" mv ON (
-                  mv."MovieId" = pi."MediaItemId"
-               OR mv."EpisodeId" = pi."MediaItemId"
-               OR mv."MusicVideoId" = pi."MediaItemId"
-               OR mv."OtherVideoId" = pi."MediaItemId"
-               OR mv."RemoteStreamId" = pi."MediaItemId"
-               OR mv."SongId" = pi."MediaItemId"
-               OR mv."ImageId" = pi."MediaItemId"
-           ) AND (pi."MediaVersionId" IS NULL OR mv."Id" = pi."MediaVersionId")
-           JOIN "MediaFile" mf ON mf."MediaVersionId" = mv."Id"
-           LEFT JOIN "RemoteStream" rs ON rs."Id" = mv."RemoteStreamId"
-           WHERE p."ChannelId" = ?
-             AND pi."Start" <= ?
-             AND pi."Finish" > ?
-             AND mf."Path" IS NOT NULL
-           ORDER BY pi."Start" DESC, pi."Id" DESC, mv."Id"
-           LIMIT 1"#,
-    )
-    .bind(playout_context.source_channel_id)
-    .bind(&now_text)
-    .bind(&now_text)
-    .fetch_optional(pool)
-    .await
-    .map_err(|error| ersatzrs_infra::map_repository_error(&error))?;
-    let Some(row) = row else {
-        return Ok(None);
-    };
-    let content_duration_text = decode_active_item_column::<String>(&row, "ContentDuration")?;
-    let content_duration = parse_duration_text(&content_duration_text)?;
-    let in_point_text = decode_active_item_column::<String>(&row, "InPoint")?;
-    let out_point_text = decode_active_item_column::<String>(&row, "OutPoint")?;
-    let source_playout_start = decode_active_item_column::<String>(&row, "PlayoutStart")?;
-    let source_playout_finish = decode_active_item_column::<String>(&row, "PlayoutFinish")?;
-    let source_playout_start =
-        parse_sqlite_utc_timestamp(&source_playout_start).ok_or_else(|| {
-            RepositoryError::Decode {
-                kind: "active playback item",
-                value: format!("PlayoutStart: invalid timestamp {source_playout_start:?}"),
-            }
-        })?;
-    let source_playout_finish =
-        parse_sqlite_utc_timestamp(&source_playout_finish).ok_or_else(|| {
-            RepositoryError::Decode {
-                kind: "active playback item",
-                value: format!("PlayoutFinish: invalid timestamp {source_playout_finish:?}"),
-            }
-        })?;
-    let playout_start = encode_sql_datetime(playout_context.target_time(source_playout_start)?);
-    let playout_finish = encode_sql_datetime(playout_context.target_time(source_playout_finish)?);
-    let subtitle_mode_value = decode_active_item_column::<Option<i64>>(&row, "SubtitleMode")?;
-    let subtitle_mode = subtitle_mode_value
-        .map(|value| {
-            decode_subtitle_mode(value).ok_or_else(|| RepositoryError::Decode {
-                kind: "active playback item",
-                value: format!("SubtitleMode: unknown value {value}"),
-            })
-        })
-        .transpose()?;
-    let media_path = decode_active_item_column::<String>(&row, "MediaPath")?;
-    let remote_url = decode_active_item_column::<Option<String>>(&row, "RemoteUrl")?;
-    let remote_addon = decode_active_item_column::<Option<String>>(&row, "RemoteAddonId")?;
-    let remote_legacy_script =
-        decode_active_item_column::<Option<String>>(&row, "RemoteLegacyScript")?;
-    if remote_legacy_script.is_some() {
-        return Err(RepositoryError::Decode {
-            kind: "active remote stream",
-            value: "legacy script source requires migration to an add-on".to_owned(),
-        });
-    }
-    let remote_stream = if remote_url.is_some() || remote_addon.is_some() {
-        let is_live = decode_active_item_column::<Option<i64>>(&row, "RemoteIsLive")?
-            .is_some_and(|value| value != 0);
-        let liveness = decode_persisted_liveness(
-            decode_active_item_column::<Option<i64>>(&row, "RemoteLiveness")?.unwrap_or_default(),
-            is_live,
-        )
-        .map_err(|error| RepositoryError::Decode {
-            kind: "active remote stream",
-            value: error.to_string(),
-        })?;
+    let remote_stream = if let Some(remote) = item.remote {
         let definition = RemoteStreamDefinition {
-            url: remote_url,
-            addon: remote_addon,
-            duration: decode_active_item_column(&row, "RemoteDuration")?,
-            fallback_query: decode_active_item_column(&row, "RemoteFallbackQuery")?,
-            liveness: Some(liveness),
-            is_live,
-            title: None,
-            plot: None,
-            year: None,
-            content_rating: None,
-            tags: Vec::new(),
+            url: remote.url,
+            addon: remote.addon,
+            duration: remote.duration,
+            fallback_query: remote.fallback_query,
+            liveness: Some(remote.liveness),
+            is_live: remote.is_live,
             ..RemoteStreamDefinition::default()
         };
         let runtime = AddonRuntimeContext {
@@ -4925,7 +4806,7 @@ pub(crate) async fn load_active_media_path(
         };
         let published = ersatzrs_infra::addon_media_list_playback::resolve_published_remote_stream(
             pool,
-            decode_active_item_column(&row, "RemoteStreamId")?,
+            remote.id,
             &runtime,
             &ersatzrs_infra::file_system_layout::addon_processed_media_folder(),
         )
@@ -4945,67 +4826,28 @@ pub(crate) async fn load_active_media_path(
 
     Ok(Some(ActivePlayoutItem {
         external: None,
-        playout_item_id: decode_active_item_column(&row, "PlayoutItemId")?,
-        jukebox_request_id: decode_active_item_column(&row, "JukeboxRequestId")?,
-        media_path,
-        media_item_id: decode_active_item_column(&row, "MediaItemId")?,
-        media_version_id: decode_active_item_column(&row, "MediaVersionId")?,
-        media_file_id: Some(decode_active_item_column(&row, "MediaFileId")?),
-        content_duration: Some(content_duration),
-        in_point: parse_duration_text(&in_point_text)?,
-        out_point: parse_duration_text(&out_point_text)?,
-        playout_start,
-        playout_finish,
-        disable_watermarks: decode_active_item_bool(&row, "DisableWatermarks")?,
-        preferred_audio_language_code: decode_active_item_column(
-            &row,
-            "PreferredAudioLanguageCode",
-        )?,
-        preferred_audio_title: decode_active_item_column(&row, "PreferredAudioTitle")?,
-        preferred_subtitle_language_code: decode_active_item_column(
-            &row,
-            "PreferredSubtitleLanguageCode",
-        )?,
-        subtitle_mode,
-        has_pinned_stream_selection: decode_active_item_column::<Option<i64>>(
-            &row,
-            "PinnedMediaVersionId",
-        )?
-        .is_some(),
-        video_stream_index: decode_active_item_column(&row, "VideoStreamIndex")?,
-        audio_stream_index: decode_active_item_column(&row, "AudioStreamIndex")?,
-        subtitle_stream_index: decode_active_item_column(&row, "SubtitleStreamIndex")?,
+        playout_item_id: item.playout_item_id,
+        jukebox_request_id: item.jukebox_request_id,
+        media_path: item.media_path,
+        media_item_id: item.media_item_id,
+        media_version_id: item.media_version_id,
+        media_file_id: Some(item.media_file_id),
+        content_duration: Some(item.content_duration),
+        in_point: item.in_point,
+        out_point: item.out_point,
+        playout_start: encode_sql_datetime(item.playout_start),
+        playout_finish: encode_sql_datetime(item.playout_finish),
+        disable_watermarks: item.disable_watermarks,
+        preferred_audio_language_code: item.preferred_audio_language_code,
+        preferred_audio_title: item.preferred_audio_title,
+        preferred_subtitle_language_code: item.preferred_subtitle_language_code,
+        subtitle_mode: item.subtitle_mode,
+        has_pinned_stream_selection: item.has_pinned_stream_selection,
+        video_stream_index: item.video_stream_index,
+        audio_stream_index: item.audio_stream_index,
+        subtitle_stream_index: item.subtitle_stream_index,
         remote_stream,
     }))
-}
-
-fn decode_active_item_column<T>(
-    row: &ersatzrs_infra::db::DbRow,
-    column: &'static str,
-) -> Result<T, RepositoryError>
-where
-    for<'row> T: sqlx::Decode<'row, ersatzrs_infra::db::Db> + sqlx::Type<ersatzrs_infra::db::Db>,
-{
-    row.try_get(column)
-        .map_err(|error| RepositoryError::Decode {
-            kind: "active playback item",
-            value: format!("{column}: {error}"),
-        })
-}
-
-fn decode_active_item_bool(
-    row: &ersatzrs_infra::db::DbRow,
-    column: &'static str,
-) -> Result<bool, RepositoryError> {
-    let value = decode_active_item_column::<i64>(row, column)?;
-    match value {
-        0 => Ok(false),
-        1 => Ok(true),
-        _ => Err(RepositoryError::Decode {
-            kind: "active playback item",
-            value: format!("{column}: expected 0 or 1, found {value}"),
-        }),
-    }
 }
 
 pub(crate) async fn load_path_replacements(
@@ -5703,83 +5545,6 @@ fn parse_sqlite_utc_timestamp(value: &str) -> Option<DateTime<Utc>> {
 
 fn duration_as_i64_seconds(duration: Duration) -> i64 {
     i64::try_from(duration.as_secs()).unwrap_or(i64::MAX)
-}
-
-fn parse_duration_text(value: &str) -> Result<Duration, RepositoryError> {
-    let decode_error = |message: String| RepositoryError::Decode {
-        kind: "active playback item duration",
-        value: message,
-    };
-    let (day_text, time_text) = value.rsplit_once('.').map_or(("", value), |(left, right)| {
-        if left.contains(':') {
-            ("", value)
-        } else {
-            (left, right)
-        }
-    });
-    let parts: Vec<&str> = time_text.split(':').collect();
-    let [hours_text, minutes_text, seconds_text] = parts.as_slice() else {
-        return Err(decode_error(format!("expected HH:MM:SS, found {value:?}")));
-    };
-    let parse_component = |label: &str, text: &str| {
-        text.parse::<u64>()
-            .map_err(|error| decode_error(format!("{label}: {error}")))
-    };
-    let days = if day_text.is_empty() {
-        0
-    } else {
-        parse_component("days", day_text)?
-    };
-    let hours = parse_component("hours", hours_text)?;
-    let minutes = parse_component("minutes", minutes_text)?;
-    let (seconds_text, fraction) = match seconds_text.split_once('.') {
-        Some((_, "")) => {
-            return Err(decode_error(
-                "fraction must contain at least one decimal digit".to_owned(),
-            ));
-        }
-        Some((whole, fraction)) => (whole, fraction),
-        None => (*seconds_text, ""),
-    };
-    let seconds = parse_component("seconds", seconds_text)?;
-    if minutes >= 60 || seconds >= 60 {
-        return Err(decode_error(
-            "minutes and seconds must be below 60".to_owned(),
-        ));
-    }
-    let nanos = if fraction.is_empty() {
-        0
-    } else {
-        if fraction.len() > 9 || !fraction.bytes().all(|byte| byte.is_ascii_digit()) {
-            return Err(decode_error(
-                "fraction must contain at most nine decimal digits".to_owned(),
-            ));
-        }
-        let mut padded = fraction.to_owned();
-        while padded.len() < 9 {
-            padded.push('0');
-        }
-        padded
-            .parse::<u32>()
-            .map_err(|error| decode_error(format!("fraction: {error}")))?
-    };
-    let total_seconds = days
-        .checked_mul(86_400)
-        .and_then(|value| value.checked_add(hours.checked_mul(3_600)?))
-        .and_then(|value| value.checked_add(minutes.checked_mul(60)?))
-        .and_then(|value| value.checked_add(seconds))
-        .ok_or_else(|| decode_error("duration overflows supported range".to_owned()))?;
-    Ok(Duration::new(total_seconds, nanos))
-}
-
-const fn decode_subtitle_mode(value: i64) -> Option<ChannelSubtitleMode> {
-    match value {
-        0 => Some(ChannelSubtitleMode::None),
-        1 => Some(ChannelSubtitleMode::Forced),
-        2 => Some(ChannelSubtitleMode::Default),
-        3 => Some(ChannelSubtitleMode::Any),
-        _ => None,
-    }
 }
 
 fn playback_graphics_dir(channel_id: i64, playout_item_id: i64) -> PathBuf {
@@ -8646,15 +8411,16 @@ mod tests {
     #[tokio::test]
     async fn active_playback_item_loader_rejects_invalid_subtitle_state() {
         let pool = active_playback_item_test_pool().await;
+        let repos = ersatzrs_infra::repositories::make_repositories(pool.clone());
         let now = DateTime::parse_from_rfc3339("2026-06-08T12:00:00Z")
             .expect("timestamp")
             .with_timezone(&Utc);
 
         assert!(matches!(
-            load_active_media_path(&pool, 7, now).await,
+            load_active_media_path(&repos.playout, &pool, 7, now).await,
             Err(RepositoryError::Decode { .. })
         ));
-        assert!(load_active_media_path(&pool, 99, now)
+        assert!(load_active_media_path(&repos.playout, &pool, 99, now)
             .await
             .expect("load absent active playback item")
             .is_none());
@@ -8670,7 +8436,7 @@ mod tests {
         .execute(&pool)
         .await
         .expect("pin silent subtitle-off playback item");
-        let active = load_active_media_path(&pool, 7, now)
+        let active = load_active_media_path(&repos.playout, &pool, 7, now)
             .await
             .expect("load pinned active playback item")
             .expect("active playback item");
@@ -8713,7 +8479,7 @@ mod tests {
         .await
         .expect("select remote stream");
 
-        let active = load_active_media_path(&pool, 7, now)
+        let active = load_active_media_path(&repos.playout, &pool, 7, now)
             .await
             .expect("load active remote stream")
             .expect("active remote stream");
@@ -8729,8 +8495,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn active_playback_rejects_malformed_remote_flags_before_resolution() {
+        let pool = active_playback_item_test_pool().await;
+        let repos = ersatzrs_infra::repositories::make_repositories(pool.clone());
+        let now = DateTime::parse_from_rfc3339("2026-06-08T12:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        for statement in [
+            "UPDATE PlayoutItem SET SubtitleMode=NULL",
+            "UPDATE MediaVersion SET MovieId=NULL, RemoteStreamId=20",
+            "INSERT INTO RemoteStream(Id, Url, IsLive, Liveness) VALUES (20, 'https://example.test/stream', 0, 1)",
+        ] {
+            sqlx::query(statement).execute(&pool).await.unwrap();
+        }
+        for (live, liveness, column) in [(2, 1, "RemoteIsLive"), (0, 99, "liveness")] {
+            sqlx::query("UPDATE RemoteStream SET IsLive=?, Liveness=?")
+                .bind(live)
+                .bind(liveness)
+                .execute(&pool)
+                .await
+                .expect("set invalid remote state");
+            let error = load_active_media_path(&repos.playout, &pool, 7, now).await;
+            assert!(
+                matches!(error, Err(RepositoryError::Decode{ value, .. }) if value.contains(column))
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn active_playback_item_loader_resolves_and_projects_delayed_mirror() {
         let pool = active_playback_item_test_pool().await;
+        let repos = ersatzrs_infra::repositories::make_repositories(pool.clone());
         sqlx::query(
             r#"INSERT INTO "Channel" (
                    "Id", "PlayoutSource", "MirrorSourceChannelId", "PlayoutOffset"
@@ -8747,7 +8542,7 @@ mod tests {
             .expect("timestamp")
             .with_timezone(&Utc);
 
-        let active = load_active_media_path(&pool, 8, mirror_now)
+        let active = load_active_media_path(&repos.playout, &pool, 8, mirror_now)
             .await
             .expect("load mirror item")
             .expect("active mirror item");
@@ -8759,22 +8554,6 @@ mod tests {
         assert_eq!(
             active.content_seek_position(mirror_now),
             Duration::from_mins(1)
-        );
-    }
-
-    #[test]
-    fn active_playback_duration_rejects_empty_fraction() {
-        assert!(matches!(
-            parse_duration_text("00:00:01."),
-            Err(RepositoryError::Decode { .. })
-        ));
-        assert_eq!(
-            parse_duration_text("00:00:01").expect("parse whole-second duration"),
-            Duration::from_secs(1)
-        );
-        assert_eq!(
-            parse_duration_text("00:00:01.5").expect("parse fractional duration"),
-            Duration::from_millis(1_500)
         );
     }
 
