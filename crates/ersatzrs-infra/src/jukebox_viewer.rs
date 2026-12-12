@@ -456,7 +456,27 @@ pub async fn bind_graphic(
     sqlx::query("INSERT INTO JukeboxChannel(ChannelId,CollectionId) VALUES (?,?) ON CONFLICT(ChannelId) DO UPDATE SET CollectionId=excluded.CollectionId").bind(channel).bind(collection).execute(&mut *tx).await?;
     // The standalone QR is legacy: it can be turned off but not on. Attach the
     // request QR graphic through the channel's decoration instead.
-    sqlx::query("INSERT INTO JukeboxViewerBinding(ChannelId,CollectionId,AutomaticApproval,CatalogueGraphicId,ShowRequestQr,RequestGraphicId,RequestThemeAddonId,RequestThemeKey) VALUES (?,?,?,?,0 AND ?,?,?,?) ON CONFLICT(ChannelId) DO UPDATE SET CollectionId=excluded.CollectionId, AutomaticApproval=excluded.AutomaticApproval, CatalogueGraphicId=excluded.CatalogueGraphicId,ShowRequestQr=JukeboxViewerBinding.ShowRequestQr AND ?5,RequestGraphicId=excluded.RequestGraphicId,RequestThemeAddonId=excluded.RequestThemeAddonId,RequestThemeKey=excluded.RequestThemeKey").bind(channel).bind(collection).bind(automatic_approval).bind(graphics.catalogue).bind(graphics.show_request_qr).bind(graphics.request).bind(theme_addon).bind(theme_key).execute(&mut *tx).await?;
+    sqlx::query(
+        "INSERT INTO JukeboxViewerBinding
+         (ChannelId,CollectionId,AutomaticApproval,CatalogueGraphicId,ShowRequestQr,
+          RequestGraphicId,RequestThemeAddonId,RequestThemeKey)
+         VALUES (?1,?2,?3,?4,0,?6,?7,?8)
+         ON CONFLICT(ChannelId) DO UPDATE SET CollectionId=excluded.CollectionId,
+             AutomaticApproval=excluded.AutomaticApproval, CatalogueGraphicId=excluded.CatalogueGraphicId,
+             ShowRequestQr=JukeboxViewerBinding.ShowRequestQr AND ?5,
+             RequestGraphicId=excluded.RequestGraphicId, RequestThemeAddonId=excluded.RequestThemeAddonId,
+             RequestThemeKey=excluded.RequestThemeKey",
+    )
+    .bind(channel)
+    .bind(collection)
+    .bind(automatic_approval)
+    .bind(graphics.catalogue)
+    .bind(graphics.show_request_qr)
+    .bind(graphics.request)
+    .bind(theme_addon)
+    .bind(theme_key)
+    .execute(&mut *tx)
+    .await?;
     jukebox::request_refresh(&mut tx, channel).await?;
     tx.commit().await?;
     Ok(())

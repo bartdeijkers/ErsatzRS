@@ -1,6 +1,6 @@
 use axum::{
     extract::{DefaultBodyLimit, Request},
-    http::StatusCode,
+    http::{header, HeaderValue, StatusCode},
     middleware,
     response::{IntoResponse as _, Response},
     routing::{delete, get, post, put},
@@ -66,18 +66,32 @@ pub fn build_app(app_state: AppState) -> Router {
         let cargo_leptos_wasm_name = format!("{output_name}.wasm");
         let bg_wasm_path = pkg_dir.join(&bg_wasm_name);
         let cargo_leptos_wasm_path = pkg_dir.join(&cargo_leptos_wasm_name);
+        let mut package = Router::new();
         if !bg_wasm_path.is_file() && cargo_leptos_wasm_path.is_file() {
             tracing::info!(
                 from = %cargo_leptos_wasm_path.display(),
                 to = %format!("/pkg/{bg_wasm_name}"),
                 "serving cargo-leptos wasm output under wasm-bindgen filename"
             );
-            leptos_router = leptos_router.route_service(
+            package = package.route_service(
                 &format!("/pkg/{bg_wasm_name}"),
                 ServeFile::new(cargo_leptos_wasm_path),
             );
         }
-        leptos_router = leptos_router.nest_service("/pkg", ServeDir::new(pkg_dir));
+        // Release URLs are stable across upgrades. Revalidate the JS and WASM
+        // together so a cached module cannot load another build's imports.
+        let package =
+            package
+                .nest_service("/pkg", ServeDir::new(pkg_dir))
+                .layer(middleware::map_response(
+                    |mut response: Response| async move {
+                        response
+                            .headers_mut()
+                            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+                        response
+                    },
+                ));
+        leptos_router = leptos_router.merge(package);
     } else {
         tracing::warn!(
             "Leptos pkg assets not found; admin actions that require browser hydration are disabled. Build assets with `(cd crates/ersatzrs-web && cargo leptos build)` before running ersatzrs-web."
@@ -277,6 +291,12 @@ pub fn build_app(app_state: AppState) -> Router {
             .route(
                 "/admin-api/teletext/binding/save",
                 post(api::teletext::save_binding).layer(DefaultBodyLimit::max(
+                    api::teletext::MAX_TELETEXT_FORM_BYTES,
+                )),
+            )
+            .route(
+                "/admin-api/teletext/capacity/{channel}/import",
+                post(api::teletext::import_capacity).layer(DefaultBodyLimit::max(
                     api::teletext::MAX_TELETEXT_FORM_BYTES,
                 )),
             )

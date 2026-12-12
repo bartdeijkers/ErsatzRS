@@ -175,7 +175,7 @@ fn channel_page(
             let code = match error {
                 "conflict" | "invalid" | "unavailable" | "wrong-addon" | "missing-profile"
                 | "deleted-profile" | "limit" | "storage" | "policy-exists"
-                | "scope-unconfirmed" => error,
+                | "scope-unconfirmed" | "invalid-authoring" | "invalid-output" => error,
                 _ => "invalid",
             };
             (code, teletext_admin_error_text(language, code), "alert")

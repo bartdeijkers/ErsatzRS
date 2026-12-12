@@ -3,6 +3,21 @@ import type { AddressInfo } from 'node:net';
 import { waitForHydration } from './hydration';
 import { expect, test } from '@playwright/test';
 
+test('the browser revalidates the hydration bundle after a server upgrade', async ({ page }) => {
+  const assets = new Map<string, string>();
+  page.on('response', response => {
+    const path = new URL(response.url()).pathname;
+    if (path.startsWith('/pkg/')) assets.set(path, response.headers()['cache-control']);
+  });
+  await page.goto('/settings/addons');
+  await waitForHydration(page);
+  for (const suffix of ['.js', '.wasm']) {
+    const matches = [...assets].filter(([path]) => path.endsWith(suffix));
+    expect(matches.length).toBeGreaterThan(0);
+    for (const [path, policy] of matches) expect(policy, path).toBe('no-cache');
+  }
+});
+
 // requestIdleCallback has no execution guarantee without a timeout. Model a
 // browser that never grants idle time without consuming CPU or slowing I/O.
 // Essential admin controls must still initialize within the existing bound.

@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use axum::{
-    extract::{Form, State},
+    extract::{Form, Multipart, Path, State},
     response::{IntoResponse, Redirect, Response},
 };
 use ersatzrs_app::ApplicationServices;
@@ -283,10 +283,52 @@ pub async fn apply_capacity(State(state): State<AppState>, Form(pairs): Form<Pai
     respond(channel, "capacity", result)
 }
 
+/// Import both capacity documents through the same validators as named profiles.
+pub async fn import_capacity(
+    State(state): State<AppState>,
+    Path(channel): Path<i64>,
+    mut multipart: Multipart,
+) -> Response {
+    let result = async {
+        if channel <= 0 {
+            return Err("invalid");
+        }
+        let mut fields = Fields::new();
+        while let Some(field) = multipart.next_field().await.map_err(|_| "invalid")? {
+            let name = field.name().ok_or("invalid")?.to_owned();
+            let error = match name.as_str() {
+                "authoring" => "invalid-authoring",
+                "output" => "invalid-output",
+                "confirm_scope" | "replace" => "invalid",
+                _ => return Err("invalid"),
+            };
+            let bytes = field.bytes().await.map_err(|_| error)?;
+            let text = std::str::from_utf8(&bytes).map_err(|_| error)?;
+            if fields
+                .insert(name, text.trim_start_matches('\u{feff}').to_owned())
+                .is_some()
+            {
+                return Err("invalid");
+            }
+        }
+        let authoring = fields.remove("authoring").ok_or("invalid-authoring")?;
+        let output = fields.remove("output").ok_or("invalid-output")?;
+        let replace = capacity_confirmation(fields)?;
+        crate::host::teletext_capacity::apply_pair(&state.application, &authoring, &output, replace)
+            .await
+    }
+    .await;
+    respond(channel, "capacity", result)
+}
+
 fn capacity_command(pairs: Pairs) -> ControlResult<(i64, String, bool)> {
     let mut fields = fields(pairs)?;
     let channel = positive(&take(&mut fields, "channel_id")?)?;
     let profile = take(&mut fields, "profile")?;
+    Ok((channel, profile, capacity_confirmation(fields)?))
+}
+
+fn capacity_confirmation(mut fields: Fields) -> ControlResult<bool> {
     if fields.remove("confirm_scope").as_deref() != Some("1") {
         return Err("scope-unconfirmed");
     }
@@ -298,7 +340,7 @@ fn capacity_command(pairs: Pairs) -> ControlResult<(i64, String, bool)> {
     if !fields.is_empty() {
         return Err("invalid");
     }
-    Ok((channel, profile, replace))
+    Ok(replace)
 }
 
 /// Validate selected static producers and save a new original draft. Publication

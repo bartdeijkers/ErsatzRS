@@ -128,6 +128,7 @@ fn BlockEditorForm(
 
     // ── Items state ─────────────────────────────────────────────────────
     let items: RwSignal<Vec<BlockItemForm>> = RwSignal::new(initial_items);
+    let search_labels = Trigger::new();
 
     // ── Selected item index (into items vec) ────────────────────────────
     let selected_idx: RwSignal<Option<usize>> = RwSignal::new(None);
@@ -375,7 +376,16 @@ fn BlockEditorForm(
                                                 item.playback_order,
                                                 item.collection_type,
                                             );
-                                            let col_name = item.collection_name.clone();
+                                            let col_name = move || {
+                                                if item.collection_type == collection_type::SEARCH_QUERY {
+                                                    search_labels.track();
+                                                    items.with_untracked(|rows| {
+                                                        rows.get(idx).map_or_default(|row| row.collection_name.clone())
+                                                    })
+                                                } else {
+                                                    item.collection_name.clone()
+                                                }
+                                            };
                                             view! {
                                                 <tr
                                                     class=if is_selected { style::row_selected } else { "" }
@@ -390,6 +400,7 @@ fn BlockEditorForm(
                                                         <input
                                                             type="checkbox"
                                                             prop:checked=item.include_in_program_guide
+                                                            on:click=|event| event.stop_propagation()
                                                             on:change=move |e| {
                                                                 let checked = event_target_checked(&e);
                                                                 items.update(|v| {
@@ -404,6 +415,7 @@ fn BlockEditorForm(
                                                         <input
                                                             type="checkbox"
                                                             prop:checked=item.disable_watermarks
+                                                            on:click=|event| event.stop_propagation()
                                                             on:change=move |e| {
                                                                 let checked = event_target_checked(&e);
                                                                 items.update(|v| {
@@ -472,7 +484,7 @@ fn BlockEditorForm(
                     {move || {
                         selected_idx.get().and_then(|idx| {
                             items.get().into_iter().nth(idx).map(|item| {
-                                view! { <ItemEditor item=item idx=idx items=items options=options.clone()/> }
+                                view! { <ItemEditor item=item idx=idx items=items search_labels=search_labels options=options.clone()/> }
                             })
                         })
                     }}
@@ -1006,6 +1018,7 @@ fn ItemEditor(
     item: BlockItemForm,
     idx: usize,
     items: RwSignal<Vec<BlockItemForm>>,
+    search_labels: Trigger,
     options: BlockEditorOptions,
 ) -> impl IntoView {
     use crate::admin::server_fns::blocks::{
@@ -1051,38 +1064,22 @@ fn ItemEditor(
         show_suggest.set(false);
     });
 
-    // Sync pb_order → items
-    Effect::new(move |prev: Option<()>| {
-        if prev.is_none() {
-            return;
-        }
-        let order = pb_order.get();
-        items.update(|v| {
-            if let Some(i) = v.get_mut(idx) {
-                i.playback_order = order;
-            }
+    let commit_search = move || {
+        let title = search_title.get_untracked();
+        let query = search_query_val.get_untracked();
+        // Updating the entire editor here would replace the focused text field.
+        items.update_untracked(|rows| {
+            let Some(row) = rows.get_mut(idx) else { return };
+            row.collection_name = if title.is_empty() {
+                query.clone()
+            } else {
+                title.clone()
+            };
+            row.search_title = (!title.is_empty()).then_some(title);
+            row.search_query = (!query.is_empty()).then_some(query);
         });
-    });
-
-    // Sync search fields → items
-    Effect::new(move |prev: Option<()>| {
-        if prev.is_none() {
-            return;
-        }
-        let title = search_title.get();
-        let query = search_query_val.get();
-        items.update(|v| {
-            if let Some(i) = v.get_mut(idx) {
-                i.search_title = if title.is_empty() { None } else { Some(title) };
-                i.search_query = if query.is_empty() { None } else { Some(query) };
-                i.collection_name = i
-                    .search_title
-                    .clone()
-                    .or_else(|| i.search_query.clone())
-                    .unwrap_or_default();
-            }
-        });
-    });
+        search_labels.notify();
+    };
 
     // Fetch suggestions when col_query changes
     Effect::new(move |_| {
@@ -1313,7 +1310,10 @@ fn ItemEditor(
                     placeholder=tr(TextKey::OptionalDisplayTitle)
                     disabled=move || col_type.get() != collection_type::SEARCH_QUERY
                     prop:value=move || search_title.get()
-                    on:input=move |e| search_title.set(event_target_value(&e))
+                    on:input=move |e| {
+                        search_title.set(event_target_value(&e));
+                        commit_search();
+                    }
                 />
             </div>
             <div
@@ -1328,7 +1328,10 @@ fn ItemEditor(
                     placeholder=tr(TextKey::BlockSearchQueryPlaceholder)
                     disabled=move || col_type.get() != collection_type::SEARCH_QUERY
                     prop:value=move || search_query_val.get()
-                    on:input=move |e| search_query_val.set(event_target_value(&e))
+                    on:input=move |e| {
+                        search_query_val.set(event_target_value(&e));
+                        commit_search();
+                    }
                 />
             </div>
 
@@ -1340,6 +1343,7 @@ fn ItemEditor(
                     on:change=move |e| {
                         if let Ok(v) = event_target_value(&e).parse::<i32>() {
                             pb_order.set(v);
+                            update_item(items, idx, |row| row.playback_order = v);
                         }
                     }
                 >

@@ -42,6 +42,41 @@ async fn role(pool: &SqlitePool, role: &str) -> i64 {
 }
 
 #[tokio::test]
+async fn channel_binding_round_trips_request_graphic_and_default_theme() {
+    use ersatzrs_infra::jukebox_viewer::{bind_graphic, binding, ChannelGraphics};
+    let pool = common::test_db().await;
+    common::seed_legacy_channel(&pool).await;
+    sqlx::query("INSERT INTO AddonInstallation(AddonId,Version,Enabled,PackageSha256,ContentSha256,ManifestJson,InstallPath,InstalledAt,UpdatedAt) VALUES ('viewer','1',1,'d','d',?,'fixture','2026-01-01','2026-01-01')")
+        .bind(manifest("{{ JukeboxCrawl }}", "; JukeboxRequest:", "QR"))
+        .execute(&pool).await.unwrap();
+    pool.execute(
+        "UPDATE FFmpegProfile SET TranscodeVideo=1,VideoFormat=1 WHERE Id=1;
+                  INSERT INTO Collection(Id,Name,UseCustomPlaybackOrder) VALUES (9,'Music',0);
+                  INSERT INTO JukeboxEdition(CollectionId,AddonId,ContentSha256,Generation,Document)
+                  VALUES (9,'viewer','d','1','{}')",
+    )
+    .await
+    .unwrap();
+    let ticker = role(&pool, "ticker").await;
+    let alert = role(&pool, "request").await;
+    for request in [None, Some(alert)] {
+        let graphics = ChannelGraphics {
+            catalogue: Some(ticker),
+            request,
+            ..Default::default()
+        };
+        bind_graphic(&pool, 1, 9, "viewer", true, graphics)
+            .await
+            .unwrap();
+        let saved = binding(&pool, 1).await.unwrap().unwrap();
+        assert_eq!(saved.catalogue_graphic_id, Some(ticker));
+        assert_eq!(saved.request_graphic_id, request);
+        assert!(saved.request_theme_addon_id.is_none());
+        assert!(!saved.show_request_qr);
+    }
+}
+
+#[tokio::test]
 async fn package_update_refreshes_unedited_graphics_and_keeps_edits() {
     let pool = common::test_db().await;
     sqlx::query("INSERT INTO AddonInstallation(AddonId,Version,Enabled,PackageSha256,ContentSha256,ManifestJson,InstallPath,InstalledAt,UpdatedAt) VALUES ('viewer','1',1,'d','d',?,'fixture','2026-01-01','2026-01-01')")

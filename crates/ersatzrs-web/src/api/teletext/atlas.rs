@@ -18,6 +18,9 @@ use axum::{
     Json,
 };
 use ersatzrs_app::teletext_elements::TeletextElementError;
+use ersatzrs_core::repositories::{
+    TeletextGuideRefreshRole, TeletextGuideRefreshStatus, MAX_TELETEXT_GUIDE_SOURCE_TEXT_BYTES,
+};
 use ersatzrs_domain::{TeletextPageAddress, TeletextSubcode};
 use serde::Deserialize;
 use std::{collections::BTreeSet, time::Instant};
@@ -309,6 +312,53 @@ async fn guide_binding_change(
     ))
 }
 
+fn reusable_guide(generation: i64, current: Option<(i64, TeletextGuideRefreshStatus)>) -> bool {
+    matches!(
+        current,
+        Some((id, TeletextGuideRefreshStatus::Fresh | TeletextGuideRefreshStatus::Stale))
+            if id == generation
+    )
+}
+
+// An unchanged layout can outlive its guide. Only an explicit save may
+// reprepare it through the normal publication checks.
+async fn can_reuse_edition(
+    state: &AppState,
+    data: &ChannelTeletextData,
+    guide_on: bool,
+    generation: i64,
+) -> ControlResult<bool> {
+    if !guide_on || data.current_guide_available != Some(true) {
+        return Ok(true);
+    }
+    let current = state
+        .application
+        .observe_current_guide_refresh(
+            data.channel_id,
+            TeletextGuideRefreshRole::Base,
+            MAX_TELETEXT_GUIDE_SOURCE_TEXT_BYTES,
+        )
+        .await
+        .map_err(|_| "unavailable")?;
+    Ok(reusable_guide(
+        generation,
+        current.map(|g| (g.seed.generation.id, g.status(ersatzrs_time::Utc::now()))),
+    ))
+}
+
+async fn checked_edition(state: &AppState, form: &Submission) -> ControlResult<AtlasEdition> {
+    let current = atlas::edition(&state.application, form.channel_id)
+        .await
+        .map_err(|e| e.code())?;
+    if current.revision != form.revision
+        || current.accepted != super::optional_positive(&form.generation)?
+        || current.pending != super::optional_positive(&form.pending)?
+    {
+        return Err("conflict");
+    }
+    Ok(current)
+}
+
 async fn publish(state: &AppState, form: &Submission) -> ControlResult<i64> {
     let until = deadline();
 
@@ -317,17 +367,9 @@ async fn publish(state: &AppState, form: &Submission) -> ControlResult<i64> {
     let guide_on = form.guide_on.as_deref() == Some("1");
     let (guides, elements) = validate_layout(&data, &pages, guide_on)?;
     let layout = serde_json::to_string(&guides).map_err(|_| "invalid-input")?;
-    let generation = super::optional_positive(&form.generation)?;
-    let pending = super::optional_positive(&form.pending)?;
-    let current = atlas::edition(&state.application, form.channel_id)
-        .await
-        .map_err(|e| e.code())?;
-    if current.revision != form.revision
-        || current.accepted != generation
-        || current.pending != pending
-    {
-        return Err("conflict");
-    }
+    let current = checked_edition(state, form).await?;
+    let generation = current.accepted;
+    let pending = current.pending;
     let key = publication_key(&data, &pages, &elements, guide_on)?;
     if let Some(id) = generation {
         // A repertoire can change independently of the Atlas layout and the
@@ -335,6 +377,7 @@ async fn publish(state: &AppState, form: &Submission) -> ControlResult<i64> {
         if jukebox_start(&data)?.is_none()
             && current.selection.as_deref() == Some(&form.selection)
             && current.publication_key.as_ref() == Some(&key)
+            && can_reuse_edition(state, &data, guide_on, id).await?
         {
             return Ok(id);
         }
@@ -615,4 +658,20 @@ pub async fn save_theme(State(state): State<AppState>, Form(form): Form<ThemeFor
         "/teletext-elements?theme=error#guide-theme"
     })
     .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{reusable_guide, TeletextGuideRefreshStatus as Status};
+
+    #[test]
+    fn unchanged_layout_requires_a_servable_guide_for_the_accepted_generation() {
+        assert!(reusable_guide(7, Some((7, Status::Fresh))));
+        assert!(reusable_guide(7, Some((7, Status::Stale))));
+        assert!(!reusable_guide(7, Some((6, Status::Fresh))));
+        assert!(!reusable_guide(7, None));
+        for status in [Status::Unavailable, Status::Revoked, Status::NeedsReview] {
+            assert!(!reusable_guide(7, Some((7, status))));
+        }
+    }
 }
