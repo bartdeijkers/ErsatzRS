@@ -665,6 +665,12 @@ jobs:
     # clippy build on the serial self-hosted runner.
     needs: [preflight, fmt]
     if: ${{ !inputs.audit_only && (needs.preflight.outputs.lane == 'full' || needs.fmt.outputs.docs_only != 'true') && needs.preflight.outputs.reuse_clippy != 'true' }}
+    # All-targets Clippy can compile both web targets while a test archive
+    # already fills the shared host. Use the same slot as the producer.
+    concurrency:
+      group: ersatzrs-build-${{ (inputs.runner == 'github-hosted' || needs.preflight.outputs.pool == 'github-hosted') && format('clippy-{0}-{1}', github.run_id, github.run_attempt) || 'self-hosted' }}
+      queue: max
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
