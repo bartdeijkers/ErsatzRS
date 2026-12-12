@@ -1211,6 +1211,7 @@ impl AddonMediaListImportCoordinator {
             &job.lease_owner,
             &lease_expires,
             delay,
+            None,
         )
         .await?
         {

@@ -438,6 +438,39 @@ esac
     }
 
     #[tokio::test]
+    async fn live_provider_lease_defers_an_unstarted_item_only_until_recheck() {
+        let (_temporary, coordinator, id) = fixture(READY, true).await;
+        let now = Utc::now();
+        let mut tx = crate::db::begin_write(&coordinator.pool).await.unwrap();
+        let expires = now + Duration::seconds(90);
+        assert!(crate::addon_media_list_refresh::claim_provider_host(
+            &mut tx,
+            "example.test",
+            &encode_datetime(now),
+            "owner",
+            &encode_datetime(expires),
+            6,
+            None,
+        )
+        .await
+        .unwrap()
+        .is_none());
+        tx.commit().await.unwrap();
+        process(&coordinator).await;
+        let status = coordinator
+            .queue
+            .status(id, Utc::now())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((status.state, status.attempt_count), (0, 0));
+        let next = status.next_eligible_at.unwrap();
+        assert!(next >= now + Duration::seconds(4));
+        assert!(next <= Utc::now() + Duration::seconds(6));
+        assert!(next < expires);
+    }
+
+    #[tokio::test]
     async fn interval_worker_honors_cooldown_and_persists_plan_without_artifacts() {
         let (_temporary, coordinator, id) = fixture(READY, true).await;
         let now = Utc::now();
@@ -607,6 +640,7 @@ esac
             "another-owner",
             &encode_datetime(now + Duration::minutes(1)),
             1,
+            None,
         )
         .await
         .is_err());

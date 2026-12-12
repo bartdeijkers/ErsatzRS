@@ -21,6 +21,7 @@ release section when tagging a release.
 
 - Saving an unchanged teletext guide now rebuilds an unavailable generation when automatic guide refresh is enabled.
 - Restored saving multiple timed blocks in a day template, including repeated uses of the same block. Block items now retain the playback order, search title and query, programme guide visibility and watermark settings.
+- Pending subtitle and preparation jobs recheck occupied providers after early release instead of waiting for a full lease to expire. Rate limits and provider retries still apply.
 - Browsers revalidate the admin JavaScript and WebAssembly files together after an upgrade to keep interactive controls working.
 - Fixed attaching a published jukebox to a channel with the default request theme or a custom request alert.
 

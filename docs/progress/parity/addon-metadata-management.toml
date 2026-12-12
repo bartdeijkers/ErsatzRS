@@ -61,6 +61,8 @@ Linux smoke/TSDuck, web parity and editable numbering acceptance pass.
 AMM-N-03 is Complete:
 v1.0.37-beta (3a16e73a) has green CI, accepted Windows archive
 and independent public ZIP verification. Separate debts below remain open.
+Unstarted item operations recheck an occupied host after at most five seconds
+when its real cooldown permits. The provider lease and Retry-After still apply.
 '''
 
 [[debt]]
@@ -86,23 +88,3 @@ discovered  = '2026-09-06'
 resolved    = false
 adr         = '0087'
 evidence    = 'Historical adapter HLS and the first native real-host probe expose only a generic item-operation failure. PublishedIntervalSource and package error mapping still collapse distinct startup stages. A bounded native-only diagnostic identifies the new native failure as the 4 MiB output limit rejecting valid 7.1 MB metadata; the focused limit/codec-label fix allows the actual native baseline to pass. That diagnosis does not establish the old adapter cause or implement safe stage reporting. Preserve a minimal static stage/outcome without raw provider fields when closing this debt.'
-
-[[debt]]
-id          = 'provider-lease-release-retains-unstarted-operation-delay'
-description = 'A queued caption operation can retain the former provider lease deadline after early release, delaying publication readiness beyond the actual provider cooldown.'
-discovered  = '2026-09-11'
-adr         = '0085'
-resolved    = false
-evidence    = '''
-AMM-N-03 owns the retained subtitle-probe evidence and its synchronization fix.
-Interval metadata completed while the unattempted caption operation remained
-queued until the original 90-second provider lease deadline; the released
-provider-host cooldown was only six seconds. Source review confirms that
-defer_unstarted persists the admission deadline and early provider release does
-not shorten it. This is bounded, user-visible preparation latency, not a failed
-operation or a playback interruption. Record it as non-blocking follow-up rather
-than claiming the longer test wait removes the delay. Any correction must retain
-actual provider cooldowns, Retry-After deadlines and execution fencing; it must
-not indiscriminately reset deferred work to run immediately. No production
-scheduling change is included in the N-03 acceptance-probe correction.
-'''

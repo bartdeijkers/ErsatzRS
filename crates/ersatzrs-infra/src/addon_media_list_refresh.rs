@@ -340,6 +340,7 @@ impl AddonMediaListRefreshCoordinator {
                 &lease_owner,
                 &lease_expires,
                 delay,
+                None,
             )
             .await?
             {
@@ -868,6 +869,7 @@ pub(crate) async fn claim_provider_host(
     lease_owner: &str,
     lease_expires: &str,
     delay: u32,
+    lease_recheck: Option<&str>,
 ) -> Result<Option<String>> {
     ensure_provider_recovery_not_required(
         crate::addon_media_list_preparation::provider_process_recovery_required()
@@ -885,11 +887,12 @@ pub(crate) async fn claim_provider_host(
         let next: String = cooldown.try_get("NextEligibleAt").repository()?;
         let lease: Option<String> = cooldown.try_get("LeaseExpiresAt").repository()?;
         if next.as_str() > now || lease.as_deref().is_some_and(|value| value > now) {
-            let blocked_until = match lease {
-                Some(value) if value.as_str() > now && value.as_str() > next.as_str() => value,
-                _ => next,
-            };
-            return Ok(Some(blocked_until));
+            // A lease can end early. Only cap the wait to inspect ownership
+            // again, never the owner's expiry or a persisted provider delay.
+            let inspect = lease.as_deref().map_or(next.as_str(), |expires| {
+                lease_recheck.map_or(expires, |check| check.min(expires))
+            });
+            return Ok(Some(next.as_str().max(inspect).to_owned()));
         }
         let claimed = sqlx::query(
             r#"UPDATE "AddonProviderHostCooldown"
@@ -1563,6 +1566,69 @@ mod tests {
         assert_eq!(
             cooldown.get::<Option<String>, _>("LeaseOwner").as_deref(),
             Some(first.lease_owner.as_str())
+        );
+    }
+
+    #[tokio::test]
+    async fn early_release_shortens_item_wait_but_never_skips_host_admission() {
+        let (_temporary, pool) = fixture_pool().await;
+        let mut tx = crate::db::begin_write(&pool).await.unwrap();
+        let now = Utc::now();
+        let at = |seconds| encode_datetime(now + TimeDelta::seconds(seconds));
+        let host = "example.test";
+        assert_eq!(
+            super::claim_provider_host(&mut tx, host, &at(0), "owner", &at(90), 6, None)
+                .await
+                .unwrap(),
+            None
+        );
+        // Ordinary refresh/import still wait for expiry. An item can
+        // recheck a live lease but cannot take it over, even on a retry.
+        for (start, recheck, expected) in [(0, None, 90), (0, Some(5), 5), (5, Some(10), 10)] {
+            let wait = super::claim_provider_host(
+                &mut tx,
+                host,
+                &at(start),
+                "waiting",
+                &at(100),
+                6,
+                recheck.map(at).as_deref(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(wait, Some(at(expected)));
+        }
+        super::release_provider_host_lease(&mut tx, host, "owner", &at(6), &at(12), 6)
+            .await
+            .unwrap();
+        for (start, expected) in [(10, Some(12)), (12, None)] {
+            let wait = super::claim_provider_host(
+                &mut tx,
+                host,
+                &at(start),
+                "waiting",
+                &at(102),
+                6,
+                Some(&at(start + 5)),
+            )
+            .await
+            .unwrap();
+            assert_eq!(wait, expected.map(at));
+        }
+        // A later Retry-After wins over both the recheck and the live lease.
+        sqlx::query(
+            r#"UPDATE "AddonProviderHostCooldown" SET "NextEligibleAt"=? WHERE "ProviderHost"=?"#,
+        )
+        .bind(at(300))
+        .bind(host)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        assert_eq!(
+            super::claim_provider_host(&mut tx, host, &at(13), "third", &at(103), 6, Some(&at(18)))
+                .await
+                .unwrap(),
+            Some(at(300))
         );
     }
 
