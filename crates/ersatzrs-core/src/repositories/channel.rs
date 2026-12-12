@@ -129,6 +129,9 @@ pub struct ChannelEditorForm {
     /// Older clients may omit this field when editing an existing channel.
     #[serde(default)]
     pub teletext_enabled: Option<bool>,
+    /// XMLTV presentation only. Omitted by older editors.
+    #[serde(default)]
+    pub xmltv_block_names: Option<bool>,
     pub show_in_epg: bool,
 }
 

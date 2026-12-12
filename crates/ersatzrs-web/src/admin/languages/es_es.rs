@@ -3452,6 +3452,7 @@ TextKey::NonPlayableItems => "Elementos no reproducibles",
         TextKey::Schema => "Esquema",
         TextKey::ShowDisabled => "Mostrar desactivados",
         TextKey::TeletextEnabled => "Teletexto activado",
+        TextKey::XmltvBlockNames => "Mostrar nombres de bloques en lugar de clips individuales en XMLTV",
         TextKey::ShowInEpg => "Mostrar en la EPG",
         TextKey::SlugSeconds => "Segundos de separación",
         TextKey::SlugSecondsHelp => {

@@ -120,9 +120,22 @@ async fn load_guide_items(
     } else {
         ""
     });
+    query.push("SELECT ");
+    // Select on the viewing channel, so mirrors and sources can opt in
+    // independently. Native graphics and historical preview keep real items.
+    if channel_id.is_none() {
+        query.push(
+            r#"CASE WHEN c."XmltvBlockNames" = 1 AND p."ScheduleKind" IN (2, 'Block')
+                      AND pi."GuideStart" IS NOT NULL AND pi."GuideFinish" IS NOT NULL
+                      AND pi."BlockTitle" IS NULL
+                THEN (SELECT b."Name" FROM "TemplateItem" t
+                      JOIN "Block" b ON b."Id" = t."BlockId"
+                      WHERE t."Id" = pi."GuideGroup")
+               END AS "XmltvBlockTitle", "#,
+        );
+    }
     query.push(
-        r#"SELECT
-               c."Number" AS "Number",
+        r#"c."Number" AS "Number",
                c."PlayoutSource" AS "PlayoutSource",
                c."PlayoutOffset" AS "PlayoutOffset",
                p."Id" AS "PlayoutId",
@@ -180,14 +193,54 @@ async fn load_guide_items(
     media_item_ids.dedup();
     let content_cache = load_content_cache(pool, &media_item_ids).await?;
 
-    let mut items = Vec::with_capacity(rows.len());
-    for row in rows {
-        items.push(materialize_guide_row(&row, &content_cache)?);
-    }
-
+    let mut items = guide_items_from_rows(rows, &content_cache, channel_id.is_none())?;
     items.extend(
         crate::external_json::guide::load_programme_items(pool, channel_id, start, finish).await?,
     );
+    Ok(items)
+}
+
+fn guide_items_from_rows(
+    rows: Vec<crate::db::DbRow>,
+    content_cache: &crate::xmltv_metadata::ContentCache,
+    public_xmltv: bool,
+) -> Result<Vec<ProgrammeGuideItem>, sqlx::Error> {
+    let mut items = Vec::with_capacity(rows.len());
+    let mut named = std::collections::BTreeSet::new();
+    for row in rows {
+        let mut item = materialize_guide_row(&row, content_cache)?;
+        let guide = &mut item.guide;
+        let title = if public_xmltv {
+            row.try_get::<Option<String>, _>("XmltvBlockTitle")?
+                .filter(|name| !name.trim().is_empty())
+        } else {
+            None
+        };
+        if let (Some(title), Some(start), Some(stop)) =
+            (title, guide.guide_start, guide.guide_finish)
+        {
+            // Hidden bumpers cannot open a programme. A repeated template
+            // item in a later window is a separate occurrence.
+            if guide.filler_kind != FillerKind::None
+                || !named.insert((
+                    guide.channel_number.clone(),
+                    item.playout_id,
+                    guide.guide_group,
+                    start,
+                    stop,
+                ))
+            {
+                continue;
+            }
+            item.media_item_id = None;
+            guide.start = start;
+            guide.finish = stop;
+            guide.custom_title = None;
+            guide.title = title;
+            guide.content = XmltvProgrammeContent::default();
+        }
+        items.push(item);
+    }
     Ok(items)
 }
 
