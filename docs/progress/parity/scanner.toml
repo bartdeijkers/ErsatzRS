@@ -29,10 +29,8 @@ genres, tags, and people. Scan-kind persistence is centralized through
 `VideoScanKind::db_value()` to match ErsatzTV numbering
 Unknown=0/Progressive=1/Interlaced=2.
 
-Missing-item state transitions are now ported on both scanner families
-(previously the `MediaItemState` producer side was entirely absent, so deleted
-items stayed `Normal` and never reached `/media/trash` or the File Not Found /
-Unavailable health checks). Local scans run a trailing pass per library path
+Both scanner families update missing-item state for `/media/trash` and the
+File Not Found / Unavailable checks. Local scans run a trailing pass per library path
 that flags items whose backing file disappeared as `FileNotFound`
 (`MovieFolderScanner.FindMoviePaths` + `FlagFileNotFound`). Media-server scans
 (Plex/Jellyfin/Emby, movies and TV) diff the set of server item ids against the
@@ -68,6 +66,9 @@ ETags, reconciliation, remote playback, people, GUIDs, artwork, and streams.
 
 Reopened 2026-09-02: scan persistence still crosses the documented
 infrastructure boundary.
+
+Jellyfin and Emby library pages accept numeric or quoted record counts and
+production years in PascalCase and camelCase web responses (row 301).
 '''
 
 [[debt]]
@@ -76,10 +77,3 @@ description = 'P2: Move local and playlist scan persistence behind infrastructur
 discovered  = '2026-09-02'
 evidence    = '`crates/ersatzrs-scanner/src/lib.rs`, `library_folder.rs`, `local_television.rs`, `remote_stream_playlist.rs`, and the production CLI path import SQLx and infrastructure database types and execute production reads and writes. Closure requires storage-neutral scanner inputs/outcomes, infrastructure repository implementations for scan persistence and transaction boundaries, preserved retry/atomicity semantics, and focused local, provider, Remote Stream playlist, SQLite, and MySQL regressions; alternatively, an explicit ADR must redefine and enforce the scanner as an infrastructure adapter.'
 resolved    = false
-
-[[debt]]
-id = 'ucu16-provider-quoted-numbers'
-description = 'Jellyfin and Emby library responses with quoted numeric record counts or production years cannot be decoded as typed Rust integers.'
-discovered = '2026-11-18'
-resolved = false
-evidence = 'Row 301 upstream regression in RefitJsonTests.cs accepts a quoted count and year. Both Rust providers use i32 and Option<i32> in models.rs without a string-number deserializer. Refit itself is a .NET-only dependency.'
