@@ -72,10 +72,24 @@ resolved = false
 
 [[debt]]
 id = 'ucu18-next-probe-error-health'
-description = 'Check whether ErsatzRS Health includes the Next accel/encoder probe error in software-encode warnings, as upstream HardwareAccelerationHealthCheck does since 575e83b5, and port the message detail if it is missing.'
+description = 'Integrate verified Next encoder capability data into Health and include a safe probe reason when a Next channel falls back to software encoding.'
 discovered = '2026-12-02'
 adr = '0135'
-evidence = 'Upstream ErsatzTV 575e83b5 (row 315) appends the Next describe-probe error to the HardwareAccelerationHealthCheck software-encode line, with a matching unit test. ErsatzRS ported the probe-driven per-engine Health in row 281; this one-line message change was split from the Next v0.2.9 adoption on 2026-12-02 and is not yet reviewed against the ErsatzRS Health surface.'
+evidence = '''
+Rechecked against the accepted ErsatzTV source cad89684 on 2026-12-12.
+HardwareAccelerationHealthCheck.cs uses NextHardware.Check for the requested
+accelerator, device, codec and bit depth. Row 315 (575e83b5) adds the probe
+reason to SoftwareEncode and tests it in HardwareAccelerationHealthCheckTests.
+The earlier row 281 claim overstates the implementation. At 21419be2 and
+aa97f00e, health/checks/hardware_acceleration.rs reads the FFmpeg report.
+health/checks/next_runtime.rs checks runtime identity and configuration.
+next_engine/indexed_runtime.rs verifies describe contracts for indexed sessions.
+None supplies a per-encoder Next probe result to Health.
+Closure requires capability evidence bound to the selected executable and
+device, handling absent or stale results, and localized, redacted warnings
+with fallback and unaffected Native regressions. Preserve the existing
+hardware and platform evidence limits. Never echo arbitrary worker diagnostics.
+'''
 resolved = false
 
 [[debt]]
