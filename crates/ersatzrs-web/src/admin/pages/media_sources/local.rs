@@ -1,4 +1,5 @@
 #![allow(clippy::too_many_lines, dead_code)]
+use crate::admin::ui::primitives::pagination_preference::{PageSizePreference, STANDARD_SIZES};
 use leptos::prelude::*;
 use leptos_router::hooks::use_params_map;
 
@@ -74,13 +75,15 @@ fn addon_row_actions(href: String, label: &'static str) -> AnyView {
     .into_any()
 }
 
+const ROWS: PageSizePreference = PageSizePreference::new("local", "/media/sources/local");
+
 #[component]
 pub fn LocalLibrariesPage() -> impl IntoView {
-    view! { <LocalLibrariesIsland/> }
+    view! { <LocalLibrariesIsland initial_page_size=ROWS.initial(50, &STANDARD_SIZES)/> }
 }
 
 #[island]
-fn LocalLibrariesIsland() -> impl IntoView {
+fn LocalLibrariesIsland(initial_page_size: u32) -> impl IntoView {
     let load_toast = use_toast();
     let libraries: LocalResource<Vec<LocalLibraryRow>> = LocalResource::new(move || async move {
         load_or_notify(list_local_libraries().await, load_toast)
@@ -92,7 +95,7 @@ fn LocalLibrariesIsland() -> impl IntoView {
     let rows =
         Signal::derive(move || Some(merge_local_sources(libraries.get()?, addon_sources.get()?)));
     let total = Signal::derive(move || rows.get().map(|r| r.len() as u64));
-    let params = RwSignal::new(PageParams::new(50));
+    let params = RwSignal::new(PageParams::new(initial_page_size));
     let page_rows = Signal::derive(move || {
         let rows = rows.get()?;
         let params = params.get();
@@ -201,6 +204,7 @@ fn LocalLibrariesIsland() -> impl IntoView {
             </PageHeader>
 
             <PagedTable
+                preference=ROWS
                 rows=page_rows
                 total=total
                 params=params

@@ -10,6 +10,7 @@ pub mod icon;
 pub mod letter_bar;
 pub mod page_header;
 pub mod pagination;
+pub mod pagination_preference;
 pub mod resource_state;
 pub mod row_actions;
 pub mod settings_navigation;

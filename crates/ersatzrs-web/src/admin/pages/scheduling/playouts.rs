@@ -7,6 +7,7 @@
 //! Show Filler toggle and per-item Troubleshoot dialog.
 #![allow(clippy::too_many_lines)]
 use crate::admin::ui::primitives::pagination::page_size_limit;
+use crate::admin::ui::primitives::pagination_preference::{PageSizePreference, STANDARD_SIZES};
 use leptos::prelude::*;
 
 use crate::admin::i18n::{
@@ -33,16 +34,20 @@ use crate::admin::ui::primitives::toast::{load_or_notify, use_toast, ToastSeveri
 
 stylance::import_crate_style!(style, "src/admin/pages/scheduling/playouts.module.css");
 
+const ROWS: PageSizePreference = PageSizePreference::new("playouts", "/playouts");
+const DETAIL_ROWS: PageSizePreference = PageSizePreference::new("playout_details", "/playouts");
 const LIST_PAGE_SIZE: u32 = 10;
 const DETAIL_PAGE_SIZE: u32 = 10;
 
 #[component]
 pub fn PlayoutsPage() -> impl IntoView {
+    let list_size = ROWS.initial(LIST_PAGE_SIZE, &STANDARD_SIZES);
+    let detail_size = DETAIL_ROWS.initial(DETAIL_PAGE_SIZE, &STANDARD_SIZES);
     let initial = Resource::new_blocking(
         || (),
-        |()| async move {
+        move |()| async move {
             tokio::try_join!(
-                list_playouts(String::new(), 0, LIST_PAGE_SIZE),
+                list_playouts(String::new(), 0, list_size),
                 count_playouts(),
                 get_show_filler_pref(),
             )
@@ -56,6 +61,8 @@ pub fn PlayoutsPage() -> impl IntoView {
                     result,
                     |(initial_rows, initial_count, initial_show_filler)| view! {
                         <PlayoutsIsland
+                            initial_list_size=list_size
+                            initial_detail_size=detail_size
                             initial_rows=initial_rows
                             initial_count=initial_count
                             initial_show_filler=initial_show_filler
@@ -69,6 +76,8 @@ pub fn PlayoutsPage() -> impl IntoView {
 
 #[island]
 fn PlayoutsIsland(
+    initial_list_size: u32,
+    initial_detail_size: u32,
     initial_rows: Vec<PlayoutListRow>,
     initial_count: u64,
     initial_show_filler: bool,
@@ -78,7 +87,7 @@ fn PlayoutsIsland(
     // -- list state --
     let search = RwSignal::new(String::new());
     let page = RwSignal::new(0u32);
-    let list_page_size = RwSignal::new(LIST_PAGE_SIZE);
+    let list_page_size = RwSignal::new(initial_list_size);
     let add_menu_open = RwSignal::new(false);
 
     let current_list_rows = RwSignal::new(initial_rows);
@@ -120,7 +129,7 @@ fn PlayoutsIsland(
     });
     let show_filler = RwSignal::new(initial_show_filler);
     let detail_page = RwSignal::new(0u32);
-    let detail_page_size = RwSignal::new(DETAIL_PAGE_SIZE);
+    let detail_page_size = RwSignal::new(initial_detail_size);
 
     // Refresh the persisted Show Filler preference after hydration.
     let filler_pref: LocalResource<bool> = LocalResource::new(move || async move {
@@ -499,7 +508,7 @@ fn PlayoutsIsland(
                     </table>
                 </div>
 
-                <PlayoutPager page=page total=list_total page_size=list_page_size/>
+                <PlayoutPager preference=ROWS page=page total=list_total page_size=list_page_size/>
 
                 // ---- detail section ----
                 <section
@@ -566,7 +575,7 @@ fn PlayoutsIsland(
                             </table>
                         </div>
 
-                        <PlayoutPager page=detail_page total=detail_total page_size=detail_page_size/>
+                        <PlayoutPager preference=DETAIL_ROWS page=detail_page total=detail_total page_size=detail_page_size/>
                     </div>
                 </section>
             </section>
@@ -1060,6 +1069,7 @@ fn detail_row(
 /// Shared pagination footer for the playout list and detail tables.
 #[component]
 fn PlayoutPager(
+    preference: PageSizePreference<'static>,
     page: RwSignal<u32>,
     total: Signal<Option<u64>>,
     page_size: RwSignal<u32>,
@@ -1075,6 +1085,7 @@ fn PlayoutPager(
         });
     });
     let change_size = Callback::new(move |value: u32| {
+        preference.save(value);
         page_size.set(value);
         page.set(0);
     });

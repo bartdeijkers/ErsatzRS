@@ -8,7 +8,7 @@ every match has the same purpose or behavior.
 |---|---|---|---|---|
 | Action controls | 54 Rust files contain raw `<button>` markup; shared `Button`, `LinkButton`, or `IconButton` markup appears only in the developer showcase and shared dialog | `button.rs` | Implemented | Limited |
 | Data tables | 26 Rust files contain raw `<table>` markup; `<PagedTable>` appears in four production pages and the developer showcase | `table.rs` | Implemented | Limited |
-| Pagination | One shared Rust/CSS primitive owns offset metrics plus button/link navigation; media consumers use it directly or through `PagedTable` and `MediaCardPager` | `pagination.rs` | Implemented | Broad across `/media/*`; scheduling remains local |
+| Pagination | One shared Rust/CSS primitive owns offset metrics plus button/link navigation with page-specific sizes; media consumers use it directly or through `PagedTable` and `MediaCardPager` | `pagination.rs` | Implemented | Broad across `/media/*`; scheduling remains local |
 | Dialogs | Nine page CSS modules contain modal or dialog selectors; shared `Modal` appears across 16 consumer files and `DeleteDialog` across 21 | `dialog.rs` | Implemented | Broad, with local variants |
 | Resource states | Resource-state symbols appear in 36 Rust files including the primitive definition | `resource_state.rs` | Implemented | Broad |
 | Help disclosures | One shared Rust/CSS primitive supplies the teletext upload tip, add-on permission details and both graphics preview paths | `help_disclosure.rs` | Implemented | Limited to contextual explanations |

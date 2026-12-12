@@ -2,6 +2,7 @@
 //! and `SmartCollectionEditor.razor`. Smart collections and reusable saved
 //! searches share the core-owned canonical query contract.
 use crate::admin::ui::primitives::pagination::page_size_limit;
+use crate::admin::ui::primitives::pagination_preference::PageSizePreference;
 use leptos::prelude::*;
 use leptos_router::hooks::{use_params_map, use_query_map};
 use serde::{Deserialize, Serialize};
@@ -80,9 +81,17 @@ struct SmartCollectionEditorRequest {
 // List page
 // ---------------------------------------------------------------------------
 
+const ROWS: PageSizePreference =
+    PageSizePreference::new("smart_collections", "/media/smart-collections");
+const SIZES: [u32; 4] = [10, 25, 50, 0];
+
 #[component]
 pub fn SmartCollectionsPage() -> impl IntoView {
-    let initial = Resource::new_blocking(|| (), |()| list_smart_collections(String::new(), 0, 10));
+    let page_size = ROWS.initial(10, &SIZES);
+    let initial = Resource::new_blocking(
+        || (),
+        move |()| list_smart_collections(String::new(), 0, page_size),
+    );
 
     view! {
         <Suspense fallback=admin_loading_resource_view>
@@ -90,6 +99,7 @@ pub fn SmartCollectionsPage() -> impl IntoView {
                 initial.get().map(|result| admin_result_view(result, |(initial_rows, initial_total)| {
                     view! {
                         <SmartCollectionsIsland
+                            initial_page_size=page_size
                             initial_rows=initial_rows
                             initial_total=initial_total
                         />
@@ -103,12 +113,13 @@ pub fn SmartCollectionsPage() -> impl IntoView {
 
 #[island]
 fn SmartCollectionsIsland(
+    initial_page_size: u32,
     initial_rows: Vec<CollectionListRow>,
     initial_total: u64,
 ) -> impl IntoView {
     let search = RwSignal::new(String::new());
     let page = RwSignal::new(0u32);
-    let page_size = RwSignal::new(10u32);
+    let page_size = RwSignal::new(initial_page_size);
     let toast = use_toast();
 
     let current_data = RwSignal::new((initial_rows, initial_total));
@@ -223,8 +234,9 @@ fn SmartCollectionsIsland(
                                 page=Signal::derive(move || page.get())
                                 total=Signal::derive(move || Some(total))
                                 page_size=Signal::derive(move || page_size.get())
-                                page_size_options=Some(vec![10, 25, 50])
+                                page_size_options=Some(SIZES.to_vec())
                                 on_page_size_change=Callback::new(move |value: u32| {
+                                    ROWS.save(value);
                                     page_size.set(value);
                                     page.set(0);
                                 })

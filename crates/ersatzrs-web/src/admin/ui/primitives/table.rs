@@ -155,6 +155,9 @@ pub fn PagedTable<T>(
     total: Signal<Option<u64>>,
     /// Shared page/sort params — the parent derives its resource key from this.
     params: RwSignal<PageParams>,
+    #[prop(optional)] preference: Option<
+        crate::admin::ui::primitives::pagination_preference::PageSizePreference<'static>,
+    >,
     /// Column definitions.
     columns: Vec<Column<T>>,
     /// Optional: per-row actions rendered in a trailing cell.
@@ -295,6 +298,7 @@ where
                     on_previous=go_prev
                     on_next=go_next
                     on_page_size_change=Callback::new(move |value: u32| {
+                        if let Some(preference) = preference { preference.save(value); }
                         params.update(|current| {
                             current.page_size = value;
                             current.page = 0;

@@ -1,3 +1,4 @@
+use crate::admin::ui::primitives::pagination_preference::{PageSizePreference, STANDARD_SIZES};
 use leptos::prelude::*;
 
 use crate::admin::i18n::{
@@ -19,16 +20,18 @@ stylance::import_crate_style!(style, "src/admin/pages/ffmpeg_profiles/list.modul
 
 const PAGE_SIZE: u32 = 25;
 
+const ROWS: PageSizePreference = PageSizePreference::new("ffmpeg", "/ffmpeg");
+
 #[component]
 pub fn FfmpegProfilesListPage() -> impl IntoView {
-    view! { <FfmpegProfilesListIsland/> }
+    view! { <FfmpegProfilesListIsland initial_page_size=ROWS.initial(PAGE_SIZE, &STANDARD_SIZES)/> }
 }
 
 #[island]
-fn FfmpegProfilesListIsland() -> impl IntoView {
+fn FfmpegProfilesListIsland(initial_page_size: u32) -> impl IntoView {
     provide_i18n_context();
     let language = use_i18n();
-    let params = RwSignal::new(PageParams::new(PAGE_SIZE));
+    let params = RwSignal::new(PageParams::new(initial_page_size));
     let load_toast = use_toast();
 
     let rows_resource: LocalResource<Vec<FfmpegProfileListRow>> = LocalResource::new(move || {
@@ -121,6 +124,7 @@ fn FfmpegProfilesListIsland() -> impl IntoView {
             </PageHeader>
 
             <PagedTable
+                preference=ROWS
                 rows=rows_resource
                 columns=columns
                 row_actions=Some(row_actions)

@@ -48,6 +48,7 @@ use crate::admin::ui::primitives::letter_bar::{
     letter_bucket, FragmentLetterAnchor, LetterBar, LetterJump,
 };
 use crate::admin::ui::primitives::pagination::{PaginationFormField, PaginationLinks};
+use crate::admin::ui::primitives::pagination_preference::PageSizePreference;
 use crate::admin::ui::primitives::resource_state::{
     admin_loading_resource_view, admin_result_view,
 };
@@ -61,7 +62,6 @@ mod card_style {
 }
 
 const DEFAULT_PAGE_SIZE: u32 = 50;
-const PAGE_SIZE_OPTIONS: [u32; 5] = [10, 25, 50, 100, 0];
 
 /// Encodes per-kind configuration that the page wrapper supplies. The fields
 /// are all scalars so they can be passed across the SSR → island boundary
@@ -238,7 +238,11 @@ pub fn MultiSelectBrowserPage(config: BrowserKindConfig) -> impl IntoView {
             .and_then(|s| s.parse::<u32>().ok())
             .unwrap_or(1)
             .saturating_sub(1);
-        let page_size = requested_page_size(p.get("page_size"), DEFAULT_PAGE_SIZE);
+        let page_size = PageSizePreference::new(config.kind.media_kind(), "/media").resolve_query(
+            p.get("page_size").as_deref(),
+            p.get("remember_page_size").as_deref() == Some("1"),
+            DEFAULT_PAGE_SIZE,
+        );
         (q, if page_size == 0 { 0 } else { pg }, page_size)
     });
 
@@ -1268,16 +1272,9 @@ fn PagerCenter(
             next_href=next_href
             page_size_action=base_path.to_owned()
             page_size_fields=page_size_fields
-            page_size_options=Some(PAGE_SIZE_OPTIONS.to_vec())
+            remember_page_size=true
         />
     }
-}
-
-fn requested_page_size(value: Option<String>, default: u32) -> u32 {
-    value
-        .and_then(|value| value.parse::<u32>().ok())
-        .filter(|value| PAGE_SIZE_OPTIONS.contains(value))
-        .unwrap_or(default)
 }
 
 #[cfg(test)]
@@ -1310,12 +1307,5 @@ mod tests {
     #[test]
     fn ignores_episode_subtitle_without_expected_shape() {
         assert_eq!(localize_episode_subtitle("Show"), None);
-    }
-
-    #[test]
-    fn page_size_accepts_only_control_options() {
-        assert_eq!(requested_page_size(Some("25".to_owned()), 50), 25);
-        assert_eq!(requested_page_size(Some("0".to_owned()), 50), 0);
-        assert_eq!(requested_page_size(Some("999".to_owned()), 50), 50);
     }
 }

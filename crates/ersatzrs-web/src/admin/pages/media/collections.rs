@@ -2,6 +2,7 @@
 //! and `CollectionEditor.razor`. The editor page offers autocomplete-backed
 //! member management (maps to `ErsatzTV`'s `MudAutocomplete`).
 use crate::admin::ui::primitives::pagination::page_size_limit;
+use crate::admin::ui::primitives::pagination_preference::PageSizePreference;
 use leptos::prelude::*;
 use leptos_router::hooks::{use_params_map, use_query_map};
 
@@ -45,9 +46,16 @@ fn set_browser_location(_path: &str) {}
 // List page
 // ---------------------------------------------------------------------------
 
+const ROWS: PageSizePreference = PageSizePreference::new("collections", "/media/collections");
+const SIZES: [u32; 4] = [10, 25, 50, 0];
+
 #[component]
 pub fn CollectionsPage() -> impl IntoView {
-    let initial = Resource::new_blocking(|| (), |()| list_collections(String::new(), 0, 10));
+    let page_size = ROWS.initial(10, &SIZES);
+    let initial = Resource::new_blocking(
+        || (),
+        move |()| list_collections(String::new(), 0, page_size),
+    );
 
     view! {
         <Suspense fallback=admin_loading_resource_view>
@@ -55,6 +63,7 @@ pub fn CollectionsPage() -> impl IntoView {
                 initial.get().map(|result| admin_result_view(result, |(initial_rows, initial_total)| {
                     view! {
                         <CollectionsIsland
+                            initial_page_size=page_size
                             initial_rows=initial_rows
                             initial_total=initial_total
                         />
@@ -67,10 +76,14 @@ pub fn CollectionsPage() -> impl IntoView {
 }
 
 #[island]
-fn CollectionsIsland(initial_rows: Vec<CollectionListRow>, initial_total: u64) -> impl IntoView {
+fn CollectionsIsland(
+    initial_page_size: u32,
+    initial_rows: Vec<CollectionListRow>,
+    initial_total: u64,
+) -> impl IntoView {
     let search = RwSignal::new(String::new());
     let page = RwSignal::new(0u32);
-    let page_size = RwSignal::new(10u32);
+    let page_size = RwSignal::new(initial_page_size);
     let toast = use_toast();
 
     let current_data = RwSignal::new((initial_rows, initial_total));
@@ -181,8 +194,9 @@ fn CollectionsIsland(initial_rows: Vec<CollectionListRow>, initial_total: u64) -
                                 page=Signal::derive(move || page.get())
                                 total=Signal::derive(move || Some(total))
                                 page_size=Signal::derive(move || page_size.get())
-                                page_size_options=Some(vec![10, 25, 50])
+                                page_size_options=Some(SIZES.to_vec())
                                 on_page_size_change=Callback::new(move |value: u32| {
+                                    ROWS.save(value);
                                     page_size.set(value);
                                     page.set(0);
                                 })

@@ -434,6 +434,12 @@ test.describe('media browser action parity', () => {
     await expect(page.getByRole('combobox', { name: 'Rows per page' })).toHaveValue('0');
     await expect(page.getByText(seed.songTitle)).toBeVisible();
     await expect(page.locator('[data-pagination]').first()).toContainText('1 of 1');
+    await gotoHydrated(page, '/media/movies');
+    await expect(page.getByRole('combobox', { name: 'Rows per page' })).toHaveValue('50');
+    await gotoHydrated(page, '/media/music/songs?page_size=10');
+    await expect(page.getByRole('combobox', { name: 'Rows per page' })).toHaveValue('10');
+    await gotoHydrated(page, `/media/music/songs?query=${encodeURIComponent(seed.songTitle)}`);
+    await expect(page.getByRole('combobox', { name: 'Rows per page' })).toHaveValue('0');
     await expectSelectAllRightAligned(page);
     await page.getByRole('button', { name: /item actions/i }).first().click();
     await expect(page.getByRole('menuitem', { name: /^add to collection$/i })).toBeVisible();

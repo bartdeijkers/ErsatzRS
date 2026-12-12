@@ -1,4 +1,5 @@
 #![allow(clippy::too_many_lines)]
+use crate::admin::ui::primitives::pagination_preference::{PageSizePreference, STANDARD_SIZES};
 use leptos::prelude::*;
 
 use crate::admin::i18n::{delete_failed, tr, watermark_error_message, TextKey};
@@ -28,14 +29,16 @@ fn set_browser_location(path: &str) {
 #[cfg(not(target_arch = "wasm32"))]
 fn set_browser_location(_path: &str) {}
 
+const ROWS: PageSizePreference = PageSizePreference::new("watermarks", "/watermarks");
+
 #[component]
 pub fn WatermarksListPage() -> impl IntoView {
-    view! { <WatermarksListIsland/> }
+    view! { <WatermarksListIsland initial_page_size=ROWS.initial(PAGE_SIZE, &STANDARD_SIZES)/> }
 }
 
 #[island]
-fn WatermarksListIsland() -> impl IntoView {
-    let params = RwSignal::new(PageParams::new(PAGE_SIZE));
+fn WatermarksListIsland(initial_page_size: u32) -> impl IntoView {
+    let params = RwSignal::new(PageParams::new(initial_page_size));
     let toast = use_toast();
 
     let rows_resource: LocalResource<Vec<WatermarkListRow>> = LocalResource::new(move || {
@@ -179,6 +182,7 @@ fn WatermarksListIsland() -> impl IntoView {
                 </PageHeader>
 
                 <PagedTable
+                preference=ROWS
                     rows=rows_resource
                     columns=columns
                     row_actions=Some(row_actions)
