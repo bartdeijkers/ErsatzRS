@@ -2,7 +2,9 @@
 //! edition, but retain independent queues, moderation policies and viewers.
 mod codes;
 mod themes;
-pub use codes::{code_islands, delete_island, renumber, save_island, swap_codes, CodeIsland};
+pub use codes::{
+    code_islands, delete_island, rearrange_codes, renumber, save_island, swap_codes, CodeIsland,
+};
 pub use themes::{request_page_stylesheet, request_themes, RequestTheme};
 
 use std::collections::{BTreeMap, BTreeSet};

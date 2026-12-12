@@ -63,4 +63,43 @@ async fn jukebox_migration_all_999_positions_can_be_swapped_without_losing_anoth
     );
     assert_eq!(updated.entries[997].media_item_id, 998);
     assert_eq!(viewer::code_islands(&pool, 9).await.unwrap()[0].first, 900);
+
+    // Rearrange an arbitrary cycle without a spare code, including a code
+    // inside a reserved range. An invalid edit must never publish a prefix.
+    let g = &updated.generation;
+    for invalid in [
+        vec![(1, 2), (2, 2)],
+        vec![(1, 2), (1, 3)],
+        vec![(1, 2), (2, 3)],
+        vec![(1, 0), (0, 1)],
+        vec![(1, 1000), (1000, 1)],
+    ] {
+        assert!(viewer::rearrange_codes(&pool, 9, g, &invalid)
+            .await
+            .is_err());
+    }
+    viewer::rearrange_codes(&pool, 9, g, &[(1, 1), (2, 2)])
+        .await
+        .unwrap();
+    let cycle = [(999, 1), (1, 2), (2, 999)];
+    viewer::rearrange_codes(&pool, 9, g, &cycle).await.unwrap();
+    assert!(matches!(
+        viewer::rearrange_codes(&pool, 9, g, &cycle).await,
+        Err(ViewerError::Changed)
+    ));
+    let next = viewer::collection_catalog(&pool, 9).await.unwrap().unwrap();
+    assert_ne!(g, &next.generation);
+    assert_eq!(next.entries[0].media_item_id, 1);
+    assert_eq!(next.entries[1].media_item_id, 999);
+    assert_eq!(next.entries[998].media_item_id, 2);
+    assert_eq!(next.entries[997].media_item_id, 998);
+    assert_eq!(viewer::code_islands(&pool, 9).await.unwrap()[0].first, 900);
+    let all: Vec<_> = (1..=999).map(|from| (from, 1000 - from)).collect();
+    viewer::rearrange_codes(&pool, 9, &next.generation, &all)
+        .await
+        .unwrap();
+    let reversed = viewer::collection_catalog(&pool, 9).await.unwrap().unwrap();
+    assert_eq!(reversed.entries.len(), 999);
+    assert_eq!(reversed.entries[998].media_item_id, 1);
+    assert_eq!(reversed.entries[0].media_item_id, 2);
 }

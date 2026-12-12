@@ -55,6 +55,7 @@ fn feedback(result: &str) -> AnyView {
         "occupied" => TextKey::JukeboxOccupied,
         "range" => TextKey::JukeboxRange,
         "invalid" => TextKey::JukeboxInvalid,
+        "invalid-moves" => TextKey::JukeboxRearrangeInvalid,
         "changed" => TextKey::JukeboxChanged,
         "encoding" => TextKey::JukeboxEncoding,
         "unavailable" => TextKey::JukeboxUnavailable,

@@ -44,7 +44,7 @@ async function current(form, kind, minutes, source) {
   const input = interval(form, kind);
   const id = await input.getAttribute("id");
   await expect(input).toHaveAccessibleDescription(
-    `Leave a field empty to inherit its setting. Enter 0 to disable that interval. In use: ${minutes} min (${source})`
+    `The interval applies to ordinary rotation and requests. Leave a field empty to inherit its setting. Enter 0 to disable that interval. In use: ${minutes} min (${source})`
   );
   await expect(form.locator(`#${id}-effective`)).toHaveText(`In use: ${minutes} min (${source})`);
 }

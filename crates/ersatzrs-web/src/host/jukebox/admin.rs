@@ -335,6 +335,23 @@ async fn renumber(
     let Some(id) = get("collection_id").and_then(|s| s.parse::<i64>().ok()) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
+    if let Some(raw) = get("moves") {
+        let invalid = || {
+            Redirect::to(&format!(
+                "/collections/jukebox?collection_id={id}&result=invalid-moves#clip-codes"
+            ))
+            .into_response()
+        };
+        let (Some(generation), Some(moves), 3) = (get("generation"), code_moves(raw), fields.len())
+        else {
+            return invalid();
+        };
+        let result = viewer::rearrange_codes(&state.pool, id, generation, &moves).await;
+        if matches!(result, Err(ViewerError::Invalid(_))) {
+            return invalid();
+        }
+        return return_to_codes(id, result).into_response();
+    }
     let ids = selected_media_ids(&fields);
     let (Some(generation), Some(start), Some(ids)) = (
         get("generation"),
@@ -353,6 +370,25 @@ async fn renumber(
     return_to_codes(id, result).into_response()
 }
 
+fn code_moves(raw: &str) -> Option<Vec<(u16, u16)>> {
+    let code = |s: &str| {
+        if !(1..=3).contains(&s.len()) || !s.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        s.parse::<u16>().ok().filter(|n| *n > 0)
+    };
+    let mut moves = Vec::new();
+    for row in raw.trim().lines() {
+        let mut cols = row.split_ascii_whitespace();
+        let pair = (code(cols.next()?)?, code(cols.next()?)?);
+        if cols.next().is_some() || moves.len() == 999 {
+            return None;
+        }
+        moves.push(pair);
+    }
+    (moves.len() >= 2).then_some(moves)
+}
+
 fn selected_media_ids(fields: &[(String, String)]) -> Option<Vec<i64>> {
     let ids = fields
         .iter()
@@ -368,6 +404,32 @@ mod tests {
     use super::*;
     use axum::{body::Body, extract::DefaultBodyLimit, http::Request};
     use tower::ServiceExt as _;
+
+    #[test]
+    fn pasted_code_moves_accept_two_spreadsheet_columns_and_bound_the_batch() {
+        assert_eq!(
+            code_moves("001\t002\r\n2 1\r\n"),
+            Some(vec![(1, 2), (2, 1)])
+        );
+        for bad in [
+            "",
+            "001 002",
+            "001 002\n002",
+            "1 2\n2 1 3",
+            "001 000\n000 001",
+            "+1 2\n2 1",
+            "1 1000\n1000 1",
+        ] {
+            assert!(code_moves(bad).is_none());
+        }
+        let batch = (1..=999)
+            .map(|from| format!("{from:03}\t{:03}", 1000 - from))
+            .collect::<Vec<_>>()
+            .join("\r\n");
+        assert_eq!(code_moves(&batch).unwrap().len(), 999);
+        assert!(urlencoding::encode(&batch).len() + 128 < BULK_FORM_BYTES);
+        assert!(code_moves(&format!("{batch}\n1 2")).is_none());
+    }
 
     #[tokio::test]
     async fn jukebox_numbering_forms_accept_all_999_full_width_ids_in_browser_order() {
