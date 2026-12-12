@@ -183,16 +183,52 @@ fn action_enabled(readiness: &AddonMediaListPublicationReadiness) -> bool {
             && readiness.blockers.is_empty())
 }
 
-/// Counts shown beside the heading. Media still to prepare is listed next to
-/// the blocker count, so "0 blockers" is never read as "prepared".
+// The filter works on distinct items. A list-wide reason such as an active
+// publication has no matching row and must not inflate that count.
+fn blocker_counts(readiness: &AddonMediaListPublicationReadiness) -> (usize, usize) {
+    let items = readiness
+        .blockers
+        .iter()
+        .filter_map(|b| b.item_id)
+        .collect::<std::collections::BTreeSet<_>>();
+    (
+        readiness
+            .blockers
+            .iter()
+            .filter(|b| b.item_id.is_none())
+            .count(),
+        items.len(),
+    )
+}
+
+fn rechecking_saved_draft(r: &AddonMediaListPublicationReadiness) -> bool {
+    use super::super::AddonMediaListPublicationState;
+    r.required_prepared_media_count > 0
+        && r.blockers.is_empty()
+        && r.required_prepared_media_failed == 0
+        && r.publication.as_ref().is_some_and(|job| {
+            job.state == AddonMediaListPublicationState::Complete
+                && job.outcome == Some(AddonMediaListPublicationOutcome::Published)
+                && job.saved_revision < r.saved_revision
+        })
+}
+
 fn counts_text(readiness: &AddonMediaListPublicationReadiness) -> String {
+    let (list, items) = blocker_counts(readiness);
     let mut text = format!(
-        "{} {} · {} {}",
+        "{} {} · {} {items}",
         readiness.included_count,
         tr(TextKey::IncludeInPublication),
-        readiness.blockers.len(),
-        tr(TextKey::PublicationBlockers),
+        tr(TextKey::AddonWorkspaceBlockedItems),
     );
+    if list > 0 {
+        write!(
+            text,
+            " · {} {list}",
+            tr(TextKey::AddonWorkspaceListBlockers)
+        )
+        .expect("writing a string is infallible");
+    }
     if readiness.required_prepared_media_count > 0 {
         write!(
             text,
@@ -432,6 +468,9 @@ fn overview_view(
                 {move || readiness.with(|r| tr(action_key(r)))}
             </button>
         </div>
+        <p data-testid="addon-recheck-draft" hidden=move || !readiness.with(rechecking_saved_draft)>
+            {tr(TextKey::AddonWorkspaceRecheckDraft)}
+        </p>
         <PublicationRecovery readiness list_id only_attention=true/>
         <div
             class="notice error"
@@ -524,6 +563,71 @@ mod tests {
         AddonMediaListPreparationFailure, AddonMediaListPublicationBlocker,
         AddonMediaListPublicationBlockerKind,
     };
+
+    #[test]
+    fn list_reasons_and_multiple_reasons_for_one_item_are_separate_counts() {
+        let blocker = |item_id| AddonMediaListPublicationBlocker {
+            item_id,
+            item_rank: None,
+            item_title: None,
+            count: 1,
+            kind: AddonMediaListPublicationBlockerKind::ItemTitleMissing,
+        };
+        let mut r = AddonMediaListPublicationReadiness::default();
+        r.blockers.push(blocker(None));
+        assert_eq!(blocker_counts(&r), (1, 0));
+        r.blockers
+            .extend([blocker(Some(2)), blocker(Some(2)), blocker(Some(3))]);
+        assert_eq!(blocker_counts(&r), (1, 2));
+        let text = counts_text(&r);
+        assert!(text.contains(&format!("{} 1", tr(TextKey::AddonWorkspaceListBlockers))));
+        assert!(text.contains(&format!("{} 2", tr(TextKey::AddonWorkspaceBlockedItems))));
+    }
+
+    #[test]
+    fn preparation_explains_only_a_newer_draft_after_successful_publication() {
+        use super::super::super::{
+            AddonMediaListPublicationPhase, AddonMediaListPublicationState,
+            AddonMediaListPublicationStatus,
+        };
+        let mut r = AddonMediaListPublicationReadiness {
+            saved_revision: 6,
+            required_prepared_media_count: 1,
+            ..Default::default()
+        };
+        assert!(!rechecking_saved_draft(&r));
+        r.publication = Some(AddonMediaListPublicationStatus {
+            job_id: 1,
+            operation_id: 1,
+            generation: 1,
+            saved_revision: 6,
+            target_published_revision: 1,
+            phase: AddonMediaListPublicationPhase::Complete,
+            state: AddonMediaListPublicationState::Complete,
+            outcome: Some(AddonMediaListPublicationOutcome::Published),
+            attempt_count: 1,
+            last_progress_at: String::new(),
+            diagnostic_code: None,
+            recovery_diagnostic_present: false,
+            can_retry: false,
+            can_restore: false,
+        });
+        assert!(!rechecking_saved_draft(&r));
+        r.saved_revision = 7;
+        assert!(rechecking_saved_draft(&r));
+        r.required_prepared_media_pending = 1;
+        assert!(rechecking_saved_draft(&r));
+        r.required_prepared_media_pending = 0;
+        r.required_prepared_media_count = 0;
+        assert!(!rechecking_saved_draft(&r));
+        r.required_prepared_media_count = 1;
+        r.required_prepared_media_failed = 1;
+        assert!(!rechecking_saved_draft(&r));
+        r.required_prepared_media_failed = 0;
+        r.publication.as_mut().unwrap().outcome =
+            Some(AddonMediaListPublicationOutcome::RestoredAfterFailure);
+        assert!(!rechecking_saved_draft(&r));
+    }
 
     #[test]
     fn preparation_line_counts_tasks_when_items_need_multiple_operations() {

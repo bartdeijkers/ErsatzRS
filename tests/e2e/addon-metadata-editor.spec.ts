@@ -959,6 +959,8 @@ FROM "AddonMediaListPublicationJob" WHERE "AddonMediaListId" = ${seed.listId};`)
   test('keeps numbering optional and validates paired fields in the locked layout',async({page},info)=>{
     const seed=seedMetadataEditor(info);seedHighCardinalityNumberingBlockers(seed,info);
     await forceEnglish(page);await gotoHydrated(page,`/media/addon-lists/${seed.listId}`);
+    await expect(page.locator('.publication-state')).toContainText('Blocked items');
+    await expect(page.locator('option[value="blockers"]')).toContainText('Blocked items (');
     const bulk=page.locator('.bulk-tools');await expect(bulk).not.toHaveAttribute('open','');
     const first=page.locator('.episode-row').first();await expect(first).toContainText('Unnumbered');
     const season=first.locator('[name^="season_"]');await season.fill('1');

@@ -71,6 +71,23 @@ resolved    = true
 
 [[debt]]
 feature     = 'addon-metadata-management'
+id          = 'addon-preparation-readmission-context'
+description = 'UX follow-up W31: when provider details change review-gated availability after successful publication, the new saved revision asks for Prepare again without explaining the changed draft or possible reuse of existing prepared media.'
+discovered  = '2026-09-12'
+resolved    = true
+adr         = '0091'
+evidence    = 'Independent real walkthrough: publication revision1 completes from saved draft6; included-item details then change Availability and create draft7. A single Prepare completes a revision7 receipt in about1.1s using the SAME artifact, with one file and unchanged size/hash/mtime/inode. Exact-revision selection and current runtime/tool validation are intentional; no duplicate transfer occurred. Both reviewers withdrew the incidental-Publish-bump and duplicate-download defect hypotheses. Suggested improvement: explain the changed draft and revalidation step using existing state; do not promise cached reuse before admission or bypass exact-revision safety. Milestone amm-m-01b records the proof.'
+resolution  = '''
+W31. The overview identifies preparation of a newer saved revision after a
+completed publication. It explains possible reuse without guaranteeing it.
+The existing exact-revision and tool checks remain authoritative. List-level
+issues and unique blocked items have separate counts. Readiness tests cover
+new, completed, pending, restored and failed states. The browser regression
+checks automatic publication and reuse of the same prepared artifact.
+'''
+
+[[debt]]
+feature     = 'addon-metadata-management'
 id          = 'new-list-adaptive-refresh-default'
 description = 'New add-on-list forms default to Daily even when the provider supports adaptive source checks; the maintainer requires Adaptive for capable providers while preserving explicit and saved cadence.'
 discovered  = '2026-10-09'
@@ -5745,3 +5762,35 @@ upgraded at startup. Wrapper argv snapshots, the built-in script snapshots and
 a script-upgrade test pass; the output-policy seal is unchanged.
 '''
 resolved    = true
+
+[[debt]]
+feature     = 'addon-metadata-management'
+id          = 'provider-lease-release-retains-unstarted-operation-delay'
+description = 'A queued caption operation can retain the former provider lease deadline after early release, delaying publication readiness beyond the actual provider cooldown.'
+discovered  = '2026-09-11'
+adr         = '0085'
+resolved    = true
+evidence    = '''
+AMM-N-03 owns the retained subtitle-probe evidence and its synchronization fix.
+Interval metadata completed while the unattempted caption operation remained
+queued until the original 90-second provider lease deadline; the released
+provider-host cooldown was only six seconds. Source review confirms that
+defer_unstarted persists the admission deadline and early provider release does
+not shorten it. This is bounded, user-visible preparation latency, not a failed
+operation or a playback interruption. Record it as non-blocking follow-up rather
+than claiming the longer test wait removes the delay. Any correction must retain
+actual provider cooldowns, Retry-After deadlines and execution fencing; it must
+not indiscriminately reset deferred work to run immediately. No production
+scheduling change is included in the N-03 acceptance-probe correction.
+'''
+resolution  = '''
+2026-12-12. The ADR 0085 item coordinator requests a bounded recheck of
+the host lease in the same admission transaction. Only the time of the
+next database check changes. Import and refresh keep the full deadline.
+ErsatzTV v26.15.0 Next/Playout.cs covers scripted playback probes, not
+this host-owned queue. The SQLite regressions in addon_media_list_refresh
+and addon_media_list_interval_metadata prove that an early release can be
+used after the real cooldown, including a longer Retry-After, while a
+live lease prevents execution and the waiting job consumes no attempt.
+All 28 focused queue, provider and worker tests passed.
+'''

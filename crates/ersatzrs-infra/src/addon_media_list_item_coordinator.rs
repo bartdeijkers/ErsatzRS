@@ -23,6 +23,9 @@ use crate::{
 };
 
 const LEASE_SECONDS: u32 = 90;
+// This only schedules a database check. Every retry still needs both
+// a valid item claim and exclusive provider admission before execution.
+const LEASE_RECHECK_SECONDS: i64 = 5;
 
 #[derive(Clone)]
 pub struct AddonMediaListItemCoordinator {
@@ -341,6 +344,9 @@ impl AddonMediaListItemCoordinator {
             &job.lease_owner,
             &encode_datetime(now + Duration::seconds(i64::from(LEASE_SECONDS))),
             delay,
+            Some(&encode_datetime(
+                now + Duration::seconds(LEASE_RECHECK_SECONDS),
+            )),
         )
         .await?;
         tx.commit().await.repository()?;

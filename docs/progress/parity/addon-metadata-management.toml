@@ -16,12 +16,9 @@ without provider reruns; projection changes preserve snapshots, order,
 inclusion and overrides.
 Television drafts provide row editing, atomic provider-order numbering and
 bounded/date-gap assignments; bulk media-kind/playback edits share one-step undo.
-AMM-F implements ADR 0078: Remote Stream remains the live-or-on-demand type and
-one provider-neutral unknown/finite/live value now crosses the frozen add-on
-contract, provider and operator snapshots, Publish, refresh, generated
-definitions, scanner persistence, editor, scheduling, health, IPTV/HLS, and the
-cross-platform yt-dlp package. Unknown is never guessed as finite and live
-items are admitted only where a deterministic live boundary is available.
+AMM-F (ADR 0078) retains explicit unknown, finite or live Remote Stream
+behavior across provider snapshots, publication, scan, admin and playback.
+Unknown stays unknown. Live items require a deterministic boundary.
 AMM-G (ADR 0079): paginated discovery precedes publication; durable optional
 details share a randomized provider-host limiter. Localized 2–16 second defaults
 apply without restart and preserve cooldowns. The editor supports manual imports,
@@ -54,22 +51,12 @@ and aligned MPEG-TS/transcoded HLS captions in both delivery modes.
 M-03 is complete; N-01 is pushed with green CI (see milestone):
 permission-reviewed yt-dlp -U, playback-first deferral and offline crash recovery.
 Milestones own walkthrough, UI and N-02 evidence. N-01B and N-02 are Complete.
-The 2026-09-22 W29 selection-control amendment is accepted in ADR 0091.
-Live provider 0.11.4 preserves settings and enabled state; the batch-error debt closes.
-Provider contracts and Rust closeout pass.
-Linux smoke/TSDuck, web parity and editable numbering acceptance pass.
-AMM-N-03 is Complete:
-v1.0.37-beta (3a16e73a) has green CI, accepted Windows archive
-and independent public ZIP verification. Separate debts below remain open.
+ADR 0091 covers W29 selection and W31 revision rechecks. Live provider 0.11.4
+preserves settings and enablement. AMM-N-03 records the accepted v1.0.37-beta
+Windows archive and public ZIP, playback, web and numbering evidence.
+Unstarted item operations recheck an occupied host after at most five seconds
+when its real cooldown permits. The provider lease and Retry-After still apply.
 '''
-
-[[debt]]
-id          = 'addon-preparation-readmission-context'
-description = 'UX follow-up W31: when provider details change review-gated availability after successful publication, the new saved revision asks for Prepare again without explaining the changed draft or possible reuse of existing prepared media.'
-discovered  = '2026-09-12'
-resolved    = false
-adr         = '0091'
-evidence    = 'Independent real walkthrough: publication revision1 completes from saved draft6; included-item details then change Availability and create draft7. A single Prepare completes a revision7 receipt in about1.1s using the SAME artifact, with one file and unchanged size/hash/mtime/inode. Exact-revision selection and current runtime/tool validation are intentional; no duplicate transfer occurred. Both reviewers withdrew the incidental-Publish-bump and duplicate-download defect hypotheses. Suggested improvement: explain the changed draft and revalidation step using existing state; do not promise cached reuse before admission or bypass exact-revision safety. Milestone amm-m-01b records the proof.'
 
 [[debt]]
 id          = 'retained-option-schema-evolution'
@@ -86,23 +73,3 @@ discovered  = '2026-09-06'
 resolved    = false
 adr         = '0087'
 evidence    = 'Historical adapter HLS and the first native real-host probe expose only a generic item-operation failure. PublishedIntervalSource and package error mapping still collapse distinct startup stages. A bounded native-only diagnostic identifies the new native failure as the 4 MiB output limit rejecting valid 7.1 MB metadata; the focused limit/codec-label fix allows the actual native baseline to pass. That diagnosis does not establish the old adapter cause or implement safe stage reporting. Preserve a minimal static stage/outcome without raw provider fields when closing this debt.'
-
-[[debt]]
-id          = 'provider-lease-release-retains-unstarted-operation-delay'
-description = 'A queued caption operation can retain the former provider lease deadline after early release, delaying publication readiness beyond the actual provider cooldown.'
-discovered  = '2026-09-11'
-adr         = '0085'
-resolved    = false
-evidence    = '''
-AMM-N-03 owns the retained subtitle-probe evidence and its synchronization fix.
-Interval metadata completed while the unattempted caption operation remained
-queued until the original 90-second provider lease deadline; the released
-provider-host cooldown was only six seconds. Source review confirms that
-defer_unstarted persists the admission deadline and early provider release does
-not shorten it. This is bounded, user-visible preparation latency, not a failed
-operation or a playback interruption. Record it as non-blocking follow-up rather
-than claiming the longer test wait removes the delay. Any correction must retain
-actual provider cooldowns, Retry-After deadlines and execution fencing; it must
-not indiscriminately reset deferred work to run immediately. No production
-scheduling change is included in the N-03 acceptance-probe correction.
-'''
