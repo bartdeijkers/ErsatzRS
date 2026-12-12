@@ -6353,6 +6353,37 @@ pub fn addon_media_list_error_message(error: impl std::fmt::Display) -> String {
     addon_media_list_error_text(use_i18n(), &error.to_string())
 }
 
+/// Only point at an executable declared by this installation. A provider's
+/// arbitrary diagnostic must never become a field selector or a path hint.
+pub(crate) fn addon_check_error_text(
+    language: UiLanguage,
+    error: &str,
+    executables: &[String],
+) -> (String, Option<String>) {
+    let Some(diagnostic) = parse_addon_operation_error(error) else {
+        return if error.contains(ADDON_OPERATION_ERROR_MARKER) {
+            (text(language, TextKey::RequestFailed).to_owned(), None)
+        } else {
+            (unwrap_server_function_error(error), None)
+        };
+    };
+    if diagnostic.code == ersatzrs_addon_contract::OPERATION_CODE_MISSING_SETTING {
+        if let Some(key) = executables.iter().find(|key| {
+            diagnostic.message
+                == format!(
+                    "configured executable {key} is unavailable; check the executable setting"
+                )
+        }) {
+            let help = text(language, TextKey::AddonToolUnavailableHelp);
+            return (format!("{key} · {help}"), Some(key.clone()));
+        }
+    }
+    (
+        languages_for(language).addon_operation_error_message(&diagnostic.code, ""),
+        None,
+    )
+}
+
 pub fn addon_media_list_error_text(language: UiLanguage, error: &str) -> String {
     let message = unwrap_server_function_error(error);
     if let Some(diagnostic) = parse_addon_operation_error(&message) {
@@ -7976,6 +8007,34 @@ mod tests {
                     "{} did not localize {error}",
                     definition.code
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn addon_check_points_only_to_the_declared_unavailable_executable_in_every_language() {
+        let detail = "configured executable TOOL_BIN is unavailable; check the executable setting";
+        let diagnostic = AddonOperationError::new("missing-setting", detail);
+        let error = format!("error running server function: {diagnostic}");
+        for definition in crate::admin::languages::LANGUAGES {
+            let language = UiLanguage::from_config(definition.code);
+            let keys = ["TOOL_BIN".to_owned()];
+            let (message, field) = addon_check_error_text(language, &error, &keys);
+            assert_eq!(field.as_deref(), Some("TOOL_BIN"));
+            assert!(message.contains("TOOL_BIN"));
+            assert!(message.contains(text(language, TextKey::AddonToolUnavailableHelp)));
+            assert!(!message.contains(ADDON_OPERATION_ERROR_MARKER));
+            assert_eq!(addon_check_error_text(language, &error, &[]).1, None);
+            for other in [
+                AddonOperationError::new("missing-secret", detail).to_string(),
+                AddonOperationError::new("missing-setting", format!("{detail} PRIVATE"))
+                    .to_string(),
+                format!("{ADDON_OPERATION_ERROR_MARKER}PRIVATE"),
+            ] {
+                let (message, field) = addon_check_error_text(language, &other, &keys);
+                assert!(field.is_none());
+                assert!(!message.contains("PRIVATE"));
+                assert!(!message.contains(ADDON_OPERATION_ERROR_MARKER));
             }
         }
     }

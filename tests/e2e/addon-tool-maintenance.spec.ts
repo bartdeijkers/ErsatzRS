@@ -49,6 +49,24 @@ for (const javaScriptEnabled of [true, false]) {
       await expect(page.locator('#overview').getByTestId('addon-tool-update-permission')).toContainText('YT_DLP_BIN');
       expect(await page.content()).not.toContain('SYNTHETIC_PRIVATE_DIAGNOSTIC');
       if (javaScriptEnabled) {
+        // The resolver reports this before a provider process can start.
+        await page.route('**/admin-api/check_addon_package*', route => route.fulfill({
+          status: 500,
+          contentType: 'text/plain',
+          body: 'ServerError|ERSATZRS_ADDON_OPERATION_ERROR:' + JSON.stringify({
+            code: 'missing-setting',
+            message: 'configured executable YT_DLP_BIN is unavailable; check the executable setting',
+          }),
+        }));
+        await page.getByRole('button', { name: 'Check', exact: true }).click();
+        const tool = page.locator('#addon-setting-YT_DLP_BIN');
+        await expect(tool).toHaveAttribute('aria-invalid', 'true');
+        await expect(tool).toHaveAccessibleDescription(/executable path on the server/);
+        await expect(page.locator('#status')).toContainText('YT_DLP_BIN');
+        await expect(page.locator('body')).not.toContainText('ERSATZRS_ADDON_OPERATION_ERROR');
+        await tool.fill('synthetic-edited-tool');
+        await expect(tool).toHaveAttribute('aria-invalid', 'false');
+        await visit();
         await page.getByRole('button', { name: 'Enable', exact: true }).click();
         await expect(page.locator('#addon-toggle-dialog').getByTestId('addon-tool-update-permission')).toBeVisible();
         await expect(page.locator('#addon-toggle-dialog').getByTestId('addon-tool-update-permission')).toContainText('YT_DLP_BIN');

@@ -687,6 +687,7 @@ fn AddonDetailIsland(
     });
     let feedback = AddonDetailFeedback {
         enabled: RwSignal::new(installed.as_ref().is_some_and(|item| item.enabled)),
+        unavailable_tool: RwSignal::new(None),
         saving: RwSignal::new(false),
         status: RwSignal::new(
             installed
@@ -717,8 +718,16 @@ fn AddonDetailIsland(
     action_reload_effect(install_action.value().into(), toast);
     action_reload_effect(disable_action.value().into(), toast);
     action_reload_effect(uninstall_action.value().into(), toast);
+    let executable_keys: Vec<_> = installed
+        .iter()
+        .flat_map(|item| &item.manifest.settings)
+        .filter(|definition| definition.kind == AddonSettingKind::Executable)
+        .map(|definition| definition.key.clone())
+        .collect();
+    let check_keys = executable_keys.clone();
     Effect::new(move |_| match check_action.value().get() {
         Some(Ok(installed)) => {
+            feedback.unavailable_tool.set(None);
             feedback.status.set(installed_check_message(&installed));
             feedback.checked_at.set(
                 installed
@@ -729,10 +738,7 @@ fn AddonDetailIsland(
             feedback.enabled.set(installed.enabled);
         }
         Some(Err(error)) => {
-            feedback.status.set(error.to_string());
-            // This error has no persisted check timestamp. Do not pair it with
-            // the previous successful check's time.
-            feedback.checked_at.set(String::new());
+            feedback.check_failed(&error, &check_keys);
         }
         None => {}
     });
@@ -741,7 +747,10 @@ fn AddonDetailIsland(
             toast.push(message, ToastSeverity::Success);
             reload_page();
         }
-        Some(Err(error)) => toast.push(error.to_string(), ToastSeverity::Error),
+        Some(Err(error)) => {
+            feedback.check_failed(&error, &executable_keys);
+            toast.push(feedback.status.get_untracked(), ToastSeverity::Error);
+        }
         None => {}
     });
 
@@ -1137,9 +1146,21 @@ fn action_reload_effect(value: Signal<Option<Result<(), ServerFnError>>>, toast:
 #[derive(Clone, Copy)]
 struct AddonDetailFeedback {
     enabled: RwSignal<bool>,
+    unavailable_tool: RwSignal<Option<String>>,
     saving: RwSignal<bool>,
     status: RwSignal<String>,
     checked_at: RwSignal<String>,
+}
+
+impl AddonDetailFeedback {
+    fn check_failed(self, error: &ServerFnError, executables: &[String]) {
+        let (message, key) =
+            crate::admin::i18n::addon_check_error_text(use_i18n(), &error.to_string(), executables);
+        self.unavailable_tool.set(key);
+        self.status.set(message);
+        // A preflight failure has no persisted check timestamp.
+        self.checked_at.set(String::new());
+    }
 }
 
 fn installed_check_message(item: &InstalledAddonRow) -> String {
@@ -1181,6 +1202,7 @@ fn setting_editor(
                 return;
             }
             feedback.enabled.set(false);
+            feedback.unavailable_tool.set(None);
             feedback
                 .status
                 .set(tr(TextKey::AddonCheckRequired).to_owned());
@@ -1227,6 +1249,13 @@ fn setting_editor(
     let key = definition.key.clone();
     let host_cooldown = host_setting && ersatzrs_addon_contract::is_jukebox_cooldown_key(&key);
     let input_id = format!("addon-setting-{key}");
+    let feedback_id = format!("{input_id}-feedback");
+    let tool_key = key.clone();
+    let unavailable = Signal::derive(move || {
+        feedback
+            .unavailable_tool
+            .with(|missing| missing.as_ref() == Some(&tool_key))
+    });
     let label_for = input_id.clone();
     let kind_id = format!("{input_id}-kind");
     let kind_label = format!("{} ({})", label, tr(TextKey::Type));
@@ -1258,7 +1287,18 @@ fn setting_editor(
                 step="1" disabled=move || feedback.saving.get() || checking.get()
                 prop:value=move || value.get() on:input=move |event| { value.set(event_target_value(&event)); message.set(String::new()); }/>
         }.into_any(),
-        _ => view! { <input id=input_id disabled=move || feedback.saving.get() || checking.get() prop:value=move || value.get() on:input=move |event| { value.set(event_target_value(&event)); message.set(String::new()); }/> }.into_any(),
+        _ => view! {
+            <input id=input_id aria-describedby=feedback_id.clone()
+                aria-invalid=move || unavailable.get().to_string()
+                disabled=move || feedback.saving.get() || checking.get()
+                prop:value=move || value.get() on:input=move |event| {
+                    value.set(event_target_value(&event));
+                    if unavailable.get_untracked() {
+                        feedback.unavailable_tool.set(None);
+                    }
+                    message.set(String::new());
+                }/>
+        }.into_any(),
     };
     let is_secret = definition.kind == AddonSettingKind::SecretReference;
     view! {
@@ -1279,7 +1319,13 @@ fn setting_editor(
                     reference: is_secret.then(|| reference.get_untracked()),
                 });
             }>{move || if action.pending().get() { tr(TextKey::Saving) } else { tr(TextKey::Save) }}</button>
-            <p class=style::setting_feedback role="status">{move || message.get()}</p>
+            <p id=feedback_id class=style::setting_feedback role="status">{move || {
+                if unavailable.get() {
+                    tr(TextKey::AddonToolUnavailableHelp).to_owned()
+                } else {
+                    message.get()
+                }
+            }}</p>
         </div>
     }
     .into_any()
