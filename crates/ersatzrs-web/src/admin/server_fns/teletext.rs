@@ -391,7 +391,7 @@ pub async fn load_channel_teletext_for_application(
             None
         };
     let current_guide_available = current_guide_available(application).await;
-    let readiness = Some(readiness(application, &channel.form, channel_id).await);
+    let readiness = Some(readiness(application, &channel.form, channel_id).await?);
     let explicit_pages = addons.iter().any(|addon| {
         addon.addon_id == GUIDE_ADDON
             && addon
@@ -559,7 +559,6 @@ async fn load_guide_selection(
 /// HLS playlists never carry the DVB teletext service; MPEG-TS (legacy concat)
 /// uses the host mux; Hybrid uses the host wrapper unless a global MPEG-TS
 /// script owns the final mux, which the host cannot extend.
-#[cfg(feature = "ssr")]
 pub(crate) fn teletext_output_route(
     streaming_mode: i32,
     streaming_engine: i32,
@@ -581,11 +580,32 @@ pub(crate) fn teletext_output_route(
 }
 
 #[cfg(feature = "ssr")]
+pub(super) async fn mpeg_ts_script(
+    application: &ersatzrs_app::ApplicationServices,
+) -> Result<String, ServerFnError> {
+    Ok(application
+        .get_optional_setting(ersatzrs_domain::CONFIG_KEY_FFMPEG_DEFAULT_MPEG_TS_SCRIPT)
+        .await
+        .map_err(|_| ServerFnError::new("unavailable"))?
+        .unwrap_or_else(|| "default".to_owned()))
+}
+
+// Each scope retains its request pointer as a concurrency token after
+// publication. Only a different request is still waiting for acceptance.
+#[cfg(feature = "ssr")]
+fn pending_publication(
+    accepted: Option<&ersatzrs_domain::TeletextAcceptedGeneration>,
+    request: Option<&ersatzrs_domain::TeletextPublicationRequest>,
+) -> bool {
+    request.is_some_and(|request| accepted.is_none_or(|g| &g.request != request))
+}
+
+#[cfg(feature = "ssr")]
 async fn readiness(
     application: &ersatzrs_app::ApplicationServices,
     form: &ersatzrs_core::repositories::ChannelEditorForm,
     channel_id: i64,
-) -> TeletextReadinessData {
+) -> Result<TeletextReadinessData, ServerFnError> {
     use crate::host::teletext_capacity::{policy_status, TeletextPolicyState, PROFILES};
     let (authoring, output) = policy_status(application).await;
     let capacity_profile = match (&authoring, &output) {
@@ -597,36 +617,31 @@ async fn readiness(
         _ => None,
     };
     // Absence is the seeded `default` script, which is an external script.
-    let script = match application
-        .get_optional_setting(ersatzrs_domain::CONFIG_KEY_FFMPEG_DEFAULT_MPEG_TS_SCRIPT)
+    let script = mpeg_ts_script(application).await?;
+    let route = teletext_output_route(form.streaming_mode, form.streaming_engine, Some(&script));
+    let base = application
+        .accepted_teletext_generation(channel_id)
         .await
-    {
-        Ok(Some(value)) => Some(value),
-        Ok(None) | Err(_) => Some("default".to_owned()),
-    };
-    let route = teletext_output_route(
-        form.streaming_mode,
-        form.streaming_engine,
-        script.as_deref(),
-    );
-    let published_generation = match application.accepted_teletext_generation(channel_id).await {
-        Ok(Some(generation)) => Some(generation.id),
-        _ => match application
-            .effective_teletext_accepted_generation(channel_id)
+        .map_err(|_| ServerFnError::new("unavailable"))?;
+    let effective = application
+        .effective_teletext_accepted_generation(channel_id)
+        .await
+        .map_err(|_| ServerFnError::new("unavailable"))?;
+    let published_generation = base.as_ref().or(effective.as_ref()).map(|g| g.id);
+    let publication_pending = pending_publication(
+        base.as_ref(),
+        application
+            .teletext_publication_request(channel_id)
             .await
-        {
-            Ok(Some(generation)) => Some(generation.id),
-            _ => None,
-        },
-    };
-    let publication_pending = matches!(
-        application.teletext_publication_request(channel_id).await,
-        Ok(Some(_))
-    ) || matches!(
+            .map_err(|_| ServerFnError::new("unavailable"))?
+            .as_ref(),
+    ) || pending_publication(
+        effective.as_ref(),
         application
             .effective_teletext_publication_request(channel_id)
-            .await,
-        Ok(Some(_))
+            .await
+            .map_err(|_| ServerFnError::new("unavailable"))?
+            .as_ref(),
     );
     let observations = application.teletext_output_observations(channel_id);
     let failure = observations
@@ -646,7 +661,7 @@ async fn readiness(
             .count();
         (observed.outputs.len(), delivering)
     });
-    TeletextReadinessData {
+    Ok(TeletextReadinessData {
         authoring_policy: authoring.code().to_owned(),
         output_policy: output.code().to_owned(),
         capacity_profile,
@@ -658,7 +673,7 @@ async fn readiness(
             })
             .collect(),
         route: route.to_owned(),
-        script: matches!(route, "hybrid-script").then(|| script.unwrap_or_default()),
+        script: matches!(route, "hybrid-script").then_some(script),
         published_generation,
         publication_pending,
         delivering_outputs,
@@ -673,7 +688,7 @@ async fn readiness(
                 .at
                 .to_rfc3339_opts(ersatzrs_time::SecondsFormat::Secs, true)
         }),
-    }
+    })
 }
 
 #[cfg(feature = "ssr")]
@@ -873,4 +888,32 @@ fn inherited_value(
         },
         Some(definition),
     ))
+}
+
+#[cfg(all(test, feature = "ssr"))]
+mod tests {
+    use super::pending_publication;
+    use ersatzrs_domain::{TeletextAcceptedGeneration, TeletextPublicationRequest};
+
+    #[test]
+    fn accepted_publication_request_is_not_a_pending_change() {
+        let mut request = TeletextPublicationRequest {
+            id: 8,
+            channel_id: 3,
+            design_id: 9,
+            revision: 1,
+            digest: "design".into(),
+        };
+        let accepted = TeletextAcceptedGeneration {
+            id: 17,
+            request: request.clone(),
+            artifact_version: 1,
+            artifact_digest: "artifact".into(),
+        };
+        assert!(pending_publication(None, Some(&request)));
+        assert!(!pending_publication(Some(&accepted), None));
+        assert!(!pending_publication(Some(&accepted), Some(&request)));
+        request.id += 1;
+        assert!(pending_publication(Some(&accepted), Some(&request)));
+    }
 }

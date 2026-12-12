@@ -27,7 +27,7 @@ pub(super) fn draft_status_text(code: &str) -> &'static str {
     tr(match code {
         "publication-requested" => TextKey::TeletextPublicationRequestSaved,
         "publication-selected" => TextKey::TeletextPublicationSelectedSaved,
-        "publication-conflict" => TextKey::TeletextPublicationConflict,
+        "publication-conflict" | "stale" | "conflict" => TextKey::TeletextPublicationConflict,
         "draft" => TextKey::TeletextDraftSaved,
         "editorial-limit" => TextKey::TeletextEditorLimit,
         "editorial-mismatch" => TextKey::TeletextEditorMismatch,
@@ -44,6 +44,7 @@ pub(super) fn draft_status_text(code: &str) -> &'static str {
         "editorial-syntax" => TextKey::TeletextEditorSyntax,
         "editorial-missing-receipt" => TextKey::TeletextEditorMissingReceipt,
         "custom-pages" => TextKey::TeletextCustomPagesBlocked,
+        "limit" => TextKey::TeletextAdminLimit,
         "busy" => TextKey::TeletextWorkBusy,
         "expired" => TextKey::TeletextWorkExpired,
         "missing-design" | "foreign-channel" => TextKey::TeletextDraftMissing,
@@ -99,18 +100,9 @@ pub(super) fn authoring_controls(data: &ChannelTeletextData) -> AnyView {
         .collect_view()
         .into_any();
     let default_name = format!("{} · {}", data.channel_number, data.channel_name);
-    // Nothing can be checked before a source is on; keep the details folded.
-    let open_technical = !eligible.is_empty() || custom_on;
-    // A separate view keeps the server render of this form shallow.
-    let technical = technical_details(
-        data,
-        open_technical,
-        default_name,
-        single,
-        options,
-        custom_option,
-        entry_page,
-    );
+    // Keep required opening-page choices reachable even when the
+    // operator collapses optional technical settings.
+    let technical = technical_details(data, available, default_name);
     view! {
         <div class=style::authoring data-testid="teletext-authoring">
             <p>{tr(TextKey::TeletextAuthoringHelp)}</p>
@@ -122,10 +114,17 @@ pub(super) fn authoring_controls(data: &ChannelTeletextData) -> AnyView {
                 <fieldset disabled=!available class=style::fields>
                     <legend>{tr(TextKey::TeletextAuthoringTitle)}</legend>
                     {guide_summary(data)}
+                    <label for="teletext-entry-producer">{tr(TextKey::TeletextEntryProducer)}</label>
+                    <select id="teletext-entry-producer" name="entry_addon_id" required>
+                        <option value="" selected=!single disabled>{tr(TextKey::TeletextEntryProducer)}</option>
+                        {options}
+                        {custom_option}
+                    </select>
+                    {entry_fields("teletext", entry_page)}
+                    {technical}
                     <button type="submit" class=btn_class(ButtonVariant::Primary)>
                         {tr(TextKey::TeletextValidateSaveDraft)}
                     </button>
-                    {technical}
                 </fieldset>
             </form>
         </div>
@@ -137,10 +136,6 @@ fn technical_details(
     data: &ChannelTeletextData,
     open_technical: bool,
     default_name: String,
-    single: bool,
-    options: AnyView,
-    custom_option: Option<AnyView>,
-    entry_page: Option<u16>,
 ) -> AnyView {
     view! {
         <details class=style::technical data-testid="teletext-authoring-technical" open=open_technical>
@@ -152,15 +147,6 @@ fn technical_details(
                     <input id="teletext-draft-name" name="name" required value=default_name
                         maxlength=ersatzrs_domain::MAX_TELETEXT_DESIGN_NAME_BYTES/>
                 </div>
-                <div>
-                    <label for="teletext-entry-producer">{tr(TextKey::TeletextEntryProducer)}</label>
-                    <select id="teletext-entry-producer" name="entry_addon_id" required>
-                        <option value="" selected=!single disabled>{tr(TextKey::TeletextEntryProducer)}</option>
-                        {options}
-                        {custom_option}
-                    </select>
-                </div>
-                {entry_fields("teletext", entry_page)}
                 <div>
                     <label for="teletext-v1-region">{tr(TextKey::TeletextV1Region)}</label>
                     <select id="teletext-v1-region" name="v1_region" required>
@@ -1197,6 +1183,21 @@ mod tests {
                 assert!(html.contains("name=\"scope\" value=\"effective\""));
             });
         }
+    }
+
+    #[test]
+    fn required_opening_fields_stay_visible_outside_technical_details_before_check() {
+        let owner = Owner::new();
+        let html = owner.with(|| authoring_controls(&channel()).to_html());
+        let (visible, details) = html.split_once("<details").unwrap();
+        for field in ["entry_addon_id", "entry_page", "entry_subcode"] {
+            assert!(visible.contains(&format!("name=\"{field}\"")));
+        }
+        assert!(details
+            .split_once("</details>")
+            .unwrap()
+            .1
+            .contains("type=\"submit\""));
     }
 
     #[test]

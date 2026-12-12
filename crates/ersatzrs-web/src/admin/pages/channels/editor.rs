@@ -8,6 +8,7 @@ use crate::admin::i18n::{
 use crate::admin::server_fns::channels::{
     get_channel_editor_data, ChannelEditorData, ChannelMirrorOption, ChannelSelectOption,
 };
+use crate::admin::server_fns::teletext::teletext_output_route;
 use crate::admin::ui::primitives::resource_state::{
     admin_loading_resource_view, admin_result_view,
 };
@@ -129,6 +130,10 @@ fn channel_editor_form(initial_data: ChannelEditorData, form_error: String) -> i
         },
     );
     let ffmpeg_profile_id = RwSignal::new(initial_form.ffmpeg_profile_id);
+    // Mode 1 can only be selected after switching to the legacy engine.
+    // Next is restricted to 4 and 5, which have engine-independent routes.
+    let teletext_route = |mode| teletext_output_route(mode, 0, Some(&initial_data.mpeg_ts_script));
+    let current_route = teletext_route(streaming_mode.get_untracked());
     let slug_seconds = RwSignal::new(
         initial_form
             .slug_seconds
@@ -347,11 +352,13 @@ fn channel_editor_form(initial_data: ChannelEditorData, form_error: String) -> i
                         <select
                             id=field_id("streaming_mode")
                             name="streaming_mode"
+                            aria-describedby="teletext-route-help"
                             class=format!("{} {}", style::input, style::select)
                         >
                             {[5, 1, 2, 4].into_iter().map(|mode| view! {
                                 <option
                                     value=mode.to_string()
+                                    data-teletext-route=teletext_route(mode)
                                     selected=mode == streaming_mode.get_untracked()
                                     disabled=streaming_engine.get_untracked() == 1 && !matches!(mode, 4 | 5)
                                     hidden=streaming_engine.get_untracked() == 1 && !matches!(mode, 4 | 5)
@@ -360,6 +367,7 @@ fn channel_editor_form(initial_data: ChannelEditorData, form_error: String) -> i
                                 </option>
                             }).collect_view()}
                         </select>
+                        {teletext_route_help(teletext_enabled.get_untracked(), current_route, &initial_data.mpeg_ts_script)}
                     </div>
                     <script inner_html=streaming_engine_dependency_script()></script>
 
@@ -831,6 +839,22 @@ fn select_string_field(
     }
 }
 
+fn teletext_route_help(enabled: bool, current_route: &str, script: &str) -> AnyView {
+    view! {
+        <div id="teletext-route-help" role="status" class=style::helper>
+            <p data-route-warning="hls" hidden={ !enabled || current_route != "hls" }>
+                {tr(TextKey::TeletextRouteHls)}" "{tr(TextKey::TeletextRouteFixChannel)}
+            </p>
+            <p data-route-warning="hybrid-script" hidden={ !enabled || current_route != "hybrid-script" }>
+                {tr(TextKey::TeletextRouteHybridScript)}" "
+                <code>{script.to_owned()}</code>" "
+                <a href="/settings/ffmpeg">{tr(TextKey::TeletextRouteFixGlobal)}</a>" "
+                {tr(TextKey::TeletextRouteFixChannel)}
+            </p>
+        </div>
+    }.into_any()
+}
+
 fn streaming_engine_dependency_script() -> &'static str {
     r#"
 (() => {
@@ -839,6 +863,15 @@ fn streaming_engine_dependency_script() -> &'static str {
   const engine = form.querySelector('select[name="streaming_engine"]');
   const mode = form.querySelector('select[name="streaming_mode"]');
   if (!engine || !mode) return;
+  const teletext = form.querySelector('input[name="teletext_enabled"]');
+  const updateRoute = () => {
+    const route = mode.selectedOptions[0]?.dataset.teletextRoute;
+    for (const note of form.querySelectorAll("[data-route-warning]")) {
+      note.hidden = !teletext?.checked || note.dataset.routeWarning !== route;
+    }
+  };
+  mode.addEventListener("change", updateRoute);
+  teletext?.addEventListener("change", updateRoute);
   const sync = (engineChanged = false) => {
     const next = engine.value === "1";
     const subtitles = form.querySelector("[data-next-subtitle-mode]");
@@ -899,6 +932,47 @@ fn music_video_credits_template_dependency_script() -> &'static str {
 mod tests {
     use super::*;
     use crate::admin::server_fns::channels::ChannelForm;
+
+    #[test]
+    fn channel_teletext_route_help_reflects_the_selected_script_and_mode() {
+        for (enabled, mode, script, warning) in [
+            (true, 5, "default", "hybrid-script"),
+            (true, 5, "", ""),
+            (true, 4, "default", "hls"),
+            (true, 1, "default", ""),
+            (false, 5, "default", ""),
+        ] {
+            let owner = Owner::new();
+            let html = owner.with(|| {
+                channel_editor_form(
+                    ChannelEditorData {
+                        form: ChannelForm {
+                            streaming_engine: 0,
+                            streaming_mode: mode,
+                            teletext_enabled: Some(enabled),
+                            ..ChannelForm::new_defaults()
+                        },
+                        mpeg_ts_script: script.to_owned(),
+                        ..ChannelEditorData::default()
+                    },
+                    String::new(),
+                )
+                .into_view()
+                .to_html()
+            });
+            for kind in ["hls", "hybrid-script"] {
+                let tag = html
+                    .split(&format!("data-route-warning=\"{kind}\""))
+                    .nth(1)
+                    .unwrap()
+                    .split('>')
+                    .next()
+                    .unwrap();
+                assert_eq!(tag.contains("hidden"), warning != kind);
+            }
+            assert!(html.contains("href=\"/settings/ffmpeg\""));
+        }
+    }
 
     #[test]
     fn source_teletext_delivery_errors_localize_only_their_complete_typed_failure() {

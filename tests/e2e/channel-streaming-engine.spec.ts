@@ -50,12 +50,29 @@ test.describe('channel streaming engine', () => {
         await expect(actions.locator('a[aria-label="Channel teletext"] + a')).toHaveAttribute('aria-label', 'Troubleshoot channel');
         await page.goto(`/channels/${id}`);
         await expect(engine).toHaveValue('1');
+        const hlsWarning = page.locator('[data-route-warning="hls"]');
+        const scriptWarning = page.locator('[data-route-warning="hybrid-script"]');
+        await expect(hlsWarning).toBeHidden();
+        await expect(scriptWarning).toBeHidden();
         await teletext.check();
+        if (javaScriptEnabled) {
+          await mode.selectOption('4');
+          await expect(hlsWarning).toBeVisible();
+          await expect(scriptWarning).toBeHidden();
+          await teletext.uncheck();
+          await expect(hlsWarning).toBeHidden();
+          await teletext.check();
+          await mode.selectOption('5');
+          await expect(hlsWarning).toBeHidden();
+        }
         await engine.selectOption('0');
         await page.getByRole('button', { name: 'Save Channel' }).click();
         await expect(page).toHaveURL(/\/channels$/);
         await page.goto(`/channels/${id}`);
         await expect(teletext).toBeChecked();
+        const route = await mode.locator('option:checked').getAttribute('data-teletext-route');
+        await expect(scriptWarning).toBeVisible({ visible: route === 'hybrid-script' });
+        await expect(scriptWarning.locator('a')).toHaveAttribute('href', '/settings/ffmpeg');
         await page.goto('/channels/');
         await expect(page).toHaveURL(/\/channels$/);
         await expect(atlas).toHaveAttribute('href', `/channels/${id}/teletext`);
