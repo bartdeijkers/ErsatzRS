@@ -305,3 +305,83 @@ async fn classic_guide_groups_film_segments_and_rolls_without_changing_rows() {
         .unwrap();
     assert_eq!(before, after);
 }
+
+#[tokio::test]
+async fn xmltv_block_names_are_per_viewer_and_use_scheduled_occurrences() {
+    let pool = fixture().await;
+    let repos = make_repositories(pool.clone());
+    let now = common::fixed_time();
+    pool.execute(
+        r#"
+        UPDATE "Playout" SET "ScheduleKind"='Block' WHERE "Id"=20;
+        INSERT INTO "BlockGroup" ("Id","Name") VALUES (1,'Rotation');
+        INSERT INTO "Block" ("Id","BlockGroupId","DateUpdated","Minutes","Name","StopScheduling")
+            VALUES (1,1,'2026-01-01 00:00:00',30,'Music hour',0);
+        INSERT INTO "TemplateGroup" ("Id","Name") VALUES (1,'Group');
+        INSERT INTO "Template" ("Id","TemplateGroupId","Name","DateUpdated")
+            VALUES (1,1,'Schedule','2026-01-01 00:00:00');
+        INSERT INTO "TemplateItem" ("Id","TemplateId","BlockId","StartTime")
+            VALUES (42,1,1,'00:00:00');
+    "#,
+    )
+    .await
+    .unwrap();
+    for index in 0..6 {
+        let mut item = common::playout_item(30 + index, 20, 1);
+        let start = now + Duration::minutes(30 * (index / 3));
+        item.guide_group = 42;
+        item.guide_start = Some(start);
+        item.guide_finish = Some(start + Duration::minutes(30));
+        item.start = start + Duration::minutes(10 * (index % 3));
+        item.finish = item.start + Duration::minutes(10);
+        if index % 3 == 0 {
+            item.filler_kind = ersatzrs_domain::FillerKind::GuideMode;
+        }
+        repos.playout.upsert_item(&item).await.unwrap();
+    }
+    let finish = now + Duration::hours(2);
+    let initial = load_xmltv_programmes(&pool, now, finish).await.unwrap();
+    assert_eq!(initial.len(), 8);
+    assert!(initial.iter().all(|p| p.title == "Mirror Movie"));
+    pool.execute(r#"UPDATE "Channel" SET "XmltvBlockNames"=1 WHERE "Id"=11"#)
+        .await
+        .unwrap();
+    for timing in ["SplitTimeEvenly", "UseActualTimes"] {
+        sqlx::query(r#"REPLACE INTO "ConfigElement" ("Key","Value") VALUES (?,?)"#)
+            .bind(ersatzrs_domain::CONFIG_KEY_XMLTV_BLOCK_BEHAVIOR)
+            .bind(timing)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let guide = load_xmltv_programmes(&pool, now, finish).await.unwrap();
+        assert_eq!(
+            guide
+                .iter()
+                .filter(|p| p.channel_number == "3" && p.title == "Mirror Movie")
+                .count(),
+            4
+        );
+        let delayed: Vec<_> = guide.iter().filter(|p| p.channel_number == "9").collect();
+        assert_eq!(delayed.len(), 2);
+        for (programme, minutes) in delayed.into_iter().zip([60, 90]) {
+            assert_eq!(programme.start, now + Duration::minutes(minutes));
+            assert_eq!(programme.stop, now + Duration::minutes(minutes + 30));
+            assert_eq!(programme.title, "Music hour");
+            assert_eq!(
+                programme.content,
+                ersatzrs_core::xmltv::XmltvProgrammeContent::default()
+            );
+        }
+    }
+    // A vanished template must never erase the guide.
+    pool.execute(r#"DELETE FROM "TemplateItem" WHERE "Id"=42"#)
+        .await
+        .unwrap();
+    assert_eq!(
+        load_xmltv_programmes(&pool, now, finish)
+            .await
+            .unwrap()
+            .len(),
+        8
+    );
+}

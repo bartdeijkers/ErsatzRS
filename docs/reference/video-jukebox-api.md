@@ -70,6 +70,12 @@ start and finish when all guide-visible content comes from jukebox collections.
 Name each daypart in the Block editor. Requests can change the clip order
 within that listing. Current-song graphics still use the playing video.
 
+For ordinary or mixed Block schedules, open the channel editor, select
+**Show block names instead of individual clips in XMLTV** and save. This
+changes the public guide for that channel only. A mirror has its own setting.
+Clear the option to restore the usual listings. Jukebox-only blocks keep
+their existing grouping either way.
+
 Different viewers can vote for the same clip. Each has a receipt. The first
 eligible approval reserves one slot. When the channel completes that airing,
 each outstanding vote for the clip shows **Played**.

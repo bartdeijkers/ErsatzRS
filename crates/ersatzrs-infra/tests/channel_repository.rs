@@ -651,6 +651,23 @@ async fn channel_editor_new_channel_defaults_to_next_and_ersatzrs_group() {
     assert_eq!(saved.form.group, "ErsatzRS");
     assert_eq!(saved.form.streaming_engine, 1);
     assert_eq!(saved.form.streaming_mode, 5);
+    assert_eq!(saved.form.xmltv_block_names, Some(false));
+    let mut edit = saved.form;
+    for option in [Some(true), None, Some(false)] {
+        edit.xmltv_block_names = option;
+        let result = repos.channel.save_editor_form(edit.clone()).await.unwrap();
+        assert!(result.is_success());
+        let reopened = repos
+            .channel
+            .get_editor_state(Some(result.id))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            reopened.form.xmltv_block_names,
+            Some(option.unwrap_or(true))
+        );
+    }
 }
 
 #[tokio::test]

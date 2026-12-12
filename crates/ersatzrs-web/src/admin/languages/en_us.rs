@@ -3374,6 +3374,7 @@ TextKey::NonPlayableItems => "Non-playable items",
         TextKey::Schema => "Schema",
         TextKey::ShowDisabled => "Show Disabled",
         TextKey::TeletextEnabled => "Teletext enabled",
+        TextKey::XmltvBlockNames => "Show block names instead of individual clips in XMLTV",
         TextKey::ShowInEpg => "Show In EPG",
         TextKey::SlugSeconds => "Slug Seconds",
         TextKey::SlugSecondsHelp => {

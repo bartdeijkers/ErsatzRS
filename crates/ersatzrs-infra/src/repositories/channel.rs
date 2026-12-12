@@ -257,8 +257,8 @@ impl ChannelRepository for SqliteChannelRepository {
                     "PreferredSubtitleLanguageCode", "SubtitleMode",
                     "MusicVideoCreditsMode", "MusicVideoCreditsTemplate",
                     "SongVideoMode", "PlayoutSource", "PlayoutMode", "MirrorSourceChannelId",
-                    "PlayoutOffset", "TranscodeMode", "IdleBehavior", "IsEnabled", "ShowInEpg", "TeletextEnabled"
-                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+                    "PlayoutOffset", "TranscodeMode", "IdleBehavior", "IsEnabled", "ShowInEpg", "TeletextEnabled", "XmltvBlockNames"
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
             )
             .bind(uuid.to_string())
             .bind(&normalized.number)
@@ -291,6 +291,7 @@ impl ChannelRepository for SqliteChannelRepository {
             .bind(normalized.is_enabled)
             .bind(show_in_epg)
             .bind(normalized.teletext_enabled.unwrap_or(false))
+            .bind(normalized.xmltv_block_names.unwrap_or(false))
             .execute(&mut *tx)
             .await.repository()?;
             crate::db::last_insert_id(result)
@@ -307,7 +308,8 @@ impl ChannelRepository for SqliteChannelRepository {
                     "SongVideoMode" = ?, "PlayoutSource" = ?, "PlayoutMode" = ?,
                     "MirrorSourceChannelId" = ?, "PlayoutOffset" = ?,
                     "TranscodeMode" = ?, "IdleBehavior" = ?,
-                    "IsEnabled" = ?, "ShowInEpg" = ?, "TeletextEnabled" = COALESCE(?, "TeletextEnabled")
+                    "IsEnabled" = ?, "ShowInEpg" = ?, "TeletextEnabled" = COALESCE(?, "TeletextEnabled"),
+                    "XmltvBlockNames" = COALESCE(?, "XmltvBlockNames")
                    WHERE "Id" = ?"#,
             )
             .bind(&normalized.number)
@@ -340,6 +342,7 @@ impl ChannelRepository for SqliteChannelRepository {
             .bind(normalized.is_enabled)
             .bind(show_in_epg)
             .bind(normalized.teletext_enabled)
+            .bind(normalized.xmltv_block_names)
             .bind(normalized.id)
             .execute(&mut *tx)
             .await
@@ -1207,6 +1210,7 @@ async fn load_editor_form(
             idle_behavior: row.try_get("IdleBehavior").repository()?,
             is_enabled: decode_bool_column(&row, "IsEnabled")?,
             teletext_enabled: Some(decode_bool_column(&row, "TeletextEnabled")?),
+            xmltv_block_names: Some(decode_bool_column(&row, "XmltvBlockNames")?),
             show_in_epg: decode_bool_column(&row, "ShowInEpg")?,
         },
         playout_count,

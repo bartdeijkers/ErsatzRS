@@ -16,6 +16,17 @@ name) for all distinct media items in bounded batches per guide request,
 riding alongside the existing block-behavior timing projection in
 `ersatzrs-core::xmltv`.
 
+### Per-channel XMLTV block titles
+
+The upstream `RefreshChannelDataHandler.WriteBlockPlayoutXml` groups by
+guide start, finish and template item before splitting or using clip times.
+ErsatzRS also offers an explicit channel setting for one named listing per
+scheduled window. It defaults off. The receiving channel chooses independently
+of its mirror source. Hidden filler cannot create a listing. A missing block
+name keeps the existing projection. This is a public XMLTV presentation
+choice. Clip playback, graphics, the admin timeline, existing jukebox grouping
+and the global timing policy remain unchanged.
+
 ## Context
 
 ErsatzTV lets administrators customize `/iptv/xmltv.xml` output per media

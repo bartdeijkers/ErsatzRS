@@ -16,6 +16,7 @@ release section when tagging a release.
 ### Added
 
 - Pin, exclude or return several items to automatic selection by pasting their exact provider IDs. Unknown or repeated IDs reject the whole change. The first publication review stays separate.
+- Channel editors can list one XMLTV programme per named block, including smart collections. Mirrors choose independently. Playback and the existing default guide stay unchanged.
 - Restore global teletext capacity from saved authoring and output JSON files in the channel broadcast check. Both files are validated and saved together.
 - Search results show when only primary versions are included and offer a link to include alternate versions and extras without changing saved queries.
 

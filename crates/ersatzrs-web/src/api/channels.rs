@@ -76,7 +76,11 @@ pub struct ChannelSaveForm {
     #[serde(default)]
     teletext_enabled: Option<bool>,
     #[serde(default)]
+    xmltv_block_names: Option<bool>,
+    #[serde(default)]
     teletext_control_present: Option<bool>,
+    #[serde(default)]
+    xmltv_control_present: Option<bool>,
     #[serde(default)]
     show_in_epg: bool,
     #[serde(default)]
@@ -367,9 +371,15 @@ impl ChannelSaveForm {
             teletext_control_present: fields
                 .get("teletext_control_present")
                 .map(|_| parse_bool(fields, "teletext_control_present")),
+            xmltv_control_present: fields
+                .get("xmltv_control_present")
+                .map(|_| parse_bool(fields, "xmltv_control_present")),
             teletext_enabled: fields
                 .get("teletext_enabled")
                 .map(|_| parse_bool(fields, "teletext_enabled")),
+            xmltv_block_names: fields
+                .get("xmltv_block_names")
+                .map(|_| parse_bool(fields, "xmltv_block_names")),
             show_in_epg: parse_bool(fields, "show_in_epg"),
             fallback_filler_id: parse_i64(fields, "fallback_filler_id"),
             preferred_subtitle_language_code: text(fields, "preferred_subtitle_language_code"),
@@ -424,6 +434,10 @@ impl ChannelSaveForm {
             is_enabled: self.is_enabled,
             teletext_enabled: self.teletext_enabled.or(self
                 .teletext_control_present
+                .unwrap_or_default()
+                .then_some(false)),
+            xmltv_block_names: self.xmltv_block_names.or(self
+                .xmltv_control_present
                 .unwrap_or_default()
                 .then_some(false)),
             show_in_epg: self.show_in_epg,
@@ -534,6 +548,32 @@ mod tests {
                 ChannelSaveForm::from_fields(&fields)
                     .into_channel_form()
                     .teletext_enabled,
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn channel_xmltv_checkbox_distinguishes_omission_from_unchecking() {
+        let base = "id=7&number=101&name=Atlas&ffmpeg_profile_id=3&streaming_mode=1";
+        for (fields, expected) in [
+            ("", None),
+            ("&xmltv_control_present=false", None),
+            ("&xmltv_control_present=true", Some(false)),
+            (
+                "&xmltv_control_present=true&xmltv_block_names=true",
+                Some(true),
+            ),
+            ("&xmltv_block_names=false", Some(false)),
+        ] {
+            let encoded = format!("{base}{fields}");
+            let form: ChannelSaveForm = serde_urlencoded::from_str(&encoded).unwrap();
+            assert_eq!(form.into_channel_form().xmltv_block_names, expected);
+            let fields = serde_urlencoded::from_str(&encoded).unwrap();
+            assert_eq!(
+                ChannelSaveForm::from_fields(&fields)
+                    .into_channel_form()
+                    .xmltv_block_names,
                 expected
             );
         }

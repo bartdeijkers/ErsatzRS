@@ -119,6 +119,7 @@ fn channel_editor_form(initial_data: ChannelEditorData, form_error: String) -> i
     let playout_offset_hours = RwSignal::new(initial_form.playout_offset_hours);
     let is_enabled = RwSignal::new(initial_form.is_enabled);
     let teletext_enabled = RwSignal::new(initial_form.teletext_enabled.unwrap_or(false));
+    let xmltv_block_names = RwSignal::new(initial_form.xmltv_block_names.unwrap_or(false));
     let show_in_epg = RwSignal::new(initial_form.show_in_epg);
     let streaming_engine = RwSignal::new(initial_form.streaming_engine);
     let next_engine_text_subtitle_mode = RwSignal::new(initial_form.next_engine_text_subtitle_mode);
@@ -245,6 +246,8 @@ fn channel_editor_form(initial_data: ChannelEditorData, form_error: String) -> i
                         {checkbox_field(tr(TextKey::IsEnabled), "is_enabled", is_enabled)}
                         <input type="hidden" name="teletext_control_present" value="true"/>
                         {checkbox_field(tr(TextKey::TeletextEnabled), "teletext_enabled", teletext_enabled)}
+                        <input type="hidden" name="xmltv_control_present" value="true"/>
+                        {checkbox_field(tr(TextKey::XmltvBlockNames), "xmltv_block_names", xmltv_block_names)}
                         {checkbox_field(tr(TextKey::ShowInEpg), "show_in_epg", show_in_epg)}
                     </div>
                     {text_field(tr(TextKey::Name), "name", name, "")}

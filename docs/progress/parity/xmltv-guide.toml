@@ -32,51 +32,20 @@ state, and the rest of the guide is unaffected. Template interpolation is
 XML-escaped, localized content-rating prefixes are parsed on UTF-8 boundaries,
 and custom overrides receive the complete ErsatzTV per-kind context (including
 legacy channel id, custom-title flags, GUIDs, episode stills, and music fields).
-Metadata for all distinct scheduled IDs and their linked values/artwork is
-loaded in bounded batches rather than with per-item subtype probes. Episode
-icons use show artwork while the separate still uses episode artwork.
-Movie icons deliberately fall back to correctly sized thumbnail artwork when
-no poster exists, and bundled Remote Stream output emits persisted genres,
-provider labels, collection, release date, role-aware credits, and localized
-content rating for EPG discovery. Provider-specific collection and broadcaster
-fields remain available to custom templates while their compatible values are
-also indexed as tags and studios for Kodi/search consumers; ADR 0058 records
-the XMLTV end-user improvements over ErsatzTV's defaults. Rendered fragments
-are checked for balanced element structure at
-end-of-input, so token-complete unclosed custom templates also take the
-per-item fallback path instead of corrupting the full response.
-`xmltv.days_to_build`
-and `xmltv.time_zone` (`Local`/`Utc`) now take effect (previously ignored:
-hardcoded 48h window, always UTC). `XmltvBlockBehavior` continues to honor
-`xmltv.block_behavior` (`SplitTimeEvenly` default, `UseActualTimes`
-optional) before the transport layer renders XML. Mirror channels continue
-to project source programme and guide-block timestamps by their signed
-playout offset while retaining the target channel number and visibility
-flags. Jellyfin/Emby movie sync now persists genres/tags/actors/directors/
-writers (previously silently dropped, unlike show/episode sync), so guide
-enrichment has real data to show for those sources too. Locally-scanned
-library artwork icons now actually resolve: fixing this also closed an
-unauthenticated arbitrary-local-file-read in `/artwork/{posters,fanart,
-thumbnails}` (see CHANGELOG Security) — the route now only ever serves an
-absolute path that exactly matches a persisted `Artwork.Path` row. Axum
-percent-decodes the wildcard URL segment exactly once, so absolute paths and
-literal escape-like path components such as `%20` survive unchanged.
-'''
-
-[[debt]]
-id = 'xmltv-channel-block-names'
-discovered = '2026-12-06'
-resolved = false
-description = 'Requested enhancement: let an operator choose block names for one channel’s XMLTV listings, including blocks that draw music videos from ordinary smart collections.'
-evidence = '''
-The live MTV guide listed individual clips from a named block. The global
-XMLTV block setting controls clip timing. Block-name listings already exist
-for jukebox collections (see `docs/reference/video-jukebox-api.md`).
-
-Acceptance: enable the option on a Block channel with clips and bumpers, then
-read `/iptv/xmltv.xml` across a block boundary. Each scheduled block occurrence
-must have exactly one programme with its block name as the title and its
-scheduled start and stop times. Clips and bumpers must have no separate
-listings. Verify that a channel using the default still has its existing guide
-and that clip order, bumper playback and per-clip watermarks are preserved.
+Metadata and artwork load in bounded batches. Episode icons use the show
+and stills use episode art. Movie icons can use a correctly sized thumbnail when no poster exists.
+Remote Streams expose genres, provider, collection, date, role-aware credits
+and localized ratings. Custom templates retain collection and broadcaster
+fields, also indexed as tags and studios for Kodi/search. Unbalanced XML
+fragments, including token-complete unclosed templates, fall back per item.
+The build horizon (`xmltv.days_to_build`), Local/UTC (`xmltv.time_zone`) and
+both block timing modes (`xmltv.block_behavior`, SplitTimeEvenly by default
+or UseActualTimes) are honored.
+Mirrors project the signed offset once and retain their number and visibility.
+A viewing channel can explicitly list one named XMLTV programme per Block
+occurrence (including ordinary smart collections) without changing clips,
+bumper playback or watermarks. See ADR 0058 and the channel-watch regression.
+Jellyfin/Emby sync retains movie genres, tags, actors, directors and writers.
+Artwork serving requires an exact persisted Artwork.Path after one URL
+decode, including literal percent escapes. See the changelog security fix.
 '''
