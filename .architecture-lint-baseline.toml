@@ -10,6 +10,23 @@
 
 [raw_admin_pool]
 
+# Relative to the transport module. New or increased pool use fails.
+# Direct transport SQL and silent row defaults have no allowed baseline.
+[raw_transport_pool]
+"iptv/guide.rs" = 2
+"iptv/hls.rs" = 8
+"iptv/mod.rs" = 1
+"iptv/next_media.rs" = 3
+"iptv/playlist.rs" = 2
+"iptv/stream.rs" = 48
+"iptv/stream_external.rs" = 3
+"iptv/stream_ordinary_teletext.rs" = 1
+"iptv/stream_source_caption_recovery.rs" = 1
+"iptv/stream_source_producer.rs" = 1
+"iptv/stream_source_teletext.rs" = 2
+"iptv/teletext_expiry_preparation.rs" = 1
+"iptv/teletext_selected_output.rs" = 4
+
 [server_error_to_default]
 
 [row_decode_default]
