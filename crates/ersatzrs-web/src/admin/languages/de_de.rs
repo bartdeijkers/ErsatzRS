@@ -467,6 +467,7 @@ pub fn text(key: TextKey) -> &'static str {
         TextKey::ExternalJsonDirect => "Direkte Dateiaktualisierungen",
         TextKey::ExternalJsonControlled => "Kontrollierte Aktualisierungen",
         TextKey::AcceptedRevision => "Akzeptierte Revision",
+        TextKey::BlockPlayoutEmpty => "Keine Sendungen geplant. Prüfen Sie die Blockvorlagen, den Kalender und die Quellsammlungen und erstellen Sie den Sendeplan erneut.",
         TextKey::PlayoutContinuityUnavailable => "Der Fortsetzungspunkt des Programms fehlt oder ist inkompatibel. Mit Reset einen gültigen Zustand erstellen; Refresh behält bis dahin den bestehenden Sendeplan bei.",
         TextKey::BlockPlayoutState => "Zustand der Block-Ausstrahlung",
         TextKey::YamlPlayoutState => "Zustand der YAML-Ausstrahlung",

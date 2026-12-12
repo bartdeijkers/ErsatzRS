@@ -62,13 +62,14 @@ impl HealthCheck for BlockPlayoutStateHealthCheck {
             r#"
             SELECT p."Id", c."Number", c."Name", i."Start", i."Finish", h."Details", a."Context"
             FROM "Playout" p JOIN "Channel" c ON c."Id" = p."ChannelId"
-            JOIN "PlayoutItem" i ON i."PlayoutId" = p."Id"
+            LEFT JOIN "PlayoutItem" i ON i."PlayoutId" = p."Id"
             LEFT JOIN "PlayoutAnchor" a ON a."PlayoutId" = p."Id"
             LEFT JOIN "PlayoutHistory" h ON h."PlayoutId" = p."Id"
                 AND h."When" = i."Start" AND h."Finish" = i."Finish"
                 AND h."Key" LIKE '%"BlockId"%'
             WHERE p."ScheduleKind" IN (?, 'Block')
-                AND i."FillerKind" IN (?, ?, 'None', 'GuideMode')
+                AND (i."FillerKind" IN (?, ?, 'None', 'GuideMode')
+                     OR (i."Id" IS NULL AND c."IsEnabled" = 1 AND c."PlayoutSource" = 0))
             ORDER BY c."SortNumber", p."Id", i."Start"
         "#,
         )
@@ -79,6 +80,7 @@ impl HealthCheck for BlockPlayoutStateHealthCheck {
         .await
         .map_err(sqlx_error)?;
         let mut failures = BTreeMap::new();
+        let mut empty = Vec::new();
         let now = ersatzrs_time::Utc::now();
         let mut recovered = std::collections::BTreeSet::new();
         for row in rows {
@@ -86,7 +88,20 @@ impl HealthCheck for BlockPlayoutStateHealthCheck {
             if failures.contains_key(&id) {
                 continue;
             }
-            let start: String = row.try_get("Start").map_err(sqlx_error)?;
+            // A gap between scheduled blocks can be intentional. Only warn
+            // when the enabled playout has no timeline at all.
+            let Some(start) = row
+                .try_get::<Option<String>, _>("Start")
+                .map_err(sqlx_error)?
+            else {
+                let number: Option<String> = row.try_get("Number").map_err(sqlx_error)?;
+                let name: Option<String> = row.try_get("Name").map_err(sqlx_error)?;
+                empty.push(format!(
+                    "{} - {} (playout {id}): no scheduled Block items. Check templates, calendar and source collections, then rebuild the playout.",
+                    number.unwrap_or_default(), name.unwrap_or_default()
+                ));
+                continue;
+            };
             let context: Option<String> = row.try_get("Context").map_err(sqlx_error)?;
             let details: Option<String> = row.try_get("Details").map_err(sqlx_error)?;
             let required = checkpoint_required(&start, context.as_deref());
@@ -146,15 +161,33 @@ impl HealthCheck for BlockPlayoutStateHealthCheck {
                 failures.insert(id, format!("{} - {} (playout {id}): missing or incompatible Block boundary checkpoint; Refresh is unsafe. Use an explicit Reset to create compatible state.", number.unwrap_or_default(), name.unwrap_or_default()));
             }
         }
-        if failures.is_empty() {
-            return Ok(HealthCheckResult::pass(self.title()));
-        }
-        let count = failures.len();
-        Ok(HealthCheckResult::new(
-            self.title(),
-            HealthCheckStatus::Fail,
-            failures.into_values().collect::<Vec<_>>().join("\n"),
-            format!("{count} Block state error(s)"),
-        ))
+        Ok(report(self.title(), failures, empty))
     }
+}
+
+fn report(title: &str, failures: BTreeMap<i64, String>, empty: Vec<String>) -> HealthCheckResult {
+    if failures.is_empty() && empty.is_empty() {
+        return HealthCheckResult::pass(title);
+    }
+    let (severity, brief) = if failures.is_empty() {
+        (
+            HealthCheckStatus::Warning,
+            format!("{} empty Block playout(s)", empty.len()),
+        )
+    } else {
+        (
+            HealthCheckStatus::Fail,
+            format!("{} Block state error(s)", failures.len()),
+        )
+    };
+    HealthCheckResult::new(
+        title,
+        severity,
+        failures
+            .into_values()
+            .chain(empty)
+            .collect::<Vec<_>>()
+            .join("\n"),
+        brief,
+    )
 }

@@ -461,6 +461,7 @@ pub fn text(key: TextKey) -> &'static str {
         TextKey::ExternalJsonDirect => "Direct file updates",
         TextKey::ExternalJsonControlled => "Controlled updates",
         TextKey::AcceptedRevision => "Accepted revision",
+        TextKey::BlockPlayoutEmpty => "No programmes are scheduled. Check the block templates, calendar and source collections, then rebuild the playout.",
         TextKey::PlayoutContinuityUnavailable => "The programme resume point is missing or incompatible. Use Reset to create compatible state; Refresh will preserve the existing timeline until then.",
         TextKey::BlockPlayoutState => "Block Playout State",
         TextKey::YamlPlayoutState => "YAML Playout State",

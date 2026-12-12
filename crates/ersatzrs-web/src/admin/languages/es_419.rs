@@ -465,6 +465,7 @@ pub fn text(key: TextKey) -> &'static str {
         TextKey::ExternalJsonDirect => "Actualizaciones directas del archivo",
         TextKey::ExternalJsonControlled => "Actualizaciones controladas",
         TextKey::AcceptedRevision => "Revisión aceptada",
+        TextKey::BlockPlayoutEmpty => "No hay programas planificados. Verifica las plantillas de bloques, el calendario y las colecciones de origen y vuelve a generar la programación.",
         TextKey::PlayoutContinuityUnavailable => "El punto de reanudación del programa falta o es incompatible. Usa Reset para crear un estado compatible; Refresh conservará la programación existente hasta entonces.",
         TextKey::BlockPlayoutState => "Estado de la programación por bloques",
         TextKey::YamlPlayoutState => "Estado de la programación YAML",

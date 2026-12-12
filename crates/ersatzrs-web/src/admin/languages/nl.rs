@@ -1192,6 +1192,7 @@ pub fn text(key: TextKey) -> &'static str {
         TextKey::ExternalJsonDirect => "Rechtstreeks uit bestand",
         TextKey::ExternalJsonControlled => "Gecontroleerde updates",
         TextKey::AcceptedRevision => "Geaccepteerde versie",
+        TextKey::BlockPlayoutEmpty => "Er zijn geen programma’s ingepland. Controleer de bloktemplates, de kalender en de broncollecties. Bouw de playout daarna opnieuw op.",
         TextKey::PlayoutContinuityUnavailable => "Het hervatpunt van het programma ontbreekt of is niet compatibel. Gebruik Reset om geldige afspeelstatus op te bouwen; Refresh behoudt tot die tijd de bestaande planning.",
         TextKey::BlockPlayoutState => "Status blokuitzending",
         TextKey::YamlPlayoutState => "Status YAML-uitzending",

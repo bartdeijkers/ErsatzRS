@@ -2835,6 +2835,7 @@ pub enum TextKey {
     ExternalJsonControlled,
     AcceptedRevision,
     PlayoutContinuityUnavailable,
+    BlockPlayoutEmpty,
     ScriptedTimelineRejected,
     ScanRefreshState,
     SubtitleEncoding,
@@ -5735,6 +5736,7 @@ pub const ALL_TEXT_KEYS: &[TextKey] = &[
     TextKey::ExternalJsonControlled,
     TextKey::AcceptedRevision,
     TextKey::PlayoutContinuityUnavailable,
+    TextKey::BlockPlayoutEmpty,
     TextKey::ScriptedTimelineRejected,
     TextKey::ScanRefreshState,
     TextKey::SubtitleEncoding,
@@ -6890,13 +6892,18 @@ fn playout_health_message(language: UiLanguage, title: &str, message: &str) -> O
         "Block Playout State" => ": missing or incompatible Block boundary checkpoint;",
         _ => return None,
     };
-    if !message.contains(marker) {
+    let empty = ": no scheduled Block items. Check templates, calendar and source collections, then rebuild the playout.";
+    let block = title == "Block Playout State";
+    if !(message.contains(marker) || block && message.contains(empty)) {
         return None;
     }
     Some(
         message
             .lines()
             .map(|line| {
+                if let Some(channel) = line.strip_suffix(empty).filter(|_| block) {
+                    return format!("{channel}: {}", text(language, TextKey::BlockPlayoutEmpty));
+                }
                 line.split_once(marker).map_or_else(
                     || line.to_owned(),
                     |(channel, _)| {
@@ -8091,6 +8098,19 @@ mod tests {
             assert!(localized
                 .ends_with("Scripted timeline rejected: synthetic incompatible checkpoint"));
             assert!(!localized.contains(clause));
+        }
+    }
+
+    #[test]
+    fn empty_block_health_guidance_does_not_recommend_a_reset() {
+        let message = "50 - Example (playout 88): no scheduled Block items. Check templates, calendar and source collections, then rebuild the playout.";
+        for definition in crate::admin::languages::LANGUAGES {
+            let language = UiLanguage::from_config(definition.code);
+            let translated =
+                health_check_message_text(language, "Block Playout State", message, "");
+            assert!(translated.starts_with("50 - Example (playout 88)"));
+            assert!(translated.contains(text(language, TextKey::BlockPlayoutEmpty)));
+            assert!(!translated.contains(text(language, TextKey::PlayoutContinuityUnavailable)));
         }
     }
 

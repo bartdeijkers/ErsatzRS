@@ -1201,6 +1201,7 @@ pub fn text(key: TextKey) -> &'static str {
         TextKey::ExternalJsonDirect => "Bezpośrednie aktualizacje z pliku",
         TextKey::ExternalJsonControlled => "Kontrolowane aktualizacje",
         TextKey::AcceptedRevision => "Przyjęta wersja",
+        TextKey::BlockPlayoutEmpty => "Nie zaplanowano programów. Sprawdź szablony bloków, kalendarz i kolekcje źródłowe, a następnie ponownie utwórz ramówkę.",
         TextKey::PlayoutContinuityUnavailable => "Brak punktu wznowienia programu lub jest on niezgodny. Użyj Reset, aby utworzyć zgodny stan; Refresh zachowa do tego czasu istniejący harmonogram.",
         TextKey::BlockPlayoutState => "Stan emisji blokowej",
         TextKey::YamlPlayoutState => "Stan emisji YAML",
