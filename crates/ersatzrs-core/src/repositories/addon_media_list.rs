@@ -593,6 +593,22 @@ pub trait AddonMediaListRepository: Send + Sync {
             "unsupported repository",
         ))
     }
+
+    /// Apply one manual choice to exact provider IDs within a single saved
+    /// list revision. Reject the entire change on unknown or repeated IDs.
+    async fn set_provider_selection_overrides(
+        &self,
+        _id: EntityId,
+        _provider_ids: &[String],
+        _expected_revision: i32,
+        _manual: Option<bool>,
+    ) -> Result<i32> {
+        Err(RepositoryError::unavailable(
+            "save add-on selection overrides",
+            "unsupported repository",
+        ))
+    }
+
     /// Return one pageable list of administrative rows and its total count.
     async fn list_admin(
         &self,

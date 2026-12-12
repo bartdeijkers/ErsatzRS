@@ -15,6 +15,7 @@ release section when tagging a release.
 
 ### Added
 
+- Pin, exclude or return several items to automatic selection by pasting their exact provider IDs. Unknown or repeated IDs reject the whole change. The first publication review stays separate.
 - Restore global teletext capacity from saved authoring and output JSON files in the channel broadcast check. Both files are validated and saved together.
 
 ### Fixed

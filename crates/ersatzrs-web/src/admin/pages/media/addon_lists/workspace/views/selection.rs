@@ -5,6 +5,12 @@ use leptos::prelude::*;
 pub(super) fn selection(w: &Workspace) -> AnyView {
     let saved = &w.form.selection.settings;
     let d = &w.submission.draft;
+    let ids = d.field("settings", "manual_provider_ids", String::new());
+    let show_batch = !ids.is_empty()
+        || w.submission
+            .error_fields
+            .iter()
+            .any(|field| field == "manual_provider_ids");
     let policy = saved.policy.clone().unwrap_or_default();
     let preview = w.submission.selection_preview.clone().or_else(|| {
         let state = expect_context::<crate::host::state::AppState>();
@@ -48,6 +54,17 @@ pub(super) fn selection(w: &Workspace) -> AnyView {
                 <button form=FORM name="intent" value="selection-exclude" class="button secondary">{tr(TextKey::AddonSelectionExcluded)}</button>
                 <button form=FORM name="intent" value="selection-auto" class="button secondary">{tr(TextKey::AddonSelectionAutomatic)}</button>
             </fieldset>
+            <details class="disclosure" open=show_batch>
+                <summary>{tr(TextKey::AddonSelectionBatch)}</summary>
+                <div class="disclosure-body">
+                    {textarea("manual_provider_ids", TextKey::AddonSelectionBatchHelp, ids)}
+                    <div class="action-row">
+                        {button("batch-pin",TextKey::AddonSelectionPinned,false)}
+                        {button("batch-exclude",TextKey::AddonSelectionExcluded,false)}
+                        {button("batch-auto",TextKey::AddonSelectionAutomatic,false)}
+                    </div>
+                </div>
+            </details>
         </section>
     }.into_any()
 }

@@ -142,6 +142,7 @@ pub async fn post(State(state): State<AppState>, request: Request<Body>) -> Resp
     .await;
     if let Err(key) = result {
         submission.error_fields = match key {
+            TextKey::AddonSelectionBatchInvalid => vec!["manual_provider_ids".into()],
             TextKey::Title => vec!["metadata_title".into()],
             TextKey::Year => vec!["metadata_year".into()],
             TextKey::UseChaptersAsMediaItems => vec!["chapter_input".into()],
@@ -357,6 +358,44 @@ async fn execute(
                     .await
                     .map_err(|_| TextKey::AddonSelectionInvalid)?,
             );
+        }
+        "batch-pin" | "batch-exclude" | "batch-auto" => {
+            if group != "settings" || d.stale_groups.contains(group) {
+                return Err(TextKey::AddonWorkspaceRetained);
+            }
+            let ids = fields
+                .get("manual_provider_ids")
+                .ok_or(TextKey::AddonSelectionBatchInvalid)?
+                .lines()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .take(10_001)
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            let manual = match intent {
+                "batch-pin" => Some(true),
+                "batch-exclude" => Some(false),
+                _ => None,
+            };
+            d.revision = state
+                .application
+                .ports()
+                .addon_media_lists()
+                .set_provider_selection_overrides(d.list_id, &ids, d.revision, manual)
+                .await
+                .map_err(|error| match error {
+                    ersatzrs_core::repositories::RepositoryError::Validation { .. } => {
+                        TextKey::AddonSelectionBatchInvalid
+                    }
+                    ersatzrs_core::repositories::RepositoryError::Conflict(_) => {
+                        TextKey::AddonWorkspaceSaveConflict
+                    }
+                    _ => TextKey::AddonWorkspaceLoadIncomplete,
+                })?;
+            if let Some(settings) = d.groups.get_mut(group) {
+                settings.remove("manual_provider_ids");
+            }
+            submission.notice = Some(TextKey::Saved);
         }
         "selection-pin" | "selection-exclude" | "selection-auto" => {
             if group != "settings" {
