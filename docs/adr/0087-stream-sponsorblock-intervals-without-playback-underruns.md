@@ -33,9 +33,11 @@ and frozen mixed publication. Its 2026-09-12 first-default-TV publication
 regression is corrected: native/browser tests and independent real-provider
 publication now pass. The owning milestone retains earlier playback evidence
 and the scan-binding/failure-feedback corrections; M-01A is not reopened.
-Static startup-stage diagnostics remain separate visible debt. Current evidence
-belongs to the milestones, not the
-superseded adapter checkpoints below.
+Retained input startup now reports the playback surface, failing stage and
+host outcome. These are closed labels. Provider URLs, headers, process errors
+and media diagnostics stay private. EOF and ordinary viewer cancellation are
+quiet. An unconfirmed termination still warrants a warning. This diagnostic
+does not establish the historical adapter failure cause.
 
 ### Historical implementation checkpoints
 

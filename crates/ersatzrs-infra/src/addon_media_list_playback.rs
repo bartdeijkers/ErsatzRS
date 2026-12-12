@@ -656,7 +656,7 @@ pub(crate) mod tests {
         use crate::addon_media_list_item_runtime::ItemRuntimeError;
         use std::time::Duration;
 
-        let (_temporary, pool, stream) = interval_fixture().await;
+        let (temporary, pool, stream) = interval_fixture().await;
         let RemoteStreamSource::RetainedIntervals(pending) = stream.source else {
             panic!("expected frozen interval intent");
         };
@@ -666,6 +666,13 @@ pub(crate) mod tests {
             probe: &probe,
             spawn_context: crate::remote_stream::RemoteStreamSpawnContext::probe(),
         };
+        let log = temporary.path().join("startup.log");
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::WARN)
+            .with_writer(std::sync::Mutex::new(std::fs::File::create(&log).unwrap()))
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
         let mut held = Vec::new();
         for _ in 0..pool.options().get_max_connections() {
             held.push(pool.acquire().await.unwrap());
@@ -684,6 +691,9 @@ pub(crate) mod tests {
         .await
         .unwrap();
         assert!(matches!(result, Err(ItemRuntimeError::Failed)));
+        let records = std::fs::read_to_string(&log).unwrap();
+        assert!(records.contains("stage=Installation") && records.contains("outcome=Failed"));
+        assert!(!records.contains("example.test"));
         let (sender, receiver) = tokio::sync::oneshot::channel();
         sender.send(()).unwrap();
         let result = tokio::time::timeout(
@@ -699,6 +709,14 @@ pub(crate) mod tests {
         .await
         .unwrap();
         assert!(matches!(result, Err(ItemRuntimeError::Failed)));
+        // A normal cancellation adds no failure to the existing timeout.
+        assert_eq!(
+            std::fs::read_to_string(&log)
+                .unwrap()
+                .matches("retained input startup failed")
+                .count(),
+            1
+        );
         let (_sender, receiver) = tokio::sync::oneshot::channel();
         assert!(matches!(
             pending
