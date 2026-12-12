@@ -191,6 +191,7 @@ pub struct ChannelForm {
     pub watermark_id: i64,
     pub is_enabled: bool,
     pub teletext_enabled: Option<bool>,
+    pub xmltv_block_names: Option<bool>,
     pub show_in_epg: bool,
     /// 0 = no fallback filler.
     pub fallback_filler_id: i64,
@@ -238,6 +239,8 @@ struct ChannelFormInput {
     is_enabled: bool,
     #[serde(default)]
     teletext_enabled: Option<bool>,
+    #[serde(default)]
+    xmltv_block_names: Option<bool>,
     show_in_epg: bool,
     /// 0 = no fallback filler.
     fallback_filler_id: i64,
@@ -287,6 +290,7 @@ impl From<ChannelFormInput> for ChannelForm {
             watermark_id: input.watermark_id,
             is_enabled: input.is_enabled,
             teletext_enabled: input.teletext_enabled,
+            xmltv_block_names: input.xmltv_block_names,
             show_in_epg: input.show_in_epg,
             fallback_filler_id: input.fallback_filler_id,
             preferred_subtitle_language_code: input.preferred_subtitle_language_code,
@@ -375,6 +379,7 @@ impl ChannelForm {
             watermark_id: form.watermark_id.unwrap_or_default(),
             is_enabled: form.is_enabled,
             teletext_enabled: form.teletext_enabled,
+            xmltv_block_names: form.xmltv_block_names,
             show_in_epg: form.show_in_epg,
             fallback_filler_id: form.fallback_filler_id.unwrap_or_default(),
             preferred_subtitle_language_code: form
@@ -446,6 +451,7 @@ impl ChannelForm {
             idle_behavior: self.idle_behavior,
             is_enabled: self.is_enabled,
             teletext_enabled: self.teletext_enabled,
+            xmltv_block_names: self.xmltv_block_names,
             show_in_epg: self.show_in_epg,
         }
     }

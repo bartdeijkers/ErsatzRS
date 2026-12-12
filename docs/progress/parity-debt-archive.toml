@@ -5794,3 +5794,31 @@ used after the real cooldown, including a longer Retry-After, while a
 live lease prevents execution and the waiting job consumes no attempt.
 All 28 focused queue, provider and worker tests passed.
 '''
+
+[[debt]]
+feature = 'xmltv-guide'
+id = 'xmltv-channel-block-names'
+discovered = '2026-12-06'
+resolved = true
+description = 'Requested enhancement: let an operator choose block names for one channel’s XMLTV listings, including blocks that draw music videos from ordinary smart collections.'
+evidence = '''
+The live MTV guide listed individual clips from a named block. The global
+XMLTV block setting controls clip timing. Block-name listings already exist
+for jukebox collections (see `docs/reference/video-jukebox-api.md`).
+
+Acceptance: enable the option on a Block channel with clips and bumpers, then
+read `/iptv/xmltv.xml` across a block boundary. Each scheduled block occurrence
+must have exactly one programme with its block name as the title and its
+scheduled start and stop times. Clips and bumpers must have no separate
+listings. Verify that a channel using the default still has its existing guide
+and that clip order, bumper playback and per-clip watermarks are preserved.
+'''
+resolution = '''
+Channel.XmltvBlockNames opts the viewing channel into named Block windows.
+XMLTV projects guide-visible clips once per template occurrence at the
+scheduled boundaries and omits clip metadata. The XMLTV mirror tests cover
+both timing modes, signed offset projection, repeated template items, missing
+templates and the independent default. The channel-watch browser test switches
+the option on and back off around two consecutive blocks and compares public
+listings, clip order, hidden bumpers and watermark flags. No playout is rebuilt.
+'''

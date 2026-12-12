@@ -908,6 +908,89 @@ test.describe('channel preview modal and watch route', () => {
     await expectStepScrollsTimeline(page, '+2h');
   });
 
+  test('XMLTV can name adjacent blocks without changing the clip timeline', async ({ page }, info) => {
+    const { id, number } = seedChannel(info, undefined, 31);
+    const playout = id + 1;
+    const origin = Math.floor(Date.now() / 60_000) * 60_000 + 60_000;
+    const time = (minutes: number) => dbTime(new Date(origin + minutes * 60_000));
+    const utc = (stamp: string | null) => {
+      expect(stamp).toMatch(/^\d{14} [+-]\d{4}$/);
+      return Date.parse(stamp!.replace(
+        /^(....)(..)(..)(..)(..)(..) (.*)$/, '$1-$2-$3T$4:$5:$6$7',
+      ));
+    };
+    const names = [`First rotation ${id}`, `Second rotation ${id}`];
+    sqlite(`
+      DELETE FROM PlayoutItem WHERE PlayoutId=${playout};
+      DELETE FROM PlayoutGap WHERE PlayoutId=${playout};
+      UPDATE Playout SET ScheduleKind=2 WHERE Id=${playout};
+      DELETE FROM TemplateGroup WHERE Id=${id};
+      DELETE FROM BlockGroup WHERE Id=${id};
+      INSERT INTO BlockGroup(Id,Name) VALUES(${id},'Groups ${id}');
+      INSERT INTO TemplateGroup(Id,Name) VALUES(${id},'Days ${id}');
+      INSERT INTO Template(Id,TemplateGroupId,Name,DateUpdated)
+        VALUES(${id},${id},'Rotation ${id}','${time(0)}');
+    `);
+    for (const [index, title] of names.entries()) {
+      const block = id + index;
+      const start = index * 30;
+      sqlite(`
+        INSERT INTO Block(Id,BlockGroupId,DateUpdated,Minutes,Name,StopScheduling)
+          VALUES(${block},${id},'${time(0)}',30,'${title}',0);
+        INSERT INTO TemplateItem(Id,TemplateId,BlockId,StartTime)
+          VALUES(${block},${id},${block},'${time(start).slice(11,19)}');
+      `);
+      for (let clip = 0; clip < 3; clip++) {
+        const offset = start + clip * 10;
+        sqlite(`INSERT INTO PlayoutItem(Id,PlayoutId,MediaItemId,Start,Finish,InPoint,OutPoint,
+            GuideGroup,GuideStart,GuideFinish,FillerKind,DisableWatermarks,CollectionKey)
+          VALUES(${id + 10 + index * 3 + clip},${playout},${id + 103},'${time(offset)}','${time(offset + 10)}',
+            '00:00:00','00:10:00',${block},'${time(start)}','${time(start+30)}',
+            ${clip === 1 ? 99 : 0},${clip === 1 ? 1 : 0},'{"CollectionType":5,"SmartCollectionId":12}')`);
+      }
+    }
+    const timeline = () => sqlite(`SELECT * FROM PlayoutItem WHERE PlayoutId=${playout} ORDER BY Start`);
+    const original = timeline();
+    expect(original.split('\n')).toHaveLength(6);
+    await forceEnglish(page);
+    await page.goto(`/channels/${id}`);
+    await waitForHydration(page);
+    const listings = async () => {
+      const response = await page.request.get('/iptv/xmltv.xml');
+      expect(response.status()).toBe(200);
+      return page.evaluate(({ xml, number }) => {
+        const guide = new DOMParser().parseFromString(xml, 'application/xml');
+        return [...guide.querySelectorAll(`programme[channel^="C${number}."]`)].map(programme => ({
+          start: programme.getAttribute('start'), stop: programme.getAttribute('stop'),
+          title: programme.querySelector('title')?.textContent,
+        }));
+      }, { xml: await response.text(), number });
+    };
+    const clips = await listings();
+    expect(clips).toHaveLength(4);
+    const control = page.locator('input[name="xmltv_block_names"]');
+    await expect(control).not.toBeChecked();
+    for (const enabled of [true, false]) {
+      await control.setChecked(enabled);
+      await page.getByRole('button', { name: 'Save Channel' }).click();
+      await expect(page).toHaveURL(/\/channels$/);
+      await page.goto(`/channels/${id}`);
+      await waitForHydration(page);
+      await expect(control).toBeChecked({ checked: enabled });
+      const current = await listings();
+      if (enabled) {
+        expect(current.map(row => row.title)).toEqual(names);
+        current.forEach(({ start, stop }, i) => {
+          expect(utc(start)).toBe(origin + i * 30 * 60_000);
+          expect(utc(stop)).toBe(origin + (i + 1) * 30 * 60_000);
+        });
+      } else {
+        expect(current).toEqual(clips);
+      }
+      expect(timeline()).toBe(original);
+    }
+  });
+
   test('configures and renders a one-hour delayed mirror through the admin UI', async ({
     page,
   }, testInfo) => {
