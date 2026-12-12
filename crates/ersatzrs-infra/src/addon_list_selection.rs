@@ -316,6 +316,87 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pasted_provider_ids_are_atomic_scoped_and_idempotent_after_restart() {
+        let directory = tempfile::tempdir().unwrap();
+        let db_path = directory.path().join("batch.db");
+        let url = format!("sqlite:{}?mode=rwc", db_path.display());
+        let pool = fixture(&url).await;
+        sqlx::query(r#"INSERT INTO "AddonMediaListSelection" ("AddonMediaListId","ReviewRequired") VALUES (1,1)"#)
+            .execute(&pool).await.unwrap();
+        let repo = SqliteAddonMediaListRepository(pool.clone());
+        let ids = ["old".to_owned(), "new".to_owned()];
+        for bad in [
+            vec![],
+            vec!["old".into(), "old".into()],
+            vec!["old".into(), "other".into()],
+            vec!["Old".into()],
+        ] {
+            assert!(repo
+                .set_provider_selection_overrides(1, &bad, 7, Some(false))
+                .await
+                .is_err());
+        }
+        let changed =
+            r#"SELECT COUNT(*) FROM "AddonMediaListItem" WHERE "SelectionOverride" IS NOT NULL"#;
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>(changed)
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            0
+        );
+        repo.set_provider_selection_overrides(1, &ids, 7, Some(false))
+            .await
+            .unwrap();
+        assert!(repo
+            .set_provider_selection_overrides(1, &ids, 7, Some(true))
+            .await
+            .is_err());
+        pool.close().await;
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect(&url)
+            .await
+            .unwrap();
+        let repo = SqliteAddonMediaListRepository(pool.clone());
+        repo.set_provider_selection_overrides(1, &ids, 8, Some(false))
+            .await
+            .unwrap();
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>(changed)
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            2
+        );
+        let rows: Vec<(i64, bool, bool)> = sqlx::query_as(
+            r#"SELECT "Id","Included","Published" FROM "AddonMediaListItem" ORDER BY "Id""#,
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            rows,
+            [(10, false, true), (11, false, true), (20, true, true)]
+        );
+        assert!(load_state(&pool, 1).await.unwrap().review_required);
+        repo.set_provider_selection_overrides(1, &ids, 8, Some(true))
+            .await
+            .unwrap();
+        repo.set_provider_selection_overrides(1, &ids, 9, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>(changed)
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            0
+        );
+        assert!(load_state(&pool, 1).await.unwrap().review_required);
+    }
+
+    #[tokio::test]
     async fn selection_restart_retains_policy_cutoff_archives_and_manual_overrides() {
         let temporary = tempfile::tempdir().unwrap();
         let db_path = temporary.path().join("selection.db");

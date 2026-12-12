@@ -90,6 +90,31 @@ for (const javaScriptEnabled of [false, true]) {
       await submit(page, 'selection-auto', javaScriptEnabled);
       expect(sqlite(`SELECT "Included","SelectionOverride" FROM "AddonMediaListItem" WHERE "Id"=${seed.secondItemId};`)).toBe('1|');
       await settledSettings();
+      const targets = `"AddonMediaListId"=${seed.listId} AND "Id" IN (${seed.firstItemId},${seed.secondItemId}) ORDER BY "Id"`;
+      const ids = sqlite(`SELECT "ProviderId" FROM "AddonMediaListItem" WHERE ${targets};`);
+      const choices = () => sqlite(`SELECT "Included","SelectionOverride" FROM "AddonMediaListItem" WHERE ${targets};`);
+      const revision = () => Number(sqlite(`SELECT "DraftRevision" FROM "AddonMediaList" WHERE "Id"=${seed.listId};`));
+      const savedRevision = revision();
+      const batch = page.locator('[name="manual_provider_ids"]');
+      await selectionBatch('batch-exclude', ids + '\nunknown-id');
+      await expect(batch).toHaveAttribute('aria-invalid', 'true');
+      await expect(batch).toHaveValue(ids + '\nunknown-id');
+      expect(choices()).toBe('1|1\n1|');
+      expect(revision()).toBe(savedRevision);
+      await selectionBatch('batch-pin', ids);
+      expect(choices()).toBe('1|1\n1|1');
+      expect(revision()).toBe(savedRevision + 1);
+      await settledSettings();
+      await selectionBatch('batch-auto', ids);
+      expect(choices()).toBe('0|\n1|');
+      await settledSettings();
+
+      async function selectionBatch(intent: string, value: string) {
+        if (!await batch.isVisible()) await page.locator('details:has([name="manual_provider_ids"]) > summary').last().click();
+        await batch.fill(value);
+        await submit(page, intent, javaScriptEnabled);
+      }
+
       await page.locator('[name="selection_paused"][type="checkbox"]').check();
       await submit(page, 'save', javaScriptEnabled);
       expect(sqlite(`SELECT "RefreshPaused" FROM "AddonMediaListSelection" WHERE "AddonMediaListId"=${seed.listId};`)).toBe('1');

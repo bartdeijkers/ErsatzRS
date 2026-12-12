@@ -418,6 +418,27 @@ impl PlaylistItemSnapshot {
 #[derive(Clone)]
 pub struct SqliteAddonMediaListRepository(pub Pool<crate::db::Db>);
 
+async fn selection_transaction(
+    pool: &Pool<crate::db::Db>,
+    id: EntityId,
+    expected_revision: i32,
+) -> Result<sqlx::Transaction<'static, crate::db::Db>> {
+    let mut tx = crate::db::begin_write(pool).await.repository()?;
+    crate::addon_media_list_sync::ensure_not_publishing_tx(&mut tx, id).await?;
+    let revision: i32 =
+        sqlx::query_scalar(r#"SELECT "DraftRevision" FROM "AddonMediaList" WHERE "Id"=?"#)
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await
+            .repository()?;
+    if revision != expected_revision {
+        return Err(RepositoryError::Conflict(
+            "the saved draft changed; review the current revision".into(),
+        ));
+    }
+    Ok(tx)
+}
+
 async fn require_delivery_capability(
     pool: &Pool<crate::db::Db>,
     addon_id: &str,
@@ -514,19 +535,7 @@ impl AddonMediaListRepository for SqliteAddonMediaListRepository {
         expected_revision: i32,
         manual: Option<bool>,
     ) -> Result<()> {
-        let mut tx = crate::db::begin_write(&self.0).await.repository()?;
-        crate::addon_media_list_sync::ensure_not_publishing_tx(&mut tx, id).await?;
-        let revision: i32 =
-            sqlx::query_scalar(r#"SELECT "DraftRevision" FROM "AddonMediaList" WHERE "Id"=?"#)
-                .bind(id)
-                .fetch_one(&mut *tx)
-                .await
-                .repository()?;
-        if revision != expected_revision {
-            return Err(RepositoryError::Conflict(
-                "the saved draft changed; review the current revision".into(),
-            ));
-        }
+        let mut tx = selection_transaction(&self.0, id, expected_revision).await?;
         let updated = sqlx::query(r#"UPDATE "AddonMediaListItem" SET "SelectionOverride"=?, "IncludedByUser"=?, "Included"=COALESCE(?, 1) WHERE "AddonMediaListId"=? AND "Id"=?"#)
             .bind(manual).bind(manual.is_some()).bind(manual).bind(id).bind(item_id).execute(&mut *tx).await.repository()?;
         if updated.rows_affected() != 1 {
@@ -540,6 +549,72 @@ impl AddonMediaListRepository for SqliteAddonMediaListRepository {
         tx.commit().await.repository()?;
         Ok(())
     }
+
+    async fn set_provider_selection_overrides(
+        &self,
+        id: EntityId,
+        provider_ids: &[String],
+        expected_revision: i32,
+        manual: Option<bool>,
+    ) -> Result<i32> {
+        let invalid = || RepositoryError::Validation {
+            field: "provider_ids",
+            message: "expected unique provider IDs belonging to this list".into(),
+        };
+        if provider_ids.is_empty()
+            || provider_ids.len() > 10_000
+            || provider_ids.iter().any(|key| key.trim().is_empty())
+        {
+            return Err(invalid());
+        }
+        let keys = serde_json::to_string(provider_ids).map_err(|_| invalid())?;
+        let mut tx = selection_transaction(&self.0, id, expected_revision).await?;
+        // The list/provider key is unique. IN counts a repeated input once,
+        // so neither unknown IDs nor duplicates can pass the length check.
+        let (matched, changed): (i64, bool) = sqlx::query_as(
+            r#"SELECT COUNT(*), COALESCE(MAX("SelectionOverride" IS NOT ?), 0)
+               FROM "AddonMediaListItem" WHERE "AddonMediaListId" = ?
+               AND "ProviderId" IN (SELECT value FROM json_each(?))"#,
+        )
+        .bind(manual)
+        .bind(id)
+        .bind(&keys)
+        .fetch_one(&mut *tx)
+        .await
+        .repository()?;
+        if usize::try_from(matched).ok() != Some(provider_ids.len()) {
+            return Err(invalid());
+        }
+        if changed {
+            sqlx::query(
+                r#"UPDATE "AddonMediaListItem"
+               SET "SelectionOverride" = ?, "IncludedByUser" = ?, "Included" = COALESCE(?, 1)
+               WHERE "AddonMediaListId" = ?
+               AND "ProviderId" IN (SELECT value FROM json_each(?))
+               AND "SelectionOverride" IS NOT ?"#,
+            )
+            .bind(manual)
+            .bind(manual.is_some())
+            .bind(manual)
+            .bind(id)
+            .bind(keys)
+            .bind(manual)
+            .execute(&mut *tx)
+            .await
+            .repository()?;
+            crate::addon_list_selection::apply_in_tx(&mut tx, id, Utc::now()).await?;
+            mark_list_ready_tx(&mut tx, id).await?;
+        }
+        let revision =
+            sqlx::query_scalar(r#"SELECT "DraftRevision" FROM "AddonMediaList" WHERE "Id" = ?"#)
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await
+                .repository()?;
+        tx.commit().await.repository()?;
+        Ok(revision)
+    }
+
     async fn list_admin(
         &self,
         page: u32,
