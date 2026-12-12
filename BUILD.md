@@ -211,7 +211,15 @@ IPTV and HDHomeRun streams are unauthenticated. For remote access, use a VPN or 
 Two self-hosted runners share one physical machine. Each runner runs its jobs
 serially in its own workspace, so sharing build output across that runner's
 jobs loses no wall-clock parallelism; the two runners do run jobs at the same
-time, which is why the Playwright suites are serialized. `ci.yml` sets a
+time. The `build` job uses a shared `queue: max` group for self-hosted artifact
+producers. Two concurrent archives can launch four large web compilers on
+one host, exhausting a 32 GiB memory budget and spilling into swap. Queue
+producers before allocating a runner. Keep Clippy, artifact verification,
+test consumers and the separate browser queue independent. Hosted builds
+use a separate group per run and attempt. The build group assumes the current
+single host and should be reviewed when changing runner topology.
+
+`ci.yml` sets a
 workflow-level `CARGO_TARGET_DIR` pointing at `github.workspace`'s parent
 directory, which
 the runner creates once per repo and `actions/checkout`'s default `git clean
@@ -761,7 +769,8 @@ physical runner; adding another browser host requires reviewing this grouping.
 Actionlint 1.7.12 does not recognize the documented `concurrency.queue` field
 ([upstream issue 657](https://github.com/rhysd/actionlint/issues/657)). With that
 version, lint using only the exact known-schema diagnostic exclusion below;
-`scripts/e2e/host-lock_test.py` independently checks `queue: max`, noncancellation
+`scripts/e2e/host-lock_test.py` and `scripts/ci-build-artifacts_test.py` check
+`queue: max`, noncancellation
 and the evaluated self-hosted/hosted group identities. All other syntax,
 expression and shell diagnostics remain fatal. Remove the exclusion when the
 installed linter supports the field.

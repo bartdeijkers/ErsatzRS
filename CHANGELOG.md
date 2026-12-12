@@ -63,6 +63,10 @@ release section when tagging a release.
   can run alongside browser tests. Job summaries link failures and show slow
   tests. External Actions are pinned to exact revisions.
 
+- Self-hosted CI queues artifact builds on the shared machine to prevent
+  simultaneous web compilations from exhausting memory. Existing artifacts
+  can still be verified while another run builds.
+
 - Browser CI serves a smaller WebAssembly module and retains the original
   function names in a separate diagnostic artifact.
 
