@@ -31,6 +31,7 @@ release section when tagging a release.
 - The selected admin language also applies to audio and subtitle choices,
   add-on names, health checks, troubleshooting, previews and editor messages.
 
+- Windows package validation can run the packaged server under read-only permissions and releases the temporary profile database before cleanup.
 - CI validates changed progress records on documentation PRs and selects playback, caption and template-upgrade checks for MPEG-TS wrapper changes.
 
 - Video no longer lags behind audio after transitions on MPEG-TS channels: the
