@@ -3806,6 +3806,19 @@ resolved    = true
 
 [[debt]]
 feature     = 'scanner'
+id = 'ucu16-provider-quoted-numbers'
+description = 'Jellyfin and Emby library responses with quoted numeric record counts or production years cannot be decoded as typed Rust integers.'
+discovered = '2026-11-18'
+resolved = true
+evidence = 'Row 301 upstream regression in RefitJsonTests.cs accepts a quoted count and year. Both Rust providers use i32 and Option<i32> in models.rs without a string-number deserializer. Refit itself is a .NET-only dependency.'
+resolution  = '''
+Both providers decode integer strings without converting through floating point.
+Model regressions cover the row 301 RefitJsonTests.cs fixture, native numbers,
+absent/null years, malformed values and overflow. Other DTOs are outside this item.
+'''
+
+[[debt]]
+feature     = 'scanner'
 id          = 'addon-publication-stale-generated-scan-work'
 description = 'P1: republishing after exclusions can fail because a full scan queues generated definitions before the playlist synchronizer removes excluded files, then processes those stale paths as missing files.'
 discovered  = '2026-09-12'

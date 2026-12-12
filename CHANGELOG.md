@@ -26,6 +26,7 @@ release section when tagging a release.
 - Browsers revalidate the admin JavaScript and WebAssembly files together after an upgrade to keep interactive controls working.
 - Fixed attaching a published jukebox to a channel with the default request theme or a custom request alert.
 
+- Jellyfin and Emby library scans now accept quoted record counts and production years, including camelCase responses.
 - Admin lists remember the rows per page chosen for each overview, including All. The playout list and its programme details remember separate sizes.
 
 - The jukebox request page follows the language selected in Settings → UI on
