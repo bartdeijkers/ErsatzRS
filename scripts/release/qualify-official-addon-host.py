@@ -105,7 +105,9 @@ def read_only(root):
     if os.name == "nt":
         sid = next(csv.reader([command(["whoami", "/user", "/fo", "csv", "/nh"]).decode(errors="replace").strip()]))[-1]
         require(re.fullmatch(r"S-\d+(?:-\d+)+", sid), "cannot identify package test principal")
-        command(["icacls", str(root), "/deny", f"*{sid}:(OI)(CI)(WD,AD,WEA,WA,DC,D)"])
+        # Deny the specific DELETE right (DE). The basic D mask also
+        # denies SYNCHRONIZE, preventing CreateProcess on the extracted EXEs.
+        command(["icacls", str(root), "/deny", f"*{sid}:(OI)(CI)(WD,AD,WEA,WA,DC,DE)"])
     else:
         for path in [*root.rglob("*"), root]:
             if not path.is_symlink():
@@ -130,7 +132,9 @@ def read_only(root):
 
 def historical_profile(db):
     """Apply the historical SQLite migrations with the same ledger/checksums SQLx validates."""
-    with sqlite3.connect(db) as conn:
+    # The connection context commits the fixture but does not close its
+    # handle. Release it before the package opens or removes the database.
+    with contextlib.closing(sqlite3.connect(db)) as conn, conn:
         conn.execute("""CREATE TABLE _sqlx_migrations (
             version BIGINT PRIMARY KEY, description TEXT NOT NULL,
             installed_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,

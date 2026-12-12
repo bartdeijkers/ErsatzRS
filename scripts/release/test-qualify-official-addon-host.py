@@ -3,9 +3,12 @@
 
 import contextlib
 import hashlib
+import os
 from pathlib import Path
 import runpy
+import shutil
 import sqlite3
+import subprocess
 import tempfile
 import unittest
 
@@ -13,6 +16,28 @@ q = runpy.run_path(str(Path(__file__).with_name("qualify-official-addon-host.py"
 
 
 class QualificationFixtures(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "Windows inherited NTFS permissions")
+    def test_read_only_windows_package_runs_without_allowing_mutation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp, "package")
+            nested = root / "assets"
+            nested.mkdir(parents=True)
+            program = root / "probe.exe"
+            shutil.copyfile(Path(os.environ["SystemRoot"], "System32", "whoami.exe"), program)
+            data = nested / "data"
+            data.write_bytes(b"fixture")
+            with q["read_only"](root):
+                subprocess.run([program], check=True, capture_output=True, timeout=10)
+                self.assertEqual(data.read_bytes(), b"fixture")
+                with self.assertRaises(PermissionError):
+                    (nested / "new").write_bytes(b"new")
+                with self.assertRaises(PermissionError):
+                    data.write_bytes(b"changed")
+                with self.assertRaises(PermissionError):
+                    data.unlink()
+            data.write_bytes(b"writable again")
+            data.unlink()
+
     def test_historical_database_is_migratable_and_never_implicitly_adopts(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp, "profile.db")
