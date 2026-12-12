@@ -1902,16 +1902,15 @@ class FocusedAuditSelection(unittest.TestCase):
         self.assertIn("REUSE_ARTIFACTS: ${{ inputs.reuse_artifacts }}", self.jobs["build"])
 
     def test_shared_build_queue_preserves_waiters_and_isolates_reuse_and_hosted_jobs(self):
-        build = self.jobs["build"].split("    steps:", 1)[0]
-        self.assertRegex(build, r"(?m)^    concurrency:$")
-        self.assertRegex(build, r"(?m)^      queue: max$")
-        self.assertRegex(build, r"(?m)^      cancel-in-progress: false$")
-        group = re.search(r"^      group: (.+)$", build, re.M)[1]
-        prefix, expression = group.split("${{", 1)
-        self.assertEqual(prefix, "ersatzrs-build-")
-        expression = expression.removesuffix("}}").strip().replace("&&", " and ").replace("||", " or ")
-
-        def key(run, attempt, runner="", pool="", reuse=""):
+        def key(run, attempt, runner="", pool="", reuse="", job="build"):
+            header = self.jobs[job].split("    steps:", 1)[0]
+            self.assertRegex(header, r"(?m)^    concurrency:$")
+            self.assertRegex(header, r"(?m)^      queue: max$")
+            self.assertRegex(header, r"(?m)^      cancel-in-progress: false$")
+            group = re.search(r"^      group: (.+)$", header, re.M)[1]
+            prefix, expression = group.split("${{", 1)
+            self.assertEqual(prefix, "ersatzrs-build-")
+            expression = expression.removesuffix("}}").strip().replace("&&", " and ").replace("||", " or ")
             return prefix + str(eval(expression, {"__builtins__": {}}, {
                 "inputs": Outputs(runner=runner, reuse_artifacts=reuse),
                 "needs": preflight(pool=pool),
@@ -1922,10 +1921,19 @@ class FocusedAuditSelection(unittest.TestCase):
         shared = key(1, 1)
         self.assertEqual(shared, key(2, 1, runner="self-hosted"))
         self.assertEqual(shared, key(3, 2, pool="self-hosted"))
-        for inputs in (dict(runner="github-hosted"), dict(pool="github-hosted"), dict(reuse="manifest")):
-            keys = {key(run, attempt, **inputs) for run in (1, 2) for attempt in (1, 2)}
-            self.assertEqual(len(keys), 4)
+        # Reusing artifacts does not stop a separately selected Clippy
+        # job from compiling the entire workspace.
+        self.assertEqual(shared, key(4, 1, job="clippy"))
+        self.assertEqual(shared, key(5, 2, job="clippy", runner="self-hosted", reuse="manifest"))
+        self.assertNotEqual(shared, key(5, 2, reuse="manifest"))
+        for inputs in (dict(runner="github-hosted"), dict(pool="github-hosted")):
+            keys = {key(run, attempt, job=job, **inputs)
+                    for run in (1, 2) for attempt in (1, 2) for job in ("build", "clippy")}
+            self.assertEqual(len(keys), 8)
             self.assertNotIn(shared, keys)
+        reuse_keys = {key(run, attempt, reuse="manifest") for run in (1, 2) for attempt in (1, 2)}
+        self.assertEqual(len(reuse_keys), 4)
+        self.assertNotIn(shared, reuse_keys)
 
     def test_runner_pool_falls_back_to_github_hosted(self):
         runs_on = {name: re.search(r"^    runs-on: (.+)$", body, re.M)[1]
