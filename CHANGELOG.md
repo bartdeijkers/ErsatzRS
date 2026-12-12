@@ -39,6 +39,7 @@ release section when tagging a release.
   built-in scripts are updated at startup.
 ### Changed
 
+- Clean installations now offer X-Ray Trivia 0.2.0 from the bundled official v0.15.0 repository for cast and trivia pages without enabling unknown sources.
 - PRs confined to the add-on teletext page request and its tests skip the Next
   engine job while retaining Rust consumer tests and Teletext 1.5 coverage.
 - Documentation-only pushes and ordinary pull requests skip Clippy. Ordinary

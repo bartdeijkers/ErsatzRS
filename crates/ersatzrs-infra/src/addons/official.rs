@@ -515,6 +515,14 @@ mod tests {
         assert!(!unverified_sources_enabled(&pool).await.unwrap());
         let offers = list_local_available_addons(&pool).await.unwrap();
         assert_eq!(offers.len(), 6);
+        let xray = offers
+            .iter()
+            .find(|offer| offer.addon.id == "org.ersatzrs.addon.xray-trivia")
+            .expect("X-Ray should be available offline on first start");
+        assert!(xray.addon.version >= Version::new(0, 2, 0));
+        for id in ["teletext.pages.v3", "media.sidecars.v1"] {
+            assert!(xray.addon.capabilities.iter().any(|cap| cap == id));
+        }
         assert!(offers
             .iter()
             .all(|offer| offer.host_compatible && offer.package_available));
