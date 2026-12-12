@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::LazyLock;
 use std::time::Duration;
 use thiserror::Error;
 use tokio::process::Command;
@@ -433,12 +434,22 @@ pub fn parse_continuity_findings(output: &str) -> Vec<String> {
 
 #[must_use]
 pub fn parse_pcr_findings(output: &str) -> Vec<String> {
+    // The first PCR has no preceding clock reference. Only suppress a
+    // complete summary with successful checks and no jitter violations.
+    // Keep the original line in stderr_excerpt for diagnosis.
+    static CLEAN_SUMMARY: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"^(?:\* )?pcrverify: [1-9][0-9]*(?:,[0-9]{3})* PCR OK, ",
+            r"0 with jitter > [0-9,]+ \([0-9,]+ micro-seconds\), [01] unchecked$"
+        ))
+        .expect("valid pcrverify summary pattern")
+    });
     output
         .lines()
         .map(str::trim)
         .filter(|line| {
             let lower = line.to_ascii_lowercase();
-            !line.is_empty()
+            !CLEAN_SUMMARY.is_match(line)
                 && (lower.contains("pcr")
                     || lower.contains("pts")
                     || lower.contains("error")
@@ -668,6 +679,33 @@ mod tests {
 
         assert_eq!(continuity.len(), 1);
         assert_eq!(pcr, vec!["PCR repetition error on PID 256"]);
+    }
+
+    #[test]
+    fn clean_pcr_summary_does_not_colour_the_entire_sample_as_warning() {
+        let summary =
+            "* pcrverify: 957 PCR OK, 0 with jitter > 27,000 (1,000 micro-seconds), 1 unchecked";
+        let findings = parse_pcr_findings(summary);
+        assert!(findings.is_empty());
+        let bytes = [0x47; TS_PACKET_SIZE * 20];
+        let samples = build_stability_samples_from_bytes(&bytes, 20, &[], &findings);
+        assert_eq!(samples.len(), 20);
+        assert!(samples
+            .iter()
+            .all(|s| s.level == TsduckStabilityLevel::Stable));
+        let warning = "pcrverify: PCR jitter on PID 256";
+        assert_eq!(
+            parse_pcr_findings(&format!("{warning}\r\n{summary}")),
+            [warning]
+        );
+        for problem in [
+            summary.replace("957", "0"),
+            summary.replace("0 with jitter", "1 with jitter"),
+            summary.replace("1 unchecked", "2 unchecked"),
+            format!("{summary} - warning"),
+        ] {
+            assert_eq!(parse_pcr_findings(&problem), [problem]);
+        }
     }
 
     #[test]

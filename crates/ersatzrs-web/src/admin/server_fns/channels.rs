@@ -320,6 +320,8 @@ pub struct ChannelMirrorOption {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ChannelEditorData {
     pub form: ChannelForm,
+    #[serde(default)]
+    pub mpeg_ts_script: String,
     pub ffmpeg_profiles: Vec<ChannelSelectOption>,
     pub watermarks: Vec<ChannelSelectOption>,
     pub fallback_fillers: Vec<ChannelSelectOption>,
@@ -454,6 +456,7 @@ impl From<ersatzrs_core::repositories::ChannelEditorState> for ChannelEditorData
     fn from(state: ersatzrs_core::repositories::ChannelEditorState) -> Self {
         Self {
             form: ChannelForm::from_core(state.form),
+            mpeg_ts_script: String::new(),
             ffmpeg_profiles: select_options_from_core(state.options.ffmpeg_profiles),
             watermarks: select_options_from_core(state.options.watermarks),
             fallback_fillers: select_options_from_core(state.options.fallback_fillers),
@@ -586,13 +589,15 @@ pub async fn get_channel_editor_data(id: i64) -> Result<ChannelEditorData, Serve
     use ersatzrs_app::queries::GetChannelEditor;
 
     let state = expect_context::<AppState>();
-    let state = state
+    let editor = state
         .application
         .get_channel_editor(GetChannelEditor { channel_id: id })
         .await
         .map_err(ServerFnError::new)?
         .ok_or_else(|| ServerFnError::new("Channel not found"))?;
-    Ok(ChannelEditorData::from(state))
+    let mut data = ChannelEditorData::from(editor);
+    data.mpeg_ts_script = super::teletext::mpeg_ts_script(&state.application).await?;
+    Ok(data)
 }
 
 /// Loads channel identity plus two hours of guide history and 24 hours ahead.

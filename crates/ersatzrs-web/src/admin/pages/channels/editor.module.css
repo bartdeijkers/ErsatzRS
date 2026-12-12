@@ -104,6 +104,13 @@
     color: var(--color-gray-400);
 }
 
+.helper p {
+    color: var(--color-text-primary);
+    overflow-wrap: anywhere;
+    line-height: 1.5;
+    margin: 0.25rem 0;
+}
+
 .checkboxes {
     display: grid;
     grid-template-columns: minmax(12rem, 17rem) minmax(0, 1fr);
