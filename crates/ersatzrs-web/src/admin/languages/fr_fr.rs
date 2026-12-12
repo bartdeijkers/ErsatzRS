@@ -3127,6 +3127,8 @@ TextKey::NonPlayableItems => "Éléments non lisibles",
         }
         TextKey::MusicVideos => "Clips musicaux",
         TextKey::NewCollectionName => "Nom de la nouvelle collection",
+        TextKey::SearchPrimaryOnly => "La recherche porte uniquement sur les versions principales.",
+        TextKey::SearchIncludeVersions => "Inclure les autres versions et les bonus",
         TextKey::NoMediaMatched => "Aucun média correspondant.",
         TextKey::NoItemsToAdd => "Aucun élément à ajouter.",
         TextKey::NoItemsToPreview => "Aucun élément à prévisualiser.",

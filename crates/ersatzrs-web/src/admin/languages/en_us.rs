@@ -3070,6 +3070,8 @@ TextKey::NonPlayableItems => "Non-playable items",
         }
         TextKey::MusicVideos => "Music Videos",
         TextKey::NewCollectionName => "New Collection Name",
+        TextKey::SearchPrimaryOnly => "Only primary versions are searched.",
+        TextKey::SearchIncludeVersions => "Include alternate versions and extras",
         TextKey::NoMediaMatched => "No media matched.",
         TextKey::NoItemsToAdd => "No items to add.",
         TextKey::NoItemsToPreview => "No items to preview.",

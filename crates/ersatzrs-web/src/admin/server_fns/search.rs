@@ -160,6 +160,8 @@ pub struct SearchSection {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SearchResults {
     pub query: String,
+    #[serde(default)]
+    pub all_versions_query: Option<String>,
     pub movies: SearchSection,
     pub shows: SearchSection,
     pub seasons: SearchSection,
@@ -465,6 +467,20 @@ pub fn search_artwork_kind(kind: SearchCardKind) -> SearchArtworkKind {
 // Server functions.
 // ---------------------------------------------------------------------------
 
+/// Offer a wider search only when ADR 0018 added the implicit primary filter.
+/// Keep explicit selectors (including nested and negated ones) untouched.
+#[cfg(feature = "ssr")]
+fn all_versions_query(query: &str) -> Option<String> {
+    use ersatzrs_core::search::SearchExpression;
+    let authored = SearchExpression::parse_validated_user_query(query).ok()?;
+    if authored == SearchExpression::parse(query) {
+        return None;
+    }
+    Some(format!(
+        "({authored}) AND (content_kind:primary OR content_kind:alternate_version OR content_kind:extra)"
+    ))
+}
+
 /// Run the per-kind search-card projection once per section. Mirrors the ten
 /// `QuerySearchIndex*Handler` calls in `Search.razor.OnParametersSetAsync`.
 ///
@@ -477,6 +493,7 @@ pub async fn search_results(query: String) -> Result<SearchResults, ServerFnErro
 
     let query = query.trim().to_owned();
     let mut results = SearchResults {
+        all_versions_query: all_versions_query(&query),
         query: query.clone(),
         ..SearchResults::default()
     };
@@ -791,6 +808,34 @@ async fn load_enrichment(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn wider_search_preserves_boolean_scope_and_respects_variant_selectors() {
+        use ersatzrs_core::search::SearchExpression;
+        let query = r#"title:"A & B" OR title:Other"#;
+        let expanded = all_versions_query(query).unwrap();
+        let SearchExpression::And(terms) = SearchExpression::parse(&expanded) else {
+            panic!("wider search must constrain the whole original query");
+        };
+        assert_eq!(terms[0], SearchExpression::parse_user_query(query));
+        assert_eq!(
+            terms[1],
+            SearchExpression::parse_user_query(
+                "content_kind:primary OR content_kind:alternate_version OR content_kind:extra"
+            )
+        );
+        for explicit in [
+            "",
+            "title:",
+            "contentkind:extra",
+            "NOT sub_kind:trailer",
+            "title:X OR parent_title:Y",
+            &expanded,
+        ] {
+            assert!(all_versions_query(explicit).is_none(), "{explicit}");
+        }
+    }
 
     #[test]
     fn placeholder_uses_uppercase_first_letter_for_default_kinds() {
