@@ -46,7 +46,8 @@ function seedPreview(testInfo: TestInfo, offset = 0): PreviewSeed {
   const libraryPathId = base + 6;
   const mediaItemId = base + 7;
   const mediaVersionId = base + 8;
-  const suffix = testInfo.project.name;
+  // Both cases share one database. Separate names and paths as well as IDs.
+  const suffix = `${testInfo.project.name}-${offset}`;
   const seed = {
     blockId,
     blockName: `E2E Draft Preview ${suffix}`,
