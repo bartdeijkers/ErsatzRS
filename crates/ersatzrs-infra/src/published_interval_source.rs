@@ -17,6 +17,26 @@ use crate::{
     remote_stream::{PreparedRemoteStreamInput, RemoteStreamError, RemoteStreamSpawnContext},
 };
 
+// Closed labels only. Provider requests, subprocess errors and ffprobe
+// diagnostics may carry credentials and must never reach this event.
+#[derive(Clone, Copy, Debug)]
+enum StartupStage {
+    Request,
+    Installation,
+    Options,
+    Command,
+    Producer,
+    PrefixProbe,
+    Tracks,
+    Cleanup,
+}
+
+impl StartupStage {
+    fn report(self, surface: crate::remote_stream::RemoteStreamSurface, outcome: ItemRuntimeError) {
+        tracing::warn!(?surface, stage = ?self, ?outcome, "retained input startup failed");
+    }
+}
+
 /// Borrowed startup services; the caller owns their lifetime and the deadline.
 pub struct IntervalPlaybackContext<'a> {
     pub pool: &'a DbPool,
@@ -74,6 +94,41 @@ impl PublishedIntervalSource {
         deadline: tokio::time::Instant,
         mut cancellation: oneshot::Receiver<()>,
     ) -> Result<Option<RetainedIntervalPlayback>, ItemRuntimeError> {
+        let surface = context.spawn_context.surface;
+        let mut stage = StartupStage::Request;
+        let result = self
+            .start(
+                context,
+                programme_milliseconds,
+                max_video_height,
+                deadline,
+                &mut cancellation,
+                &mut stage,
+            )
+            .await;
+        if let Err(outcome) = &result {
+            // Viewer disconnects are routine, but uncertain cleanup always matters.
+            if *outcome == ItemRuntimeError::TerminationUnconfirmed
+                || matches!(
+                    cancellation.try_recv(),
+                    Err(oneshot::error::TryRecvError::Empty)
+                )
+            {
+                stage.report(surface, *outcome);
+            }
+        }
+        result
+    }
+
+    async fn start(
+        &self,
+        context: IntervalPlaybackContext<'_>,
+        programme_milliseconds: u64,
+        max_video_height: Option<u32>,
+        deadline: tokio::time::Instant,
+        cancellation: &mut oneshot::Receiver<()>,
+        stage: &mut StartupStage,
+    ) -> Result<Option<RetainedIntervalPlayback>, ItemRuntimeError> {
         let ranges = self
             .plan
             .timeline()
@@ -85,21 +140,25 @@ impl PublishedIntervalSource {
         }
         let deadline = deadline.min(tokio::time::Instant::now() + Duration::from_secs(20));
         let request = self.request(programme_milliseconds, max_video_height)?;
-        check_startup(&mut cancellation, deadline)?;
+        check_startup(cancellation, deadline)?;
         // Child-free package/schema reads can be dropped on cancellation.
         let preflight = async {
+            *stage = StartupStage::Installation;
             let runtime = InstalledItemRuntime::load(context.pool, &self.addon_id, None).await?;
+            *stage = StartupStage::Options;
             runtime.validate_options(&self.options)?;
+            *stage = StartupStage::Command;
             runtime.retained_play_command(&request).await
         };
         let command = tokio::select! {
             biased;
-            _ = &mut cancellation => return Err(ItemRuntimeError::Failed),
+            _ = &mut *cancellation => return Err(ItemRuntimeError::Failed),
             result = tokio::time::timeout_at(deadline, preflight) =>
                 result.map_err(|_| ItemRuntimeError::Failed)??,
         };
         let input = serde_json::to_vec(&request).map_err(|_| ItemRuntimeError::InvalidRequest)?;
         let (cancel, receiver) = oneshot::channel();
+        *stage = StartupStage::Producer;
         let startup = PreparedRemoteStreamInput::start(
             &command,
             &input,
@@ -110,7 +169,7 @@ impl PublishedIntervalSource {
         tokio::pin!(startup);
         let prepared = tokio::select! {
             biased;
-            _ = &mut cancellation => {
+            _ = &mut *cancellation => {
                 let _ = cancel.send(());
                 match startup.await {
                     Ok(prepared) => prepared.cancel().await.map_err(|error| playback_error(&error))?,
@@ -120,10 +179,11 @@ impl PublishedIntervalSource {
             },
             result = &mut startup => result.map_err(|error| playback_error(&error))?,
         };
+        *stage = StartupStage::PrefixProbe;
         let metadata = async {
-            check_startup(&mut cancellation, deadline)?;
+            check_startup(cancellation, deadline)?;
             let (cancel, receiver) = oneshot::channel();
-            let probe = await_playback_stage(&mut cancellation, deadline, cancel, async {
+            let probe = await_playback_stage(cancellation, deadline, cancel, async {
                 context
                     .probe
                     .extract_retained_prefix_cancellable(prepared.prefix(), deadline, receiver)
@@ -131,30 +191,19 @@ impl PublishedIntervalSource {
                     .map_err(|_| ItemRuntimeError::Failed)
             })
             .await?;
-            check_startup(&mut cancellation, deadline)?;
-            // The v4 stream is decoded media, never a CDN locator or a second
-            // independently encoded audio stream at each cut.
-            if probe.streams.iter().any(|stream| match stream.kind {
-                ersatzrs_domain::MediaStreamKind::Video => {
-                    stream.codec.as_deref() != Some("rawvideo")
-                }
-                ersatzrs_domain::MediaStreamKind::Audio => {
-                    stream.codec.as_deref() != Some("pcm_f32le")
-                }
-                _ => true,
-            }) {
-                return Err(ItemRuntimeError::InvalidResult);
-            }
+            check_startup(cancellation, deadline)?;
+            *stage = StartupStage::Tracks;
+            validate_retained_streams(&probe)?;
             playback_metadata(&probe, None).map(|metadata| (metadata, probe))
         }
         .await;
         let ((source_video, source_audio), probe) = match metadata {
             Ok(metadata) => metadata,
             Err(error) => {
-                prepared
-                    .cancel()
-                    .await
-                    .map_err(|error| playback_error(&error))?;
+                prepared.cancel().await.map_err(|error| {
+                    *stage = StartupStage::Cleanup;
+                    playback_error(&error)
+                })?;
                 return Err(error);
             }
         };
@@ -236,6 +285,19 @@ impl PublishedIntervalSource {
             .map_err(|_| ItemRuntimeError::InvalidRequest)?;
         Ok(request)
     }
+}
+
+fn validate_retained_streams(probe: &FfprobeMediaVersion) -> Result<(), ItemRuntimeError> {
+    // The v4 stream is decoded media, never a CDN locator or a second
+    // independently encoded audio stream at each cut.
+    if probe.streams.iter().any(|stream| match stream.kind {
+        ersatzrs_domain::MediaStreamKind::Video => stream.codec.as_deref() != Some("rawvideo"),
+        ersatzrs_domain::MediaStreamKind::Audio => stream.codec.as_deref() != Some("pcm_f32le"),
+        _ => true,
+    }) {
+        return Err(ItemRuntimeError::InvalidResult);
+    }
+    Ok(())
 }
 
 fn playback_error(error: &RemoteStreamError) -> ItemRuntimeError {
@@ -472,6 +534,12 @@ mod tests {
         let extractor = FfprobeExtractor::new("nonexistent-synthetic-probe");
         let temporary = tempfile::tempdir().unwrap();
         let directory = temporary.path().join("must-not-be-created");
+        let log = temporary.path().join("startup.log");
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(std::sync::Mutex::new(std::fs::File::create(&log).unwrap()))
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
         for seek in [10_000, 10_001] {
             let (_sender, receiver) = oneshot::channel();
             let result = source
@@ -494,5 +562,17 @@ mod tests {
             }
             assert!(!directory.exists());
         }
+        let records = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(records.matches("retained input startup failed").count(), 1);
+        assert!(records.contains("stage=Request") && records.contains("outcome=InvalidRequest"));
+        assert!(!records.contains("example.test") && !records.contains("org.example"));
+        let error = RemoteStreamError::Spawn("Authorization: synthetic-private-value".into());
+        StartupStage::Producer.report(
+            crate::remote_stream::RemoteStreamSurface::MpegTs,
+            playback_error(&error),
+        );
+        let records = std::fs::read_to_string(log).unwrap();
+        assert!(records.contains("stage=Producer") && records.contains("outcome=Failed"));
+        assert!(!records.contains("Authorization") && !records.contains("synthetic-private-value"));
     }
 }

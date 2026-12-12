@@ -42,7 +42,7 @@ additions-only publication policy.
 AMM-M-01A is Complete under ADRs 0087/0088; its milestone owns the options,
 real MPEG-TS/HLS cut and cancellation evidence. Native yt-dlp replaces the
 Range adapter and remains preferred in later slices. HDR/unmapped-subtitle refusals
-remain explicit; static startup-stage diagnostics remain non-blocking debt.
+remain explicit; retained input failures log a safe startup stage.
 M-01B delivers the native Stream/Download ahead/New videos only select, with a
 visible UTC cutoff renewed on re-enabling. Published playback stays frozen;
 existing videos stream and enabled SponsorBlock applies in every mode.
@@ -65,11 +65,3 @@ discovered  = '2026-09-12'
 resolved    = false
 adr         = '0085'
 evidence    = 'Cross-review traced register_option_schema_in_tx and the unique AddonId/CapabilityId constraint. A01 preserves existing list creation on this mismatch without replacing retained defaults. Schema evolution is outside A01-A05; do not silently reinterpret published options.'
-
-[[debt]]
-id          = 'retained-input-preparation-failure-stage'
-description = 'Identify the failing retained-input startup stage without exposing provider URLs, headers or raw diagnostics.'
-discovered  = '2026-09-06'
-resolved    = false
-adr         = '0087'
-evidence    = 'Historical adapter HLS and the first native real-host probe expose only a generic item-operation failure. PublishedIntervalSource and package error mapping still collapse distinct startup stages. A bounded native-only diagnostic identifies the new native failure as the 4 MiB output limit rejecting valid 7.1 MB metadata; the focused limit/codec-label fix allows the actual native baseline to pass. That diagnosis does not establish the old adapter cause or implement safe stage reporting. Preserve a minimal static stage/outcome without raw provider fields when closing this debt.'

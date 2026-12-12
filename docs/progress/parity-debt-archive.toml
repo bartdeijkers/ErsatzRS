@@ -3822,6 +3822,21 @@ evidence    = '`load_hls_work_ahead_limit`, `load_channel_slug_seconds`, `load_c
 resolved    = true
 
 [[debt]]
+feature     = 'addon-metadata-management'
+id          = 'retained-input-preparation-failure-stage'
+description = 'Identify the failing retained-input startup stage without exposing provider URLs, headers or raw diagnostics.'
+discovered  = '2026-09-06'
+resolved    = true
+adr         = '0087'
+evidence    = 'Historical adapter HLS and the first native real-host probe expose only a generic item-operation failure. PublishedIntervalSource and package error mapping still collapse distinct startup stages. A bounded native-only diagnostic identifies the new native failure as the 4 MiB output limit rejecting valid 7.1 MB metadata; the focused limit/codec-label fix allows the actual native baseline to pass. That diagnosis does not establish the old adapter cause or implement safe stage reporting. Preserve a minimal static stage/outcome without raw provider fields when closing this debt.'
+resolution  = '''
+PublishedIntervalSource records the playback surface, startup stage and
+closed host outcome on failure. Tests capture request and installation
+failures, a redacted producer error, EOF and ordinary cancellation. The
+historical adapter incident remains unattributed.
+'''
+
+[[debt]]
 feature     = 'scanner'
 id = 'ucu16-provider-quoted-numbers'
 description = 'Jellyfin and Emby library responses with quoted numeric record counts or production years cannot be decoded as typed Rust integers.'

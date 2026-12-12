@@ -33,6 +33,7 @@ release section when tagging a release.
 - When a configured executable cannot be found, checking or enabling an add-on identifies the affected setting and explains how to correct the path on the server.
 - Add-on lists count blocked items separately from list-wide issues and explain why preparation checks a saved revision again after publication.
 - Browsers revalidate the admin JavaScript and WebAssembly files together after an upgrade to keep interactive controls working.
+- When playback with excluded intervals fails to start, logs identify the playback surface, failing step and host outcome without exposing source addresses, headers or subprocess output.
 - Fixed attaching a published jukebox to a channel with the default request theme or a custom request alert.
 
 - Jellyfin and Emby library scans now accept quoted record counts and production years, including camelCase responses.
