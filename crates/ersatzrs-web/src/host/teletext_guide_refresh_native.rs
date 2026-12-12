@@ -105,14 +105,45 @@ impl GuideRefreshNativeError {
         }
     }
 }
+// A review stops further claims until explicit publication. Keep the same
+// timeout and admission classifications as manual authoring in every stage.
+impl From<super::teletext_channel_documents::ChannelTeletextDocumentEncodingError>
+    for GuideRefreshNativeError
+{
+    fn from(
+        error: super::teletext_channel_documents::ChannelTeletextDocumentEncodingError,
+    ) -> Self {
+        Self::from_authoring(&super::teletext_authoring::channel_error(error))
+    }
+}
+
+impl From<super::teletext_generations::NativeTeletextGenerationError> for GuideRefreshNativeError {
+    fn from(error: super::teletext_generations::NativeTeletextGenerationError) -> Self {
+        Self::from_authoring(&super::teletext_authoring::generation_error(error))
+    }
+}
+
+impl From<ersatzrs_ffmpeg::teletext::TeletextResourceLifecycleError> for GuideRefreshNativeError {
+    fn from(error: ersatzrs_ffmpeg::teletext::TeletextResourceLifecycleError) -> Self {
+        super::teletext_generations::NativeTeletextGenerationError::from(error).into()
+    }
+}
+
 impl From<GuideRefreshEditorialError> for GuideRefreshNativeError {
     fn from(error: GuideRefreshEditorialError) -> Self {
         match error {
             GuideRefreshEditorialError::TimedOut => Self::TimedOut,
             GuideRefreshEditorialError::Worker => Self::WorkerFailed,
             GuideRefreshEditorialError::Storage => Self::Unavailable,
-            GuideRefreshEditorialError::NeedsReview(_)
-            | GuideRefreshEditorialError::Authentication(_) => Self::NeedsReview,
+            GuideRefreshEditorialError::Authentication(error) => {
+                use super::teletext_editorial_designs::NativeTeletextEditorialImportError;
+                match *error {
+                    NativeTeletextEditorialImportError::TimedOut => Self::TimedOut,
+                    NativeTeletextEditorialImportError::WorkerFailed => Self::WorkerFailed,
+                    _ => Self::NeedsReview,
+                }
+            }
+            GuideRefreshEditorialError::NeedsReview(_) => Self::NeedsReview,
         }
     }
 }
@@ -508,8 +539,7 @@ fn fingerprint(
         }
     };
     let compiled =
-        super::teletext_guide_generations::fingerprint(service, qualification, role, deadline)
-            .map_err(|_| GuideRefreshNativeError::NeedsReview)?;
+        super::teletext_guide_generations::fingerprint(service, qualification, role, deadline)?;
     let mut hash = Sha256::new();
     hash.update(b"ErsatzRS.Teletext.GuideRuntimeSnapshot.v1\0");
     hash.update(TELETEXT_GUIDE_RUNTIME_SNAPSHOT_VERSION.to_be_bytes());
@@ -534,4 +564,58 @@ pub(super) fn digest(bytes: &[u8]) -> String {
         let _ = write!(value, "{byte:02x}");
     }
     value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        GuideRefreshEditorialError, GuideRefreshNativeError as Error,
+        TeletextGuideRefreshFailure as Failure,
+    };
+    use crate::host::{
+        teletext_channel_documents::ChannelTeletextDocumentEncodingError as Encoding,
+        teletext_designs::NativeTeletextDesignError,
+        teletext_editorial_designs::NativeTeletextEditorialImportError as Import,
+        teletext_editorial_effects::{
+            TeletextEditorialEffectsError, TeletextEditorialEffectsFailure as Effects,
+        },
+        teletext_generations::NativeTeletextGenerationError as Generation,
+        teletext_work::TeletextWorkError,
+    };
+    use ersatzrs_ffmpeg::teletext::TeletextResourceLifecycleError as Lifecycle;
+
+    #[test]
+    fn refresh_transient_failures_stay_retryable_but_protected_content_needs_review() {
+        let editorial = |reason| {
+            Error::from(GuideRefreshEditorialError::from(
+                TeletextEditorialEffectsError {
+                    page: None,
+                    position: None,
+                    reason,
+                },
+            ))
+        };
+        let auth = |error| Error::from(GuideRefreshEditorialError::Authentication(Box::new(error)));
+        for error in [
+            Error::from(Encoding::TimedOut),
+            Error::from(Encoding::WorkerFailed),
+            Error::from(Encoding::Work(TeletextWorkError::Saturated)),
+            Error::from(Lifecycle::TimedOut),
+            Error::from(Generation::Design(NativeTeletextDesignError::TimedOut)),
+            auth(Import::TimedOut),
+            auth(Import::WorkerFailed),
+            editorial(Effects::TimedOut),
+        ] {
+            assert_eq!(error.failure(), Failure::PreparationFailed, "{error:?}");
+        }
+        for error in [
+            Error::from(Encoding::Association),
+            Error::from(Lifecycle::Budget),
+            Error::from(Generation::ArtifactMismatch),
+            auth(Import::Association),
+            editorial(Effects::ProtectedStructure),
+        ] {
+            assert_eq!(error.failure(), Failure::NeedsReview, "{error:?}");
+        }
+    }
 }

@@ -201,9 +201,7 @@ pub(super) fn compile(
     } else {
         fresh
     };
-    service
-        .with_resource_lifecycle_variants(deadline)
-        .map_err(|_| Error::NeedsReview)
+    Ok(service.with_resource_lifecycle_variants(deadline)?)
 }
 
 fn encode(
@@ -259,8 +257,7 @@ fn encode(
         deadline,
         decoded.region,
         policy,
-    )
-    .map_err(|_| Error::NeedsReview)?;
+    )?;
     Error::check_deadline(deadline)?;
     original.encoded.ok_or(Error::NeedsReview)
 }
