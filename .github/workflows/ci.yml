@@ -698,6 +698,14 @@ jobs:
     needs: [preflight, fmt]
     if: ${{ always() && !cancelled() && !inputs.audit_only && needs.preflight.outputs.lane != 'light' && (needs.fmt.result == 'success' || inputs.test_only || inputs.next_engine_only || (inputs.teletext_only && inputs.teletext_only != 'none') || (inputs.browser_only && inputs.browser_only != 'none')) }}
     runs-on: ${{ fromJSON((inputs.runner == 'github-hosted' || needs.preflight.outputs.pool == 'github-hosted') && '"ubuntu-24.04"' || '["self-hosted","Linux","X64"]') }}
+    # The two self-hosted runners share one memory budget. A single
+    # archive can compile the web library and its test harness together.
+    # Queue producers before runner allocation. Verification reuses both
+    # artifacts without compiling, and hosted runners have separate memory.
+    concurrency:
+      group: ersatzrs-build-${{ (inputs.reuse_artifacts || inputs.runner == 'github-hosted' || needs.preflight.outputs.pool == 'github-hosted') && format('isolated-{0}-{1}', github.run_id, github.run_attempt) || 'self-hosted' }}
+      queue: max
+      cancel-in-progress: false
     timeout-minutes: 120
     outputs:
       rust_artifact: ${{ steps.identity.outputs.rust_artifact }}
@@ -709,8 +717,7 @@ jobs:
       rust_source_sha: ${{ steps.reuse.outputs.rust_source_sha || github.sha }}
       web_source_sha: ${{ steps.reuse.outputs.web_source_sha || github.sha }}
     env:
-      # Kether V (Ryzen 9 5900X, 24 threads, 64 GB) hosts both self-hosted
-      # runners: 6 jobs each leaves half the threads free when both build.
+      # Keep parallelism within the single active self-hosted producer.
       CARGO_BUILD_JOBS: ${{ (inputs.runner == 'github-hosted' || needs.preflight.outputs.pool == 'github-hosted') && '4' || '6' }}
       CARGO_PROFILE_TEST_DEBUG: "0"
       RUSTFLAGS: ${{ (inputs.runner == 'github-hosted' || needs.preflight.outputs.pool == 'github-hosted') && '-C link-arg=-fuse-ld=lld' || '' }}

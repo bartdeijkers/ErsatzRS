@@ -1901,6 +1901,32 @@ class FocusedAuditSelection(unittest.TestCase):
         self.assertIn("CI_REUSE_ARTIFACTS: ${{ inputs.reuse_artifacts }}", self.workflow)
         self.assertIn("REUSE_ARTIFACTS: ${{ inputs.reuse_artifacts }}", self.jobs["build"])
 
+    def test_shared_build_queue_preserves_waiters_and_isolates_reuse_and_hosted_jobs(self):
+        build = self.jobs["build"].split("    steps:", 1)[0]
+        self.assertRegex(build, r"(?m)^    concurrency:$")
+        self.assertRegex(build, r"(?m)^      queue: max$")
+        self.assertRegex(build, r"(?m)^      cancel-in-progress: false$")
+        group = re.search(r"^      group: (.+)$", build, re.M)[1]
+        prefix, expression = group.split("${{", 1)
+        self.assertEqual(prefix, "ersatzrs-build-")
+        expression = expression.removesuffix("}}").strip().replace("&&", " and ").replace("||", " or ")
+
+        def key(run, attempt, runner="", pool="", reuse=""):
+            return prefix + str(eval(expression, {"__builtins__": {}}, {
+                "inputs": Outputs(runner=runner, reuse_artifacts=reuse),
+                "needs": preflight(pool=pool),
+                "github": Outputs(run_id=run, run_attempt=attempt, ref=f"ref-{run}", workflow=f"workflow-{run}"),
+                "format": lambda text, *args: text.format(*args),
+            }))
+
+        shared = key(1, 1)
+        self.assertEqual(shared, key(2, 1, runner="self-hosted"))
+        self.assertEqual(shared, key(3, 2, pool="self-hosted"))
+        for inputs in (dict(runner="github-hosted"), dict(pool="github-hosted"), dict(reuse="manifest")):
+            keys = {key(run, attempt, **inputs) for run in (1, 2) for attempt in (1, 2)}
+            self.assertEqual(len(keys), 4)
+            self.assertNotIn(shared, keys)
+
     def test_runner_pool_falls_back_to_github_hosted(self):
         runs_on = {name: re.search(r"^    runs-on: (.+)$", body, re.M)[1]
                    for name, body in self.jobs.items() if name != "preflight"
