@@ -84,6 +84,14 @@ async fn error_card_case(
     } else {
         None
     };
+    // Next rewrites the same ASS file for successive fallback segments.
+    // Killing the writer first can leave an empty file even after the
+    // completed HLS segment has decoded with a visible error card.
+    let card = if enabled && observation.is_ok() {
+        Some(snapshot_error_card(&output).await)
+    } else {
+        None
+    };
     process.stop().await.unwrap();
     let pixels = observation.expect("complete fallback segment must be produced");
     assert_eq!(pixels.len(), 320 * 60 * 3);
@@ -111,9 +119,9 @@ async fn error_card_case(
             white > 20,
             "fallback error must be burned, including Convert mode"
         );
-        let card = tokio::fs::read_to_string(output.join("fallback.ass"))
-            .await
-            .unwrap();
+        let card = card
+            .unwrap()
+            .expect("complete fallback card before worker shutdown");
         if failed_media {
             assert!(
                 card.contains("playout item synthetic-failed-item failed to transcode"),
@@ -129,6 +137,43 @@ async fn error_card_case(
         );
         assert!(!output.join("fallback.ass").exists());
     }
+}
+
+async fn snapshot_error_card(output: &Path) -> std::io::Result<String> {
+    let path = output.join("fallback.ass");
+    timeout(Duration::from_secs(2), async {
+        loop {
+            let card = tokio::fs::read_to_string(&path).await?;
+            // Only wait for a complete write. A complete card with the wrong
+            // message must reach the original content assertion immediately.
+            if card.ends_with('\n')
+                && card
+                    .lines()
+                    .next_back()
+                    .is_some_and(|line| line.starts_with("Dialogue: "))
+            {
+                return Ok(card);
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .map_err(|_| std::io::Error::from(std::io::ErrorKind::TimedOut))?
+}
+
+#[tokio::test]
+async fn fallback_card_snapshot_survives_truncation_and_keeps_unexpected_text() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("fallback.ass");
+    tokio::fs::write(&path, b"").await.unwrap();
+    let read = snapshot_error_card(root.path());
+    tokio::pin!(read);
+    assert!(timeout(Duration::from_millis(50), &mut read).await.is_err());
+    let card = "[Events]\nDialogue: unexpected reason\n";
+    tokio::fs::write(&path, card).await.unwrap();
+    let snapshot = read.await.unwrap();
+    tokio::fs::write(&path, b"").await.unwrap();
+    assert_eq!(snapshot, card);
 }
 
 async fn write_error_playout(root: &Path, playout: &Path, failed_media: bool) {
