@@ -63,6 +63,14 @@ source/runtime identities, failed history and acceptance receipts.
 """
 
 [[debt]]
+id = 'ucu18-next-canvas-codec'
+description = 'At the Next v0.2.11 candidate rebase, prove that the released Next still decodes the ErsatzRS FFV1/BGRA/NUT graphics canvas, or switch the canvas renderer and its probe hints to QOI/RGBA/image2pipe as upstream did.'
+discovered = '2026-12-12'
+adr = '0105'
+evidence = 'Upstream ErsatzTV ef6475a1 (row 334) announces the Next canvas source as image2pipe/qoi/rgba and writes QOI frames from its graphics engine. ErsatzRS keeps its FFmpeg canvas producer with self-consistent FFV1/NUT probe hints (ADR 0105); only released Next builds are adopted, so the check belongs to the Next v0.2.11 qualification.'
+resolved = false
+
+[[debt]]
 id = 'ucu18-next-probe-error-health'
 description = 'Check whether ErsatzRS Health includes the Next accel/encoder probe error in software-encode warnings, as upstream HardwareAccelerationHealthCheck does since 575e83b5, and port the message detail if it is missing.'
 discovered = '2026-12-02'
