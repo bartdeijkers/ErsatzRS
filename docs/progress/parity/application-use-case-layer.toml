@@ -27,13 +27,10 @@ The core PlayoutRepository now returns a typed active playback result for
 direct IPTV, HLS and preview. Infrastructure owns the lookup, validation and
 mirror offset. Transport still resolves the runtime provider after the read.
 ARCHITECTURE.md records the scheduling engines in core and durable work in
-the scheduler. Extending the architecture ratchet to transport remains open.
+the scheduler. HLS, M3U and XMLTV obtain channel listing metadata
+from infrastructure. Architecture lint now follows production modules from
+transport/mod.rs including HDHomeRun and IPTV. It rejects direct SQL and
+row decoding patterns and enforces exact pool-use counts per file. Existing
+pool references for runtime services remain visible in the baseline. This
+guard does not complete their migration.
 '''
-
-[[debt]]
-id          = 'architecture-lint-omits-transport-adapters'
-description = 'P2: Extend architecture-lint coverage to transport adapters so raw SQL, persisted-row decoding, and raw pool access cannot re-enter IPTV or HDHomeRun code without failing the architecture gate.'
-discovered  = '2026-09-02'
-adr         = '0051'
-evidence    = '`xtask/src/architecture_lint.rs` limits the audited web roots to `crates/ersatzrs-web/src/admin` and `crates/ersatzrs-web/src/api`, so the production query in `transport/iptv/stream.rs` is a current false negative. Closure requires transport-tree coverage with adversarial tests for qualified, renamed, glob-imported, executor, raw-SQL, row-decode-default, and raw-pool forms, plus a zero or ratcheted baseline that cannot grow.'
-resolved    = false

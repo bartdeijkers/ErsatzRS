@@ -7,6 +7,27 @@
 # it. When a debt is resolved, move its entry here (see the update-parity skill).
 
 [[debt]]
+feature = 'application-use-case-layer'
+id          = 'architecture-lint-omits-transport-adapters'
+description = 'P2: Extend architecture-lint coverage to transport adapters so raw SQL, persisted-row decoding, and raw pool access cannot re-enter IPTV or HDHomeRun code without failing the architecture gate.'
+discovered  = '2026-09-02'
+adr         = '0051'
+evidence    = '`xtask/src/architecture_lint.rs` limits the audited web roots to `crates/ersatzrs-web/src/admin` and `crates/ersatzrs-web/src/api`, so the production query in `transport/iptv/stream.rs` is a current false negative. Closure requires transport-tree coverage with adversarial tests for qualified, renamed, glob-imported, executor, raw-SQL, row-decode-default, and raw-pool forms, plus a zero or ratcheted baseline that cannot grow.'
+resolved    = true
+resolution = '''
+The production transport module walk caught two streaming-spec queries and
+the channel-logo query. Their projections now live in infra/channel_listings.
+The existing query and executor visitor now rejects these patterns in transport,
+alongside typed/literal row reads, row imports and defaulted row decoding.
+Tests cover renamed, qualified, glob and raw SQL, executor calls, renamed
+pools, test-only paths and per-file increases and reductions. Direct SQL and
+row defaults have no transport allowance. Only existing raw pool access has
+a new transport-specific ratchet (77 initial uses in 13 files). The admin
+and API budgets stay at zero. Verified playlist and guide tests, matched
+server/site, smoke and TSDuck in the combined recovery checkout.
+'''
+
+[[debt]]
 feature     = 'addon-host-boundary'
 id          = 'host-contains-provider-availability-vocabulary'
 description = 'Remove the yt-dlp-specific availability tokens (`public`, `unlisted`, `private`, `premium_only`, `subscriber_only`, `needs_auth`) from the host and accept only `available`, `unavailable`, and `unknown`. Normalize inside the yt-dlp package on both POSIX and Windows first, then delete the duplicated deserializer and reject unrecognized tokens instead of silently coercing them to `unknown`.'

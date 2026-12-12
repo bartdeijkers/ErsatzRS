@@ -40,8 +40,9 @@ admin SQL constructors, raw admin-pool consumers, error-to-default loaders,
 and row-decode defaults. The active IPTV query and persisted
 row decoding now live in the playout repository. IPTV, HLS and preview use
 the same storage-neutral selection. The architecture overview places the
-playout engines in core and the durable worker in the scheduler. Extending
-the admin and API ratchet to transport remains open.
+playout engines in core and the durable worker in the scheduler. Transport adapters now
+participate in the ratchet. Existing raw pool references are tracked per
+file until their owning runtime services can move behind ports.
 
 ## Context
 
@@ -112,6 +113,13 @@ and as part of `cargo xtask parity-check`. The gate:
   valid data; and
 - counts `try_get(...).unwrap_or*` row decoding that invents values after
   persisted-data failures.
+
+Transport coverage starts at `transport/mod.rs` and follows production
+module declarations, including explicit path attributes. Test-only module
+declarations exclude their fixture subtrees. Direct SQL and persisted-row
+read patterns have zero allowance. The `raw_transport_pool` table tracks
+existing pool accesses under paths relative to the transport root.
+The admin and API budgets are independent.
 
 The baseline-aware source-pattern rules use exact per-file counts in
 `.architecture-lint-baseline.toml`. A new file, an increase, or a stale count

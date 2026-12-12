@@ -11,6 +11,8 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use syn::{parse::Parser, spanned::Spanned, visit::Visit};
 
+mod transport;
+
 const DEFAULT_BASELINE: &str = ".architecture-lint-baseline.toml";
 const APP_MANIFEST: &str = "crates/ersatzrs-app/Cargo.toml";
 const APP_SOURCE: &str = "crates/ersatzrs-app/src/lib.rs";
@@ -96,7 +98,8 @@ fn run_inner(opts: &Opts) -> Result<()> {
     check_provider_availability_vocabulary_boundary(workspace)?;
     check_official_addon_id_boundary(workspace)?;
     check_provider_neutral_media_pages(workspace)?;
-    let counts = scan_admin_trees(workspace)?;
+    let mut counts = scan_admin_trees(workspace)?;
+    counts.raw_transport_pool = transport::scan(workspace)?;
 
     if opts.print_baseline {
         let rendered = toml::to_string_pretty(&counts).context("render architecture baseline")?;
@@ -125,9 +128,10 @@ fn run_inner(opts: &Opts) -> Result<()> {
     }
 
     println!(
-        "architecture-lint: passed ({} direct admin SQL call(s), {} raw admin pool access(es), {} server-error default loader(s), {} row-decode default(s) ratcheted)",
+        "architecture-lint: passed ({} direct admin SQL call(s), {} raw admin pool access(es), {} raw transport pool access(es), {} server-error default loader(s), {} row-decode default(s) ratcheted)",
         counts.direct_admin_sql.values().sum::<usize>(),
         counts.raw_admin_pool.values().sum::<usize>(),
+        counts.raw_transport_pool.values().sum::<usize>(),
         counts.server_error_to_default.values().sum::<usize>(),
         counts.row_decode_default.values().sum::<usize>()
     );
@@ -918,6 +922,7 @@ fn collect_dependency_tables(
 struct DebtCounts {
     direct_admin_sql: BTreeMap<String, usize>,
     raw_admin_pool: BTreeMap<String, usize>,
+    raw_transport_pool: BTreeMap<String, usize>,
     server_error_to_default: BTreeMap<String, usize>,
     row_decode_default: BTreeMap<String, usize>,
 }
@@ -983,6 +988,7 @@ struct AdminDebtVisitor {
     raw_admin_pool: usize,
     server_error_to_default: usize,
     row_decode_default: usize,
+    raw_row_access: bool,
     imports: SqlxImports,
 }
 
@@ -993,6 +999,7 @@ impl AdminDebtVisitor {
             raw_admin_pool: 0,
             server_error_to_default: 0,
             row_decode_default: 0,
+            raw_row_access: false,
             imports,
         }
     }
@@ -1046,8 +1053,16 @@ impl<'ast> Visit<'ast> for AdminDebtVisitor {
     }
 
     fn visit_type_path(&mut self, ty: &'ast syn::TypePath) {
-        if is_raw_pool_type_path(&ty.path) {
+        if is_raw_pool_type_path(&ty.path, &self.imports) {
             self.raw_admin_pool += 1;
+        }
+        if ty.path.segments.last().is_some_and(|segment| {
+            matches!(
+                segment.ident.to_string().as_str(),
+                "DbRow" | "SqliteRow" | "PgRow" | "MySqlRow"
+            )
+        }) {
+            self.raw_row_access = true;
         }
         syn::visit::visit_type_path(self, ty);
     }
@@ -1071,6 +1086,17 @@ impl<'ast> Visit<'ast> for AdminDebtVisitor {
         {
             self.server_error_to_default += 1;
         }
+        // Session registries also expose try_get(channel_number). Match
+        // typed column reads and literal columns without flagging lookups.
+        if expression.method == "try_get"
+            && (expression.turbofish.is_some()
+                || expression
+                    .args
+                    .first()
+                    .is_some_and(|arg| matches!(arg, syn::Expr::Lit(_))))
+        {
+            self.raw_row_access = true;
+        }
         if is_row_decode_default(expression) {
             self.row_decode_default += 1;
         }
@@ -1085,7 +1111,7 @@ impl<'ast> Visit<'ast> for AdminDebtVisitor {
     }
 }
 
-fn is_raw_pool_type_path(path: &syn::Path) -> bool {
+fn is_raw_pool_type_path(path: &syn::Path, imports: &SqlxImports) -> bool {
     let Some(last) = path.segments.last() else {
         return false;
     };
@@ -1096,11 +1122,14 @@ fn is_raw_pool_type_path(path: &syn::Path) -> bool {
     ) {
         return true;
     }
+    if path.segments.len() == 1 {
+        return imports.pool_names.contains(&name) || (name == "Pool" && imports.glob_imported);
+    }
     name == "Pool"
         && path
             .segments
             .first()
-            .is_some_and(|segment| segment.ident == "sqlx")
+            .is_some_and(|segment| imports.crate_names.contains(&segment.ident.to_string()))
 }
 
 fn is_result_default_method(name: &str) -> bool {
@@ -1300,6 +1329,8 @@ struct SqlxImports {
     query_names: BTreeSet<String>,
     query_builder_names: BTreeSet<String>,
     executor_names: BTreeSet<String>,
+    pool_names: BTreeSet<String>,
+    row_imported: bool,
     glob_imported: bool,
 }
 
@@ -1349,6 +1380,20 @@ fn collect_sqlx_use_tree(
     sqlx_depth: Option<usize>,
     imports: &mut SqlxImports,
 ) {
+    let source = match tree {
+        syn::UseTree::Name(name) => Some(&name.ident),
+        syn::UseTree::Rename(rename) => Some(&rename.ident),
+        _ => None,
+    };
+    if source.is_some_and(|id| {
+        (sqlx_depth.is_some() && id == "Row")
+            || matches!(
+                id.to_string().as_str(),
+                "DbRow" | "SqliteRow" | "MySqlRow" | "PgRow"
+            )
+    }) {
+        imports.row_imported = true;
+    }
     match tree {
         syn::UseTree::Path(path) => {
             let next_depth = match sqlx_depth {
@@ -1368,6 +1413,17 @@ fn collect_sqlx_use_tree(
         }
         syn::UseTree::Name(name) if sqlx_depth == Some(0) && name.ident == "Executor" => {
             imports.executor_names.insert(name.ident.to_string());
+        }
+        syn::UseTree::Rename(rename)
+            if matches!(
+                rename.ident.to_string().as_str(),
+                "DbPool" | "SqlitePool" | "PgPool" | "MySqlPool"
+            ) || (sqlx_depth == Some(0) && rename.ident == "Pool") =>
+        {
+            imports.pool_names.insert(rename.rename.to_string());
+        }
+        syn::UseTree::Name(name) if sqlx_depth == Some(0) && name.ident == "Pool" => {
+            imports.pool_names.insert(name.ident.to_string());
         }
         syn::UseTree::Rename(rename) if sqlx_depth.is_none() && rename.ident == "sqlx" => {
             imports.crate_names.insert(rename.rename.to_string());
@@ -1534,6 +1590,12 @@ fn compare_counts(current: &DebtCounts, baseline: &DebtCounts) -> Vec<String> {
         "raw-admin-pool",
         &current.raw_admin_pool,
         &baseline.raw_admin_pool,
+        &mut problems,
+    );
+    compare_rule(
+        "raw-transport-pool",
+        &current.raw_transport_pool,
+        &baseline.raw_transport_pool,
         &mut problems,
     );
     compare_rule(

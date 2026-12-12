@@ -52,6 +52,7 @@ release section when tagging a release.
   built-in scripts are updated at startup.
 ### Changed
 
+- Architecture checks now cover production IPTV and HDHomeRun modules. They reject direct SQL and row decoding patterns and prevent increases to per-file database pool usage.
 - Channel logo, resolution and codec lookups for HLS, M3U and XMLTV now share infrastructure projections. Existing generated logo and playlist fallbacks are unchanged.
 - Direct IPTV, HLS and playback preview now share a typed playout lookup. It preserves delayed mirror times and pinned audio and subtitle tracks, and reports malformed remote flags before starting a provider.
 - Clean installations now offer X-Ray Trivia 0.2.0 from the bundled official v0.15.0 repository for cast and trivia pages without enabling unknown sources.
