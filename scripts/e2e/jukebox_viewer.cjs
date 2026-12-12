@@ -10,13 +10,19 @@ const guideAddonId = "org.ersatzrs.addon.tvguide-teletext";
 const [baseURL, publicURL, bundle, dbPath] = process.argv.slice(2);
 
 async function hydrated(page, path) {
-  assert.equal((await page.goto(path)).status(), 200);
+  if (path) assert.equal((await page.goto(path)).status(), 200);
   await page.waitForFunction(() => window.__ersatzrs_hydrated === true, undefined, { timeout: 30000 })
     .catch(error => { throw new Error(`Hydration failed on ${path}: ${error.message}`); });
 }
 
 async function confirm(page, name) {
-  await page.locator(`#${name}`).getByRole("button", { name: "Confirm", exact: true }).click();
+  // Both actions reload the page. The next button is visible in the server
+  // response before its click handler has attached.
+  await Promise.all([
+    page.waitForEvent("framenavigated", { predicate: frame => frame === page.mainFrame(), timeout: 30000 }),
+    page.locator(`#${name}`).getByRole("button", { name: "Confirm", exact: true }).click(),
+  ]);
+  await hydrated(page);
 }
 
 async function install(page) {
@@ -58,10 +64,15 @@ async function form(page, route, fields, status) {
 
 async function publishedCodes(page, channel) {
   assert.equal((await page.goto(`/jukebox/watch/${channel}`)).status(), 200);
-  return page.locator("main li").allTextContents();
+  return page.locator("#codes .jb-entry").evaluateAll(rows => rows.map(row =>
+    row.querySelector(".jb-entry-code").textContent + " " + row.querySelector(".jb-entry-title").textContent
+  ));
 }
 
 async function submission(page, code) {
+  await page.locator("#jb-code").fill(code);
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(page.locator(".jb-confirm-code")).toHaveText(code);
   return {
     code,
     generation: await page.locator('input[name="generation"]').inputValue(),
@@ -73,7 +84,7 @@ async function saveAdminForm(page, editor) {
   const action = await editor.getAttribute("action");
   const response = page.waitForResponse(reply =>
     reply.request().method() === "POST" && new URL(reply.url()).pathname === action);
-  await editor.getByRole("button", { name: /save|assign/i }).first().click();
+  await editor.getByRole("button", { name: /save|assign|rearrange occupied codes/i }).first().click();
   assert.equal((await response).status(), 303, action);
 }
 
@@ -177,6 +188,8 @@ async function verifyArtistRepertoire(admin, viewer, db) {
     await dialog.locator("select").selectOption(String(id));
     await dialog.getByRole("button", { name: "Add To Collection", exact: true }).click();
     await expect(dialog).toHaveCount(0);
+    // The modal closes before the write. Its success toast identifies the saved target.
+    await expect(admin.locator(`a[href="/media/collections/${id}"]`)).toBeVisible();
     assert.deepEqual(members.all(id).map(row => row.MediaItemId), [11, 12]);
   }
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM JukeboxEdition WHERE CollectionId=?").get(id).n, 0);
@@ -184,8 +197,8 @@ async function verifyArtistRepertoire(admin, viewer, db) {
   await form(admin, "/admin-api/channels/2/jukebox/save", { collection_id: String(id) }, 303);
   const codes = await publishedCodes(viewer, 2);
   assert.equal(codes.length, 2);
-  assert.ok(codes.some(line => line.includes("Request clip")));
-  assert.ok(codes.some(line => line.includes("Second clip")));
+  assert.ok(codes.some(line => line.includes("Request")));
+  assert.ok(codes.some(line => line.includes("Second")));
   assert.equal(new Set(codes.map(line => line.slice(0, 3))).size, 2);
   console.log("Created a repertoire, added the artist twice before publication and verified a unique public code for each clip.");
 }
@@ -215,7 +228,7 @@ async function verifyViewer(browser, admin) {
     assert.equal((await admin.goto("/channels/1/jukebox")).status(), 200);
     await expect(admin.locator(`a[href="${new URL(path, publicURL).href}"]`)).toBeVisible();
     const before = await publishedCodes(first, 1);
-    assert.deepEqual(before, ["001 Request clip"]);
+    assert.deepEqual(before, ["001 Request"]);
     assert.deepEqual(await publishedCodes(second, 2), before);
     const morningForm = await submission(first, "001");
     await enableJukeboxTeletext(admin, db);
@@ -228,7 +241,7 @@ async function verifyViewer(browser, admin) {
       VALUES (10,12,datetime('now','-1 minute'),datetime('now','+1 minute'),'00:00:00','00:00:12',0,0,0,?)`)
       .run(JSON.stringify({ CollectionType: 0, CollectionId: 20 }));
     try {
-      assert.deepEqual(await publishedCodes(first, 1), ["001 Second clip"]);
+      assert.deepEqual(await publishedCodes(first, 1), ["001 Second"]);
       assert.deepEqual(await publishedCodes(second, 2), before);
       const eveningForm = await submission(first, "001");
       await hydrated(admin, "/channels/1/teletext");
@@ -257,7 +270,7 @@ async function verifyViewer(browser, admin) {
     await form(admin, publish, edition, 303);
     await form(first, path, stale, 409);
     const refreshed = await publishedCodes(first, 1);
-    assert.deepEqual(refreshed, ["001 Request clip", "005 Second clip"]);
+    assert.deepEqual(refreshed, ["001 Request", "005 Second"]);
     assert.deepEqual(await publishedCodes(second, 2), refreshed);
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM JukeboxRequest WHERE JukeboxCollectionId=10").get().n, 0);
     console.log("Both channels retained 001, skipped reserved 002–004 and gained 005. The host refused the stale edition.");
@@ -267,10 +280,10 @@ async function verifyViewer(browser, admin) {
     const single = admin.locator("#edit-clip");
     await single.locator('[name="start"]').fill("2");
     await saveAdminForm(admin, single);
-    assert.deepEqual(await publishedCodes(first, 1), ["001 Request clip", "002 Second clip"]);
+    assert.deepEqual(await publishedCodes(first, 1), ["001 Request", "002 Second"]);
     for (const [destination, expected] of [
-      ["1", ["001 Second clip", "002 Request clip"]],
-      ["2", ["001 Request clip", "002 Second clip"]],
+      ["1", ["001 Second", "002 Request"]],
+      ["2", ["001 Request", "002 Second"]],
     ]) {
       await admin.locator('a[href*="clip=12#edit-clip"]').click();
       await single.locator('[name="start"]').fill(destination);
@@ -280,6 +293,25 @@ async function verifyViewer(browser, admin) {
       assert.deepEqual(await publishedCodes(second, 2), expected);
     }
     console.log("The occupied-code control swapped both clips on both channels and reversed the swap.");
+    // A pasted mapping is one edit of the shared edition. Invalid destinations
+    // must not change even the first row or invalidate the current generation.
+    const moves = admin.locator('form:has(#clip-code-moves)');
+    const generation = await moves.locator('[name="generation"]').inputValue();
+    for (const [mapping, expected, rejected] of [
+      ["001 002\n002 002", ["001 Request", "002 Second"], true],
+      ["001\t002\n002\t001", ["001 Second", "002 Request"]],
+      ["002 001\n001 002", ["001 Request", "002 Second"]],
+    ]) {
+      await admin.locator('#clip-codes details summary').click();
+      await moves.locator("textarea").fill(mapping);
+      await saveAdminForm(admin, moves);
+      if (rejected) {
+        await expect(admin.getByText(/No codes changed/)).toBeVisible();
+        await expect(moves.locator('[name="generation"]')).toHaveValue(generation);
+      }
+      assert.deepEqual(await publishedCodes(first, 1), expected);
+      assert.deepEqual(await publishedCodes(second, 2), expected);
+    }
     await admin.locator('#clip-codes a[href*="select=all"]').click();
     const bulk = admin.locator('#clip-codes form[action$="/renumber"]').last();
     assert.equal(await bulk.locator('[name="media_id"]:checked').count(), 2);
@@ -287,7 +319,7 @@ async function verifyViewer(browser, admin) {
     await saveAdminForm(admin, bulk);
     assert.deepEqual(db.prepare("SELECT MediaItemId FROM CollectionItem WHERE CollectionId=10 ORDER BY MediaItemId").all().map(row => row.MediaItemId), [11, 12]);
     const after = await publishedCodes(first, 1);
-    assert.deepEqual(after, ["003 Request clip", "004 Second clip"]);
+    assert.deepEqual(after, ["003 Request", "004 Second"]);
     await form(admin, publish, edition, 303);
     assert.deepEqual(await publishedCodes(first, 1), after);
     assert.deepEqual(await publishedCodes(second, 2), after);
@@ -299,12 +331,14 @@ async function verifyViewer(browser, admin) {
     assert.notEqual(await saveTeletextEdition(admin, db, fresh.generation), firstTeletextEdition);
     console.log("Saving the empty Atlas layout again accepted a new teletext edition with the latest jukebox catalog.");
     await form(second, path, fresh, 400); // A channel-2 cookie cannot submit on channel 1.
-    await first.locator('input[name="code"]').fill("003");
-    await first.getByRole("button", { name: "Request video" }).click();
+    await expect(first.locator(".jb-confirm-title")).toHaveText("Request");
+    await first.getByRole("button", { name: "Yes, request it" }).click();
     await expect(first).toHaveURL(/[?]request=\d+$/);
     const receiptUrl = new URL(first.url());
     const id = receiptUrl.searchParams.get("request");
-    await expect(first.locator("main")).toContainText(`Request ${id} · Pending`);
+    await expect(first.locator(".jb-status")).toHaveAttribute("data-state", "pending");
+    await expect(first.locator(".jb-status-title")).toHaveText("Request");
+    await expect(first.locator(".jb-status [aria-current=step]")).toContainText("Received");
     const replay = await form(first, path, fresh, 303);
     assert.equal(new URL(replay, baseURL).search, receiptUrl.search);
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM JukeboxRequest WHERE JukeboxCollectionId=10").get().n, 1);
@@ -312,7 +346,8 @@ async function verifyViewer(browser, admin) {
     assert.equal((await second.request.get(receiptUrl.href)).status(), 404);
     await form(admin, "/admin-api/channels/1/jukebox/moderate", { request_id: id, decision: "approve" }, 303);
     await first.reload();
-    await expect(first.locator("#receipt + p")).toHaveText(new RegExp(`Request ${id} · (Accepted|Queued)`));
+    await expect(first.locator(".jb-status")).toHaveAttribute("data-state", /^(accepted|queued)$/);
+    await expect(first.locator(".jb-status [aria-current=step]")).toContainText("In the queue");
     await form(admin, "/admin-api/channels/1/jukebox/disable", {}, 303);
     assert.equal((await first.request.get(path)).status(), 404);
     assert.equal((await first.request.get(receiptUrl.href)).status(), 404);

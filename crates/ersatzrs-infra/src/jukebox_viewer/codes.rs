@@ -154,6 +154,54 @@ pub async fn renumber(
     save(tx, collection, doc).await
 }
 
+/// Rearrange occupied positions together, leaving every other code and every
+/// unoccupied reservation intact. Source codes belong to the displayed edition.
+///
+/// # Errors
+/// Rejects stale generations, missing clips and non-permutations.
+pub async fn rearrange_codes(
+    pool: &DbPool,
+    collection: i64,
+    generation: &str,
+    moves: &[(u16, u16)],
+) -> Result<()> {
+    let invalid = ViewerError::Invalid("Expected a permutation of occupied clip codes.");
+    if !(2..=999).contains(&moves.len()) {
+        return Err(invalid);
+    }
+    let mut targets = BTreeMap::new();
+    let mut destinations = BTreeSet::new();
+    for &(from, to) in moves {
+        if !(1..=999).contains(&from)
+            || targets.insert(from, to).is_some()
+            || !destinations.insert(to)
+        {
+            return Err(invalid);
+        }
+    }
+    if !targets.keys().eq(destinations.iter()) {
+        return Err(invalid);
+    }
+    let (tx, mut doc) = edit(pool, collection, generation).await?;
+    for entry in &mut doc.entries {
+        let current = entry
+            .code
+            .parse::<u16>()
+            .map_err(|_| ViewerError::Changed)?;
+        if let Some(to) = targets.remove(&current) {
+            entry.code = format!("{to:03}");
+        }
+    }
+    if !targets.is_empty() {
+        return Err(invalid);
+    }
+    if moves.iter().all(|(from, to)| from == to) {
+        return Ok(());
+    }
+    doc.entries.sort_by(|a, b| a.code.cmp(&b.code));
+    save(tx, collection, doc).await
+}
+
 /// Exchange two occupied positions as an explicit operator action, including
 /// when every position is filled. Both sides are saved in one new edition.
 ///

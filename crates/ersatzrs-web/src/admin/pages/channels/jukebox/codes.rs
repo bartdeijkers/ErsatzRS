@@ -81,7 +81,18 @@ pub(super) fn editor(
         </form>})}
         {selected.map(|(clip,_,title,_)|cooldowns::item_form(id, &generation, *clip, title, edition.cooldowns.item(*clip), cooldown_result))}
         {if edition.clips.is_empty(){view!{<p>{tr(TextKey::JukeboxNoEligible)}</p>}.into_any()}else{
-            view!{<p>{tr(TextKey::JukeboxBulk)}</p>
+            view!{
+            <details>
+                <summary>{tr(TextKey::JukeboxRearrange)}</summary>
+                <form method="post" action="/admin-api/collections/jukebox/renumber">
+                    {identity(id,&generation)}
+                    <label for="clip-code-moves">{tr(TextKey::JukeboxRearrangeHelp)}</label>
+                    <textarea id="clip-code-moves" class=style::input name="moves" rows="5"
+                        required spellcheck="false" placeholder="001 002\n002 003\n003 001"></textarea>
+                    <button class=style::btn_primary type="submit">{tr(TextKey::JukeboxRearrange)}</button>
+                </form>
+            </details>
+            <p>{tr(TextKey::JukeboxBulk)}</p>
             <p><a href=select_url>{tr(TextKey::JukeboxSelectAll)}</a>" · "<a href=clear_url>{tr(TextKey::ClearSelection)}</a></p>
             <form method="post" action="/admin-api/collections/jukebox/renumber">
                 {identity(id,&generation)}
@@ -145,6 +156,13 @@ mod tests {
         );
         assert!(html.contains("200–249 · Classics"));
         assert!(html.contains("Begincode"));
+        let moves = bulk
+            .split("</form>")
+            .find(|form| form.contains("id=\"clip-code-moves\""))
+            .unwrap();
+        assert!(moves.contains("name=\"moves\""));
+        assert!(moves.contains("name=\"generation\" value=\"edition-b\""));
+        assert!(moves.contains("Bezette codes herschikken"));
         assert!(html.contains("clip=98#item-cooldown"));
         assert!(html.contains("3 min ("));
         let collection = html

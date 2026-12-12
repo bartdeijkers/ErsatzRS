@@ -15,6 +15,7 @@ release section when tagging a release.
 
 ### Added
 
+- Rearrange occupied jukebox codes in one save by pasting current and desired positions from a spreadsheet. The entire edit is rejected if the edition changed or any position is invalid.
 - Pin, exclude or return several items to automatic selection by pasting their exact provider IDs. Unknown or repeated IDs reject the whole change. The first publication review stays separate.
 - Channel editors can list one XMLTV programme per named block, including smart collections. Mirrors choose independently. Playback and the existing default guide stay unchanged.
 - Restore global teletext capacity from saved authoring and output JSON files in the channel broadcast check. Both files are validated and saved together.

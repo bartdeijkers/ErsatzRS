@@ -122,14 +122,17 @@ def seed(db, clip, start, duration):
         conn.executescript("""
             INSERT INTO MediaSource (Id) VALUES (10);
             INSERT INTO LocalMediaSource (Id) VALUES (10);
-            INSERT INTO Library (Id,Name,MediaKind,MediaSourceId) VALUES (10,'Jukebox gate',3,10);
+            -- The host starts maintenance alongside HTTP. A NULL Library.LastScan
+            -- could make it scan the fixture directory between the two clip inserts.
+            INSERT INTO Library (Id,Name,MediaKind,MediaSourceId,LastScan)
+                VALUES (10,'Jukebox gate',3,10,datetime('now'));
             INSERT INTO LocalLibrary (Id) VALUES (10);
             INSERT INTO Collection (Id,Name,UseCustomPlaybackOrder) VALUES (10,'Requests',0);
             UPDATE Channel SET StreamingEngine=0, StreamingMode=2, IsEnabled=1 WHERE Id=1;
             UPDATE FFmpegProfile SET HardwareAcceleration=0, VideoPreset='veryfast', VideoTune=NULL
                 WHERE Id=(SELECT FFmpegProfileId FROM Channel WHERE Id=1);
         """)
-        conn.execute("INSERT INTO LibraryPath (Id,Path,LibraryId,LastScan) VALUES (10,?,10,'2026-01-01')",
+        conn.execute("INSERT INTO LibraryPath (Id,Path,LibraryId,LastScan) VALUES (10,?,10,datetime('now'))",
                      (str(clip.parent),))
         conn.executescript("""
             INSERT INTO MediaItem (Id,LibraryPathId,State) VALUES (10,10,0),(11,10,0);
