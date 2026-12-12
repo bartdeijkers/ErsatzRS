@@ -798,7 +798,7 @@ fn publication_error(error: NativeTeletextPublicationError) -> TeletextAuthoring
         }
     }
 }
-fn generation_error(error: NativeTeletextGenerationError) -> TeletextAuthoringError {
+pub(super) fn generation_error(error: NativeTeletextGenerationError) -> TeletextAuthoringError {
     match error {
         NativeTeletextGenerationError::Design(error) => design_error(error),
         NativeTeletextGenerationError::Storage(TeletextGenerationStoreError::Validation(
@@ -1632,7 +1632,7 @@ pub(crate) fn design_error(error: NativeTeletextDesignError) -> TeletextAuthorin
         _ => failure(TeletextAuthoringStatus::InvalidPages),
     }
 }
-fn channel_error(error: ChannelTeletextDocumentEncodingError) -> TeletextAuthoringError {
+pub(super) fn channel_error(error: ChannelTeletextDocumentEncodingError) -> TeletextAuthoringError {
     match error {
         ChannelTeletextDocumentEncodingError::Work(error) => work_error(&error),
         ChannelTeletextDocumentEncodingError::Preparation(error) => preparation_error(&error),

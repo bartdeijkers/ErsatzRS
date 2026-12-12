@@ -64,9 +64,7 @@ pub(crate) async fn reload_guide_refresh_seed(
         }
         let (selection, service) = match restored {
             RestoredStoredTeletextDesign::Base(design) => {
-                let design = design
-                    .with_resource_lifecycle_variants(work_deadline)
-                    .map_err(|_| Error::NeedsReview)?;
+                let design = design.with_resource_lifecycle_variants(work_deadline)?;
                 let selection = TeletextGuideRefreshSelection::Base(design.selection().clone());
                 (
                     selection,
@@ -74,9 +72,7 @@ pub(crate) async fn reload_guide_refresh_seed(
                 )
             }
             RestoredStoredTeletextDesign::Effective(design) => {
-                let design = design
-                    .with_resource_lifecycle_variants(work_deadline)
-                    .map_err(|_| Error::NeedsReview)?;
+                let design = design.with_resource_lifecycle_variants(work_deadline)?;
                 let selection =
                     TeletextGuideRefreshSelection::Effective(design.selection().clone());
                 (
@@ -90,8 +86,7 @@ pub(crate) async fn reload_guide_refresh_seed(
             &owned_seed.qualification,
             owned_seed.generation.artifact_version,
             work_deadline,
-        )
-        .map_err(|_| Error::NeedsReview)?;
+        )?;
         if digest != owned_seed.generation.artifact_digest {
             return Err(Error::NeedsReview);
         }

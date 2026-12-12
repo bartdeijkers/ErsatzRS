@@ -5839,7 +5839,7 @@ fn validate_channel_form(
     if form.id > 0 && !state.channels.iter().any(|channel| channel.id == form.id) {
         errors.push(ChannelValidationError::new("id", "Channel does not exist."));
     }
-    if !is_valid_channel_number(&form.number) {
+    if !ersatzrs_domain::is_valid_channel_number(&form.number) {
         errors.push(ChannelValidationError::new(
             "number",
             "Invalid channel number; two decimals are allowed for subchannels",
@@ -5986,7 +5986,7 @@ fn validate_channel_number_updates(
             ));
             continue;
         }
-        if !is_valid_channel_number(&update.number) {
+        if !ersatzrs_domain::is_valid_channel_number(&update.number) {
             errors.push(ChannelValidationError::new(
                 format!("number_{}", update.id),
                 "Invalid channel number; two decimals are allowed for subchannels",
@@ -6010,24 +6010,6 @@ fn validate_channel_number_updates(
     }
 
     errors
-}
-
-fn is_valid_channel_number(value: &str) -> bool {
-    let mut parts = value.split('.');
-    let Some(main) = parts.next() else {
-        return false;
-    };
-    if main.is_empty() || !main.chars().all(|character| character.is_ascii_digit()) {
-        return false;
-    }
-    parts.next().is_none_or(|subchannel| {
-        !subchannel.is_empty()
-            && subchannel.len() <= 2
-            && subchannel
-                .chars()
-                .all(|character| character.is_ascii_digit())
-            && parts.next().is_none()
-    })
 }
 
 fn is_external_logo_url(value: &str) -> bool {

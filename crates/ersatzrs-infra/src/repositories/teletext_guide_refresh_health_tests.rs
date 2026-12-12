@@ -31,6 +31,7 @@ async fn guide_maintenance_health_separates_review_from_serving_caps_and_bounds_
     let result = health.check_at(at).await.unwrap();
     assert_eq!(result.status, HealthCheckStatus::Pass);
     assert!(result.message.contains("fresh=1"));
+    assert!(!result.message.contains("Check guides on channels"));
     sqlx::query(r#"UPDATE "Channel" SET "TeletextEnabled"=0 WHERE "Id"=1"#)
         .execute(&repo.0)
         .await
@@ -50,7 +51,19 @@ async fn guide_maintenance_health_separates_review_from_serving_caps_and_bounds_
         .execute(&repo.0)
         .await
         .unwrap();
+    sqlx::query(r#"UPDATE "Channel" SET "Number"='private' WHERE "Id"=1"#)
+        .execute(&repo.0)
+        .await
+        .unwrap();
+    let redacted = health.check_at(at).await.unwrap();
+    assert!(!redacted.message.contains("private"));
+    assert!(!redacted.message.contains("Check guides on channels"));
+    sqlx::query(r#"UPDATE "Channel" SET "Number"='17.02' WHERE "Id"=1"#)
+        .execute(&repo.0)
+        .await
+        .unwrap();
     let review = health.check_at(at).await.unwrap();
+    assert!(review.message.contains("Check guides on channels: 17.02."));
     assert_eq!(review.status, HealthCheckStatus::Warning);
     assert!(review.message.contains("fresh=1") && review.message.contains("needs-review=1"));
     let loss = at + ElapsedDuration::seconds(1);

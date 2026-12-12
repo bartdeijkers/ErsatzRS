@@ -271,7 +271,7 @@ function savedOriginal(fixture: TeletextChannelFixture, channel: number): SavedO
 }
 
 test('Atlas saves assigned pages, colour keys and subpage timing from the desktop editor', async ({ browser, baseURL }, info) => {
-  test.skip(productionVersion !== '0.1.4', 'Requires an Atlas-capable guide package.');
+  test.skip(!['0.1.4', '0.1.8'].includes(productionVersion), 'Requires an Atlas-capable guide package.');
   test.setTimeout(180_000);
   const fixture = new TeletextChannelFixture(databasePath!, { retainPublication: true });
   const channel = fixture.channels[1];
@@ -372,7 +372,23 @@ test('Atlas saves assigned pages, colour keys and subpage timing from the deskto
     const stale = await workspace.locator('[data-edition]').evaluate(form => Object.fromEntries(new FormData(form as HTMLFormElement)));
     const conflict = await page.request.post('/admin-api/teletext/atlas/save', {form: {...stale, revision: '0'} as Record<string,string>, maxRedirects: 0});
     expect(conflict.headers().location).toContain('atlas_error=conflict');
+    expect(conflict.headers().location).toContain('submitted_revision=0');
+    await page.goto(conflict.headers().location);
+    await expect(workspace.locator('[data-status]')).toContainText(/Revision 0 → [1-9]\d* · Generation [1-9]/);
     expect(savedOriginal(fixture,channel)).toEqual(saved);
+    // A stopped maintenance job can still have a playable last-good guide.
+    // Re-saving the unchanged edition must revalidate it and renew its seed.
+    const maintenance = () => fixture.database.prepare(
+      'SELECT SeedId, Failure FROM TeletextGuideRefreshCurrent WHERE ChannelId=? AND Role=1'
+    ).get(channel) as { SeedId: number; Failure: number | null };
+    const previous = maintenance();
+    expect(previous.Failure).toBeNull();
+    fixture.database.prepare('UPDATE TeletextGuideRefreshCurrent SET Failure=3 WHERE SeedId=?').run(previous.SeedId);
+    await workspace.locator('[data-edition] > footer button').click();
+    await expect(page).toHaveURL(/edition=[1-9]/, {timeout:45_000});
+    expect(page.url()).not.toBe(published);
+    expect(maintenance().SeedId).not.toBe(previous.SeedId);
+    expect(maintenance().Failure).toBeNull();
     // Switching the draft off still allows browsing; the accepted edition changes on save.
     await workspace.locator('[data-tab="sources"]').click();
     await workspace.locator('[name="guide_on"]').uncheck();

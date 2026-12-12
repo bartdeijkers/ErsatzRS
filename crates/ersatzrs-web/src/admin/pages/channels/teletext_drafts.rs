@@ -47,6 +47,8 @@ pub(super) fn draft_status_text(code: &str) -> &'static str {
         "limit" => TextKey::TeletextAdminLimit,
         "busy" => TextKey::TeletextWorkBusy,
         "expired" => TextKey::TeletextWorkExpired,
+        "layout-limit" => TextKey::TeletextLayoutLimit,
+        "encoding" => TextKey::TeletextPageEncodingFailed,
         "missing-design" | "foreign-channel" => TextKey::TeletextDraftMissing,
         "missing-policy" | "invalid-policy" | "off" | "unavailable" => {
             TextKey::TeletextAuthoringUnavailable
@@ -873,7 +875,7 @@ pub(super) fn redirected_error_location(
     )
 }
 
-fn error_location(location: &TeletextDraftErrorLocation) -> AnyView {
+pub(super) fn error_location(location: &TeletextDraftErrorLocation) -> AnyView {
     let owner = location.owner.map(address_text);
     let position = location
         .position

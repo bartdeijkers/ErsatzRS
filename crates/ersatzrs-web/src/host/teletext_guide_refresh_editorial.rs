@@ -68,6 +68,20 @@ pub(crate) enum GuideRefreshEditorialError {
     #[error("guide refresh historical editorial authentication failed: {0}")]
     Authentication(Box<NativeTeletextEditorialImportError>),
 }
+impl From<super::teletext_editorial_effects::TeletextEditorialEffectsError>
+    for GuideRefreshEditorialError
+{
+    fn from(error: super::teletext_editorial_effects::TeletextEditorialEffectsError) -> Self {
+        if error.reason
+            == super::teletext_editorial_effects::TeletextEditorialEffectsFailure::TimedOut
+        {
+            Self::TimedOut
+        } else {
+            review(GuideRefreshEditorialReview::ProtectedRegion)
+        }
+    }
+}
+
 type Result<T> = std::result::Result<T, GuideRefreshEditorialError>;
 fn review(reason: GuideRefreshEditorialReview) -> GuideRefreshEditorialError {
     GuideRefreshEditorialError::NeedsReview(reason)
@@ -629,8 +643,7 @@ impl RebasedGuideEditorial {
             changes,
             budget,
             deadline,
-        )
-        .map_err(|_| review(GuideRefreshEditorialReview::ProtectedRegion))?;
+        )?;
         Ok(ValidatedGuideEditorial {
             encoded_sha256: encoded_digest(edited),
         })

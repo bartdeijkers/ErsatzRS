@@ -23,6 +23,60 @@ const COLOURS: [(&str, TextKey); 4] = [
     ("blue", TextKey::AtlasBlue),
 ];
 
+struct AtlasFeedback {
+    code: String,
+    submitted: Option<i64>,
+    location: Option<crate::admin::server_fns::teletext_drafts::TeletextDraftErrorLocation>,
+}
+
+impl AtlasFeedback {
+    fn read(q: &leptos_router::params::ParamsMap) -> Self {
+        let code = q.get("atlas_error").unwrap_or_else(|| {
+            if q.get("guide").as_deref() == Some("off") {
+                "saved-off".into()
+            } else {
+                String::new()
+            }
+        });
+        let failed = !code.is_empty() && code != "saved-off";
+        Self {
+            code,
+            submitted: q
+                .get("submitted_revision")
+                .and_then(|v| v.parse().ok())
+                .filter(|n| failed && *n >= 0),
+            location: if failed {
+                super::super::teletext_drafts::redirected_error_location(q)
+            } else {
+                None
+            },
+        }
+    }
+    fn view(&self, edition: &AtlasEdition) -> impl IntoView {
+        let error = self.code.as_str();
+        let mut status = edition_status(edition, error);
+        if let Some(submitted) = self.submitted {
+            use std::fmt::Write as _;
+            let _ = write!(
+                status,
+                " · {} {submitted} → {}",
+                tr(TextKey::TeletextElementRevision),
+                edition.revision
+            );
+            if let Some(id) = edition.accepted {
+                let _ = write!(
+                    status,
+                    " · {} {id}",
+                    tr(TextKey::TeletextDeliveryGeneration)
+                );
+            }
+        }
+        view! {<div><span role=if error.is_empty() || error=="saved-off" {"status"}else{"alert"} data-status>{status}</span>
+            {self.location.as_ref().map(super::super::teletext_drafts::error_location)}
+        </div>}
+    }
+}
+
 #[component]
 pub(super) fn Atlas(channel_id: i64) -> impl IntoView {
     let query = use_query_map();
@@ -40,15 +94,7 @@ pub(super) fn Atlas(channel_id: i64) -> impl IntoView {
     let owner = page
         .zip(ersatzrs_domain::TeletextSubcode::new(subcode).ok())
         .map(|(page, subcode)| TeletextPageAddress { page, subcode });
-    let error = query.with_untracked(|q| {
-        q.get("atlas_error").unwrap_or_else(|| {
-            if q.get("guide").as_deref() == Some("off") {
-                "saved-off".into()
-            } else {
-                String::new()
-            }
-        })
-    });
+    let feedback = query.with_untracked(AtlasFeedback::read);
     let data = Resource::new_blocking(
         move || (channel_id, owner),
         |(id, owner)| async move {
@@ -112,7 +158,7 @@ pub(super) fn Atlas(channel_id: i64) -> impl IntoView {
     );
     view! { <Suspense fallback=admin_loading_resource_view>{move ||data.get().map(|result|admin_result_view(
         result.map_err(|_|tr(TextKey::TeletextAdminUnavailable).to_owned()),
-        |(data,edition,image,library)|workspace(&data,&edition,image,sources,owner,&error,library)
+        |(data,edition,image,library)|workspace(&data,&edition,image,sources,owner,&feedback,library)
     ))}</Suspense> }
 }
 
@@ -242,7 +288,7 @@ fn workspace(
     picture: Result<Option<AtlasPicture>, String>,
     sources: bool,
     owner: Option<TeletextPageAddress>,
-    error: &str,
+    feedback: &AtlasFeedback,
     theme: Option<crate::admin::server_fns::teletext_atlas::GuideLibrary>,
 ) -> AnyView {
     let (image, empty_text, empty_role) = match picture {
@@ -291,7 +337,6 @@ fn workspace(
         _ => None,
     };
     let index = page_index(data, &pages, &base, jukebox, capable || library_count > 0);
-    let status = edition_status(edition, error);
     let library = super::super::teletext_custom_pages::custom_pages_island(data);
     let producers = data
         .addons
@@ -335,7 +380,7 @@ fn workspace(
                 </section>
                 <section class="atlas-sources" data-panel="sources" hidden=!sources><h2>{tr(TextKey::AtlasChannelSource)}</h2>
                     <label><input type="checkbox" name="guide_on" value="1" checked=enabled disabled=!addon.is_some_and(super::source_usable)/>{tr(TextKey::ProgrammeGuide)}</label><div data-mapping></div><a href="/teletext-elements#guide-theme">{tr(TextKey::AtlasTheme)}</a></section>
-                <footer><button type="submit" class=btn_class(ButtonVariant::Primary) disabled=!data.catalog_available || (addon.is_none() && library_count==0 && jukebox.is_none())>{tr(TextKey::AtlasSave)}</button><span role=if error.is_empty() || error=="saved-off" {"status"}else{"alert"} data-status>{status}</span></footer>
+                <footer><button type="submit" class=btn_class(ButtonVariant::Primary) disabled=!data.catalog_available || (addon.is_none() && library_count==0 && jukebox.is_none())>{tr(TextKey::AtlasSave)}</button>{feedback.view(edition)}</footer>
             </form>
             {jukebox_controls}
             <details data-tools hidden=!sources><summary>{tr(TextKey::AtlasAdvanced)}</summary>{producers}{library}<a href=advanced>{tr(TextKey::AtlasAdvanced)}</a></details>

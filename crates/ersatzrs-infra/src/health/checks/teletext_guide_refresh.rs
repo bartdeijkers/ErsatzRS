@@ -34,6 +34,7 @@ struct Counts {
     review: usize,
     refreshing: usize,
     invalid: usize,
+    attention: Vec<String>,
 }
 
 impl TeletextGuideRefreshHealthCheck {
@@ -63,6 +64,8 @@ impl TeletextGuideRefreshHealthCheck {
         // No Document or Source BLOB is returned. SQLite extracts only a bounded
         // UTC capture scalar from the already stored private source association.
         let rows = sqlx::query(r#"SELECT c."LastSuccessAt",c."FirstFailureAt",c."Failure",c."Revoked",c."LeaseUntil",
+            CASE WHEN length(CAST(ch."Number" AS BLOB)) BETWEEN 1 AND 16
+                THEN ch."Number" END AS "ChannelNumber",
             CASE WHEN c."LeaseOwner" IS NOT NULL THEN 1 ELSE 0 END AS "Refreshing",
             CASE WHEN s."Id" IS NOT NULL AND s."ChannelId"=c."ChannelId" AND s."Role"=c."Role"
                 AND (c."RuntimeId" IS NULL OR r."Id" IS NOT NULL) THEN 1 ELSE 0 END AS "Association",
@@ -72,7 +75,8 @@ impl TeletextGuideRefreshHealthCheck {
                 THEN json_extract(CAST(COALESCE(r."Source",s."Source") AS TEXT),'$.captured_at') END AS "CapturedAt"
             FROM "TeletextGuideRefreshCurrent" c LEFT JOIN "TeletextGuideRefreshSeed" s ON s."Id"=c."SeedId"
             LEFT JOIN "TeletextGuideRuntimeSnapshot" r ON r."Id"=c."RuntimeId" AND r."SeedId"=c."SeedId"
-            WHERE NOT EXISTS (SELECT 1 FROM "Channel" ch WHERE ch."Id"=c."ChannelId" AND ch."TeletextEnabled"=0)
+            LEFT JOIN "Channel" ch ON ch."Id"=c."ChannelId"
+            WHERE ch."TeletextEnabled" IS NOT 0
             ORDER BY c."SeedId" LIMIT 257"#)
             .bind(i64::try_from(MAX_TELETEXT_GUIDE_SOURCE_TEXT_BYTES).unwrap_or(i64::MAX))
             .fetch_all(&self.pool).await.map_err(super::super::sqlx_error)?;
@@ -99,6 +103,13 @@ impl TeletextGuideRefreshHealthCheck {
         };
         let mut message = format!("Stored guide maintenance: fresh={}, stale={}, unavailable={}, revoked={}; jobs: needs-review={}, owned={}; invalid metadata={}, incomplete={}. This is not stream delivery or client-display evidence.",
             counts.fresh,counts.stale,counts.unavailable,counts.revoked,counts.review,counts.refreshing,counts.invalid,incomplete);
+        if !counts.attention.is_empty() {
+            let _ = write!(
+                message,
+                " Check guides on channels: {}.",
+                counts.attention.join(", ")
+            );
+        }
         if missing > 0 {
             let _ = write!(message, " Missing Base guide refresh authorization: {missing}. Reprepare the Base guide, request publication and publish explicitly; ordinary audio/video playback remains available.");
         }
@@ -164,14 +175,31 @@ fn classify(row: &DbRow, now: DateTime<Utc>, counts: &mut Counts) -> std::result
         return Err(());
     }
     let cap = teletext_guide_refresh_stale_ceiling(until, first_loss);
-    match teletext_guide_refresh_status(
+    let status = teletext_guide_refresh_status(
         now,
         captured,
         cap,
         revoked == 1,
         refreshing == 1,
         first_loss,
-    ) {
+    );
+    // Bound the examples independently of the counts. Never include stored
+    // names, private source data or unvalidated channel text in diagnostics.
+    if (failure == Some(3)
+        || !matches!(
+            status,
+            TeletextGuideRefreshStatus::Fresh | TeletextGuideRefreshStatus::Revoked
+        ))
+        && counts.attention.len() < 16
+    {
+        let number = row.try_get::<String, _>("ChannelNumber").ok();
+        if let Some(number) = number.filter(|n| {
+            ersatzrs_domain::is_valid_channel_number(n) && !counts.attention.contains(n)
+        }) {
+            counts.attention.push(number);
+        }
+    }
+    match status {
         TeletextGuideRefreshStatus::Fresh => counts.fresh += 1,
         TeletextGuideRefreshStatus::Stale => counts.stale += 1,
         TeletextGuideRefreshStatus::Revoked => counts.revoked += 1,

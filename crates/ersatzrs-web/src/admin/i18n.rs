@@ -1936,6 +1936,8 @@ pub enum TextKey {
     TeletextGuideMaintenanceEmpty,
     TeletextGuideMaintenanceSummary,
     TeletextGuideMaintenanceUnavailable,
+    TeletextGuideAttentionChannels,
+    TeletextGuidePreviewUnavailable,
     TeletextGuideMissingAuthorization,
     TeletextPublicationTitle,
     TeletextPublicationHelp,
@@ -1995,6 +1997,8 @@ pub enum TextKey {
     TeletextPreviewVideo,
     TeletextPreviewUnresolved,
     TeletextDraftMissing,
+    TeletextLayoutLimit,
+    TeletextPageEncodingFailed,
     TeletextWorkBusy,
     TeletextWorkExpired,
     TeletextAuthoringRejected,
@@ -2838,6 +2842,7 @@ pub enum TextKey {
     ExternalJsonControlled,
     AcceptedRevision,
     PlayoutContinuityUnavailable,
+    BlockPlayoutEmpty,
     ScriptedTimelineRejected,
     ScanRefreshState,
     SubtitleEncoding,
@@ -4865,6 +4870,8 @@ pub const ALL_TEXT_KEYS: &[TextKey] = &[
     TextKey::TeletextGuideMaintenanceEmpty,
     TextKey::TeletextGuideMaintenanceSummary,
     TextKey::TeletextGuideMaintenanceUnavailable,
+    TextKey::TeletextGuideAttentionChannels,
+    TextKey::TeletextGuidePreviewUnavailable,
     TextKey::TeletextGuideMissingAuthorization,
     TextKey::TeletextPublicationTitle,
     TextKey::TeletextPublicationHelp,
@@ -4921,6 +4928,8 @@ pub const ALL_TEXT_KEYS: &[TextKey] = &[
     TextKey::TeletextPreviewVideo,
     TextKey::TeletextPreviewUnresolved,
     TextKey::TeletextDraftMissing,
+    TextKey::TeletextLayoutLimit,
+    TextKey::TeletextPageEncodingFailed,
     TextKey::TeletextWorkBusy,
     TextKey::TeletextWorkExpired,
     TextKey::TeletextAuthoringRejected,
@@ -5741,6 +5750,7 @@ pub const ALL_TEXT_KEYS: &[TextKey] = &[
     TextKey::ExternalJsonControlled,
     TextKey::AcceptedRevision,
     TextKey::PlayoutContinuityUnavailable,
+    TextKey::BlockPlayoutEmpty,
     TextKey::ScriptedTimelineRejected,
     TextKey::ScanRefreshState,
     TextKey::SubtitleEncoding,
@@ -6927,13 +6937,18 @@ fn playout_health_message(language: UiLanguage, title: &str, message: &str) -> O
         "Block Playout State" => ": missing or incompatible Block boundary checkpoint;",
         _ => return None,
     };
-    if !message.contains(marker) {
+    let empty = ": no scheduled Block items. Check templates, calendar and source collections, then rebuild the playout.";
+    let block = title == "Block Playout State";
+    if !(message.contains(marker) || block && message.contains(empty)) {
         return None;
     }
     Some(
         message
             .lines()
             .map(|line| {
+                if let Some(channel) = line.strip_suffix(empty).filter(|_| block) {
+                    return format!("{channel}: {}", text(language, TextKey::BlockPlayoutEmpty));
+                }
                 line.split_once(marker).map_or_else(
                     || line.to_owned(),
                     |(channel, _)| {
@@ -7124,6 +7139,21 @@ fn localize_guide_maintenance_authorization(language: UiLanguage, message: &str)
 }
 
 fn localize_guide_maintenance_counts(language: UiLanguage, message: &str) -> Option<String> {
+    let (message, channels) = match message.split_once(" Check guides on channels: ") {
+        Some((base, suffix)) => {
+            let numbers = suffix.strip_suffix('.')?;
+            if numbers.len() > 16 * 18
+                || numbers.split(", ").count() > 16
+                || !numbers
+                    .split(", ")
+                    .all(|n| n.len() <= 16 && ersatzrs_domain::is_valid_channel_number(n))
+            {
+                return None;
+            }
+            (base, Some(numbers))
+        }
+        None => (message, None),
+    };
     let body = message
         .strip_prefix("Stored guide maintenance: ")?
         .strip_suffix(". This is not stream delivery or client-display evidence.")?
@@ -7170,6 +7200,12 @@ fn localize_guide_maintenance_counts(language: UiLanguage, message: &str) -> Opt
             count.to_string()
         };
         result = result.replace(&format!("{{{name}}}"), &localized);
+    }
+    if let Some(numbers) = channels {
+        result.push(' ');
+        result.push_str(
+            &text(language, TextKey::TeletextGuideAttentionChannels).replace("{numbers}", numbers),
+        );
     }
     Some(result)
 }
@@ -8156,6 +8192,19 @@ mod tests {
             assert!(localized
                 .ends_with("Scripted timeline rejected: synthetic incompatible checkpoint"));
             assert!(!localized.contains(clause));
+        }
+    }
+
+    #[test]
+    fn empty_block_health_guidance_does_not_recommend_a_reset() {
+        let message = "50 - Example (playout 88): no scheduled Block items. Check templates, calendar and source collections, then rebuild the playout.";
+        for definition in crate::admin::languages::LANGUAGES {
+            let language = UiLanguage::from_config(definition.code);
+            let translated =
+                health_check_message_text(language, "Block Playout State", message, "");
+            assert!(translated.starts_with("50 - Example (playout 88)"));
+            assert!(translated.contains(text(language, TextKey::BlockPlayoutEmpty)));
+            assert!(!translated.contains(text(language, TextKey::PlayoutContinuityUnavailable)));
         }
     }
 
@@ -9255,6 +9304,13 @@ mod tests {
                 assert!(localized.contains(value), "{}", definition.code);
             }
             let missing = format!("{canonical} Missing Base guide refresh authorization: 17. Reprepare the Base guide, request publication and publish explicitly; ordinary audio/video playback remains available.");
+            let channels = missing.replace(
+                " Missing Base",
+                " Check guides on channels: 7, 17.02. Missing Base",
+            );
+            let localized_channels = teletext_guide_maintenance_message(language, &channels);
+            assert!(localized_channels.contains("7, 17.02"));
+            assert!(!localized_channels.contains('{'));
             let localized_missing = teletext_guide_maintenance_message(language, &missing);
             assert!(localized_missing.contains(
                 &text(language, TextKey::TeletextGuideMissingAuthorization)
@@ -9263,6 +9319,12 @@ mod tests {
             assert!(!localized_missing.contains('{'));
             for input in [
                 "synthetic-private-payload".to_owned(),
+                format!("{canonical} Check guides on channels: 12, private."),
+                format!("{canonical} Check guides on channels: 10.123."),
+                format!(
+                    "{canonical} Check guides on channels: {}.",
+                    ["1"; 17].join(", ")
+                ),
                 canonical.replace("fresh=1", "fresh=257"),
                 canonical.replace("incomplete=true", "incomplete=unknown"),
             ] {

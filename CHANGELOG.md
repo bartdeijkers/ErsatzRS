@@ -22,6 +22,10 @@ release section when tagging a release.
 - Channel editing warns when HLS or an external MPEG-TS script prevents teletext delivery. The advanced editor keeps required opening-page choices visible, identifies capacity and revision errors and no longer labels an accepted request as pending.
 - MPEG-TS troubleshooting no longer marks every second as a warning when TSDuck reports successful PCR checks with only the initial reference unchecked.
 - Saving an unchanged teletext guide now rebuilds an unavailable generation when automatic guide refresh is enabled.
+- Health warns when an enabled Block channel has no scheduled items. Planned gaps between blocks do not trigger this warning.
+- Health lists affected channel numbers for stale, unavailable or blocked TV guides. Current guide preview errors suggest checking the page address and guide maintenance.
+- Automatic guide maintenance retries temporary encoding, editorial validation and fingerprint timeouts. Content and authorization failures still require review.
+- Saving a teletext edition rechecks stopped guide maintenance even while an older guide remains playable. If publication fails, the editor shows the submitted and current revisions and any available page or cell details. The editor distinguishes the 16 KiB layout limit from generation failures and explains when teletext processing capacity is occupied.
 - Restored saving multiple timed blocks in a day template, including repeated uses of the same block. Block items now retain the playback order, search title and query, programme guide visibility and watermark settings.
 - Pending subtitle and preparation jobs recheck occupied providers after early release instead of waiting for a full lease to expire. Rate limits and provider retries still apply.
 - When a configured executable cannot be found, checking or enabling an add-on identifies the affected setting and explains how to correct the path on the server.

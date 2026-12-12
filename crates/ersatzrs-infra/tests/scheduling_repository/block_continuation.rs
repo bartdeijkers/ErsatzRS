@@ -48,6 +48,25 @@ async fn block_health(pool: &SqlitePool) -> ersatzrs_core::health::HealthCheckSt
 }
 
 #[tokio::test]
+async fn block_health_warns_about_enabled_empty_playouts_without_suggesting_reset() {
+    use ersatzrs_core::health::HealthCheckStatus;
+    let directory = tempfile::tempdir().unwrap();
+    let url = format!(
+        "sqlite://{}",
+        directory.path().join("block-empty.db").display()
+    );
+    let pool = database(&url, "Chronological").await;
+    for (enabled, status) in [
+        (true, HealthCheckStatus::Warning),
+        (false, HealthCheckStatus::Pass),
+    ] {
+        sqlx::query(r#"UPDATE "Channel" SET "IsEnabled"=? WHERE "Id"=(SELECT "ChannelId" FROM "Playout" WHERE "Id"=900)"#)
+            .bind(enabled).execute(&pool).await.unwrap();
+        assert_eq!(block_health(&pool).await, status);
+    }
+}
+
+#[tokio::test]
 async fn block_preserving_refresh_restarts_with_identical_rotation_and_current_settings() {
     for order in [
         "Chronological",

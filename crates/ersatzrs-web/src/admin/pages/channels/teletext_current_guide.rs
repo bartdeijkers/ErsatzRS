@@ -43,7 +43,7 @@ pub(super) fn view(
     let content = match result {
         None => ().into_any(),
         Some(Err(_)) => {
-            view! { <p role="alert">{tr(TextKey::TeletextAdminUnavailable)}</p> }.into_any()
+            view! { <p role="alert">{tr(TextKey::TeletextGuidePreviewUnavailable)}</p> }.into_any()
         }
         Some(Ok(data)) => current(data),
     };
@@ -147,5 +147,9 @@ mod tests {
         assert!(!html.contains("publication"));
         assert!(!html.contains("method=\"post\""));
         assert!(html.contains("guide_page"));
+        let error =
+            owner.with(|| view(77, true, Some(Err(ServerFnError::new("private")))).to_html());
+        assert!(!error.contains("private"));
+        assert!(error.contains(tr(TextKey::TeletextGuidePreviewUnavailable)));
     }
 }
