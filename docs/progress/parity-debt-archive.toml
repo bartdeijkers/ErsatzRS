@@ -71,6 +71,23 @@ resolved    = true
 
 [[debt]]
 feature     = 'addon-metadata-management'
+id          = 'addon-preparation-readmission-context'
+description = 'UX follow-up W31: when provider details change review-gated availability after successful publication, the new saved revision asks for Prepare again without explaining the changed draft or possible reuse of existing prepared media.'
+discovered  = '2026-09-12'
+resolved    = true
+adr         = '0091'
+evidence    = 'Independent real walkthrough: publication revision1 completes from saved draft6; included-item details then change Availability and create draft7. A single Prepare completes a revision7 receipt in about1.1s using the SAME artifact, with one file and unchanged size/hash/mtime/inode. Exact-revision selection and current runtime/tool validation are intentional; no duplicate transfer occurred. Both reviewers withdrew the incidental-Publish-bump and duplicate-download defect hypotheses. Suggested improvement: explain the changed draft and revalidation step using existing state; do not promise cached reuse before admission or bypass exact-revision safety. Milestone amm-m-01b records the proof.'
+resolution  = '''
+W31. The overview identifies preparation of a newer saved revision after a
+completed publication. It explains possible reuse without guaranteeing it.
+The existing exact-revision and tool checks remain authoritative. List-level
+issues and unique blocked items have separate counts. Readiness tests cover
+new, completed, pending, restored and failed states. The browser regression
+checks automatic publication and reuse of the same prepared artifact.
+'''
+
+[[debt]]
+feature     = 'addon-metadata-management'
 id          = 'new-list-adaptive-refresh-default'
 description = 'New add-on-list forms default to Daily even when the provider supports adaptive source checks; the maintainer requires Adaptive for capable providers while preserving explicit and saved cadence.'
 discovered  = '2026-10-09'

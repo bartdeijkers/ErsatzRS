@@ -7,9 +7,10 @@ its strict adaptation under AMM-N-01B.
 
 ## Implementation
 
-Partial — AMM-N-01B is accepted on 2026-09-22 under the explicit amendments
-below. The separately owned W31 preparation-readmission explanation remains
-open; completing N-01B does not mark every ADR-linked follow-up implemented.
+Implemented — AMM-N-01B was accepted on 2026-09-22 under the amendments below.
+The separate W31 follow-up explains preparation after a newer saved revision
+and possible reuse of compatible media. It leaves exact-revision validation
+and automatic publication under ADR 0094 unchanged.
 AMM-N-01B owns the clause audit, native/hydrated persistence and responsive
 acceptance, including corrections A02/A03/A05, A06-A10 and W28-W30. The
 frozen 139-file reference remains unchanged. Integrated playback, native

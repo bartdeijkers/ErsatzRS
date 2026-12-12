@@ -113,15 +113,31 @@ FROM "AddonMediaList" list
 LEFT JOIN "AddonMediaListRevision" r ON r."AddonMediaListId"=list."Id" AND r."Revision"=list."PublishedRevision" AND r."CompletedAt" IS NOT NULL
 WHERE list."Id"=${listId};`), { timeout: 90000 }).toBe('1,2,1,1');
 
+    // A compatible completion from an older revision can already satisfy
+    // preparation. Hold publication while testing a changed provider URL.
+    sqlite(`UPDATE "AddonMediaList" SET "RefreshPublicationPolicy"=0,
+      "DraftRevision"="DraftRevision"+1,"ReviewState"=1 WHERE "Id"=${listId};`);
+    await hydrated(page, `/media/addon-lists/${listId}`);
+    const explanation = page.getByTestId('addon-recheck-draft');
+    await expect(explanation).toBeHidden();
+    sqlite(`UPDATE "AddonMediaListItem" SET "SourceUrl"="SourceUrl"||'/changed'
+      WHERE "AddonMediaListId"=${listId};
+      UPDATE "AddonMediaList" SET "DraftRevision"="DraftRevision"+1 WHERE "Id"=${listId};`);
+    await hydrated(page, `/media/addon-lists/${listId}`);
+    await expect(explanation).toBeVisible();
+    await expect(explanation).toContainText('may reuse media that still matches');
+    expect(sqlite(`SELECT "PublishedRevision" FROM "AddonMediaList" WHERE "Id"=${listId};`)).toBe('1');
+
     // Replay a provider result reporting source loss after a local publication.
     // It must publish automatically while keeping the validated file playable.
     const artifact = sqlite(`SELECT "PreparedArtifactId" FROM "AddonMediaListRevisionItem" i
       JOIN "AddonMediaListRevision" r ON r."Id"=i."AddonMediaListRevisionId"
       WHERE r."AddonMediaListId"=${listId} AND r."Revision"=1;`);
     expect(Number(artifact)).toBeGreaterThan(0);
-    sqlite(`UPDATE "AddonMediaListItem" SET "Availability"=1,"AvailabilityReasonCode"=NULL
+    sqlite(`UPDATE "AddonMediaListItem" SET "SourceUrl"=substr("SourceUrl",1,length("SourceUrl")-8),
+      "Availability"=1,"AvailabilityReasonCode"=NULL
       WHERE "AddonMediaListId"=${listId};
-      UPDATE "AddonMediaList" SET "DraftRevision"="DraftRevision"+1,"ReviewState"=1 WHERE "Id"=${listId};`);
+      UPDATE "AddonMediaList" SET "RefreshPublicationPolicy"=2,"DraftRevision"="DraftRevision"+1,"ReviewState"=1 WHERE "Id"=${listId};`);
     await expect.poll(() => sqlite(`SELECT "PublishedRevision"||','||"ReviewState" FROM "AddonMediaList" WHERE "Id"=${listId};`), { timeout: 90000 }).toBe('2,2');
     expect(sqlite(`SELECT "PreparedArtifactId" FROM "AddonMediaListRevisionItem" i
       JOIN "AddonMediaListRevision" r ON r."Id"=i."AddonMediaListRevisionId"
@@ -130,6 +146,8 @@ WHERE list."Id"=${listId};`), { timeout: 90000 }).toBe('1,2,1,1');
       WHERE i."AddonMediaListId"=${listId};`)).toBe('0');
     await hydrated(page, `/media/addon-lists/${listId}`);
     await expect(page.getByText('Local copy playable', { exact: true })).toBeVisible();
+    await expect(page.locator('.publication-state')).toContainText('Blocked items 0');
+    await expect(page.getByTestId('addon-recheck-draft')).toBeHidden();
   }
   expect(errors).toEqual([]);
 });

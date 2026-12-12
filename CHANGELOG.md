@@ -23,6 +23,7 @@ release section when tagging a release.
 - Restored saving multiple timed blocks in a day template, including repeated uses of the same block. Block items now retain the playback order, search title and query, programme guide visibility and watermark settings.
 - Pending subtitle and preparation jobs recheck occupied providers after early release instead of waiting for a full lease to expire. Rate limits and provider retries still apply.
 - When a configured executable cannot be found, checking or enabling an add-on identifies the affected setting and explains how to correct the path on the server.
+- Add-on lists count blocked items separately from list-wide issues and explain why preparation checks a saved revision again after publication.
 - Browsers revalidate the admin JavaScript and WebAssembly files together after an upgrade to keep interactive controls working.
 - Fixed attaching a published jukebox to a channel with the default request theme or a custom request alert.
 

@@ -637,7 +637,7 @@ fn category_choices(w: &Workspace) -> Vec<(String, String)> {
     [
         ("", TextKey::All),
         ("review", TextKey::NeedReview),
-        ("blockers", TextKey::PublicationBlockers),
+        ("blockers", TextKey::AddonWorkspaceBlockedItems),
         ("unknown", TextKey::UnknownAvailability),
         ("unnumbered", TextKey::Unnumbered),
         ("added", TextKey::Added),
