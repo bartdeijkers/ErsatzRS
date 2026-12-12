@@ -9,8 +9,8 @@ use crate::admin::server_fns::{
 };
 use crate::host::teletext_authoring::{
     atlas, prepare_teletext_design, publish_teletext_generation, request_teletext_publication,
-    TeletextAuthoringPrepare, TeletextAuthoringPublicationTarget, TeletextAuthoringPublishTarget,
-    TeletextAuthoringScope,
+    TeletextAuthoringError, TeletextAuthoringPrepare, TeletextAuthoringPublicationTarget,
+    TeletextAuthoringPublishTarget, TeletextAuthoringScope,
 };
 use axum::{
     extract::{Form, State},
@@ -19,7 +19,8 @@ use axum::{
 };
 use ersatzrs_app::teletext_elements::TeletextElementError;
 use ersatzrs_core::repositories::{
-    TeletextGuideRefreshRole, TeletextGuideRefreshStatus, MAX_TELETEXT_GUIDE_SOURCE_TEXT_BYTES,
+    TeletextGuideRefreshFailure, TeletextGuideRefreshRole, TeletextGuideRefreshStatus,
+    MAX_TELETEXT_GUIDE_SOURCE_TEXT_BYTES,
 };
 use ersatzrs_domain::{TeletextPageAddress, TeletextSubcode};
 use serde::Deserialize;
@@ -171,11 +172,11 @@ fn candidate(
     })
 }
 
-fn pages(form: &Submission) -> ControlResult<Vec<AtlasPage>> {
-    if form.layout.len() > 16 * 1024 {
-        return Err("limit");
+fn pages(layout: &str) -> ControlResult<Vec<AtlasPage>> {
+    if layout.len() > 16 * 1024 {
+        return Err("layout-limit");
     }
-    serde_json::from_str(&form.layout).map_err(|_| "invalid-input")
+    serde_json::from_str(layout).map_err(|_| "invalid-input")
 }
 
 pub async fn picture(State(state): State<AppState>, Form(form): Form<Submission>) -> Response {
@@ -192,7 +193,8 @@ pub async fn picture(State(state): State<AppState>, Form(form): Form<Submission>
             subcode: TeletextSubcode::new(form.subcode.unwrap_or(0))
                 .map_err(|_| "invalid-input")?,
         };
-        let (guides, elements) = validate_layout(&data, &pages, form.guide_on.as_deref()==Some("1"))?;
+        let (guides, elements) = validate_layout(&data, &pages, form.guide_on.as_deref()==Some("1"))
+            .map_err(|error| error.code)?;
         // Only use a sealed live raster for the generation the reader opened.
         // Edits, theme changes and unavailable live data fall back to the draft compiler.
         if let Some(generation) = super::optional_positive(&form.generation)?.filter(|_|form.current && data.current_guide_available==Some(true)) {
@@ -241,6 +243,48 @@ pub async fn picture(State(state): State<AppState>, Form(form): Form<Submission>
     }
 }
 
+// Save redirects carry only a controlled error code and the engine's
+// bounded diagnostic coordinates. Never forward provider or page contents.
+#[derive(Debug)]
+struct SaveFailure {
+    code: &'static str,
+    location: String,
+}
+
+impl From<&'static str> for SaveFailure {
+    fn from(code: &'static str) -> Self {
+        Self {
+            code,
+            location: String::new(),
+        }
+    }
+}
+
+impl From<TeletextAuthoringError> for SaveFailure {
+    fn from(error: TeletextAuthoringError) -> Self {
+        Self {
+            code: error.code(),
+            location: super::authoring_error_location(&error),
+        }
+    }
+}
+
+impl SaveFailure {
+    fn invalid_page(page: &AtlasPage) -> Self {
+        Self {
+            code: "invalid-input",
+            location: format!("&error_page={}&error_subcode=0000", page.page),
+        }
+    }
+
+    fn feedback(&self, revision: i64) -> String {
+        format!(
+            "atlas_error={}&submitted_revision={revision}{}",
+            self.code, self.location
+        )
+    }
+}
+
 pub async fn save(State(state): State<AppState>, Form(form): Form<Submission>) -> Response {
     let tab = if form.tab == "sources" {
         "sources"
@@ -251,7 +295,7 @@ pub async fn save(State(state): State<AppState>, Form(form): Form<Submission>) -
     let feedback = match result {
         Ok(0) => "guide=off".to_owned(),
         Ok(id) => format!("edition={id}"),
-        Err(code) => format!("atlas_error={code}"),
+        Err(error) => error.feedback(form.revision),
     };
     Redirect::to(&format!(
         "/channels/{}/teletext?tab={tab}&{feedback}",
@@ -312,12 +356,28 @@ async fn guide_binding_change(
     ))
 }
 
-fn reusable_guide(generation: i64, current: Option<(i64, TeletextGuideRefreshStatus)>) -> bool {
-    matches!(
-        current,
-        Some((id, TeletextGuideRefreshStatus::Fresh | TeletextGuideRefreshStatus::Stale))
-            if id == generation
-    )
+// A last-good snapshot can still be served while maintenance is blocked.
+// An explicit save must recheck the edition in that window too.
+fn reusable_guide(
+    generation: i64,
+    current: Option<(
+        i64,
+        TeletextGuideRefreshStatus,
+        Option<TeletextGuideRefreshFailure>,
+    )>,
+) -> bool {
+    let Some((id, status, failure)) = current else {
+        return false;
+    };
+    id == generation
+        && matches!(
+            status,
+            TeletextGuideRefreshStatus::Fresh | TeletextGuideRefreshStatus::Stale
+        )
+        && !matches!(
+            failure,
+            Some(TeletextGuideRefreshFailure::NeedsReview | TeletextGuideRefreshFailure::Disabled)
+        )
 }
 
 // An unchanged layout can outlive its guide. Only an explicit save may
@@ -342,7 +402,13 @@ async fn can_reuse_edition(
         .map_err(|_| "unavailable")?;
     Ok(reusable_guide(
         generation,
-        current.map(|g| (g.seed.generation.id, g.status(ersatzrs_time::Utc::now()))),
+        current.map(|g| {
+            (
+                g.seed.generation.id,
+                g.status(ersatzrs_time::Utc::now()),
+                g.failure,
+            )
+        }),
     ))
 }
 
@@ -359,7 +425,7 @@ async fn checked_edition(state: &AppState, form: &Submission) -> ControlResult<A
     Ok(current)
 }
 
-async fn publish(state: &AppState, form: &Submission) -> ControlResult<i64> {
+async fn publish(state: &AppState, form: &Submission) -> Result<i64, SaveFailure> {
     let until = deadline();
 
     let mut data = channel(state, form).await?;
@@ -407,16 +473,14 @@ async fn publish(state: &AppState, form: &Submission) -> ControlResult<i64> {
         {
             return Ok(0);
         }
-        return Err("conflict");
+        return Err("conflict".into());
     }
     let request = candidate(&data, &guides, &pages, guide_on)?;
-    let saved = prepare_teletext_design(state, request, until)
-        .await
-        .map_err(|e| e.code())?;
-    let preview = saved.preview.map_err(|e| e.code())?;
+    let saved = prepare_teletext_design(state, request, until).await?;
+    let preview = saved.preview?;
     let obs = preview.publication().ok_or("unavailable")?;
     if pending != obs.current_pending_id || generation != obs.current_accepted_id {
-        return Err("conflict");
+        return Err("conflict".into());
     }
     if !state
         .application
@@ -430,7 +494,7 @@ async fn publish(state: &AppState, form: &Submission) -> ControlResult<i64> {
         .await
         .map_err(TeletextElementError::code)?
     {
-        return Err("conflict");
+        return Err("conflict".into());
     }
     let mut target = TeletextAuthoringPublicationTarget {
         identity: saved.identity,
@@ -439,9 +503,7 @@ async fn publish(state: &AppState, form: &Submission) -> ControlResult<i64> {
         expected_request_id: pending,
     };
     drop(preview);
-    let intent = request_teletext_publication(state, target.clone(), until)
-        .await
-        .map_err(|e| e.code())?;
+    let intent = request_teletext_publication(state, target.clone(), until).await?;
     target.expected_request_id = Some(intent.request_id);
     let selected = publish_teletext_generation(
         state,
@@ -451,8 +513,7 @@ async fn publish(state: &AppState, form: &Submission) -> ControlResult<i64> {
         },
         until,
     )
-    .await
-    .map_err(|e| e.code())?;
+    .await?;
     Ok(selected.generation_id)
 }
 
@@ -505,7 +566,7 @@ fn publication_key(
 }
 
 async fn themed_pages(state: &AppState, form: &Submission) -> ControlResult<Vec<AtlasPage>> {
-    let mut pages = pages(form)?;
+    let mut pages = pages(&form.layout)?;
     let theme = crate::admin::server_fns::teletext_atlas::read_theme(&state.application).await?;
     for page in &mut pages {
         page.theme = if page.source.is_none() && page.element.is_none() {
@@ -521,13 +582,16 @@ fn validate_layout(
     data: &ChannelTeletextData,
     pages: &[AtlasPage],
     guide_on: bool,
-) -> ControlResult<(Vec<AtlasPage>, Vec<ersatzrs_domain::TeletextAtlasElement>)> {
+) -> Result<(Vec<AtlasPage>, Vec<ersatzrs_domain::TeletextAtlasElement>), SaveFailure> {
     use ersatzrs_domain::{TeletextAtlasElement, TeletextElementInstance, TeletextInstanceSheet};
-    let addresses = pages.iter().map(|p| p.page).collect::<BTreeSet<_>>();
-    if (pages.is_empty() && (guide_on || jukebox_start(data)?.is_none()))
-        || addresses.len() != pages.len()
-    {
-        return Err("invalid-input");
+    let mut addresses = BTreeSet::new();
+    for page in pages {
+        if !addresses.insert(page.page) {
+            return Err(SaveFailure::invalid_page(page));
+        }
+    }
+    if pages.is_empty() && (guide_on || jukebox_start(data)?.is_none()) {
+        return Err("invalid-input".into());
     }
     let inactive = pages
         .iter()
@@ -546,7 +610,7 @@ fn validate_layout(
                     || v.is_some_and(|n| !addresses.contains(&n))
             })
         {
-            return Err("invalid-input");
+            return Err(SaveFailure::invalid_page(p));
         }
         for title in p
             .title
@@ -555,16 +619,18 @@ fn validate_layout(
         {
             if title.is_empty() || title.chars().count() > 34 || title.chars().any(char::is_control)
             {
-                return Err("invalid-input");
+                return Err(SaveFailure::invalid_page(p));
             }
         }
         if let Some(id) = p.element.as_deref() {
-            let id = id.parse::<i64>().map_err(|_| "invalid-input")?;
+            let id = id
+                .parse::<i64>()
+                .map_err(|_| SaveFailure::invalid_page(p))?;
             let e = data
                 .custom_pages
                 .as_ref()
                 .and_then(|c| c.library.iter().find(|e| e.id == id))
-                .ok_or("invalid-input")?;
+                .ok_or_else(|| SaveFailure::invalid_page(p))?;
             if p.source.is_some()
                 || p.subpages
                     .iter()
@@ -574,12 +640,12 @@ fn validate_layout(
                     .chain(p.subpages.iter().flat_map(|s| s.fields.keys()))
                     .any(|k| !e.fields.contains(k))
             {
-                return Err("invalid-input");
+                return Err(SaveFailure::invalid_page(p));
             }
             elements.push(TeletextAtlasElement {
                 element_id: id,
                 page: ersatzrs_domain::parse_teletext_element_page_number(&p.page.to_string())
-                    .ok_or("invalid-input")?,
+                    .ok_or_else(|| SaveFailure::invalid_page(p))?,
                 instance: TeletextElementInstance {
                     title: p.title.clone(),
                     interval: p.interval,
@@ -608,13 +674,13 @@ fn validate_layout(
                     .iter()
                     .any(|s| s.part == 0 || !s.fields.is_empty())
             {
-                return Err("invalid-input");
+                return Err(SaveFailure::invalid_page(p));
             }
             guides.push(p.clone());
         }
     }
     if guide_on && guides.iter().filter(|p| p.source.is_none()).count() != 1 {
-        return Err("invalid-input");
+        return Err("invalid-input".into());
     }
     Ok((guides, elements))
 }
@@ -662,16 +728,56 @@ pub async fn save_theme(State(state): State<AppState>, Form(form): Form<ThemeFor
 
 #[cfg(test)]
 mod tests {
-    use super::{reusable_guide, TeletextGuideRefreshStatus as Status};
+    use super::{
+        reusable_guide, TeletextGuideRefreshFailure as Failure,
+        TeletextGuideRefreshStatus as Status,
+    };
+
+    #[test]
+    fn layout_size_is_distinct_from_engine_limits() {
+        let layout = format!("[]{}", " ".repeat(16 * 1024 - 2));
+        assert!(super::pages(&layout).unwrap().is_empty());
+        assert_eq!(super::pages(&(layout + " ")).err(), Some("layout-limit"));
+    }
+
+    #[test]
+    fn save_redirect_preserves_publication_diagnostics_and_submitted_revision() {
+        use crate::host::teletext_authoring::{TeletextAuthoringLocation, TeletextAuthoringStatus};
+        let failure = super::SaveFailure::from(super::TeletextAuthoringError {
+            status: TeletextAuthoringStatus::ResourceLimit,
+            location: Some(TeletextAuthoringLocation {
+                owner: Some(super::TeletextPageAddress {
+                    page: ersatzrs_domain::TeletextPageNumber::new(230).unwrap(),
+                    subcode: super::TeletextSubcode::new(1).unwrap(),
+                }),
+                resource: None,
+                position: Some((7, 13)),
+                source: None,
+            }),
+        });
+        assert_eq!(failure.feedback(4), "atlas_error=limit&submitted_revision=4&error_page=230&error_subcode=0001&error_row=7&error_column=13");
+        assert_eq!(
+            super::SaveFailure::from("busy").feedback(0),
+            "atlas_error=busy&submitted_revision=0"
+        );
+    }
 
     #[test]
     fn unchanged_layout_requires_a_servable_guide_for_the_accepted_generation() {
-        assert!(reusable_guide(7, Some((7, Status::Fresh))));
-        assert!(reusable_guide(7, Some((7, Status::Stale))));
-        assert!(!reusable_guide(7, Some((6, Status::Fresh))));
+        assert!(reusable_guide(7, Some((7, Status::Fresh, None))));
+        assert!(reusable_guide(7, Some((7, Status::Stale, None))));
+        assert!(!reusable_guide(7, Some((6, Status::Fresh, None))));
         assert!(!reusable_guide(7, None));
+        for status in [Status::Fresh, Status::Stale] {
+            for stopped in [Failure::NeedsReview, Failure::Disabled] {
+                assert!(!reusable_guide(7, Some((7, status, Some(stopped)))));
+            }
+            for retryable in [Failure::SourceUnavailable, Failure::PreparationFailed] {
+                assert!(reusable_guide(7, Some((7, status, Some(retryable)))));
+            }
+        }
         for status in [Status::Unavailable, Status::Revoked, Status::NeedsReview] {
-            assert!(!reusable_guide(7, Some((7, status))));
+            assert!(!reusable_guide(7, Some((7, status, None))));
         }
     }
 }
