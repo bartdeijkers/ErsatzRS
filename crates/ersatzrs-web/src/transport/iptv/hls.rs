@@ -899,7 +899,14 @@ async fn serve_hls_direct_playlist(
     scheme: &str,
     host: &str,
 ) -> Response {
-    let active = match stream::load_active_media_path(&state.pool, channel_id, Utc::now()).await {
+    let active = match stream::load_active_media_path(
+        &state.repositories.playout,
+        &state.pool,
+        channel_id,
+        Utc::now(),
+    )
+    .await
+    {
         Ok(Some(active)) => active,
         Ok(None) => {
             tracing::info!(channel_number, "no active playout item for hls-direct");

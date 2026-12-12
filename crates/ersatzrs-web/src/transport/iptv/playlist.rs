@@ -11,6 +11,8 @@ use base64::Engine;
 use ersatzrs_core::repositories::ChannelRepository;
 use ersatzrs_domain::{Channel, FFmpegProfileAudioFormat, FFmpegProfileVideoFormat, StreamingMode};
 
+use ersatzrs_infra::channel_listings::load_channel_logo_paths;
+
 use crate::host::state::AppState;
 use crate::transport::iptv::identifier::{channel_identifier, parse_channel_number};
 use crate::transport::iptv::streaming_specs::{self, ChannelStreamingSpec};
@@ -120,32 +122,6 @@ pub fn build_m3u(
     }
 
     out
-}
-
-pub(crate) async fn load_channel_logo_paths(
-    pool: &ersatzrs_infra::db::DbPool,
-) -> Result<HashMap<i64, String>, sqlx::Error> {
-    use sqlx::Row;
-
-    let rows = sqlx::query(
-        r#"SELECT "ChannelId", "Path"
-           FROM "Artwork"
-           WHERE "ChannelId" IS NOT NULL AND "ArtworkKind" = 2
-           ORDER BY "Id""#,
-    )
-    .fetch_all(pool)
-    .await?;
-
-    let mut paths = HashMap::new();
-    for row in rows {
-        let channel_id: i64 = row.try_get("ChannelId")?;
-        let path: Option<String> = row.try_get("Path")?;
-        if let Some(path) = path.filter(|path| !path.trim().is_empty()) {
-            paths.insert(channel_id, path);
-        }
-    }
-
-    Ok(paths)
 }
 
 pub(crate) fn channel_logo_url(

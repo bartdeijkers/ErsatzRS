@@ -50,6 +50,7 @@ pub mod artwork_cache_maintenance;
 pub mod artwork_cleanup;
 pub mod audio_script;
 pub mod cache_cleanup;
+pub mod channel_listings;
 pub mod channel_logo;
 pub mod channel_playout;
 mod classic_deferred;

@@ -24,7 +24,8 @@ use crate::api::artwork::{artwork_reference_url, ArtworkUrlKind};
 use crate::host::state::AppState;
 use crate::transport::iptv::hls::{request_host, request_scheme};
 use crate::transport::iptv::identifier::{channel_identifier, parse_channel_number};
-use crate::transport::iptv::playlist::{channel_logo_url, load_channel_logo_paths};
+use crate::transport::iptv::playlist::channel_logo_url;
+use ersatzrs_infra::channel_listings::load_channel_logo_paths;
 
 const DEFAULT_GUIDE_WINDOW_DAYS: i64 = 2;
 

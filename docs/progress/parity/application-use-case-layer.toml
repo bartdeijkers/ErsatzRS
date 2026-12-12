@@ -23,22 +23,12 @@ media-source gates. The original public imports, Leptos endpoints, serialized
 YAML, scheduler output, provider requests and persistence, SSR/WASM boundary,
 and visible admin behavior remain unchanged.
 
-Reopened 2026-09-02 after an architecture review found one active IPTV
-playout lookup still owning SQL and row decoding in the transport adapter,
-while architecture-lint does not scan the transport tree. The same review
-found that `ARCHITECTURE.md` assigns scheduling-engine ownership to
-`ersatzrs-scheduler` even though the storage-neutral engines and dispatch live
-in `ersatzrs-core`; the accepted ADR already defines the scheduler crate as a
-consumer of durable work and core policy.
+The core PlayoutRepository now returns a typed active playback result for
+direct IPTV, HLS and preview. Infrastructure owns the lookup, validation and
+mirror offset. Transport still resolves the runtime provider after the read.
+ARCHITECTURE.md records the scheduling engines in core and durable work in
+the scheduler. Extending the architecture ratchet to transport remains open.
 '''
-
-[[debt]]
-id          = 'transport-active-playout-query-owns-sql'
-description = 'P2: Move the active IPTV playout-item SQL and persisted-row decoding out of `ersatzrs-web` transport code and expose the lookup through a storage-neutral core repository or application query implemented by infrastructure.'
-discovered  = '2026-09-02'
-adr         = '0051'
-evidence    = '`crates/ersatzrs-web/src/transport/iptv/stream.rs::load_active_media_path` executes a raw `PlayoutItem`/`MediaVersion`/`MediaFile` query and decodes the persistence projection inside the protocol adapter. Closure requires the transport to consume a typed application/core result, infrastructure to own the SQL and strict row decoding, and focused IPTV plus repository regressions to preserve mirror-time, media-version, stream-selection, Remote Stream, and valid-absence behavior.'
-resolved    = false
 
 [[debt]]
 id          = 'architecture-lint-omits-transport-adapters'

@@ -523,3 +523,88 @@ async fn runtime_state_id(pool: &sqlx::SqlitePool, table: &str, playout_id: i64)
         _ => panic!("unsupported runtime-state table"),
     }
 }
+
+#[tokio::test]
+async fn active_playback_respects_pinned_versions_boundaries_and_malformed_rows() {
+    use ersatzrs_core::repositories::RepositoryError;
+    use ersatzrs_domain::{ChannelSubtitleMode, PinnedStreamSelection};
+
+    let pool = common::test_db().await;
+    let repos = make_repositories(pool.clone());
+    seed_runtime_state_fixture(&pool, &repos).await;
+    pool.execute("INSERT INTO Movie (Id) VALUES (1)")
+        .await
+        .unwrap();
+    for version in [10_i64, 11] {
+        sqlx::query(
+            "INSERT INTO MediaVersion
+               (Id,MovieId,DateAdded,DateUpdated,Duration,Width,Height,VideoScanKind)
+               VALUES (?,1,'2026-01-01','2026-01-01','00:30:01.5',720,576,0)",
+        )
+        .bind(version)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO MediaFile (MediaVersionId,Path,PathHash) VALUES (?,?,?)")
+            .bind(version)
+            .bind(format!("movie-{version}.mkv"))
+            .bind(version.to_string())
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let mut item = common::playout_item(1, 1, 1);
+    item.pinned_stream_selection = Some(PinnedStreamSelection {
+        media_version_id: 11,
+        video_stream_index: 2,
+        audio_stream_index: Some(4),
+        subtitle_stream_index: Some(7),
+    });
+    item.preferred_audio_language_code = Some("nld".to_owned());
+    item.preferred_subtitle_language_code = Some("eng".to_owned());
+    item.subtitle_mode = Some(ChannelSubtitleMode::Forced);
+    repos.playout.upsert_item(&item).await.unwrap();
+    let active = repos
+        .playout
+        .active_playback(1, item.start)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(active.media_path, "movie-11.mkv");
+    assert_eq!(active.content_duration.as_millis(), 1_801_500);
+    assert!(active.has_pinned_stream_selection);
+    assert_eq!(active.video_stream_index, Some(2));
+    assert_eq!(active.audio_stream_index, Some(4));
+    assert_eq!(active.subtitle_stream_index, Some(7));
+    assert_eq!(active.subtitle_mode, item.subtitle_mode);
+    assert_eq!(
+        active.preferred_audio_language_code,
+        item.preferred_audio_language_code
+    );
+    assert_eq!(
+        active.preferred_subtitle_language_code,
+        item.preferred_subtitle_language_code
+    );
+    assert!(active.remote.is_none());
+    assert!(repos
+        .playout
+        .active_playback(1, item.finish)
+        .await
+        .unwrap()
+        .is_none());
+
+    pool.execute("UPDATE PlayoutItem SET DisableWatermarks=2 WHERE Id=1")
+        .await
+        .unwrap();
+    assert!(matches!(
+        repos.playout.active_playback(1, item.start).await,
+        Err(RepositoryError::Decode { .. })
+    ));
+    pool.execute("UPDATE PlayoutItem SET DisableWatermarks=0,InPoint='00:00:01.' WHERE Id=1")
+        .await
+        .unwrap();
+    assert!(matches!(
+        repos.playout.active_playback(1, item.start).await,
+        Err(RepositoryError::Decode { .. })
+    ));
+}

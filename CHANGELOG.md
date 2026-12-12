@@ -52,6 +52,8 @@ release section when tagging a release.
   built-in scripts are updated at startup.
 ### Changed
 
+- Channel logo, resolution and codec lookups for HLS, M3U and XMLTV now share infrastructure projections. Existing generated logo and playlist fallbacks are unchanged.
+- Direct IPTV, HLS and playback preview now share a typed playout lookup. It preserves delayed mirror times and pinned audio and subtitle tracks, and reports malformed remote flags before starting a provider.
 - Clean installations now offer X-Ray Trivia 0.2.0 from the bundled official v0.15.0 repository for cast and trivia pages without enabling unknown sources.
 - PRs confined to the add-on teletext page request and its tests skip the Next
   engine job while retaining Rust consumer tests and Teletext 1.5 coverage.
