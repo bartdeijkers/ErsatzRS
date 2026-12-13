@@ -46,6 +46,23 @@ UI** action, or open <http://127.0.0.1:8409>, after it succeeds. If it does not
 succeed, select **Show Logs** from the tray menu and wait for the managed
 FFmpeg setup to finish.
 
+### Quick start on a new server
+
+If Home shows **Your first channel**, you can use the wizard instead of
+steps 2–6. Choose **Set up later** to follow the manual tutorial. You can
+return with **Resume channel setup** on Home.
+
+1. Select the server language and choose **Save and continue**.
+2. Name the library, enter the full path to a movie folder on the server
+   and choose **Add and scan**. Refresh Home when the scan finishes. If no
+   movies appear, check the folder and server permissions and scan again.
+3. Check the channel, library, movie count and example titles. Choose
+   **Create schedule and start channel** to play these movies continuously
+   in shuffle order. The schedule uses the library directly, so you can
+   skip creating a collection.
+4. Refresh Home after the build. When a programme appears, select **Watch**
+   to check playback. Return to Home and choose **Finish setup**.
+
 ## 2. Add a local movie library
 
 In the navigation drawer:

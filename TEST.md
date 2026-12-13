@@ -687,6 +687,20 @@ Add or update the owning structured entry when a route or its evidence changes.
 `cargo xtask progress check` rejects a reintroduced per-route table and reports
 route-set mismatches in either direction.
 
+### First-channel setup on Home
+
+Use an isolated, newly initialized database, the packaged scanner and
+a disposable folder with a playable movie. Open `/` in two fresh browser
+contexts. Pause and resume, change the language and confirm the other tab's
+stale language form cannot overwrite it. Try a relative folder first. Submit
+the valid folder and refresh after the scan. Verify the review matches the
+library and no playout exists. Submit the same review in both tabs and verify
+that only one schedule, one item and one playout exist. Refresh after the
+build, follow Watch to `/channels/{id}/watch`, then finish on Home. Reopen
+the same database and verify the prompt stays hidden. Also check native
+form submission without JavaScript and that the ordinary dashboard remains
+available. Record the outcome under `HomePage` in the hydration register.
+
 ## Fixture strategy
 
 - **External services (Plex/Jellyfin/Emby/Trakt)** — `httpmock` helper used in

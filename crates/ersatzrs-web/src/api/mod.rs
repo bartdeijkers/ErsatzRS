@@ -15,6 +15,7 @@ pub mod machine_profiles;
 pub mod maintenance;
 pub mod media_actions;
 pub mod media_sources;
+pub mod onboarding;
 pub mod playlists;
 pub mod playouts;
 pub mod rerun_collections;

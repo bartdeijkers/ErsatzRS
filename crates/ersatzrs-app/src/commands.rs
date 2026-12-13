@@ -3470,6 +3470,23 @@ pub async fn save_schedule(
     Ok(id)
 }
 
+/// Persist a new schedule and its first item together. The Home wizard cannot
+/// resume safely from a half-created schedule or replace operator edits.
+pub(crate) async fn create_first_schedule(
+    mut form: ScheduleAdminForm,
+    mut item: ScheduleItemAdmin,
+    repository: &dyn ProgramScheduleRepository,
+) -> crate::Result<EntityId> {
+    form.name = validate_schedule_name(&form.name, "Schedule name is required!")?;
+    normalize_schedule_item(&mut item);
+    // The starter item has no filler or other external attachments.
+    let items = [item];
+    validate_schedule_items(&items, &std::collections::BTreeSet::new())?;
+    Ok(repository
+        .create_first_with_items_admin(&form, &items)
+        .await?)
+}
+
 pub async fn delete_schedule(
     command: DeleteSchedule,
     repository: &dyn ProgramScheduleRepository,

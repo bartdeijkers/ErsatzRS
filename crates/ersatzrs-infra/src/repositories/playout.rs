@@ -343,20 +343,29 @@ impl PlayoutRepository for SqlitePlayoutRepository {
     }
 
     async fn create_admin(&self, playout: &PlayoutCreateAdmin) -> Result<EntityId> {
+        // The Home wizard and the regular create form can both pass the
+        // application check before either inserts. Check again in the write.
         let result = sqlx::query(
             r#"INSERT INTO "Playout" (
                    "ChannelId", "ScheduleKind", "ProgramScheduleId", "ScheduleFile",
                    "Seed"
-               ) VALUES (?, ?, ?, ?, ?)"#,
+               ) SELECT ?, ?, ?, ?, ?
+                 WHERE NOT EXISTS (SELECT 1 FROM "Playout" WHERE "ChannelId" = ?)"#,
         )
         .bind(playout.channel_id)
         .bind(playout.schedule_kind)
         .bind(playout.program_schedule_id)
         .bind(&playout.schedule_file)
         .bind(playout.seed)
+        .bind(playout.channel_id)
         .execute(&self.0)
         .await
         .repository()?;
+        if result.rows_affected() == 0 {
+            return Err(RepositoryError::Conflict(
+                "Channel already has a playout".to_owned(),
+            ));
+        }
         Ok(crate::db::last_insert_id(result))
     }
 
