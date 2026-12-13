@@ -1446,8 +1446,10 @@ add-on before unrelated playback can begin.
 Refresh after guide/configuration/package changes with a one-minute debounce
 and at least every five minutes while enabled. Page expiry is host-owned: the
 last accepted snapshot remains available for at most 15 minutes after a failed
-refresh, with an explicit stale indicator and Health warning. After expiry the
-service becomes unavailable and its transport advertisement is withdrawn safely.
+refresh, with an explicit stale indicator and Health warning. After expiry remove
+all dynamic guide pages. [ADR 0150](0150-independent-published-teletext-pages.md)
+permits independently validated published host pages to remain. Withdraw the
+transport advertisement safely when no authorized service remains.
 A disabled/uninstalled/incompatible package stops publication immediately and
 withdraws the service; never keep secretly running its executable. Cancellation,
 lease loss or stale-generation completion cannot promote pages. Keep the last

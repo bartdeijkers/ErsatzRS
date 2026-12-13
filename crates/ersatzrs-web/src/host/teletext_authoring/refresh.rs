@@ -224,6 +224,25 @@ async fn recipe(
     .map_err(|_| Error::WorkerFailed)?
 }
 
+/// Only the digest-checked producer document selected by this manual origin.
+pub(in crate::host) async fn static_recipe(
+    seed: &ersatzrs_core::repositories::TeletextGuideRefreshSeed,
+    context: &crate::host::teletext_guide_refresh_native::GuideRefreshReloadContext<'_>,
+) -> Result<Option<ersatzrs_domain::TeletextCustomPagesWire>, Error> {
+    let saved = recipe(
+        context.application,
+        seed,
+        context.budget,
+        context.deadline,
+        context.hold.clone(),
+    )
+    .await?;
+    if saved.custom_pages.is_some() && saved.region != Some(TeletextSavedV1Region::WesternLatin) {
+        return Err(Error::NeedsReview);
+    }
+    Ok(saved.custom_pages)
+}
+
 /// Read only an immutable seed's bounded configuration; never invoke producers.
 /// Charge the exact source document when retaining its decoded selection.
 pub(crate) async fn observe_guide_refresh_seed_configuration_with_charge(
@@ -390,7 +409,7 @@ pub(in crate::host) async fn prepare_baseline(
             })
             .await
             .map_err(|_| Error::WorkerFailed)?
-            .map_err(|error| Error::from_design(&error))?;
+            .map_err(Error::from_design)?;
             Ok(FreshGuideBaseline {
                 document_version: document.version(),
                 document: document.into_bytes(),
@@ -453,7 +472,7 @@ async fn prepare_effective_baseline(
     })
     .await
     .map_err(|_| Error::WorkerFailed)?
-    .map_err(|error| Error::from_design(&error))?;
+    .map_err(Error::from_design)?;
     Ok(FreshGuideBaseline {
         document_version: document.version(),
         document: document.into_bytes(),

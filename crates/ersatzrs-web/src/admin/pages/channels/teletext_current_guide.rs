@@ -99,6 +99,13 @@ fn current(data: TeletextCurrentGuidePreviewData) -> AnyView {
             .generation
             .guide_refresh
             .as_ref()
+            .is_some_and(|r| r.static_only)
+        {
+            TextKey::TeletextGuideStaticOnly
+        } else if data
+            .generation
+            .guide_refresh
+            .as_ref()
             .is_some_and(|r| r.stale)
         {
             TextKey::TeletextGuideStale

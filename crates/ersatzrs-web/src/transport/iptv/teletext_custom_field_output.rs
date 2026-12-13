@@ -49,6 +49,12 @@ impl NativeCandidate {
         let deadline = selected
             .next_transition()
             .map_or(deadline, |cap| deadline.min(cap));
+        if selected.static_only() {
+            return Ok(Arc::new(Self {
+                selected,
+                custom: None,
+            }));
+        }
         let retained = previous.filter(|previous| {
             previous.generation() == selected.generation()
                 && previous.guide_identity() == selected.guide_identity()

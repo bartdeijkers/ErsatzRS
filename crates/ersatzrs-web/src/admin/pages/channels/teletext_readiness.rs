@@ -257,3 +257,64 @@ fn delivery(readiness: &TeletextReadinessData) -> AnyView {
     });
     view! { {outputs}{failure} }.into_any()
 }
+
+/// Shared by Atlas and advanced settings, outside any editor form.
+pub(super) fn maintenance(channel_id: i64, readiness: &TeletextReadinessData) -> AnyView {
+    use crate::admin::server_fns::teletext::GuideAvailability as A;
+    let Some(job) = &readiness.maintenance else {
+        return ().into_any();
+    };
+    let (state, label) = match job.availability {
+        A::Full => ("full", TextKey::TeletextGuideFull),
+        A::Stale => ("stale", TextKey::TeletextGuideStale),
+        A::Static => ("static", TextKey::TeletextGuideStaticOnly),
+        A::Unavailable => ("absent", TextKey::TeletextGuideNoPages),
+        A::Unknown => ("unknown", TextKey::TeletextGuideMaintenanceUnavailable),
+    };
+    let category = job.category.as_deref();
+    let reason = match category {
+        Some("review") => Some(TextKey::TeletextGuideReview),
+        Some("source") => Some(TextKey::TeletextGuideSource),
+        Some("preparation") => Some(TextKey::TeletextGuidePreparation),
+        Some("revoked") => Some(TextKey::TeletextGuideRevoked),
+        _ => None,
+    };
+    let clock = |key, at: String| view! {<div><dt>{tr(key)}</dt><dd><time datetime=at.clone()>{at.clone()}</time></dd></div>};
+    let retry = matches!(category, Some("source" | "preparation"));
+    let delivery = if readiness.active_outputs == 0 {
+        tr(TextKey::TeletextReadinessNoOutputs).to_owned()
+    } else {
+        format!(
+            "{} {} / {} · {} {}",
+            tr(TextKey::TeletextReadinessDelivering),
+            readiness.delivering_outputs,
+            readiness.active_outputs,
+            tr(TextKey::TeletextGuideStaticOnly),
+            readiness.static_outputs
+        )
+    };
+    view! {
+        <section data-testid="guide-maintenance" data-availability=state data-category=category.unwrap_or("none").to_owned()>
+            <strong>{tr(TextKey::TeletextGuideMaintenanceTitle)}</strong>" · "{tr(label)}
+            {matches!(job.availability,A::Static|A::Unavailable).then(||view!{" · "{tr(TextKey::TeletextGuideUnavailable)}})}
+            <p>{delivery}</p>
+            <details open=category.is_some()>
+                <summary>{reason.map_or_else(||tr(TextKey::TeletextGuideLastSuccess),tr)}</summary>
+                <dl>
+                    {clock(TextKey::TeletextGuideLastSuccess,job.success.clone())}
+                    {job.failure_at.clone().map(|at|clock(TextKey::TeletextGuideLastFailure,at))}
+                    {job.next.clone().map(|at|clock(if retry {TextKey::TeletextGuideRetry} else {TextKey::TeletextGuideNext},at))}
+                </dl>
+                {job.overdue.then(||tr(TextKey::TeletextGuideOverdue))}
+                {(category==Some("review")).then(||view! {
+                    <form method="post" action="/admin-api/teletext/guide/recheck">
+                        {super::hidden("channel_id",channel_id.to_string())}
+                        {super::hidden("seed_id",job.seed.to_string())}
+                        {super::hidden("revision",job.revision.to_string())}
+                        <button type="submit">{tr(TextKey::TeletextGuideRecheck)}</button>
+                    </form>
+                })}
+            </details>
+        </section>
+    }.into_any()
+}

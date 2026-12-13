@@ -7,7 +7,7 @@ use crate::admin::release_notes::ReleaseNotesCard;
 #[cfg(target_arch = "wasm32")]
 use crate::admin::server_fns::layout::media_state_revision;
 use crate::admin::server_fns::layout::{
-    load_health_snapshot, AdminFfmpegRuntimeStatus, AdminHealthRow, AdminHealthSnapshot,
+    load_health_snapshot, AdminFfmpegRuntimeStatus, AdminHealthRow, AdminHealthSnapshot, GuideJob,
     RefreshHealthSnapshot,
 };
 use crate::admin::ui::primitives::button::{btn_class, ButtonVariant};
@@ -231,14 +231,71 @@ fn runtime_source_label(source: &str) -> &'static str {
     }
 }
 
+fn render_guide_job(job: GuideJob) -> AnyView {
+    let state = match job.status.as_str() {
+        "fresh" => TextKey::TeletextGuideFresh,
+        "stale" => TextKey::TeletextGuideStale,
+        _ => TextKey::TeletextGuideUnavailable,
+    };
+    let reason = match job.category.as_str() {
+        "source" => Some(TextKey::TeletextGuideSource),
+        "preparation" => Some(TextKey::TeletextGuidePreparation),
+        "review" => Some(TextKey::TeletextGuideReview),
+        "revoked" => Some(TextKey::TeletextGuideRevoked),
+        _ => None,
+    };
+    let scope = if job.effective {
+        TextKey::TeletextEffectiveAuthoringTitle
+    } else {
+        TextKey::TeletextAuthoringTitle
+    };
+    let mut line = format!("{} · {} · {}", job.number, tr(scope), tr(state));
+    for label in [reason, job.overdue.then_some(TextKey::TeletextGuideOverdue)]
+        .into_iter()
+        .flatten()
+    {
+        line.push_str(" · ");
+        line.push_str(tr(label));
+    }
+    let retry = matches!(job.category.as_str(), "source" | "preparation");
+    let delivery = if job.active == 0 {
+        tr(TextKey::TeletextReadinessNoOutputs).to_owned()
+    } else {
+        format!(
+            "{} {}/{} · {} {}",
+            tr(TextKey::TeletextReadinessDelivering),
+            job.delivered,
+            job.active,
+            tr(TextKey::TeletextGuideStaticOnly),
+            job.static_only
+        )
+    };
+    let clock = |key, at: String| view! {<div><dt>{tr(key)}</dt><dd><time datetime=at.clone()>{at.clone()}</time></dd></div>};
+    view! {
+        <div data-guide-job=job.category>
+            <a href=format!("/channels/{}/teletext?advanced=1",job.channel)>{line}</a>
+            <details>
+                <summary>{delivery}</summary>
+                <dl>
+                    {clock(TextKey::TeletextGuideLastSuccess,job.success_at)}
+                    {job.failure_at.map(|at|clock(TextKey::TeletextGuideLastFailure,at))}
+                    {job.next_at.map(|at|clock(if retry {TextKey::TeletextGuideRetry} else {TextKey::TeletextGuideNext},at))}
+                </dl>
+            </details>
+        </div>
+    }.into_any()
+}
+
 fn render_row(row: AdminHealthRow) -> AnyView {
     let AdminHealthRow {
+        guide_jobs,
         title: persisted_title,
         status: persisted_status,
         message: persisted_message,
         brief_message,
         link,
     } = row;
+    let jobs = guide_jobs.into_iter().map(render_guide_job).collect_view();
     let status = status_label(persisted_status.as_str());
     let title = health_check_title(&persisted_title);
     let message = health_check_message(&persisted_title, &persisted_message, &brief_message);
@@ -263,6 +320,7 @@ fn render_row(row: AdminHealthRow) -> AnyView {
                     }.into_any(),
                     None => message.into_any(),
                 }}
+                {jobs}
             </td>
         </tr>
     }

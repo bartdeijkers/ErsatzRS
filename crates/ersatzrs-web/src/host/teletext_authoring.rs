@@ -61,10 +61,10 @@ pub(crate) mod atlas;
 mod effective;
 mod guide;
 mod refresh;
-pub(super) use refresh::prepare_baseline as prepare_guide_refresh_baseline;
 pub(crate) use refresh::{
     observe_guide_refresh_seed_configuration_with_charge, GuideRefreshPreparationContext,
 };
+pub(super) use refresh::{prepare_baseline as prepare_guide_refresh_baseline, static_recipe};
 mod metadata;
 mod object_choices;
 mod object_removals;
@@ -104,6 +104,7 @@ pub enum TeletextAuthoringStatus {
     InvalidPolicy,
     InvalidInput,
     ResourceLimit,
+    GuideSourceChanged,
     SelectionChanged,
     SelectionUnavailable,
     Off,
@@ -148,7 +149,8 @@ impl TeletextAuthoringError {
             TeletextAuthoringStatus::MissingPolicy => "missing-policy",
             TeletextAuthoringStatus::InvalidPolicy => "invalid-policy",
             TeletextAuthoringStatus::InvalidInput => "invalid-input",
-            TeletextAuthoringStatus::SelectionChanged => "conflict",
+            TeletextAuthoringStatus::GuideSourceChanged
+            | TeletextAuthoringStatus::SelectionChanged => "conflict",
             TeletextAuthoringStatus::Off => "off",
             TeletextAuthoringStatus::MissingDesign => "missing-design",
             TeletextAuthoringStatus::WrongChannel => "foreign-channel",

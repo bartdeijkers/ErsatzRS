@@ -38,6 +38,7 @@ use super::{
 mod compilation;
 mod document;
 mod seed;
+mod static_pages;
 pub(crate) use seed::reload_guide_refresh_seed;
 
 /// Redacted outcome categories, independent of producer stderr/source data.
@@ -76,20 +77,23 @@ impl GuideRefreshNativeError {
             }
             TeletextAuthoringStatus::WorkerFailed => Self::WorkerFailed,
             TeletextAuthoringStatus::ProducerFailed => Self::PreparationFailed,
-            TeletextAuthoringStatus::Unavailable | TeletextAuthoringStatus::StorageFailed => {
-                Self::Unavailable
-            }
+            TeletextAuthoringStatus::GuideSourceChanged
+            | TeletextAuthoringStatus::Unavailable
+            | TeletextAuthoringStatus::StorageFailed => Self::Unavailable,
             _ => Self::NeedsReview,
         }
     }
 
-    pub(super) fn from_design(error: &super::teletext_designs::NativeTeletextDesignError) -> Self {
-        use super::teletext_designs::NativeTeletextDesignError;
+    pub(super) fn from_design(error: super::teletext_designs::NativeTeletextDesignError) -> Self {
+        use super::teletext_designs::NativeTeletextDesignError as Design;
         match error {
-            NativeTeletextDesignError::TimedOut => Self::TimedOut,
-            NativeTeletextDesignError::WorkerFailed => Self::WorkerFailed,
-            NativeTeletextDesignError::Storage(_) => Self::Unavailable,
-            _ => Self::NeedsReview,
+            Design::Storage(
+                ersatzrs_app::teletext_designs::TeletextDesignStoreError::Validation(_),
+            ) => Self::NeedsReview,
+            Design::Editorial(error) => {
+                Self::from(GuideRefreshEditorialError::Authentication(error))
+            }
+            other => Self::from_authoring(&super::teletext_authoring::design_error(other)),
         }
     }
 
@@ -105,7 +109,7 @@ impl GuideRefreshNativeError {
         }
     }
 }
-// A review stops further claims until explicit publication. Keep the same
+// A review stops further claims until explicit recheck or publication. Keep the same
 // timeout and admission classifications as manual authoring in every stage.
 impl From<super::teletext_channel_documents::ChannelTeletextDocumentEncodingError>
     for GuideRefreshNativeError
@@ -119,7 +123,12 @@ impl From<super::teletext_channel_documents::ChannelTeletextDocumentEncodingErro
 
 impl From<super::teletext_generations::NativeTeletextGenerationError> for GuideRefreshNativeError {
     fn from(error: super::teletext_generations::NativeTeletextGenerationError) -> Self {
-        Self::from_authoring(&super::teletext_authoring::generation_error(error))
+        match error {
+            super::teletext_generations::NativeTeletextGenerationError::Design(error) => {
+                Self::from_design(error)
+            }
+            other => Self::from_authoring(&super::teletext_authoring::generation_error(other)),
+        }
     }
 }
 
@@ -136,10 +145,19 @@ impl From<GuideRefreshEditorialError> for GuideRefreshNativeError {
             GuideRefreshEditorialError::Worker => Self::WorkerFailed,
             GuideRefreshEditorialError::Storage => Self::Unavailable,
             GuideRefreshEditorialError::Authentication(error) => {
-                use super::teletext_editorial_designs::NativeTeletextEditorialImportError;
+                use super::teletext_editorial_designs::NativeTeletextEditorialImportError as Import;
+                use ersatzrs_app::{
+                    teletext_design_exports::TeletextDesignExportStoreError as Export,
+                    teletext_designs::TeletextDesignStoreError as Store,
+                };
                 match *error {
-                    NativeTeletextEditorialImportError::TimedOut => Self::TimedOut,
-                    NativeTeletextEditorialImportError::WorkerFailed => Self::WorkerFailed,
+                    Import::TimedOut => Self::TimedOut,
+                    Import::WorkerFailed => Self::WorkerFailed,
+                    Import::Design(error) => Self::from_design(*error),
+                    Import::Storage(Store::Unavailable | Store::StorageUnavailable)
+                    | Import::ExportStorage(Export::Unavailable | Export::StorageUnavailable) => {
+                        Self::Unavailable
+                    }
                     _ => Self::NeedsReview,
                 }
             }
@@ -277,6 +295,7 @@ pub(crate) async fn prepare_current_guide_refresh(
 }
 
 /// All limits/deadlines come from the current explicit runtime4 owner.
+#[derive(Clone)]
 pub(crate) struct GuideRefreshReloadContext<'a> {
     pub(crate) application: &'a ApplicationServices,
     pub(crate) pool: &'a DbPool,
@@ -348,9 +367,10 @@ pub(crate) struct NativeGuideRuntimeOutput {
     status: TeletextGuideRefreshStatus,
     available_until: DateTime<Utc>,
 }
+#[derive(Clone)]
 enum NativeGuideOutputOrigin {
     Seed,
-    Runtime(Box<TeletextGuideRuntimeSnapshot>),
+    Runtime(Arc<TeletextGuideRuntimeSnapshot>),
 }
 impl NativeGuideRuntimeOutput {
     pub(crate) const fn seed(&self) -> &TeletextGuideRefreshSeed {
@@ -389,7 +409,9 @@ pub(crate) async fn reload_current_guide_refresh(
     GuideRefreshNativeError::check_deadline(context.deadline)?;
     if !matches!(
         status,
-        TeletextGuideRefreshStatus::Fresh | TeletextGuideRefreshStatus::Stale
+        TeletextGuideRefreshStatus::Fresh
+            | TeletextGuideRefreshStatus::Stale
+            | TeletextGuideRefreshStatus::Unavailable
     ) || snapshot.id <= 0
         || snapshot.seed_id != seed.id
         || snapshot.saved.version != TELETEXT_GUIDE_RUNTIME_SNAPSHOT_VERSION
@@ -397,7 +419,11 @@ pub(crate) async fn reload_current_guide_refresh(
     {
         return Err(GuideRefreshNativeError::NeedsReview);
     }
-    let deadline = output_deadline(&snapshot.saved.qualification, available_until)?;
+    let deadline = if status == TeletextGuideRefreshStatus::Unavailable {
+        context.deadline
+    } else {
+        output_deadline(&snapshot.saved.qualification, available_until)?
+    };
     let (baseline, decoded) = decode_runtime_snapshot(seed, snapshot, &context, deadline).await?;
     let captured = if status == TeletextGuideRefreshStatus::Fresh {
         let source_context = super::teletext_guide_generations::GuideGenerationContext {
@@ -467,7 +493,7 @@ pub(crate) async fn reload_current_guide_refresh(
     .map_err(|_| GuideRefreshNativeError::WorkerFailed)??;
     Ok(NativeGuideRuntimeOutput {
         seed: seed.clone(),
-        origin: NativeGuideOutputOrigin::Runtime(Box::new(snapshot.clone())),
+        origin: NativeGuideOutputOrigin::Runtime(Arc::new(snapshot.clone())),
         selection,
         service,
         deadline,
@@ -604,6 +630,12 @@ mod tests {
             Error::from(Generation::Design(NativeTeletextDesignError::TimedOut)),
             auth(Import::TimedOut),
             auth(Import::WorkerFailed),
+            Error::from_design(NativeTeletextDesignError::Encoding(Box::new(
+                Encoding::TimedOut,
+            ))),
+            auth(Import::Design(Box::new(
+                NativeTeletextDesignError::WorkerFailed,
+            ))),
             editorial(Effects::TimedOut),
         ] {
             assert_eq!(error.failure(), Failure::PreparationFailed, "{error:?}");

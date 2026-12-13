@@ -53,12 +53,33 @@ pub(crate) struct GuideRuntime {
     pub(crate) refresh: bool,
 }
 
+impl GuideRuntime {
+    fn reload_context<'a>(
+        &'a self,
+        application: &'a ApplicationServices,
+        budget: TeletextDesignDocumentBudget,
+        encoding: TeletextChannelDocumentEncodingPolicy,
+        deadline: Instant,
+        hold: ersatzrs_core::locking::TeletextWorkHold,
+    ) -> GuideRefreshReloadContext<'a> {
+        GuideRefreshReloadContext {
+            application,
+            pool: &self.pool,
+            budget,
+            encoding,
+            limits: self.limits,
+            deadline,
+            hold,
+        }
+    }
+}
+
 pub(crate) struct GuideTeletextOutputCandidate {
     native: Arc<NativeGuideRuntimeOutput>,
     identity: GuideOutputIdentity,
     confirmation: TeletextGuideRefreshOutputConfirmation,
     limits: TeletextGuideSourceCheckLimits,
-    deadline: Instant,
+    deadline: Option<Instant>,
 }
 
 /// Only existing sealed native candidates can construct these role variants.
@@ -101,7 +122,7 @@ impl SelectedTeletextOutputCandidate {
 
     pub(super) fn guide_deadline(&self) -> Option<tokio::time::Instant> {
         match self {
-            Self::Guide(candidate, _) => Some(candidate.deadline.into()),
+            Self::Guide(candidate, _) => candidate.deadline.map(Into::into),
             _ => self
                 .guide_qualification()
                 .map(|proof| proof.deadline.into()),
@@ -133,15 +154,82 @@ impl SelectedTeletextOutputCandidate {
         previous.identity != next.identity
             && previous.confirmation.seed == next.confirmation.seed
             && previous.confirmation.selection == next.confirmation.selection
-            && previous
-                .confirmation
-                .qualification
-                .validate_current(Utc::now())
-                .is_ok()
-            && Instant::now() < previous.deadline
-            && Instant::now() < next.deadline
-            && TeletextServiceDescriptor::from_authored_service(previous.native.service())
-                == TeletextServiceDescriptor::from_authored_service(next.native.service())
+            && (self.static_only()
+                || previous
+                    .confirmation
+                    .qualification
+                    .validate_current(Utc::now())
+                    .is_ok())
+            && previous.deadline.is_none_or(|cap| Instant::now() < cap)
+            && next.deadline.is_none_or(|cap| Instant::now() < cap)
+            && (self.static_only()
+                || TeletextServiceDescriptor::from_authored_service(previous.native.service())
+                    == TeletextServiceDescriptor::from_authored_service(next.native.service()))
+    }
+
+    pub(crate) fn static_only(&self) -> bool {
+        self.guide_refresh_confirmation()
+            .is_some_and(|c| c.status == TeletextGuideRefreshStatus::Unavailable)
+    }
+
+    /// Recover from an unprovable source, or hand off before the known guide
+    /// deadline. Only a separate, current static confirmation may admit this.
+    pub(super) async fn prepare_static_handover(
+        &self,
+        application: &ApplicationServices,
+        runtime: &GuideRuntime,
+        budget: TeletextDesignDocumentBudget,
+        encoding: TeletextChannelDocumentEncodingPolicy,
+        deadline: Instant,
+        source_lost: bool,
+    ) -> Option<Arc<Self>> {
+        let Self::Guide(previous, scope) = self else {
+            return None;
+        };
+        let host = ersatzrs_domain::is_teletext_custom_pages_producer;
+        let has_host = match previous.native.selection() {
+            TeletextGuideRefreshSelection::Base(scope) => {
+                scope.bindings.iter().any(|b| host(&b.addon_id))
+            }
+            TeletextGuideRefreshSelection::Effective(scope) => scope
+                .bindings
+                .iter()
+                .any(|b| b.enabled() && host(b.addon_id())),
+        };
+        if !has_host
+            || self.static_only()
+            || (!source_lost
+                && previous
+                    .confirmation
+                    .available_until
+                    .signed_duration_since(Utc::now())
+                    > ersatzrs_time::Duration::seconds(2))
+            || scope.is_some_and(|at| at.into_std() <= previous.native.output_deadline())
+        {
+            return None;
+        }
+        let guard = admit_confirmation(application, deadline, None).await.ok()?;
+        let native = previous
+            .native
+            .independent_pages(runtime.reload_context(
+                application,
+                budget,
+                encoding,
+                deadline,
+                guard.hold_work(),
+            ))
+            .await
+            .ok()??;
+        let mut confirmation = previous.confirmation.clone();
+        confirmation.status = TeletextGuideRefreshStatus::Unavailable;
+        let candidate = GuideTeletextOutputCandidate {
+            native: Arc::new(native),
+            confirmation,
+            identity: previous.identity.clone(),
+            limits: previous.limits,
+            deadline: scope.map(tokio::time::Instant::into_std),
+        };
+        Some(Arc::new(Self::Guide(Box::new(candidate), *scope)))
     }
 
     pub(super) fn effective_valid_until(&self) -> Option<DateTime<Utc>> {
@@ -166,6 +254,7 @@ impl SelectedTeletextOutputCandidate {
                     snapshot_id: confirmation.runtime.as_ref().map(|runtime| runtime.id),
                     revision: confirmation.current_revision,
                     captured_at: confirmation.qualification.source.captured_at,
+                    static_only: self.static_only(),
                     stale: confirmation.status == TeletextGuideRefreshStatus::Stale,
                 });
         }
@@ -305,16 +394,23 @@ impl SelectedTeletextOutputCandidate {
         }
         let monotonic = Instant::now();
         let now = Utc::now();
-        let status = metadata.status(now);
-        if !matches!(
-            status,
-            TeletextGuideRefreshStatus::Fresh | TeletextGuideRefreshStatus::Stale
-        ) {
-            return None;
-        }
         let available_until = metadata.available_until();
-        let remaining = available_until.signed_duration_since(now).to_std().ok()?;
-        let capped = monotonic.checked_add(remaining)?.min(previous.deadline);
+        let (status, capped) = if self.static_only() && !metadata.revoked {
+            (TeletextGuideRefreshStatus::Unavailable, previous.deadline)
+        } else {
+            let status = metadata.status(now);
+            if !matches!(
+                status,
+                TeletextGuideRefreshStatus::Fresh | TeletextGuideRefreshStatus::Stale
+            ) {
+                return None;
+            }
+            let remaining = available_until.signed_duration_since(now).to_std().ok()?;
+            (
+                status,
+                Some(monotonic.checked_add(remaining)?.min(previous.deadline?)),
+            )
+        };
         let mut confirmation = previous.confirmation.clone();
         confirmation.current_revision = metadata.revision;
         confirmation.status = status;
@@ -473,7 +569,7 @@ impl GuideTeletextOutputCandidate {
         admission: Option<ersatzrs_core::locking::TeletextWorkHold>,
         wait_cadence: Option<Duration>,
     ) -> bool {
-        let deadline = deadline.min(self.deadline);
+        let deadline = self.deadline.map_or(deadline, |cap| deadline.min(cap));
         if Instant::now() >= deadline {
             return false;
         }
@@ -523,6 +619,9 @@ impl GuideTeletextOutputCandidate {
             TeletextGuideRefreshStatus::Stale => {
                 TeletextGuideRefreshOutputCheck::Stale { deadline }
             }
+            TeletextGuideRefreshStatus::Unavailable => {
+                TeletextGuideRefreshOutputCheck::Static { deadline }
+            }
             _ => return false,
         };
         let result = tokio::time::timeout_at(
@@ -563,7 +662,7 @@ pub(crate) struct SelectedTeletextObservation {
     pub(crate) generation: Option<TeletextAcceptedGeneration>,
     pub(crate) effective: bool,
     pub(crate) next_transition: Option<tokio::time::Instant>,
-    pub(super) guide_refresh: Option<TeletextGuideRefreshCurrentMetadata>,
+    pub(crate) guide_refresh: Option<TeletextGuideRefreshCurrentMetadata>,
 }
 impl SelectedTeletextObservation {
     pub(super) fn guide_identity(&self) -> Option<GuideOutputIdentity> {
@@ -597,7 +696,7 @@ pub(crate) async fn observe_selected_teletext_output(
     observe_selected_teletext_output_with_guide(application, channel_id, None, 0).await
 }
 
-pub(super) async fn observe_selected_teletext_output_with_guide(
+pub(crate) async fn observe_selected_teletext_output_with_guide(
     application: &ApplicationServices,
     channel_id: i64,
     guide: Option<&GuideRuntime>,
@@ -844,13 +943,12 @@ async fn load_guide_refresh_output(
 ) -> Result<Option<Arc<SelectedTeletextOutputCandidate>>, SelectedTeletextReadFailure> {
     let now = Utc::now();
     let status = metadata.status(now);
-    if !matches!(
-        status,
-        TeletextGuideRefreshStatus::Fresh | TeletextGuideRefreshStatus::Stale
-    ) {
+    if metadata.revoked
+        || (status == TeletextGuideRefreshStatus::Unavailable && now < metadata.available_until())
+    {
         return Ok(None);
     }
-    let deadline = if wait_cadence.is_some() {
+    let deadline = if wait_cadence.is_some() && status != TeletextGuideRefreshStatus::Unavailable {
         guide_read_admission_deadline(metadata, scope, deadline)
     } else {
         deadline
@@ -871,42 +969,18 @@ async fn load_guide_refresh_output(
         now,
     )
     .await?;
-    let context = GuideRefreshReloadContext {
-        application,
-        pool: &runtime.pool,
-        budget,
-        encoding,
-        limits: runtime.limits,
-        deadline,
-        hold: guard.hold_work(),
+    let context =
+        runtime.reload_context(application, budget, encoding, deadline, guard.hold_work());
+    let Some(native) = Box::pin(recover_verified_pages(
+        metadata,
+        snapshot.as_ref(),
+        status,
+        context,
+    ))
+    .await?
+    else {
+        return Ok(None);
     };
-    let native = match snapshot.as_ref() {
-        Some(snapshot) => {
-            reload_current_guide_refresh(
-                &metadata.seed,
-                snapshot,
-                status,
-                metadata.available_until(),
-                context,
-            )
-            .await
-        }
-        None => {
-            reload_guide_refresh_seed(&metadata.seed, status, metadata.available_until(), context)
-                .await
-        }
-    }
-    .map_err(|error| {
-        tracing::debug!(%error, "guide output native recovery failed");
-        SelectedTeletextReadFailure
-    })?;
-    if native.seed() != &metadata.seed
-        || native.snapshot().map(snapshot_metadata) != metadata.runtime
-        || native.status() != status
-        || native.available_until() != metadata.available_until()
-    {
-        return Err(SelectedTeletextReadFailure);
-    }
     let candidate = guide_output_candidate(metadata, native, scope, runtime.limits);
     // Reuse the original admission, including the final source transaction.
     if confirm
@@ -926,6 +1000,60 @@ async fn load_guide_refresh_output(
         Box::new(candidate),
         scope,
     ))))
+}
+
+/// Reconstruct the sealed artifact without producer execution. Even a failed
+/// fresh recapture must pass every offline artifact and selection check before
+/// the host is allowed to extract independent packets.
+async fn recover_verified_pages(
+    metadata: &TeletextGuideRefreshCurrentMetadata,
+    snapshot: Option<&TeletextGuideRuntimeSnapshot>,
+    status: TeletextGuideRefreshStatus,
+    context: GuideRefreshReloadContext<'_>,
+) -> Result<Option<NativeGuideRuntimeOutput>, SelectedTeletextReadFailure> {
+    let reload = async |status, context| match snapshot {
+        Some(snapshot) => {
+            reload_current_guide_refresh(
+                &metadata.seed,
+                snapshot,
+                status,
+                metadata.available_until(),
+                context,
+            )
+            .await
+        }
+        None => {
+            reload_guide_refresh_seed(&metadata.seed, status, metadata.available_until(), context)
+                .await
+        }
+    };
+    let (status, native) = match reload(status, context.clone()).await {
+        Err(crate::host::teletext_guide_refresh_native::GuideRefreshNativeError::Unavailable)
+            if status == TeletextGuideRefreshStatus::Fresh =>
+        {
+            let independent = TeletextGuideRefreshStatus::Unavailable;
+            (independent, reload(independent, context.clone()).await)
+        }
+        result => (status, result),
+    };
+    let native = native.map_err(|error| {
+        tracing::debug!(%error, "guide output native recovery failed");
+        SelectedTeletextReadFailure
+    })?;
+    if native.seed() != &metadata.seed
+        || native.snapshot().map(snapshot_metadata) != metadata.runtime
+        || native.status() != status
+        || native.available_until() != metadata.available_until()
+    {
+        return Err(SelectedTeletextReadFailure);
+    }
+    if status == TeletextGuideRefreshStatus::Unavailable {
+        return native
+            .independent_pages(context)
+            .await
+            .map_err(|_| SelectedTeletextReadFailure);
+    }
+    Ok(Some(native))
 }
 
 fn guide_output_candidate(
@@ -948,9 +1076,13 @@ fn guide_output_candidate(
         available_until: metadata.available_until(),
     };
     GuideTeletextOutputCandidate {
-        deadline: scope.map_or(native.output_deadline(), |scope| {
-            native.output_deadline().min(scope.into_std())
-        }),
+        deadline: if native.status() == TeletextGuideRefreshStatus::Unavailable {
+            scope.map(tokio::time::Instant::into_std)
+        } else {
+            Some(scope.map_or(native.output_deadline(), |scope| {
+                native.output_deadline().min(scope.into_std())
+            }))
+        },
         identity: GuideOutputIdentity::from_confirmation(&confirmation),
         native: Arc::new(native),
         confirmation,

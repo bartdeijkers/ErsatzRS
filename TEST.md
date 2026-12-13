@@ -94,6 +94,22 @@ keep the zero-console/page-error assertion. This Base live-policy-v2 synthetic
 producer proof does not substitute for the production guide-worker join,
 programme transitions, final transport gates or native Windows acceptance.
 
+For the isolated Hybrid guide outage trial set `ERSATZRS_TVGUIDE_CANDIDATE_ZIP`
+to the official add-ons archive, `ERSATZRS_TVGUIDE_CANDIDATE_VERSION` to the
+included guide version (tested with `0.1.8`), and `FFMPEG_PATH` and
+`FFPROBE_PATH` to the FFmpeg 9 tools with libzvbi. Install TSDuck on PATH.
+Run the following against the disposable host.
+
+```bash
+scripts/e2e/playwright-e2e.sh tests/e2e/teletext-guide-authoring-flow.spec.ts --project=chromium --grep "Hybrid retains" --workers=1
+```
+
+This checks a continuous response, a new viewer during expiry, a second
+guide's refresh, the review action and Health. The Scripted case restarts
+after guide expiry, checks the manual publication and disables teletext.
+Inspect the PMT versions, continuity and timestamp checks, FFprobe page
+headers and decoded captions in the Playwright output.
+
 The opt-in `ordinary bitrate bursts retain scanned captions` case in
 `teletext-guide-authoring-flow.spec.ts` also needs
 `RUST_LOG=info,ersatzrs_web::transport::iptv::teletext_provenance=debug` for its

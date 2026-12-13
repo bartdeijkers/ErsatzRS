@@ -155,6 +155,31 @@ If software playback works but hardware playback fails, switch the channel to a
 software FFmpeg profile, restart the stream, and inspect health results for the
 hardware probe.
 
+## Recover a published teletext guide
+
+1. Open **System → Health** and find **TV-guide maintenance**. Follow the
+   channel link to check page availability, the latest successful refresh,
+   the last known failed attempt and the next attempt. An older installation
+   may have no failure timestamp. A publication records an accepted design.
+   Only an active output with confirmed delivery proves transmission.
+2. Allow an automatic retry for a changed source, a programme transition,
+   a timeout or temporary storage, worker or capacity pressure. Each channel
+   gets a turn. Investigate sustained overdue work and check the guide source
+   and configured capacity. Repeated attempts never extend the stale limit.
+3. For **Review required**, inspect the published selection, installed
+   add-on, current profile and pending edits. Choose **Recheck maintenance**
+   once if the cause has cleared or an older installation has no detailed
+   reason. This queues normal validation for the displayed revision. It
+   cannot enable an add-on, replace a newer draft or publish a new design.
+   If review returns, correct the conflict and check and publish the intended
+   design. Leave deliberately disabled selections off.
+4. During **Static pages only**, tune the temporary opening page. Independent
+   pages retain their published text. Pages with dynamic fields or navigation
+   to missing pages are excluded. The original guide and opening page return
+   after a verified refresh. If no pages remain, check authorization and the
+   [output indicators](../reference/teletext-admin-ux.md#guide-maintenance)
+   before changing the publication.
+
 ## Resolve a subtitle encoding failure
 
 If Health reports **Subtitle encoding**, or playback reports invalid UTF-8:

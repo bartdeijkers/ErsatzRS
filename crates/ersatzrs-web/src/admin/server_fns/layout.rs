@@ -23,6 +23,8 @@ pub async fn count_health_issues() -> Result<(u32, u32), ServerFnError> {
 /// Persisted health row projected to a JSON-friendly shape for the admin page.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AdminHealthRow {
+    #[serde(default)]
+    pub guide_jobs: Vec<GuideJob>,
     pub title: String,
     pub status: String,
     pub message: String,
@@ -96,7 +98,14 @@ async fn health_snapshot(refresh: bool) -> Result<AdminHealthSnapshot, ServerFnE
                 S::Info => "Info",
                 S::NotApplicable => "NotApplicable",
             };
+            let guide_jobs = result
+                .guide_jobs
+                .into_iter()
+                .take(256)
+                .filter_map(|job| guide_job(&state.application, job))
+                .collect();
             AdminHealthRow {
+                guide_jobs,
                 title: result.title,
                 status: status.to_owned(),
                 message: result.message,
@@ -192,6 +201,96 @@ pub async fn media_state_revision() -> Result<String, ServerFnError> {
 
     let state = expect_context::<AppState>();
     Ok(state.application.media_state_revision().await?)
+}
+
+/// The check supplies bounded stored state. Applied receipts are sampled live.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GuideJob {
+    pub channel: i64,
+    pub number: String,
+    pub effective: bool,
+    pub status: String,
+    pub category: String,
+    pub overdue: bool,
+    pub success_at: String,
+    pub failure_at: Option<String>,
+    pub next_at: Option<String>,
+    pub active: usize,
+    pub delivered: usize,
+    pub static_only: usize,
+}
+
+#[cfg(feature = "ssr")]
+fn guide_job(
+    app: &ersatzrs_app::ApplicationServices,
+    job: ersatzrs_core::repositories::TeletextGuideJobHealth,
+) -> Option<GuideJob> {
+    use ersatzrs_core::repositories::{
+        TeletextGuideRefreshFailure as Failure, TeletextGuideRefreshStatus as Status,
+    };
+    let channel = job.channel;
+    if channel <= 0
+        || job.seed <= 0
+        || job.number.len() > 16
+        || !ersatzrs_domain::is_valid_channel_number(&job.number)
+    {
+        return None;
+    }
+    let mut result = GuideJob {
+        channel,
+        number: job.number,
+        effective: job.effective,
+        status: match job.status {
+            Status::Fresh => "fresh",
+            Status::Stale => "stale",
+            _ => "unavailable",
+        }
+        .into(),
+        category: match job.failure {
+            Some(Failure::Disabled) => "revoked",
+            Some(Failure::NeedsReview) => "review",
+            Some(Failure::PreparationFailed) => "preparation",
+            Some(Failure::SourceUnavailable) => "source",
+            None => "scheduled",
+        }
+        .into(),
+        overdue: job.overdue,
+        success_at: job.success_at.to_rfc3339(),
+        failure_at: job.failure_at.map(|at| at.to_rfc3339()),
+        next_at: job.next_at.map(|at| at.to_rfc3339()),
+        active: 0,
+        delivered: 0,
+        static_only: 0,
+    };
+    if let Some(observations) = app.teletext_output_observations(channel) {
+        result.active = observations.outputs.len();
+        for output in &observations.outputs {
+            if output.phase != ersatzrs_domain::TeletextOutputObservationPhase::Applied {
+                continue;
+            }
+            if let Some(generation) = output
+                .applied
+                .as_ref()
+                .filter(|o| o.authored)
+                .and_then(|o| o.generation.as_ref())
+                .filter(|g| {
+                    g.effective == result.effective
+                        && g.guide_refresh
+                            .as_ref()
+                            .is_some_and(|g| g.seed_id == job.seed)
+                })
+            {
+                result.delivered += 1;
+                result.static_only += usize::from(
+                    generation
+                        .guide_refresh
+                        .as_ref()
+                        .is_some_and(|g| g.static_only),
+                );
+            }
+        }
+    }
+    Some(result)
 }
 
 #[cfg(test)]
