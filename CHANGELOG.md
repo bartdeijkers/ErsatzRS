@@ -15,7 +15,8 @@ release section when tagging a release.
 
 ### Added
 
-- On a new server, use the optional Home wizard to scan a local movie folder, review a shuffled schedule and start the first channel. You can pause and resume setup.
+- The optional **Setting up ErsatzRS** wizard on Home lets you choose a language, add and scan multiple local libraries, or connect Emby, Jellyfin and Plex. You can pause and resume setup or start it manually. It also guides you through reconnecting media sources, importing compatible ErsatzTV graphics and restoring backups offline.
+- Choose a local profile folder during setup, including a portable path next to the server executable. Reuse an existing profile or confirm replacement with a new one. Switching and replacement take effect at restart, with a backup retained on replacement. Explicit startup settings keep the profile location fixed.
 - Rearrange occupied jukebox codes in one save by pasting current and desired positions from a spreadsheet. The entire edit is rejected if the edition changed or any position is invalid.
 - Pin, exclude or return several items to automatic selection by pasting their exact provider IDs. Unknown or repeated IDs reject the whole change. The first publication review stays separate.
 - Channel editors can list one XMLTV programme per named block, including smart collections. Mirrors choose independently. Playback and the existing default guide stay unchanged.
@@ -55,6 +56,8 @@ release section when tagging a release.
   (`+igndts` removed), as ErsatzTV does. Unchanged copies of the previous
   built-in scripts are updated at startup.
 ### Changed
+
+- New installations start with an empty lineup. Create the first channel in **Channels** when you are ready. Existing channels and their settings stay intact.
 
 - The Next source candidate now builds from upstream Next v0.2.11 instead of
   v0.2.10. It keeps eleven ErsatzRS patches (the serde lockfile patch is no

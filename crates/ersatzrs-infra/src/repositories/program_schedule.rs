@@ -338,27 +338,6 @@ impl ProgramScheduleRepository for SqliteProgramScheduleRepository {
         }
     }
 
-    async fn create_first_with_items_admin(
-        &self,
-        form: &ScheduleAdminForm,
-        items: &[ScheduleItemAdmin],
-    ) -> Result<EntityId> {
-        let mut tx = crate::db::begin_write(&self.0).await.repository()?;
-        // A second tab may have created a schedule since the wizard preview.
-        let exists: bool = sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "ProgramSchedule")"#)
-            .fetch_one(&mut *tx)
-            .await
-            .repository()?;
-        if exists {
-            return Err(ersatzrs_core::repositories::RepositoryError::Conflict(
-                "A schedule already exists".to_owned(),
-            ));
-        }
-        let id = insert_schedule(&mut tx, form).await?;
-        commit_schedule_items(tx, id, items).await?;
-        Ok(id)
-    }
-
     async fn delete_admin(&self, id: EntityId) -> Result<()> {
         let mut tx = crate::db::begin_write(&self.0).await.repository()?;
         let item_ids: Vec<EntityId> = sqlx::query_scalar(

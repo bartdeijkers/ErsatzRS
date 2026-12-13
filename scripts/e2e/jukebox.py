@@ -119,6 +119,7 @@ def seed(db, clip, start, duration):
     # This database is created exclusively for this run by the real host.
     with contextlib.closing(sqlite3.connect(db)) as conn, conn:
         conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute(Path(__file__).with_name("seed-channel.sql").read_text(encoding="utf-8"), {"number": "1"})
         conn.executescript("""
             INSERT INTO MediaSource (Id) VALUES (10);
             INSERT INTO LocalMediaSource (Id) VALUES (10);

@@ -44,6 +44,7 @@ pub fn AppShell(children: Children) -> impl IntoView {
                     <main id="admin-main" tabindex="-1" class=style::main>
                         {theme_error.map(|error| view! { <AdminErrorState error/> })}
                         {legacy_streaming_key.then(|| view! { <p role="status" class=style::warning>{tr(TextKey::HdhrDisabledByJwt)}</p> })}
+                        {crate::admin::pages::home::setup_return_link()}
                         {children()}
                     </main>
                 </div>

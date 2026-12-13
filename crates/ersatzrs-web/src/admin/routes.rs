@@ -178,14 +178,16 @@ pub fn AdminRoutes() -> impl IntoView {
                 view=WatermarkEditorPage
             />
 
-            <Route path=StaticSegment("graphics-elements") view=GraphicsElementsListPage/>
+            <Route path=StaticSegment("graphics-elements") view=GraphicsElementsListPage ssr=SsrMode::InOrder/>
             <Route
                 path=(StaticSegment("graphics-elements"), StaticSegment("add"))
                 view=GraphicsElementEditorPage
+                ssr=SsrMode::InOrder
             />
             <Route
                 path=(StaticSegment("graphics-elements"), ParamSegment("id"))
                 view=GraphicsElementEditorPage
+                ssr=SsrMode::InOrder
             />
 
             <Route path=StaticSegment("teletext-elements") view=TeletextElementsListPage/>
@@ -300,7 +302,7 @@ pub fn AdminRoutes() -> impl IntoView {
                 view=HealthPage
                 ssr=SsrMode::InOrder
             />
-            <Route path=(StaticSegment("system"), StaticSegment("logs")) view=LogsPage/>
+            <Route path=(StaticSegment("system"), StaticSegment("logs")) view=LogsPage ssr=SsrMode::InOrder/>
             <Route
                 path=(StaticSegment("system"), StaticSegment("troubleshooting"))
                 view=TroubleshootingPage
@@ -670,9 +672,11 @@ pub fn AdminRoutes() -> impl IntoView {
                 view=FillerPresetEditorPage
             />
 
+            // Render the editor shell and setup return link without streamed DOM patches.
             <Route
                 path=(StaticSegment("media"), StaticSegment("sources"), StaticSegment("local"))
                 view=LocalLibrariesPage
+                ssr=SsrMode::InOrder
             />
             <Route
                 path=(
@@ -699,6 +703,7 @@ pub fn AdminRoutes() -> impl IntoView {
             <Route
                 path=(StaticSegment("media"), StaticSegment("sources"), StaticSegment("jellyfin"))
                 view=JellyfinSourcesPage
+                ssr=SsrMode::InOrder
             />
             <Route
                 path=(
@@ -708,6 +713,7 @@ pub fn AdminRoutes() -> impl IntoView {
                     StaticSegment("edit"),
                 )
                 view=JellyfinConnectionPage
+                ssr=SsrMode::InOrder
             />
             <Route
                 path=(
@@ -718,6 +724,7 @@ pub fn AdminRoutes() -> impl IntoView {
                     StaticSegment("libraries"),
                 )
                 view=JellyfinLibrariesPage
+                ssr=SsrMode::InOrder
             />
             <Route
                 path=(
@@ -728,11 +735,13 @@ pub fn AdminRoutes() -> impl IntoView {
                     StaticSegment("paths"),
                 )
                 view=JellyfinPathsPage
+                ssr=SsrMode::InOrder
             />
 
             <Route
                 path=(StaticSegment("media"), StaticSegment("sources"), StaticSegment("emby"))
                 view=EmbySourcesPage
+                ssr=SsrMode::InOrder
             />
             <Route
                 path=(
@@ -742,6 +751,7 @@ pub fn AdminRoutes() -> impl IntoView {
                     StaticSegment("edit"),
                 )
                 view=EmbyConnectionPage
+                ssr=SsrMode::InOrder
             />
             <Route
                 path=(
@@ -752,6 +762,7 @@ pub fn AdminRoutes() -> impl IntoView {
                     StaticSegment("libraries"),
                 )
                 view=EmbyLibrariesPage
+                ssr=SsrMode::InOrder
             />
             <Route
                 path=(
@@ -762,11 +773,13 @@ pub fn AdminRoutes() -> impl IntoView {
                     StaticSegment("paths"),
                 )
                 view=EmbyPathsPage
+                ssr=SsrMode::InOrder
             />
 
             <Route
                 path=(StaticSegment("media"), StaticSegment("sources"), StaticSegment("plex"))
                 view=PlexSourcesPage
+                ssr=SsrMode::InOrder
             />
             <Route
                 path=(
@@ -777,6 +790,7 @@ pub fn AdminRoutes() -> impl IntoView {
                     StaticSegment("libraries"),
                 )
                 view=PlexLibrariesPage
+                ssr=SsrMode::InOrder
             />
             <Route
                 path=(
@@ -787,6 +801,7 @@ pub fn AdminRoutes() -> impl IntoView {
                     StaticSegment("paths"),
                 )
                 view=PlexPathsPage
+                ssr=SsrMode::InOrder
             />
         </Routes>
     }

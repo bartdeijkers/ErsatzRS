@@ -404,40 +404,6 @@ impl MediaSourceRepository for SqliteMediaSourceRepository {
             .collect()
     }
 
-    async fn preview_primary_movies_admin(
-        &self,
-        library_id: EntityId,
-    ) -> Result<(u64, Vec<String>)> {
-        // The general search page loads all media before filtering. This fixed
-        // library query can count and sample in SQLite without hydrating cards.
-        // LastScan is stamped after the scan. A restart during an initial scan
-        // must not expose a partial batch as a complete selection.
-        let rows = sqlx::query_as::<_, (i64, Option<String>)>(
-            r#"SELECT COUNT(*) OVER (), mm."Title"
-               FROM "LibraryPath" lp
-               JOIN "Library" l ON l."Id" = lp."LibraryId"
-               JOIN "MediaItem" mi ON mi."LibraryPathId" = lp."Id"
-               JOIN "MovieMetadata" mm ON mm."MovieId" = mi."Id"
-               WHERE lp."LibraryId" = ? AND mi."ContentKind" = ? AND l."LastScan" IS NOT NULL
-               ORDER BY COALESCE(mm."SortTitle", mm."Title"), mi."Id"
-               LIMIT 3"#,
-        )
-        .bind(library_id)
-        .bind(ersatzrs_domain::ContentKind::Primary.db_value())
-        .fetch_all(&self.0)
-        .await
-        .repository()?;
-        let count = rows.first().map_or(0, |row| row.0);
-        let count = u64::try_from(count).map_err(|_| RepositoryError::Decode {
-            kind: "primary movie count",
-            value: count.to_string(),
-        })?;
-        Ok((
-            count,
-            rows.into_iter().filter_map(|(_, title)| title).collect(),
-        ))
-    }
-
     async fn get_local_library_admin(&self, id: EntityId) -> Result<Option<LocalLibraryAdmin>> {
         let row = sqlx::query(
             r#"SELECT l."Id", l."Name", l."MediaKind"

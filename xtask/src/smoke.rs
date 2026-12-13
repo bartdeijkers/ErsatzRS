@@ -734,6 +734,10 @@ fn seed_streaming_fixture(
 ) -> Result<()> {
     let conn =
         Connection::open(db_path).with_context(|| format!("opening {}", db_path.display()))?;
+    conn.execute(
+        include_str!("../../scripts/e2e/seed-channel.sql"),
+        [DEFAULT_CHANNEL],
+    )?;
     let channel_id: i64 = conn.query_row(
         r#"SELECT "Id" FROM "Channel" WHERE "Number" = ? ORDER BY "Id" LIMIT 1"#,
         [DEFAULT_CHANNEL],

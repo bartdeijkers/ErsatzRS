@@ -262,32 +262,6 @@ fn LocalLibraryEditorForm(
     #[prop(optional)] preview: Vec<LocalFolderPreview>,
 ) -> impl IntoView {
     let lib_id = initial_form.id;
-    #[cfg(target_os = "windows")]
-    let path_example = r"C:\Media\Movies";
-    #[cfg(not(target_os = "windows"))]
-    let path_example = "/media/movies";
-    let media_kind_opts: Vec<(i32, String)> = vec![
-        (1, tr(TextKey::Movies).into()),
-        (2, tr(TextKey::TvShows).into()),
-        (3, tr(TextKey::MusicVideos).into()),
-        (4, tr(TextKey::OtherVideos).into()),
-        (5, tr(TextKey::Songs).into()),
-        (6, tr(TextKey::Images).into()),
-        (7, tr(TextKey::RemoteStreams).into()),
-    ];
-    let paths_text = initial_form
-        .paths
-        .iter()
-        .map(|p| p.path.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    // Leptos treats textarea children as raw text during SSR. Encode the
-    // content explicitly so a rejected path cannot close the textarea tag.
-    let paths_html = paths_text
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;");
-
     view! {
         <div class=style::page>
             <form method="post" action="/admin-api/media-sources/local/save">
@@ -316,53 +290,8 @@ fn LocalLibraryEditorForm(
                     >
                         {tr(TextKey::RemoteStreamPlaylists)}
                     </a>
-                    <div class=style::form_row>
-                        <label class=style::form_label for="local-library-name">{tr(TextKey::Name)}</label>
-                        <input
-                            id="local-library-name"
-                            class=style::form_input
-                            type="text"
-                            name="name"
-                            value=initial_form.name
-                        />
-                    </div>
-
-                    <div class=style::form_row>
-                        <label class=style::form_label for="local-library-kind">{tr(TextKey::MediaKind)}</label>
-                        <select
-                            id="local-library-kind"
-                            class=style::form_select
-                            name="media_kind"
-                            disabled=lib_id != 0
-                        >
-                            {media_kind_opts.iter().map(|(val, label)| {
-                                let v = *val;
-                                let l = label.clone();
-                                let selected = v == initial_form.media_kind;
-                                view! {
-                                    <option value=v.to_string() selected=selected>{l}</option>
-                                }
-                            }).collect::<Vec<_>>()}
-                        </select>
-                        <input
-                            type="hidden"
-                            name="media_kind"
-                            value=initial_form.media_kind.to_string()
-                            disabled=lib_id == 0
-                        />
-                    </div>
-
+                    <LocalLibraryFields initial_form=initial_form/>
                     <div class=style::form_section>
-                        <label class=style::form_label for="local-library-paths">{tr(TextKey::LibraryPaths)}</label>
-                        <textarea
-                            id="local-library-paths"
-                            class=style::form_input
-                            name="paths_text"
-                            rows="5"
-                            placeholder=path_example
-                            inner_html=paths_html
-                        ></textarea>
-                        <p class=style::cell_muted>{tr(TextKey::EnterOnePathPerLine)}</p>
                         <button class=style::btn_secondary type="submit" name="intent" value="preview">
                             {tr(TextKey::FolderPreview)}
                         </button>
@@ -371,6 +300,95 @@ fn LocalLibraryEditorForm(
                     </div>
                 </div>
             </form>
+        </div>
+    }
+}
+
+/// Native form controls shared by Home and the full local library editor.
+#[component]
+pub(crate) fn LocalLibraryFields(
+    initial_form: LocalLibraryForm,
+    #[prop(optional)] setup: bool,
+) -> impl IntoView {
+    let lib_id = initial_form.id;
+    #[cfg(target_os = "windows")]
+    let path_example = r"C:\Media\Movies";
+    #[cfg(not(target_os = "windows"))]
+    let path_example = "/media/movies";
+    let media_kind_opts: Vec<(i32, String)> = vec![
+        (1, tr(TextKey::Movies).into()),
+        (2, tr(TextKey::TvShows).into()),
+        (3, tr(TextKey::MusicVideos).into()),
+        (4, tr(TextKey::OtherVideos).into()),
+        (5, tr(TextKey::Songs).into()),
+        (6, tr(TextKey::Images).into()),
+        (7, tr(TextKey::RemoteStreams).into()),
+    ];
+    let paths_text = initial_form
+        .paths
+        .iter()
+        .map(|p| p.path.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    // Leptos treats textarea children as raw text during SSR. Encode the
+    // content explicitly so a rejected path cannot close the textarea tag.
+    let paths_html = paths_text
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+
+    view! {
+        <div class=style::form_row>
+            <label class=style::form_label for="local-library-name">{tr(TextKey::Name)}</label>
+            <input
+                id="local-library-name"
+                class=style::form_input
+                type="text"
+                name="name"
+                required=setup
+                maxlength=setup.then_some("50")
+                value=initial_form.name
+            />
+        </div>
+
+        <div class=style::form_row>
+            <label class=style::form_label for="local-library-kind">{tr(TextKey::MediaKind)}</label>
+            <select
+                id="local-library-kind"
+                class=style::form_select
+                name="media_kind"
+                disabled=lib_id != 0
+            >
+                {media_kind_opts.iter().map(|(val, label)| {
+                    let v = *val;
+                    let l = label.clone();
+                    let selected = v == initial_form.media_kind;
+                    view! {
+                        <option value=v.to_string() selected=selected>{l}</option>
+                    }
+                }).collect::<Vec<_>>()}
+            </select>
+            <input
+                type="hidden"
+                name="media_kind"
+                value=initial_form.media_kind.to_string()
+                disabled=lib_id == 0
+            />
+        </div>
+
+        <div class=style::form_row>
+            <label class=style::form_label for="local-library-paths">{tr(TextKey::LibraryPaths)}</label>
+            <textarea
+                id="local-library-paths"
+                class=style::form_input
+                name="paths_text"
+                rows=if setup { "3" } else { "5" }
+                required=setup
+                aria-describedby="local-library-paths-hint"
+                placeholder=path_example
+                inner_html=paths_html
+            ></textarea>
+            <p id="local-library-paths-hint" class=style::cell_muted>{tr(TextKey::EnterOnePathPerLine)}</p>
         </div>
     }
 }

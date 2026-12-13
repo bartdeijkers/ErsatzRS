@@ -157,6 +157,9 @@ pub async fn run() {
         .await
         .expect("database initialisation failed");
 
+    super::setup_profile::finish(&startup.pool)
+        .await
+        .expect("finish profile setup");
     init_logging(&startup.pool).await;
     if startup.schema_status.is_ready() {
         let repositories = ersatzrs_infra::repositories::make_repositories(startup.pool.clone());

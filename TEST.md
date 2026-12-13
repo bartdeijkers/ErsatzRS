@@ -687,19 +687,31 @@ Add or update the owning structured entry when a route or its evidence changes.
 `cargo xtask progress check` rejects a reintroduced per-route table and reports
 route-set mismatches in either direction.
 
-### First-channel setup on Home
+### Setting up ErsatzRS on Home
 
-Use an isolated, newly initialized database, the packaged scanner and
-a disposable folder with a playable movie. Open `/` in two fresh browser
-contexts. Pause and resume, change the language and confirm the other tab's
-stale language form cannot overwrite it. Try a relative folder first. Submit
-the valid folder and refresh after the scan. Verify the review matches the
-library and no playout exists. Submit the same review in both tabs and verify
-that only one schedule, one item and one playout exist. Refresh after the
-build, follow Watch to `/channels/{id}/watch`, then finish on Home. Reopen
-the same database and verify the prompt stays hidden. Also check native
-form submission without JavaScript and that the ordinary dashboard remains
-available. Record the outcome under `HomePage` in the hydration register.
+Use `tests/e2e/server-setup.spec.ts` on an isolated new server with and
+without JavaScript. Check `/`, language, the three installation choices and
+Back. With JavaScript, hold the WASM request through initial layout, then
+verify that promoting the dialog keeps its bounds. Check title focus, Tab,
+background focus exclusion, backdrop click, Escape and focus on Resume.
+At 320 CSS pixels verify that the dialog scrolls vertically to Finish.
+Without JavaScript, the same native forms remain in the page layout.
+
+On New install, check the profile step before media selection. Where
+deployment overrides fix the location, verify that only reuse is available.
+In an isolated writable server directory, check the resolved portable location,
+explicit replacement confirmation, backup and restart. Never point a profile
+test at real installation data. Open the Emby, Jellyfin and Plex editors, then
+return without contacting external providers. Signing in and changing provider
+libraries requires JavaScript. Save a two-path movie library and a
+separate shows library. Pause, restart the host, resume and finish. Verify
+the saved media kinds and paths, an empty channel/schedule/playout list and
+no repeat prompt. Open setup manually, verify the current language and
+confirm no lineup changes. Record the result under `HomePage` in the hydration register.
+
+Run `./run.sh test -p ersatzrs-web --lib onboarding` for conflicting tabs,
+language preservation, scan retry, rejected paths, stale profile reviews
+and explicit profile replacement consent.
 
 ## Fixture strategy
 

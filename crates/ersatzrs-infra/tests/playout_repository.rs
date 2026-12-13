@@ -276,17 +276,18 @@ async fn playout_admin_repository_lists_creates_edits_and_erases_playouts() {
     assert_eq!(channels.len(), 1);
     assert_eq!(channels[0].playout_count, 0);
 
-    let id = repos
-        .playout
-        .create_admin(&PlayoutCreateAdmin {
-            channel_id: 1,
-            schedule_kind: 3,
-            program_schedule_id: None,
-            schedule_file: "one: two".to_owned(),
-            seed: 42,
-        })
-        .await
-        .unwrap();
+    let request = PlayoutCreateAdmin {
+        channel_id: 1,
+        schedule_kind: 3,
+        program_schedule_id: None,
+        schedule_file: "one: two".to_owned(),
+        seed: 42,
+    };
+    let id = repos.playout.create_admin(&request).await.unwrap();
+    assert!(matches!(
+        repos.playout.create_admin(&request).await,
+        Err(ersatzrs_core::repositories::RepositoryError::Conflict(_))
+    ));
     let sequential = repos
         .playout
         .get_sequential_admin(id)

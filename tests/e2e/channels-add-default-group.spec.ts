@@ -35,7 +35,7 @@ test.describe('channel add default group', () => {
   test.skip(!dbPath, 'E2E_DB_PATH or ERSATZRS_DB_PATH is required to verify persistence');
 
   for (const javaScriptEnabled of [true, false]) {
-    test(`fresh first channel selects Next and retains explicit Native (JavaScript ${javaScriptEnabled})`, async ({ browser, baseURL }) => {
+    test(`existing Next channel retains explicit Native (JavaScript ${javaScriptEnabled})`, async ({ browser, baseURL }) => {
       const initial = JSON.parse(sqlite(`SELECT json_object('id',"Id",'engine',"StreamingEngine",'mode',"StreamingMode",'profile',"FFmpegProfileId") FROM "Channel" ORDER BY "Id" LIMIT 1;`));
       expect(initial.engine).toBe(1);
       const profile = sqlite(`SELECT * FROM "FFmpegProfile" WHERE "Id"=${initial.profile};`);

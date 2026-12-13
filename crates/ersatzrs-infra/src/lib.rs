@@ -92,6 +92,7 @@ pub mod next_engine;
 pub mod playback;
 mod playout_duration;
 pub mod plex;
+pub mod profile;
 pub mod provider_collection_refresh;
 pub(crate) mod provider_collections;
 mod provider_numbers;

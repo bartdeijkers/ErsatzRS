@@ -3,6 +3,15 @@
 ErsatzRS preserves ErsatzTV behavior by default. Deliberate deviations must be
 listed here and backed by ADRs.
 
+## First-run setup and empty channel list
+
+ADR [0149](../adr/0149-first-channel-setup.md) records the optional setup
+wizard on Home. ErsatzTV seeds channel 1 in
+`$ERSATZTV_SRC/ErsatzTV.Infrastructure/Data/DbInitializer.cs:122`.
+ErsatzRS keeps the default profile and leaves the lineup empty until an
+operator creates a channel. Upgrading or reopening a database preserves
+existing channels and settings.
+
 ## Television folder preview
 
 ADR [0108](../adr/0108-preview-television-folder-discovery.md) records bounded,

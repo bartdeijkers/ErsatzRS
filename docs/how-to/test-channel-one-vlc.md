@@ -81,7 +81,7 @@ with simultaneous evidence from one viewer.
   complete current page, including its erase flag, is sent twice a second
   for a viewer tuning in mid-cue. Source cue PTS are compared with video
   start PTS before the server starts.
-- The runner starts a clean host, uses its seeded channel 1 and profile
+- The runner starts a clean host, creates channel 1 with the seeded profile
   `1920x1080 x264 ac3 6ch`, and configures native MPEG-TS Hybrid with the
   built-in wrapper and English subtitles in Any mode. The package selects
   effective hardware settings. The ordinary scanner indexes the file and

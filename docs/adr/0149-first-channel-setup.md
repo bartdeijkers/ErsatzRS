@@ -1,4 +1,4 @@
-# ADR 0149: Optional first-channel setup on Home
+# ADR 0149: Optional server setup and an empty lineup on first use
 
 ## Status
 
@@ -7,64 +7,100 @@ Proposed
 ## Implementation
 
 Implemented (2026-12-13). The HomePage entry in the
-[hydration register](../progress/hydration.toml) records the first-run trial.
+[hydration register](../progress/hydration.toml) tracks the first-run trial.
 
 ## Context
 
-A new server seeds a channel and an FFmpeg profile. Before a programme
-can play, an operator still has to discover how to scan a library, choose a
-source for a schedule and attach a playout. The upstream dashboard supports
-health checks and release notes. The maintainer requested a guided start on a
-clean installation.
+ErsatzTV initializes an FFmpeg profile and channel 1. Its dashboard offers
+health checks and release notes. The original ErsatzRS setup wizard used
+that channel for a shuffled movie schedule. The maintainer wants operators
+to choose how to configure the server and to create channels independently.
 
 ## Decision
 
-Offer an optional server-rendered wizard on Home only for databases first
-initialized by a version with this feature. Seed the prompt preference during
-initial migration of an empty database, including scanner-first starts. Keep
-the normal dashboard and configuration pages available throughout setup.
-Leave an existing database without the preference alone, even when it has no
-playout.
+Keep the default FFmpeg profile and omit the upstream channel insertion.
+Never delete or change an existing channel during initialization. Add Channel
+offers number 1 for an empty lineup and retains the standard channel defaults.
 
-Start with a single local movie library. Reuse the normal server language
-setting, local library validation, scan queue, Classic schedule editor
-defaults, playout build queue and channel preview. Confirm the channel, library
-and movie selection before creating anything that can go on air. Use a
-library-scoped search as the source for one continuous shuffled schedule item.
-Do not change the seeded channel, its engine or profile. Other sources and
-more complex configurations remain available in the regular editors.
+Offer optional setup on Home. Seed the prompt preference during initial
+migration of an empty database, including scanner-first starts. Leave an
+existing database without the preference alone, even when it has no playout.
+Expose **Start setup** on Home for manual use on existing installations.
+Opening the wizard leaves the current language and media configuration intact.
+Keep the existing `pages.first_channel_setup` key for compatibility. Older
+active sessions resume at the installation choice and paused sessions stay
+paused. Operators can leave setup at any time to use the ordinary dashboard.
 
-Use native POST forms. Redirect to Home on success and return invalid folder
-input in an uncached correction page. Persist the prompt preference and
-normal domain objects. Recompute the step from server state on
-every visit and submission. A queued scan, queued build or empty programme
-window cannot unlock the preview. Require a fresh review when the selection
-changes or a saved schedule needs to be retried.
+On Home, render the active step once inside an open native dialog. A small
+Leptos island promotes the same element to a modal after the server-rendered
+form arrives. Reserve its position before hydration. Focus starts at the
+title unless the operator has already focused a field. Escape submits the
+same pause action as **Set up later** and returns focus to **Resume setup**.
+Clicking the backdrop leaves the form intact. Without JavaScript, the open
+dialog remains in the normal page layout. Pausing, finishing and waiting
+for a profile restart leave the dashboard free of a modal.
+
+After language selection, offer three paths.
+
+- **New install** first checks the profile location, then uses the local
+  library editor fields, normal path validation and scan queue.
+  Operators can add multiple libraries with separate media
+  kinds and paths. The existing Emby, Jellyfin and Plex editors own sign-in,
+  discovery, library selection and path mapping.
+- **Import from ErsatzTV/Tunarr** reconnects media sources and links to the
+  existing editor for compatible ErsatzTV graphics YAML. Full database import
+  and automatic conversion of channels and schedules are outside this flow.
+- **Restore/Repair Previous ErsatzRS install** provides offline recovery
+  instructions and links to current server diagnostics. The running process
+  never copies, replaces or repairs a database through this workflow.
+
+Determine whether the default location exists before bootstrap creates it.
+Offer an existing profile for reuse, or require separate explicit confirmation
+to replace it with a new one and retain a backup. A new location may be an
+absolute local directory or a portable path relative to the server executable.
+Show the resolved location for review. Keep the original relative path when
+saving the selection. Explicit startup overrides fix the profile in place.
+
+Recheck the reviewed destination and its identity before saving. Apply a
+switch or replacement only on the next normal restart under the profile lock.
+Block further wizard submissions while the restart is pending. A new profile
+starts at media selection in the language selected during setup. Reuse
+preserves the existing profile's language and configuration.
+
+Use in-order SSR with native POST forms. Reject cross-origin submissions.
+Serialize setup submissions on the host and reject stale steps, language
+selections or library lists. Redirect to Home on success. Return profile
+reviews and invalid folder input in an
+uncached page without putting paths in query strings.
+Keep the selected step on the server and reload actual library and provider
+records after each action. Setup never creates channels, schedules or playouts.
 
 ## Consequences
 
-- Setup can be paused and resumed from another browser on the same server.
-  It never needs a second schedule model or browser storage.
-- The schedule and its first item commit together. A failed initial build
-  admission can leave that schedule available for an explicit retry. The
-  wizard never edits an existing schedule or overwrites a playout.
-- A failed or interrupted initial schema migration can omit the optional
-  invitation. The standard configuration pages remain accessible.
-- Count primary movies and return up to three examples from SQLite only after
-  the first scan finishes. Recheck all schedule and item settings before reuse.
-- A current programme enables the Watch link. Playback still depends on the
-  configured runtime and client.
+- Operators can pause and resume in another browser or after restarting the
+  server. Going back or finishing preserves each saved library. A failed
+  scan can be retried without saving the same library again.
+- A failed or interrupted initial migration can omit the optional invitation.
+  The standard configuration pages remain accessible.
+- A first playable channel requires explicit creation. Tests that need a
+  sample channel must create one in their own fixtures.
 
 ## Alternatives considered
 
 - Showing a wizard whenever a server lacks a playout would interfere with
   installations being restored or intentionally managed by hand.
-- A separate sample channel or bundled demo media would leave unwanted state
-  in an operator's own lineup.
+- Repeating provider authentication in the wizard would duplicate credential
+  handling and the existing PIN and connection workflows.
+- A separate client-side wizard would duplicate progress and validation.
+  Native forms preserve the same actions when scripts are unavailable.
 
 ## References
 
 - `$ERSATZTV_SRC/ErsatzTV/Pages/Index.razor`
-- `$ERSATZTV_SRC/ErsatzTV.Infrastructure/Data/DbInitializer.cs`
+- `$ERSATZTV_SRC/ErsatzTV.Infrastructure/Data/DbInitializer.cs:122`
+- `$ERSATZTV_SRC/ErsatzTV/Pages/LocalLibraryEditor.razor`
 - [Setup workflow](../../crates/ersatzrs-app/src/onboarding.rs)
+- [Profile selection and activation](../../crates/ersatzrs-web/src/host/setup_profile.rs)
+- [Startup configuration](../reference/configuration.md)
 - [Build your first channel](../tutorials/getting-started.md)
+- [Back up and restore](../how-to/back-up-and-restore.md)

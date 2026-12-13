@@ -15,6 +15,30 @@ are unsupported and fail during startup; ADR 0080 records that no user
 deployment used the retired optional backend, so no data-conversion procedure
 is required.
 
+## Installation profiles
+
+On installations configured through **New install**, keep
+`ersatzrs-profile.json` beside the server executable when updating the program.
+Back up the selected directory, including its `local` subdirectory for custom
+locations. Complete or cancel a pending switch before migrating a server.
+Do not copy pending requests into a restore.
+
+**Use existing profile** keeps the selected database. **Overwrite with a new
+profile** requires separate confirmation. On the next normal start, the
+server moves the existing database, `addons`, `data` and, for a custom
+location, `local` into a `previous-<uuid>` directory inside the profile.
+Managed runtime downloads stay available. This recovery copy shares the
+same disk and does not protect against disk failure.
+
+To cancel a request before restart, stop the server and move
+`ersatzrs-profile.pending.json` out of the program directory. Keep the active
+selection file. If startup refused a changed, locked or incomplete profile,
+check the selected directory and any recovery copy first. Preserve the current
+files and the recovery copy separately. Restore the saved contents with the
+server stopped, following the [native restore procedure](#restore-a-native-installation).
+Keep SQLite sidecar files with their database. Never discard an outstanding
+transaction journal to force a switch.
+
 ## What else to back up
 
 The application state directory contains managed runtime and add-on state in
