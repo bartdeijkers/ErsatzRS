@@ -4,7 +4,6 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use thiserror::Error;
-use uuid::Uuid;
 
 use ersatzrs_domain::{
     HardwareAccelerationKind, CONFIG_KEY_FFMPEG_ACTIVE_TRANSCODE_LIMIT,
@@ -54,8 +53,6 @@ const SQLITE_ONLY_DATABASE_URL_DIAGNOSTIC: &str = "MySQL and MariaDB database UR
 
 const DEFAULT_SYSTEM_PLAYLIST_GROUP_NAME: &str = "Add-on Lists";
 const DEFAULT_FFMPEG_PROFILE_NAME: &str = "1920x1080 x264 ac3 6ch";
-const DEFAULT_CHANNEL_NUMBER: &str = "1";
-const DEFAULT_CHANNEL_NAME: &str = "ErsatzRS";
 /// Mirrors the `Channel."Group"` schema default so repository writes can apply
 /// it explicitly instead of relying on `REPLACE INTO` rewriting a NULL bind.
 pub const DEFAULT_CHANNEL_GROUP: &str = "ErsatzRS";
@@ -316,8 +313,8 @@ pub async fn open_startup_database() -> Result<StartupDatabase, DatabaseBootstra
     })
 }
 
-/// Open the mediaserver database and apply the upstream one-time defaults that
-/// `ErsatzTV`'s `DbInitializer` seeds after migrations.
+/// Apply the media server defaults after migrations. Unlike ErsatzTV's
+/// `DbInitializer.cs` (lines 122–133), startup never creates channels (ADR 0149).
 ///
 /// # Errors
 ///
@@ -595,8 +592,6 @@ async fn initialize_media_server_database(pool: &DbPool) -> Result<bool, sqlx::E
         ensure_config_value(pool, key, crate::logging::default_logging_level()).await?;
     }
 
-    ensure_default_channel(pool, default_profile_id).await?;
-
     Ok(seeded_default_ffmpeg_profiles)
 }
 
@@ -872,36 +867,6 @@ const fn default_profile_video_options_for_acceleration(
         2 => (Some("p5"), Some("hq")),
         _ => (None, None),
     }
-}
-
-async fn ensure_default_channel(pool: &DbPool, ffmpeg_profile_id: i64) -> Result<(), sqlx::Error> {
-    let count: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM "Channel""#)
-        .fetch_one(pool)
-        .await?;
-
-    if count > 0 {
-        return Ok(());
-    }
-
-    sqlx::query(
-        r#"INSERT INTO "Channel" (
-            "UniqueId", "Number", "SortNumber", "Name", "Group", "FFmpegProfileId",
-            "StreamingEngine", "StreamingMode", "StreamSelectorMode", "SubtitleMode",
-            "MusicVideoCreditsMode", "SongVideoMode", "PlayoutSource",
-            "PlayoutMode", "TranscodeMode", "IdleBehavior", "IsEnabled", "ShowInEpg"
-           ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1)"#,
-    )
-    .bind(Uuid::new_v4().to_string())
-    .bind(DEFAULT_CHANNEL_NUMBER)
-    .bind(1.0_f64)
-    .bind(DEFAULT_CHANNEL_NAME)
-    .bind(DEFAULT_CHANNEL_NAME)
-    .bind(ffmpeg_profile_id)
-    .bind(5_i32)
-    .execute(pool)
-    .await?;
-
-    Ok(())
 }
 
 async fn ensure_config_value(pool: &DbPool, key: &str, value: &str) -> Result<(), sqlx::Error> {
@@ -1361,11 +1326,6 @@ mod tests {
         .fetch_one(&pool)
         .await
         .expect("load default profile id");
-        let (channel_name, channel_group): (String, String) =
-            sqlx::query_as(r#"SELECT "Name", "Group" FROM "Channel" ORDER BY "Id" LIMIT 1"#)
-                .fetch_one(&pool)
-                .await
-                .expect("load default channel");
         let group_name: String = sqlx::query_scalar(
             r#"SELECT "Name" FROM "PlaylistGroup" WHERE "IsSystem" = 1 ORDER BY "Id" LIMIT 1"#,
         )
@@ -1414,8 +1374,6 @@ mod tests {
 
         assert_eq!(resolution_count, 4);
         assert_default_ffmpeg_profiles(&profiles);
-        assert_eq!(channel_name, "ErsatzRS");
-        assert_eq!(channel_group, "ErsatzRS");
         assert_eq!(group_name, "Add-on Lists");
         let config_rows: std::collections::HashMap<String, String> = config_rows
             .into_iter()
@@ -1659,11 +1617,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn first_channel_defaults_to_next_but_existing_native_survives_reopen() {
+    async fn first_channel_requires_explicit_creation_and_native_survives_reopen() {
+        use ersatzrs_core::repositories::ChannelRepository;
+
         let directory = tempfile::tempdir().unwrap();
         let url = format!("sqlite:{}", directory.path().join("defaults.db").display());
         let pool = init(&url).await.unwrap();
         initialize_media_server_database(&pool).await.unwrap();
+        let channel = crate::repositories::make_repositories(pool.clone()).channel;
+        let editor = channel.get_editor_state(None).await.unwrap().unwrap();
+        assert_eq!(editor.form.number, "1");
+        assert_eq!(editor.form.group, "ErsatzRS");
+        let saved = channel.save_editor_form(editor.form).await.unwrap();
+        assert!(saved.is_success(), "{:?}", saved.validation_errors);
         let initial: (i64, String, i64, i64, i64) = sqlx::query_as(
             r#"SELECT "Id","UniqueId","StreamingEngine","StreamingMode","FFmpegProfileId" FROM "Channel""#,
         ).fetch_one(&pool).await.unwrap();
@@ -1680,6 +1646,21 @@ mod tests {
             r#"SELECT "Id","UniqueId","StreamingEngine","StreamingMode","FFmpegProfileId" FROM "Channel""#,
         ).fetch_one(&pool).await.unwrap();
         assert_eq!(retained, (initial.0, initial.1, 0, initial.3, initial.4));
+
+        // Removing the final channel is also a durable operator choice.
+        crate::repositories::make_repositories(pool.clone())
+            .channel
+            .delete(saved.id)
+            .await
+            .unwrap();
+        pool.close().await;
+        let pool = init(&url).await.unwrap();
+        initialize_media_server_database(&pool).await.unwrap();
+        let count: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM "Channel""#)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 0);
         pool.close().await;
     }
 
@@ -1717,7 +1698,7 @@ mod tests {
 
         assert_eq!(resolution_count, 4);
         assert_eq!(profile_count, 5);
-        assert_eq!(channel_count, 1);
+        assert_eq!(channel_count, 0);
         assert_eq!(system_group_count, 1);
     }
 

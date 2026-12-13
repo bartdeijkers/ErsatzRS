@@ -332,9 +332,10 @@ seed_db() { # DBPATH CHANNEL
   local db="$1" channel="$2" now t0 finish_total
   now=$(date +%s); t0=$((now - 2)); finish_total=$((t0 + 3 * ITEM_SECONDS))
   local da; da=$(date -u -d "@$now" '+%Y-%m-%d %H:%M:%S')
+  bash "$SCRIPT_DIR/seed-channel.sh" "$db" "$channel" || die "channel fixture failed"
   local chid
   chid=$(sqlite3 "$db" "SELECT \"Id\" FROM \"Channel\" WHERE \"Number\"='$channel' ORDER BY \"Id\" LIMIT 1;")
-  [ -n "$chid" ] || die "no Channel with Number=$channel in seeded DB (bootstrap should have created it)"
+  [ -n "$chid" ] || die "no Channel with Number=$channel in seeded DB"
   local calib_db_path; calib_db_path="$(host_path "$CALIB_DIR")"
 
   {

@@ -149,11 +149,6 @@ pub trait MediaSourceRepository: Send + Sync {
     async fn first_jellyfin_address_admin(&self) -> Result<Option<String>>;
     async fn first_emby_address_admin(&self) -> Result<Option<String>>;
     async fn list_local_libraries_admin(&self) -> Result<Vec<LocalLibraryAdminRow>>;
-    /// Count primary movie hits after a completed scan and sample up to three titles.
-    async fn preview_primary_movies_admin(
-        &self,
-        library_id: EntityId,
-    ) -> Result<(u64, Vec<String>)>;
     async fn list_managed_addon_media_sources_admin(
         &self,
     ) -> Result<Vec<ManagedAddonMediaSourceAdminRow>>;

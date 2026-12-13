@@ -429,14 +429,22 @@ routes = ['/']
 notes  = '''
 The production router contract is audited by `tests/e2e/admin-route-contract.spec.ts`.
 The server-rendered dashboard is covered by the whole application shell smoke.
-On 2026-12-13 a fresh isolated Linux x64 server and visible Chromium at 1920×1080
-verified first-channel setup (ADR 0149). The four steps fit without horizontal
-overflow. Native forms worked without JavaScript for pause, resume, folder
-correction, an empty scan and its editor link. A second tab could neither reset
-the chosen language nor repeat a confirmed start. A real local rescan, review
-and build reached Watch with decoded 1920×1080 video. After Finish and server
-restart, Home stayed in Dutch with setup hidden. The admin pages showed one
-schedule, one dynamic Flood item and one successful Classic playout.
+ADR 0149 replaces the earlier first-channel trial with optional server setup.
+`SetupDialog` hydrates a native dialog around the existing SSR form on Home.
+Profile reviews, rejected inputs and pending restart notices remain separate
+from the modal. The no-script path keeps the active form in the page layout.
+`tests/e2e/server-setup.spec.ts` exercises native forms with and without
+JavaScript on an isolated new database. Its browser assertions cover layout
+before and after WASM loads, keyboard focus, backdrop clicks, Escape and
+resume, 320 CSS pixel reflow, language, all three choices, a fixed profile,
+provider round trips, multiple libraries and paths, pause across restart,
+finish and explicit reopening with zero channels, schedules or playouts.
+On 2026-12-13 all four cases passed in headed Chromium and Firefox at
+1920 × 1080 on Linux. A separate writable Chromium trial verified the
+default location, portable move, retained backup, one-time replacement,
+absolute reuse and language across restarts in disposable profiles.
+Provider authentication and restoring a database offline are outside this
+browser fixture.
 '''
 
 [[page]]

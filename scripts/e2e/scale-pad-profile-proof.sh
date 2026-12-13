@@ -348,6 +348,7 @@ main() {
   SERVER_PID=$!
   wait_http "$BASE_URL/healthz" 90 || die "server /healthz never returned 200; log: $log"
   pass "server up"
+  bash "$SCRIPT_DIR/seed-channel.sh" "$db" "$CHANNEL"
 
   seed_db "$db" "$source"
   capture_live_stream "$capture"

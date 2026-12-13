@@ -1,10 +1,11 @@
 feature    = 'Support pages (Health / Logs / Troubleshooting)'
-etv_source = '`ErsatzTV/Pages/Index.razor`, `ErsatzTV/Pages/Logs.razor`, `ErsatzTV/Pages/Troubleshooting/`'
-rs_target  = '`crates/ersatzrs-web/src/admin/pages/system/`, `crates/ersatzrs-web/src/admin/languages/`, `tests/e2e/support-pages.spec.ts`'
+etv_source = '`ErsatzTV/Pages/Index.razor`, `ErsatzTV/Pages/Logs.razor`, `ErsatzTV/Pages/Troubleshooting/`, `ErsatzTV.Infrastructure/Data/DbInitializer.cs:122`'
+rs_target  = '`crates/ersatzrs-web/src/admin/pages/system/`, `crates/ersatzrs-web/src/admin/pages/home/onboarding.rs`, `crates/ersatzrs-web/src/admin/languages/`, `tests/e2e/support-pages.spec.ts`, `tests/e2e/server-setup.spec.ts`'
 status     = 'In progress'
 adr        = ['0013', '0076', '0089', '0095', '0107', '0132', '0149']
 summary    = '''
-ADR 0149 adds optional first-channel setup on Home for new servers.
+ADR 0149 adds optional server setup on Home. New databases keep the default
+profile but omit upstream's seed channel (DbInitializer.cs:122).
 
 Row 304 allows playback archive downloads with only logs.txt, outcome.txt or ffmpeg_stderr.log after a Next startup failure.
 

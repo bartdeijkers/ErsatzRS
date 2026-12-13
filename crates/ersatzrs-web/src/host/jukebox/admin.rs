@@ -4,8 +4,8 @@ mod cooldowns;
 use super::AppState;
 use axum::{
     extract::{Path, Query, State},
-    http::{header, HeaderMap, StatusCode},
-    middleware::{from_fn, Next},
+    http::StatusCode,
+    middleware::from_fn,
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
     Form, Router,
@@ -55,40 +55,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/admin-api/channels/{id}/jukebox/save", post(save))
         .route("/admin-api/channels/{id}/jukebox/disable", post(disable))
         .route("/admin-api/channels/{id}/jukebox/moderate", post(moderate))
-        .route_layer(from_fn(same_origin))
-}
-
-async fn same_origin(request: axum::extract::Request, next: Next) -> Response {
-    if !origin_matches(request.headers()) {
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    next.run(request).await
-}
-
-fn origin_matches(headers: &HeaderMap) -> bool {
-    if headers
-        .get("sec-fetch-site")
-        .is_some_and(|v| v != "same-origin" && v != "none")
-    {
-        return false;
-    }
-    let Some(origin) = headers.get(header::ORIGIN) else {
-        return true;
-    };
-    let Some(origin) = origin
-        .to_str()
-        .ok()
-        .and_then(|v| v.parse::<axum::http::Uri>().ok())
-    else {
-        return false;
-    };
-    matches!(origin.scheme_str(), Some("https" | "http"))
-        && origin.authority().is_some_and(|a| {
-            headers
-                .get(header::HOST)
-                .and_then(|v| v.to_str().ok())
-                .is_some_and(|h| a.as_str().eq_ignore_ascii_case(h))
-        })
+        .route_layer(from_fn(crate::host::form_origin::same_origin))
 }
 
 #[derive(Deserialize)]
@@ -455,7 +422,10 @@ mod tests {
         let response = app
             .oneshot(
                 Request::post("/")
-                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .header(
+                        axum::http::header::CONTENT_TYPE,
+                        "application/x-www-form-urlencoded",
+                    )
                     .body(Body::from(body))
                     .unwrap(),
             )

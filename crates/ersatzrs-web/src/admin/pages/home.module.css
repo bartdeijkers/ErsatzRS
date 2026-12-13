@@ -2,7 +2,7 @@
     display: flex;
     flex-direction: column;
     gap: 1rem;
-    max-width: 64rem;
+    width: min(100%, 64rem);
     margin: 0 auto;
     padding: 2rem 0;
 }
@@ -28,8 +28,58 @@
     text-decoration: underline;
 }
 
+/* Without scripting the same open dialog participates in the Home layout. */
+.setup-dialog {
+    position: static;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: calc(2 * var(--radius));
+    color: inherit;
+    background: var(--color-surface);
+}
+
+.setup-dialog > leptos-children {
+    display: block;
+}
+
+/* The shell sets this flag before first paint. Keep the dialog in the same
+   place before and after the browser moves it into the modal top layer. */
+html[data-js-enabled] .setup-dialog[open] {
+    position: fixed;
+    inset: 0;
+    width: min(64rem, 100vw - 2rem);
+    height: fit-content;
+    max-height: calc(100dvh - 2rem);
+    margin: auto;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scroll-padding-block: 1rem;
+}
+
+html[data-js-enabled] .setup-dialog[open]:not(:modal) {
+    z-index: 101;
+    box-shadow: 0 0 0 100vmax rgb(0 0 0 / 60%);
+}
+
+.setup-dialog::backdrop {
+    background: rgb(0 0 0 / 60%);
+}
+
+@media (max-width: 44rem), (max-height: 28rem) {
+    html[data-js-enabled] .setup-dialog[open] {
+        width: calc(100vw - 1rem);
+        max-height: calc(100dvh - 1rem);
+    }
+}
+
 .setup {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 1.25rem;
     padding: clamp(1rem, 3vw, 2rem);
     background-color: var(--color-surface);
@@ -40,6 +90,8 @@
 }
 
 .setup header,
+.setup footer,
+.libraries li,
 .setup h2,
 .actions,
 .fields {
@@ -49,11 +101,25 @@
     align-items: center;
 }
 
-.setup header {
+.setup header,
+.libraries li,
+.setup footer {
     justify-content: space-between;
 }
 
+.setup footer {
+    border-top: 1px solid var(--color-table-line);
+    padding-top: 1rem;
+}
+
+.setup h3 {
+    margin: 0;
+    font-size: 1rem;
+}
+
+.setup h1,
 .setup h2 {
+    color: inherit;
     margin: 0;
     font-size: 1.25rem;
 }
@@ -61,13 +127,6 @@
 .setup p {
     margin: 0;
     max-width: 68ch;
-}
-
-.setup summary {
-    color: var(--color-text-secondary);
-    cursor: pointer;
-    width: fit-content;
-    min-height: 2rem;
 }
 
 .setup button,
@@ -90,8 +149,7 @@
     outline-offset: 3px;
 }
 
-.steps,
-.facts {
+.steps {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
     gap: 0.5rem;
@@ -148,10 +206,6 @@
     flex: 0 1 15rem;
 }
 
-.fields .folder {
-    flex: 1 1 18rem;
-}
-
 .fields select,
 .fields input {
     width: 100%;
@@ -165,20 +219,180 @@
     font: inherit;
 }
 
-.facts div {
-    padding: 0.75rem 1rem;
-    border-radius: var(--radius);
-    background: var(--color-bg);
+.choices,
+.providers,
+.instructions,
+.library,
+.sources section {
+    display: grid;
+    gap: 0.75rem;
+    align-content: start;
+    min-width: 0;
 }
 
-.facts dt {
-    font-size: 0.875rem;
+.choices button {
+    justify-content: space-between;
+    gap: 1rem;
+    cursor: pointer;
+    text-align: start;
+    padding: 0.875rem 0.75rem;
+    font: inherit;
+    color: var(--color-text-secondary);
+    border: none;
+    background: transparent;
+}
+
+.choices,
+.providers {
+    gap: 0;
+}
+
+.providers a {
+    justify-content: space-between;
+    color: var(--color-text-primary);
+}
+
+.choices button + button,
+.providers a + a {
+    border-top: 1px solid var(--color-table-line);
+    border-radius: 0;
+}
+
+.choices button:hover,
+.providers a:hover {
+    background-color: var(--color-bg);
+}
+
+.choices strong {
+    display: block;
+    font-size: 1rem;
+    color: var(--color-text-primary);
+}
+
+.sources {
+    display: grid;
+    gap: 1.5rem;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+}
+
+.library {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.library > * {
+    min-width: 0;
+}
+
+.library > :is(h3, p, button, div:last-of-type) {
+    grid-column: 1 / -1;
+}
+
+.library button {
+    justify-self: start;
+}
+
+.library :is(input, select, textarea) {
+    min-height: 2.75rem;
+    background: var(--color-bg);
+    color: var(--color-text-primary);
+}
+
+.library label,
+.sources p,
+.libraries p {
+    color: var(--color-text-secondary);
+    font-size: 0.9375rem;
+}
+
+.instructions {
+    margin: 0;
+}
+
+.profile-location {
+    display: grid;
+    gap: 0.5rem;
+    border-top: 1px solid var(--color-table-line);
+    padding-top: 1.25rem;
+}
+
+.profile-location label {
+    font-weight: 600;
+}
+
+.profile-location p {
     color: var(--color-text-secondary);
 }
 
-.facts dd {
-    font-weight: 500;
+.profile-location input {
+    flex: 1 1 14rem;
+    box-sizing: border-box;
+}
+
+.profile-location button {
+    border: 1px solid var(--color-text-secondary);
+}
+
+.replace summary {
+    cursor: pointer;
+    width: fit-content;
+    padding-block: 0.625rem;
+}
+
+.replace form {
+    border-inline-start: 0.25rem solid var(--color-error);
+    padding: 0.5rem 1rem;
+}
+
+.replace label {
+    display: flex;
+    gap: 0.75rem;
+    align-items: flex-start;
+    margin-bottom: 0.75rem;
+    cursor: pointer;
+    max-width: 65ch;
+}
+
+.replace input {
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+}
+
+.libraries {
+    padding: 0;
     margin: 0;
+    list-style: none;
+}
+
+.libraries li {
+    padding-block: 0.75rem;
+    border-top: 1px solid var(--color-table-line);
+}
+
+@media (max-width: 60rem) {
+    .sources {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+@media (max-width: 44rem) {
+    .library,
+    .steps {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .steps li {
+        border-top: none;
+        border-inline-start: 0.1875rem solid var(--color-table-line);
+        padding: 0.25rem 0.5rem;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .setup button,
+    .setup a {
+        transition: none;
+    }
 }
 
 .alert {

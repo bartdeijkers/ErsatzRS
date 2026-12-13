@@ -308,6 +308,7 @@ main() {
   SERVER_PID=$!
   wait_http "$BASE_URL/healthz" 90 || die "server /healthz never returned 200; log: $log"
   pass "server up"
+  bash "$SCRIPT_DIR/seed-channel.sh" "$db" "$CHANNEL"
 
   local mode slug source reference capture
   for mode in $HDR_MODES; do

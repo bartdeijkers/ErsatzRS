@@ -343,7 +343,7 @@ impl PlayoutRepository for SqlitePlayoutRepository {
     }
 
     async fn create_admin(&self, playout: &PlayoutCreateAdmin) -> Result<EntityId> {
-        // The Home wizard and the regular create form can both pass the
+        // Two concurrent create requests can both pass the
         // application check before either inserts. Check again in the write.
         let result = sqlx::query(
             r#"INSERT INTO "Playout" (

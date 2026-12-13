@@ -295,6 +295,9 @@ if [[ "$HEALTHY" != "1" ]]; then
   exit 1
 fi
 
+# Existing-channel editor, health and teletext tests share a disposable fixture.
+bash "$REPO_ROOT/scripts/e2e/seed-channel.sh" "$DB_PATH" 1
+
 # Startup may acquire the managed FFmpeg runtime after this wrapper has already
 # resolved its environment. Reuse that exact binary for browser fixtures when
 # the caller did not provide an override and the runner has no FFmpeg on PATH.

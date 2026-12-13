@@ -125,6 +125,7 @@ def prepare(out, db, env, tools, source):
         c.row_factory = sqlite3.Row
         if c.execute("select count(*) from Playout").fetchone()[0]:
             raise RuntimeError("expected pristine playout database")
+        c.execute(Path(__file__).with_name("seed-channel.sql").read_text(encoding="utf-8"), {"number": "1"})
         mid = c.execute("insert into MediaSource default values").lastrowid
         c.execute("insert into LocalMediaSource(Id) values (?)", (mid,))
         lib = c.execute(

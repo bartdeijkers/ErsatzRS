@@ -711,7 +711,11 @@ pub fn build_app(app_state: AppState) -> Router {
                 "/admin-api/media-sources/local/save",
                 post(api::media_sources::save_local_library_form),
             )
-            .route("/admin-api/onboarding", post(api::onboarding::submit))
+            .route(
+                "/admin-api/onboarding",
+                post(api::onboarding::submit)
+                    .layer(middleware::from_fn(super::form_origin::same_origin)),
+            )
             .route(
                 "/admin-api/media/actions/collections",
                 get(api::media_actions::list_collections),

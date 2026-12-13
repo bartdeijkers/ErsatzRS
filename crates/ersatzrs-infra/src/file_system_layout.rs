@@ -23,6 +23,13 @@ fn configured_directory(name: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// Whether deployment configuration owns either directory independently.
+#[must_use]
+pub fn has_directory_override() -> bool {
+    configured_directory(APP_STATE_DIR_ENV_VAR).is_some()
+        || configured_directory(APP_DATA_DIR_ENV_VAR).is_some()
+}
+
 /// Application state root, matching the default `SQLite` database directory
 /// (`~/.ersatzrs`).
 #[must_use]

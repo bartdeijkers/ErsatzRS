@@ -20,7 +20,7 @@ The first non-empty variable wins:
 | 2 | `ERSATZRS_DATABASE__URL` | Uppercase shell and orchestrator spelling |
 | 3 | `DATABASE_URL` | Compatibility spelling used by Docker and SQLx tooling |
 
-When none is set, ErsatzRS creates and opens:
+Without an override or an [installation profile](#installation-profile), the server opens the following file.
 
 ```text
 $HOME/.ersatzrs/ErsatzRS.db
@@ -47,6 +47,38 @@ Keep the file on local storage with correct filesystem locking semantics.
 Network shares, `mysql://` and `mariadb://` URLs, and multiple active ErsatzRS
 servers sharing one database are unsupported. See
 [ADR 0080](../adr/0080-standardize-on-sqlite.md).
+
+## Installation profile
+
+On Home, open **Setting up ErsatzRS** and choose **New install**. The first
+start checks the default folder before creating the instance lock and database.
+Use the suggested location or check another local folder. A relative name
+such as `profile` resolves beside the server executable, independently of the
+working directory. An absolute path stays fixed when the program moves.
+Choose an empty directory or an existing ErsatzRS profile. Network shares,
+parent components, symbolic links and paths containing URL delimiters are
+unsupported. Keep profile directories private and outside the served site.
+
+Any explicit startup database URL, `ERSATZRS_APP_STATE_DIR` or
+`ERSATZRS_APP_DATA_DIR` takes precedence over the wizard. In this case only
+the existing deployment can be used. Change these settings at the deployment
+boundary. The wizard never edits environment files.
+
+A switch stages `ersatzrs-profile.pending.json` beside the server executable.
+The program directory must be writable. Restart normally. The server checks
+the destination under its instance lock, then promotes the selection to
+`ersatzrs-profile.json`. A new profile continues at media selection in the
+chosen language. Reusing an existing profile keeps its settings. See
+[backup and recovery](../how-to/back-up-and-restore.md#installation-profiles)
+before confirming a replacement.
+
+For portable use, move the stopped program, the selection file and the entire
+relative profile directory together. The custom directory contains
+`ErsatzRS.db`, managed runtimes and add-on state. Its `local` subdirectory
+holds application data such as logs and scripts. External library paths,
+credentials and paths configured in add-ons remain unchanged. Review those
+paths if drive letters or mount points change. Standalone tools started
+separately still need their own matching environment settings.
 
 ## Single-instance state folder
 

@@ -7,7 +7,7 @@ create a collection and schedule, and open the resulting stream.
 You will finish with a working example of the main ErsatzRS path:
 
 ```text
-media source -> library scan -> collection -> schedule -> playout -> channel
+media source -> library scan -> collection -> schedule -> channel -> playout
 ```
 
 This is a learning path rather than an exhaustive operator reference.
@@ -46,22 +46,66 @@ UI** action, or open <http://127.0.0.1:8409>, after it succeeds. If it does not
 succeed, select **Show Logs** from the tray menu and wait for the managed
 FFmpeg setup to finish.
 
-### Quick start on a new server
+### Set up media on a new server
 
-If Home shows **Your first channel**, you can use the wizard instead of
-steps 2–6. Choose **Set up later** to follow the manual tutorial. You can
-return with **Resume channel setup** on Home.
+On a new server, Home opens the **Setting up ErsatzRS** dialog. To follow
+the manual steps below, choose **Set up later** or press Escape. **Resume
+setup** reopens the saved step on Home, including after a restart. Without
+JavaScript, use the same forms directly on Home and choose **Set up later**
+to pause.
+On an existing installation, choose **Start setup** to open the wizard
+manually.
 
-1. Select the server language and choose **Save and continue**.
-2. Name the library, enter the full path to a movie folder on the server
-   and choose **Add and scan**. Refresh Home when the scan finishes. If no
-   movies appear, check the folder and server permissions and scan again.
-3. Check the channel, library, movie count and example titles. Choose
-   **Create schedule and start channel** to play these movies continuously
-   in shuffle order. The schedule uses the library directly, so you can
-   skip creating a collection.
-4. Refresh Home after the build. When a programme appears, select **Watch**
-   to check playback. Return to Home and choose **Finish setup**.
+To use the wizard for steps 2 and 3, follow these instructions.
+
+1. Select the server language, choose **Save and continue** and select
+   **New install**.
+2. Review **Default profile location**. Choose **Create new profile** for
+   a fresh installation. If a profile already exists, choose **Use existing
+   profile** to keep its settings and libraries.
+3. Enter `Tutorial Movies` as the name and select **Movies**. Under **Library
+   Paths**, enter the full paths to your movie folders as seen by the server,
+   one per line. Choose **Add and scan**.
+4. Use **Refresh** to check progress. You can repeat the form for each extra
+   library. To connect a media server, open **Emby**, **Jellyfin** or **Plex**,
+   connect and select libraries there, then choose **Back to setup** to
+   return to the media step.
+   Provider sign-in and library selection require JavaScript.
+5. Choose **Finish setup**. Your saved libraries stay in place and queued
+   scans continue. Open **Media** → **Movies** and confirm the movies appear,
+   then continue with step 4. A fresh profile has no channels yet.
+
+### Choose a portable or separate profile
+
+At the profile step, use **Choose another folder**. Enter `profile` to keep
+the profile next to the server executable, or enter an absolute path on a
+local drive. Select **Check location** and verify the full path before
+choosing whether to create or reuse a profile. Choose an empty folder or
+a recognizable ErsatzRS profile. Network shares and parent paths (`..`)
+are unsupported. If deployment settings fix the profile location, only the
+current profile is available.
+
+To start over at an existing location, expand **Overwrite with a new profile**,
+read the warning, check the confirmation box and choose **Overwrite with a
+new profile**. ErsatzRS retains the previous profile as a backup. A switch
+or replacement takes effect after a normal server restart. Reopen Home to
+continue. A newly created profile opens at media selection. Reusing an
+existing profile preserves its settings. See [startup configuration](../reference/configuration.md)
+and [backup and restore](../how-to/back-up-and-restore.md) before moving an
+installation.
+
+### Import or restore
+
+If you're migrating from another server, choose **Import from ErsatzTV/Tunarr**
+to reconnect its folders or providers. For a compatible ErsatzTV graphics
+element, open the graphics editor, paste the YAML from the exported file and
+select **Import**. Review the result before saving. There is no automatic
+database, channel or schedule conversion.
+
+For an existing ErsatzRS backup, **Restore/Repair Previous ErsatzRS install**
+opens diagnostic links and offline instructions. The wizard cannot replace or
+repair an open database. Follow the [backup and restore guide](../how-to/back-up-and-restore.md)
+before copying any data.
 
 ## 2. Add a local movie library
 
@@ -116,15 +160,16 @@ draw items from that source.
 timeline. Later, you can combine fixed start times, duration limits, filler,
 watermarks, stream overrides, and Smart Shuffle rules.
 
-## 6. Attach the schedule to a channel
+## 6. Create a channel and attach the schedule
 
-Fresh installations include channel `1 - ErsatzRS` and default FFmpeg profiles.
-
-1. Open **Scheduling** -> **Playouts**.
-2. Select **Add Playout** -> **Classic Schedule**.
-3. Select channel `1 - ErsatzRS`.
-4. Select `Tutorial Schedule` as the program schedule.
-5. Select **Add Playout**.
+1. Open **Channels** and select **Add Channel**.
+2. On a new installation, keep the suggested number `1`. Name the channel
+   `Tutorial Cinema`, keep the default FFmpeg profile and select **Add Channel**.
+3. Open **Scheduling** → **Playouts**.
+4. Select **Add Playout** → **Classic Schedule**.
+5. Select channel `1 - Tutorial Cinema`.
+6. Select `Tutorial Schedule` as the program schedule.
+7. Select **Add Playout**.
 
 Return to **Playouts**, select the row, and confirm that **Playout Detail** lists
 scheduled media. A newly created or refreshed playout can take a moment to fill.
