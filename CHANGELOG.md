@@ -13,6 +13,8 @@ release section when tagging a release.
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-13
+
 ### Added
 
 - The optional **Setting up ErsatzRS** wizard on Home lets you choose a language, add and scan multiple local libraries, or connect Emby, Jellyfin and Plex. You can pause and resume setup or start it manually. It also guides you through reconnecting media sources, importing compatible ErsatzTV graphics and restoring backups offline.
@@ -6867,7 +6869,8 @@ separate changelog section.
 - Web startup tracing, listen address handling, UTF-8 FFmpeg output validation,
   and FFmpeg version test coverage were tightened.
 
-[Unreleased]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.2.0...v1.3.0
