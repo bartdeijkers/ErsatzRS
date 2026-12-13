@@ -6,6 +6,10 @@ use serde::{Deserialize, Serialize};
 use super::Result;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Channel, EPG, teletext and jukebox settings are independent switches."
+)]
 pub struct ChannelAdminListRow {
     pub id: EntityId,
     pub number: String,
@@ -14,6 +18,8 @@ pub struct ChannelAdminListRow {
     pub is_enabled: bool,
     #[serde(default)]
     pub teletext_enabled: bool,
+    #[serde(default)]
+    pub jukebox_enabled: bool,
     pub show_in_epg: bool,
     pub streaming_mode: i32,
     pub ffmpeg_profile_name: String,
