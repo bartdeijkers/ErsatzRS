@@ -63,14 +63,6 @@ source/runtime identities, failed history and acceptance receipts.
 """
 
 [[debt]]
-id = 'ucu19-next-v0211'
-description = 'Qualify, publish and adopt the Next v0.2.11 candidate (row 335) for managed playback under ADR 0135, and advance the Pin table to upstream v26.16.0 for ErsatzRS 1.6.0.'
-discovered = '2026-12-13'
-adr = '0135'
-evidence = 'Upstream Next v0.2.11 (b4bb136f) adds NVIDIA, VideoToolbox and AMF GPU filters, image2pipe/QOI canvas input, monotonic idle tracking and FFmpeg 9.1 compatibility. Candidate 0.2.11-b4bb136f-ersatzrs.1 in scripts/release/next-patches/row305 keeps eleven ErsatzRS patches. 0011 conflicted only on the channel schema number: upstream now uses 0.1.8 (yadif_videotoolbox), so the indexed-layout extension moves to 0.1.9; ErsatzRS still detects that layout through describe playout_layouts. 0012 moves its workspace pins to 0.2.11. 0014 is retired because upstream now locks serde 1.0.230 and serde_json 1.0.157. The prepare script reproduces the rebased tree. Combined four-target CI qualification, publication by the maintainer and managed adoption remain open.'
-resolved = false
-
-[[debt]]
 id = 'ucu18-next-canvas-codec'
 description = 'At the Next v0.2.11 candidate rebase, prove that the released Next still decodes the ErsatzRS FFV1/BGRA/NUT graphics canvas, or switch the canvas renderer and its probe hints to QOI/RGBA/image2pipe as upstream did.'
 discovered = '2026-12-12'

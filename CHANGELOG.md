@@ -59,11 +59,13 @@ release section when tagging a release.
 
 - New installations start with an empty lineup. Create the first channel in **Channels** when you are ready. Existing channels and their settings stay intact.
 
-- The Next source candidate now builds from upstream Next v0.2.11 instead of
-  v0.2.10. It keeps eleven ErsatzRS patches (the serde lockfile patch is no
-  longer needed) and brings upstream's GPU filter work and canvas input
-  updates. Production keeps the Next 0.2.10 worker until the candidate is
-  qualified and published.
+- Managed playback now uses the published Next 0.2.11 worker
+  (`0.2.11-b4bb136f-ersatzrs.1`) on the four required targets, with exact
+  archive and payload checksums. It keeps eleven ErsatzRS patches (the serde
+  lockfile patch is no longer needed) and brings upstream's NVIDIA,
+  VideoToolbox and AMF GPU filter work and canvas input updates. The ErsatzTV
+  parity baseline now points at upstream release v26.16.0. Native remains
+  selectable.
 
 - Architecture checks now cover production IPTV and HDHomeRun modules. They reject direct SQL and row decoding patterns and prevent increases to per-file database pool usage.
 - Channel logo, resolution and codec lookups for HLS, M3U and XMLTV now share infrastructure projections. Existing generated logo and playlist fallbacks are unchanged.
