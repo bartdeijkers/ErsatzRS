@@ -13,6 +13,8 @@ release section when tagging a release.
 
 ## [Unreleased]
 
+## [1.6.0-beta.4] - 2026-12-13
+
 ### Added
 
 - Rearrange occupied jukebox codes in one save by pasting current and desired positions from a spreadsheet. The entire edit is rejected if the edition changed or any position is invalid.
@@ -6855,7 +6857,8 @@ separate changelog section.
 - Web startup tracing, listen address handling, UTF-8 FFmpeg output validation,
   and FFmpeg version test coverage were tightened.
 
-[Unreleased]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.6.0-beta.4...HEAD
+[1.6.0-beta.4]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.5.0...v1.6.0-beta.4
 [1.5.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.2.0...v1.3.0
