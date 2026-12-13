@@ -308,22 +308,8 @@ impl ProgramScheduleRepository for SqliteProgramScheduleRepository {
 
     async fn save_admin(&self, form: &ScheduleAdminForm) -> Result<EntityId> {
         if form.id == 0 {
-            let result = sqlx::query(
-                r#"INSERT INTO "ProgramSchedule" (
-                       "Name", "KeepMultiPartEpisodesTogether", "TreatCollectionsAsShows",
-                       "ShuffleScheduleItems", "RandomStartPoint", "FixedStartTimeBehavior"
-                   ) VALUES (?, ?, ?, ?, ?, ?)"#,
-            )
-            .bind(&form.name)
-            .bind(form.keep_multi_part_episodes_together)
-            .bind(form.treat_collections_as_shows)
-            .bind(form.shuffle_schedule_items)
-            .bind(form.random_start_point)
-            .bind(form.fixed_start_time_behavior)
-            .execute(&self.0)
-            .await
-            .repository()?;
-            Ok(crate::db::last_insert_id(result))
+            let mut connection = self.0.acquire().await.repository()?;
+            insert_schedule(&mut connection, form).await
         } else {
             let result = sqlx::query(
                 r#"UPDATE "ProgramSchedule"
@@ -350,6 +336,27 @@ impl ProgramScheduleRepository for SqliteProgramScheduleRepository {
             }
             Ok(form.id)
         }
+    }
+
+    async fn create_first_with_items_admin(
+        &self,
+        form: &ScheduleAdminForm,
+        items: &[ScheduleItemAdmin],
+    ) -> Result<EntityId> {
+        let mut tx = crate::db::begin_write(&self.0).await.repository()?;
+        // A second tab may have created a schedule since the wizard preview.
+        let exists: bool = sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "ProgramSchedule")"#)
+            .fetch_one(&mut *tx)
+            .await
+            .repository()?;
+        if exists {
+            return Err(ersatzrs_core::repositories::RepositoryError::Conflict(
+                "A schedule already exists".to_owned(),
+            ));
+        }
+        let id = insert_schedule(&mut tx, form).await?;
+        commit_schedule_items(tx, id, items).await?;
+        Ok(id)
     }
 
     async fn delete_admin(&self, id: EntityId) -> Result<()> {
@@ -1099,7 +1106,28 @@ async fn load_schedule_language_options(pool: &Pool<Db>) -> Result<Vec<ScheduleL
     Ok(options)
 }
 
-#[allow(clippy::too_many_lines)]
+async fn insert_schedule(
+    connection: &mut sqlx::SqliteConnection,
+    form: &ScheduleAdminForm,
+) -> Result<EntityId> {
+    let result = sqlx::query(
+        r#"INSERT INTO "ProgramSchedule" (
+               "Name", "KeepMultiPartEpisodesTogether", "TreatCollectionsAsShows",
+               "ShuffleScheduleItems", "RandomStartPoint", "FixedStartTimeBehavior"
+           ) VALUES (?, ?, ?, ?, ?, ?)"#,
+    )
+    .bind(&form.name)
+    .bind(form.keep_multi_part_episodes_together)
+    .bind(form.treat_collections_as_shows)
+    .bind(form.shuffle_schedule_items)
+    .bind(form.random_start_point)
+    .bind(form.fixed_start_time_behavior)
+    .execute(connection)
+    .await
+    .repository()?;
+    Ok(crate::db::last_insert_id(result))
+}
+
 async fn replace_schedule_items_admin(
     pool: &Pool<Db>,
     schedule_id: EntityId,
@@ -1126,6 +1154,18 @@ async fn replace_schedule_items_admin(
         .await
         .repository()?;
 
+    commit_schedule_items(tx, schedule_id, items).await
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "The existing ordered insert and attachment writes must commit as one unit"
+)]
+async fn commit_schedule_items(
+    mut tx: Transaction<'_, Db>,
+    schedule_id: EntityId,
+    items: &[ScheduleItemAdmin],
+) -> Result<()> {
     let mut ordered = items.to_vec();
     ordered.sort_by_key(|item| (item.index, item.id));
     for (index, item) in ordered.iter().enumerate() {

@@ -383,6 +383,7 @@ async fn run_migrations(
 ) -> Result<(), sqlx::Error> {
     // SQLx commits each migration independently. Persist the first-start decision
     // before migration 0001 so process death or a scanner-first start can retry.
+    let mut first_start = false;
     if !migrations_table_exists(pool, database_backend).await? {
         let mut tx = begin_write(pool).await?;
         let empty: bool = sqlx::query_scalar(
@@ -391,6 +392,7 @@ async fn run_migrations(
         .fetch_one(&mut *tx)
         .await?;
         if empty {
+            first_start = true;
             sqlx::query(r#"CREATE TABLE "OfficialAddonFirstStart" ("Id" INTEGER PRIMARY KEY)"#)
                 .execute(&mut *tx)
                 .await?;
@@ -398,6 +400,17 @@ async fn run_migrations(
         tx.commit().await?;
     }
     migrator_for_backend(database_backend).run(pool).await?;
+    // Never infer a clean install from a missing setting or an empty channel list.
+    // Scanner-first startup uses this same path. An interrupted migration fails
+    // closed for this optional prompt without changing the add-on source policy.
+    if first_start {
+        ensure_config_value(
+            pool,
+            ersatzrs_domain::CONFIG_KEY_FIRST_CHANNEL_SETUP,
+            "welcome",
+        )
+        .await?;
+    }
     Ok(())
 }
 
@@ -1608,6 +1621,41 @@ mod tests {
         assert_eq!(config_rows["xmltv.days_to_build"], "2");
         assert_eq!(config_rows["xmltv.time_zone"], "Local");
         assert_eq!(config_rows["xmltv.block_behavior"], "SplitTimeEvenly");
+    }
+
+    #[tokio::test]
+    async fn onboarding_is_seeded_only_once_on_a_genuinely_empty_database() {
+        let directory = tempfile::tempdir().unwrap();
+        let url = format!("sqlite:{}", directory.path().join("setup.db").display());
+        let key = ersatzrs_domain::CONFIG_KEY_FIRST_CHANNEL_SETUP;
+        // A scanner can initialize the schema before the first web startup.
+        let pool = init(&url).await.unwrap();
+        let read = || {
+            sqlx::query_scalar::<_, String>(
+                r#"SELECT "Value" FROM "ConfigElement" WHERE "Key" = ?"#,
+            )
+            .bind(key)
+        };
+        assert_eq!(read().fetch_one(&pool).await.unwrap(), "welcome");
+        sqlx::query(r#"UPDATE "ConfigElement" SET "Value" = 'paused' WHERE "Key" = ?"#)
+            .bind(key)
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+        let pool = init(&url).await.unwrap();
+        initialize_media_server_database(&pool).await.unwrap();
+        assert_eq!(read().fetch_one(&pool).await.unwrap(), "paused");
+        // An existing installation can have no playout and no wizard key.
+        sqlx::query(r#"DELETE FROM "ConfigElement" WHERE "Key" = ?"#)
+            .bind(key)
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+        let pool = init(&url).await.unwrap();
+        initialize_media_server_database(&pool).await.unwrap();
+        assert!(read().fetch_optional(&pool).await.unwrap().is_none());
     }
 
     #[tokio::test]

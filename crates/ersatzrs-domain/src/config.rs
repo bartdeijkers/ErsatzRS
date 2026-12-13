@@ -36,6 +36,8 @@ pub const CONFIG_KEY_HDHR_TUNER_COUNT: &str = "hdhr.tuner_count";
 pub const CONFIG_KEY_HDHR_UUID: &str = "hdhr.uuid";
 pub const CONFIG_KEY_PAGES_IS_DARK_MODE: &str = "pages.is_dark_mode";
 pub const CONFIG_KEY_PAGES_LANGUAGE: &str = "pages.language";
+/// Optional setup on Home. Absence preserves pre-wizard installations.
+pub const CONFIG_KEY_FIRST_CHANNEL_SETUP: &str = "pages.first_channel_setup";
 /// ErsatzRS extension: admin date notation (`auto`, `dmy`, `mdy`, `ymd`).
 pub const CONFIG_KEY_PAGES_DATE_FORMAT: &str = "pages.date_format";
 /// ErsatzRS extension: admin time notation (`auto`, `24h`, `12h`).

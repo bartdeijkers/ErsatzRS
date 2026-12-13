@@ -426,7 +426,18 @@ notes  = '`tests/e2e/media-browser-actions.spec.ts` covers artist-row navigation
 name   = 'HomePage'
 status = '✅'
 routes = ['/']
-notes  = 'The production router contract is audited by `tests/e2e/admin-route-contract.spec.ts`; the server-rendered dashboard is covered by the whole application shell smoke.'
+notes  = '''
+The production router contract is audited by `tests/e2e/admin-route-contract.spec.ts`.
+The server-rendered dashboard is covered by the whole application shell smoke.
+On 2026-12-13 a fresh isolated Linux x64 server and visible Chromium at 1920×1080
+verified first-channel setup (ADR 0149). The four steps fit without horizontal
+overflow. Native forms worked without JavaScript for pause, resume, folder
+correction, an empty scan and its editor link. A second tab could neither reset
+the chosen language nor repeat a confirmed start. A real local rescan, review
+and build reached Watch with decoded 1920×1080 video. After Finish and server
+restart, Home stayed in Dutch with setup hidden. The admin pages showed one
+schedule, one dynamic Flood item and one successful Classic playout.
+'''
 
 [[page]]
 name   = 'SettingsPages'

@@ -11,6 +11,7 @@ pub mod artwork_cleanup;
 pub mod commands;
 pub mod error;
 pub mod jukebox;
+pub mod onboarding;
 pub mod operations;
 mod playout_projection;
 pub mod ports;

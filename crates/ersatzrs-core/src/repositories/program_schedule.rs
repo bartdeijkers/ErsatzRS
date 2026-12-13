@@ -25,7 +25,7 @@ pub struct ScheduleAdminForm {
 }
 
 #[allow(clippy::struct_excessive_bools)]
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ScheduleItemAdmin {
     pub id: EntityId,
     pub index: i32,
@@ -153,6 +153,12 @@ pub trait ProgramScheduleRepository: Send + Sync {
     async fn get_admin(&self, id: EntityId) -> Result<Option<ScheduleAdminForm>>;
     async fn admin_name_exists(&self, id: EntityId, name: &str) -> Result<bool>;
     async fn save_admin(&self, form: &ScheduleAdminForm) -> Result<EntityId>;
+    /// Create the first schedule and its initial items atomically, rejecting an existing schedule.
+    async fn create_first_with_items_admin(
+        &self,
+        form: &ScheduleAdminForm,
+        items: &[ScheduleItemAdmin],
+    ) -> Result<EntityId>;
     async fn delete_admin(&self, id: EntityId) -> Result<()>;
     async fn copy_admin(&self, id: EntityId, name: &str) -> Result<EntityId>;
     async fn playout_ids_using_admin(&self, id: EntityId) -> Result<Vec<EntityId>>;

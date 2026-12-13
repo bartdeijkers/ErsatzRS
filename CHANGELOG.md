@@ -15,6 +15,7 @@ release section when tagging a release.
 
 ### Added
 
+- On a new server, use the optional Home wizard to scan a local movie folder, review a shuffled schedule and start the first channel. You can pause and resume setup.
 - Rearrange occupied jukebox codes in one save by pasting current and desired positions from a spreadsheet. The entire edit is rejected if the edition changed or any position is invalid.
 - Pin, exclude or return several items to automatic selection by pasting their exact provider IDs. Unknown or repeated IDs reject the whole change. The first publication review stays separate.
 - Channel editors can list one XMLTV programme per named block, including smart collections. Mirrors choose independently. Playback and the existing default guide stay unchanged.
