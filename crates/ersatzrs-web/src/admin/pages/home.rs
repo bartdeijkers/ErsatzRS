@@ -15,7 +15,7 @@ use onboarding::setup;
 #[cfg(not(feature = "ssr"))]
 fn setup() {}
 
-stylance::import_crate_style!(style, "src/admin/home.module.css");
+stylance::import_crate_style!(style, "src/admin/pages/home.module.css");
 
 #[component]
 pub fn HomePage() -> impl IntoView {

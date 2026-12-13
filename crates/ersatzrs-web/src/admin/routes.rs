@@ -8,7 +8,6 @@ use leptos_router::{
     ParamSegment, SsrMode, StaticSegment,
 };
 
-use crate::admin::home::HomePage;
 use crate::admin::i18n::{tr, TextKey};
 use crate::admin::pages::addons::{AddonDetailPage, AddonsSettingsPage};
 use crate::admin::pages::channels::jukebox::{ChannelJukeboxPage, JukeboxCollectionsPage};
@@ -23,6 +22,7 @@ use crate::admin::pages::ffmpeg_profiles::{
 use crate::admin::pages::graphics_elements::{
     editor::GraphicsElementEditorPage, list::GraphicsElementsListPage,
 };
+use crate::admin::pages::home::HomePage;
 use crate::admin::pages::libraries::LibrariesPage;
 use crate::admin::pages::media::addon_lists::{AddAddonMediaListPage, AddonMediaListsPage};
 use crate::admin::pages::media::artists::{ArtistPage, ArtistsPage};

@@ -95,7 +95,7 @@ pub async fn submit(State(state): State<AppState>, Form(form): Form<SetupForm>) 
             if let (Some((name, path)), Ok(settings)) =
                 (draft, state.application.load_ui_settings().await)
             {
-                let html = crate::admin::home::folder_error_document(
+                let html = crate::admin::pages::home::folder_error_document(
                     UiLanguage::from_config(&settings.language),
                     settings.is_dark_mode,
                     name,
