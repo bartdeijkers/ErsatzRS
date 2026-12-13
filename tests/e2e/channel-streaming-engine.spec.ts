@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, type Locator, test } from '@playwright/test';
 import { execFileSync } from 'child_process';
 
 const dbPath = process.env.E2E_DB_PATH ?? process.env.ERSATZRS_DB_PATH;
@@ -8,6 +8,37 @@ function sqlite(sql: string): string {
   return execFileSync('sqlite3', [dbPath], {
     input: `.timeout 10000\n${sql}`, encoding: 'utf8',
   }).trim();
+}
+
+function bindJukebox(id: string, name: string) {
+  sqlite(`
+    PRAGMA foreign_keys=ON;
+    BEGIN;
+    INSERT INTO "Collection" ("Name","UseCustomPlaybackOrder") VALUES ('${name}',0);
+    INSERT INTO "JukeboxEdition" ("CollectionId","AddonId","ContentSha256","Generation","Document")
+      VALUES (last_insert_rowid(),'org.ersatzrs.fixture.viewer','digest','g1','{"entries":[]}');
+    INSERT INTO "JukeboxChannel" ("ChannelId","CollectionId") VALUES (${id},last_insert_rowid());
+    INSERT INTO "JukeboxViewerBinding" ("ChannelId","CollectionId","AutomaticApproval")
+      SELECT "ChannelId","CollectionId",0 FROM "JukeboxChannel" WHERE "ChannelId"=${id};
+    COMMIT;
+  `);
+}
+
+async function expectHidden(link: Locator) {
+  await expect(link).toHaveCSS('visibility', 'hidden');
+  await expect(link).toHaveAttribute('aria-hidden', 'true');
+  await expect(link).toHaveAttribute('tabindex', '-1');
+  await expect(link).not.toHaveAttribute('href', /.*/);
+}
+
+function slotPositions(actions: Locator) {
+  return actions.evaluate(row => {
+    const origin = row.getBoundingClientRect();
+    return Array.from(row.children, slot => {
+      const { x, y, width } = slot.getBoundingClientRect();
+      return [x - origin.x, y - origin.y, width];
+    });
+  });
 }
 
 test.describe('channel streaming engine', () => {
@@ -43,10 +74,11 @@ test.describe('channel streaming engine', () => {
         expect(id).toMatch(/^\d+$/);
         expect(sqlite(`SELECT "StreamingEngine", "StreamingMode" FROM "Channel" WHERE "Id" = ${id};`)).toBe('1|5');
         const actions = page.locator('[data-row-actions]').filter({ has: page.locator(`a[href="/channels/${id}"]`) });
-        const atlas = actions.getByRole('link', { name: 'Channel teletext' });
-        await expect(atlas).toBeDisabled();
-        await expect(atlas).not.toHaveAttribute('href', /.*/);
-        await expect(actions.getByRole('link', { name: 'Channel jukebox' })).toHaveAttribute('href', `/channels/${id}/jukebox`);
+        const atlas = actions.locator('a[aria-label="Channel teletext"]');
+        const jukebox = actions.locator('a[aria-label="Channel jukebox"]');
+        await expectHidden(atlas);
+        await expectHidden(jukebox);
+        const initialPositions = await slotPositions(actions);
         await expect(actions.locator('a[aria-label="Channel teletext"] + a')).toHaveAttribute('aria-label', 'Troubleshoot channel');
         await page.goto(`/channels/${id}`);
         await expect(engine).toHaveValue('1');
@@ -76,6 +108,14 @@ test.describe('channel streaming engine', () => {
         await page.goto('/channels/');
         await expect(page).toHaveURL(/\/channels$/);
         await expect(atlas).toHaveAttribute('href', `/channels/${id}/teletext`);
+        await expect(atlas).toBeVisible();
+        await expectHidden(jukebox);
+        expect(await slotPositions(actions)).toEqual(initialPositions);
+        bindJukebox(id, name);
+        await page.reload();
+        await expect(jukebox).toBeVisible();
+        await expect(jukebox).toHaveAttribute('href', `/channels/${id}/jukebox`);
+        expect(await slotPositions(actions)).toEqual(initialPositions);
         await atlas.click();
         await expect(page.getByTestId('channel-teletext-page')).toBeVisible();
         await page.goto(`/channels/${id}`);
@@ -100,8 +140,14 @@ test.describe('channel streaming engine', () => {
         await page.locator('input[name="name"]').fill(name);
         await page.getByRole('button', { name: 'Save Channel' }).click();
         await expect(page).toHaveURL(/\/channels$/);
-        await expect(atlas).toBeDisabled();
-        await expect(atlas).not.toHaveAttribute('href', /.*/);
+        await expectHidden(atlas);
+        await expect(jukebox).toBeVisible();
+        expect(await slotPositions(actions)).toEqual(initialPositions);
+        // Disabling requests leaves the channel ledger in place.
+        await page.request.post(`/admin-api/channels/${id}/jukebox/disable`, { maxRedirects: 0 });
+        await page.reload();
+        await expectHidden(jukebox);
+        expect(await slotPositions(actions)).toEqual(initialPositions);
         expect(sqlite(`SELECT "StreamingEngine", "StreamingMode" FROM "Channel" WHERE "Id" = ${id};`)).toBe('1|4');
         await page.goto(`/channels/${id}`);
         await expect(engine).toHaveValue('1');
@@ -170,7 +216,9 @@ test.describe('channel streaming engine', () => {
         await expect(page).toHaveURL(/\/channels$/);
         expect(sqlite(`SELECT "StreamingEngine", "StreamingMode" FROM "Channel" WHERE "Id" = ${id};`)).toBe('0|5');
       } finally {
-        sqlite(`DELETE FROM "Channel" WHERE "Name" = '${name}';`);
+        sqlite(`PRAGMA foreign_keys=ON;
+          DELETE FROM "Channel" WHERE "Name" = '${name}';
+          DELETE FROM "Collection" WHERE "Name" = '${name}';`);
         await context.close();
       }
     });

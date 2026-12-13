@@ -404,6 +404,8 @@ impl ChannelRepository for SqliteChannelRepository {
         let rows = sqlx::query(
             r#"SELECT c."Id", c."Number", c."Name", c."PreferredAudioLanguageCode",
                       c."IsEnabled", c."ShowInEpg", c."TeletextEnabled", c."StreamingMode",
+                      EXISTS (SELECT 1 FROM "JukeboxViewerBinding" b
+                              WHERE b."ChannelId" = c."Id") AS "JukeboxEnabled",
                       COALESCE(p."Name", '') AS "ProfileName",
                       ((SELECT COUNT(*) FROM "Playout" pl WHERE pl."ChannelId" = c."Id") +
                        CASE WHEN c."PlayoutSource" = 1 THEN
@@ -437,6 +439,7 @@ impl ChannelRepository for SqliteChannelRepository {
                         .repository()?,
                     is_enabled: decode_bool_column(row, "IsEnabled")?,
                     teletext_enabled: decode_bool_column(row, "TeletextEnabled")?,
+                    jukebox_enabled: decode_bool_column(row, "JukeboxEnabled")?,
                     show_in_epg: decode_bool_column(row, "ShowInEpg")?,
                     streaming_mode: row.try_get("StreamingMode").repository()?,
                     ffmpeg_profile_name: row.try_get("ProfileName").repository()?,

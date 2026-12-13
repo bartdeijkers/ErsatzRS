@@ -25,6 +25,7 @@ release section when tagging a release.
 
 ### Fixed
 
+- The channel list hides jukebox and teletext shortcuts when each feature is off for that channel. Other actions stay aligned.
 - Channel editing warns when HLS or an external MPEG-TS script prevents teletext delivery. The advanced editor keeps required opening-page choices visible, identifies capacity and revision errors and no longer labels an accepted request as pending.
 - MPEG-TS troubleshooting no longer marks every second as a warning when TSDuck reports successful PCR checks with only the initial reference unchecked.
 - Saving an unchanged teletext guide now rebuilds an unavailable generation when automatic guide refresh is enabled.

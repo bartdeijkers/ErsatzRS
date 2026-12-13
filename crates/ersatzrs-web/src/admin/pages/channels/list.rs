@@ -215,6 +215,7 @@ fn ChannelsListIsland(
         let active_number = number.clone();
         let is_active =
             move || active_numbers.with(|nums| nums.iter().any(|n| n == &active_number));
+        let jukebox_enabled = ch.jukebox_enabled;
         let teletext_enabled = ch.teletext_enabled;
         let can_troubleshoot = can_troubleshoot_channel(ch);
         let troubleshoot_href = if can_troubleshoot {
@@ -269,11 +270,14 @@ fn ChannelsListIsland(
                     icon=RowIcon::Jukebox
                     href=format!("/channels/{id}/jukebox")
                     label=tr(TextKey::JukeboxChannel)
+                    hidden=!jukebox_enabled
+                    disabled=!jukebox_enabled
                 />
                 <RowActionLink
                     icon=RowIcon::Teletext
                     href=format!("/channels/{id}/teletext")
                     label=tr(TextKey::TeletextChannelTitle)
+                    hidden=!teletext_enabled
                     disabled=!teletext_enabled
                 />
                 <RowActionLink
