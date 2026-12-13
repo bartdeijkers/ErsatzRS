@@ -55,6 +55,12 @@ release section when tagging a release.
   built-in scripts are updated at startup.
 ### Changed
 
+- The Next source candidate now builds from upstream Next v0.2.11 instead of
+  v0.2.10. It keeps eleven ErsatzRS patches (the serde lockfile patch is no
+  longer needed) and brings upstream's GPU filter work and canvas input
+  updates. Production keeps the Next 0.2.10 worker until the candidate is
+  qualified and published.
+
 - Architecture checks now cover production IPTV and HDHomeRun modules. They reject direct SQL and row decoding patterns and prevent increases to per-file database pool usage.
 - Channel logo, resolution and codec lookups for HLS, M3U and XMLTV now share infrastructure projections. Existing generated logo and playlist fallbacks are unchanged.
 - Direct IPTV, HLS and playback preview now share a typed playout lookup. It preserves delayed mirror times and pinned audio and subtitle tracks, and reports malformed remote flags before starting a provider.
