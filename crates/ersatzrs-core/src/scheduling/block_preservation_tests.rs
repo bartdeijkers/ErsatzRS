@@ -355,6 +355,98 @@ fn jukebox_refresh_claims_next_free_clip_inside_a_partially_pruned_block() {
 }
 
 #[test]
+fn jukebox_shifted_block_keeps_reservations_and_resumes_at_the_next_clip() {
+    use crate::scheduling::jukebox::{JukeboxCooldowns, JukeboxRotation, RotationRequest};
+
+    let start = utc("2026-04-15T12:00:00Z");
+    let mut reference = randomized_reference(start, PlaybackOrder::Chronological);
+    reference.effective_blocks.truncate(1);
+    let block = &mut reference.effective_blocks[0];
+    let source = block.items[0].clone();
+    block.items = (1..=6)
+        .map(|id| EffectiveBlockItem {
+            id,
+            ..source.clone()
+        })
+        .collect();
+    for video in reference.media_by_key.get_mut("series").unwrap() {
+        video.duration = Duration::minutes(3);
+    }
+
+    // Reset partway through the configured block. The published guide starts
+    // late but still ends at the original template boundary.
+    let shifted = start + Duration::minutes(2);
+    reference.preservation = PlayoutPreservation::ReplaceCurrent;
+    let reset = BlockSchedulingEngine
+        .schedule(request(reference.clone(), shifted, PlayoutBuildMode::Reset))
+        .unwrap();
+    assert_eq!(reset.added_items[0].guide_start, Some(shifted));
+    publish(&mut reference, &reset);
+    let now = shifted + Duration::minutes(1);
+    let reserved = reference.existing_items[1].start;
+    reference.existing_items[1].jukebox_request_id = Some(76);
+    reference.preservation_not_before = Some(reserved);
+    reference.preservation = PlayoutPreservation::KeepCurrent;
+    reference.jukebox = Some(std::sync::Arc::new(JukeboxRotation {
+        collections: BTreeMap::new(),
+        not_before: now,
+        requests: vec![RotationRequest {
+            id: 77,
+            collection_id: 10,
+            media_id: 4,
+            expires_at: start + Duration::days(1),
+            cooldowns: JukeboxCooldowns {
+                video_minutes: 0,
+                artist_minutes: 0,
+            },
+            deferred: Vec::new(),
+        }],
+        prior_starts: BTreeMap::new(),
+        prior_artist_starts: BTreeMap::new(),
+        artist_keys: BTreeMap::new(),
+    }));
+
+    for mode in [PlayoutBuildMode::Continue, PlayoutBuildMode::Reset] {
+        let mut maintenance = reference.clone();
+        maintenance.preservation = PlayoutPreservation::EngineDefault;
+        let continued = BlockSchedulingEngine
+            .schedule(request(maintenance, now, mode))
+            .unwrap();
+        assert!(continued.items_to_remove.is_empty());
+        assert!(continued.added_items.is_empty());
+    }
+    let refreshed = BlockSchedulingEngine
+        .schedule(request(reference.clone(), now, PlayoutBuildMode::Refresh))
+        .unwrap();
+    let next = reference.existing_items[2].start;
+    assert_eq!(refreshed.retain_through, Some(next));
+    assert_eq!(refreshed.added_items[0].start, next);
+    assert_eq!(refreshed.added_items[0].guide_start, Some(shifted));
+    assert_eq!(
+        refreshed.added_items[0].guide_finish,
+        Some(start + Duration::minutes(20))
+    );
+    assert_eq!(refreshed.added_items[0].jukebox_request_id, Some(77));
+    publish(&mut reference, &refreshed);
+    let repeated = BlockSchedulingEngine
+        .schedule(request(reference.clone(), now, PlayoutBuildMode::Continue))
+        .unwrap();
+    assert!(repeated.items_to_remove.is_empty());
+    assert!(repeated.added_items.is_empty());
+
+    reference.effective_blocks[0]
+        .block_key
+        .as_mut()
+        .unwrap()
+        .template_updated_ticks += 1;
+    let edited = BlockSchedulingEngine
+        .schedule(request(reference, now, PlayoutBuildMode::Continue))
+        .unwrap();
+    assert!(!edited.items_to_remove.is_empty());
+    assert_eq!(edited.added_items[0].guide_start, Some(start));
+}
+
+#[test]
 fn ordinary_jukebox_rotation_applies_item_cooldown_without_requests() {
     use crate::scheduling::jukebox::{CollectionRotation, JukeboxCooldowns, JukeboxRotation};
     let now = utc("2026-04-15T12:00:00Z");

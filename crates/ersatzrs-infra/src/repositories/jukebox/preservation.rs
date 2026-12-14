@@ -44,6 +44,34 @@ pub(crate) async fn reserved_count(
         .bind(playout).bind(now).fetch_one(db).await.repository()
 }
 
+/// Retire elapsed votes whose occurrence was pruned. A playback receipt can
+/// arrive after the planned finish, so leave a still-linked occurrence alone.
+/// Several votes may share the same item and only the lead owns its request ID.
+pub(crate) async fn retire_pruned_votes(
+    db: &mut SqliteConnection,
+    channel: i64,
+    now: &str,
+) -> Result<()> {
+    sqlx::query(
+        r#"UPDATE "JukeboxRequest"
+        SET "State"='Failed', "Reason"='completion_unconfirmed', "UpdatedAt"=?2
+        WHERE "ChannelId"=?1 AND "State" IN ('Queued','Playing')
+          AND julianday("ScheduledFinish") <= julianday(?2)
+          AND NOT EXISTS (
+              SELECT 1 FROM "PlayoutItem" p
+              WHERE p."Id"="JukeboxRequest"."PlayoutItemId"
+                AND p."MediaItemId"="JukeboxRequest"."MediaItemId"
+                AND p."JukeboxRequestId" IS NOT NULL
+          )"#,
+    )
+    .bind(channel)
+    .bind(now)
+    .execute(db)
+    .await
+    .repository()?;
+    Ok(())
+}
+
 /// Check the request's original collection under the playout writer lock.
 pub(crate) async fn eligible_collection(
     db: &mut SqliteConnection,

@@ -25,6 +25,9 @@ impl Preservation {
         let rebuild = policy != PlayoutPreservation::EngineDefault
             && request.mode != PlayoutBuildMode::Continue;
         let reset = rebuild && request.mode == PlayoutBuildMode::Reset;
+        if !reset && request.reference_data.jukebox.is_some() {
+            restore_jukebox_guide_starts(request);
+        }
         let context = if reset {
             BlockAnchorContext::default()
         } else {
@@ -231,6 +234,32 @@ impl Preservation {
             });
         }
         Ok(())
+    }
+}
+
+// A reset or an overrun can shorten a block from the left. The template still
+// has its original start on the next build. Use the published window for both
+// change detection and clip resumption, but only for the same source revision,
+// template slot and end time. A real template edit must still invalidate it.
+fn restore_jukebox_guide_starts(request: &mut SchedulingRequest) {
+    let reference = &mut request.reference_data;
+    for block in &mut reference.effective_blocks {
+        let finish = block.start + block.duration;
+        let published_start = reference.existing_items.iter().find_map(|item| {
+            let start = item.guide_start?;
+            (start > block.start
+                && start < finish
+                && start <= item.start
+                && item.start < finish
+                && item.guide_finish == Some(finish)
+                && i64::from(item.guide_group) == block.template_item_id
+                && source_slot(item, std::iter::once(&*block)).is_some())
+            .then_some(start)
+        });
+        if let Some(start) = published_start {
+            block.duration = finish - start;
+            block.start = start;
+        }
     }
 }
 

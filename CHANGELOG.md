@@ -25,6 +25,10 @@ release section when tagging a release.
 
 ### Fixed
 
+- Jukebox requests keep their reserved slots when a block starts late. New
+  requests can use the next eligible clip in that block. When the schedule
+  drops a past airing without playback confirmation, its requests are
+  marked as failed and leave the queue.
 - TV guides retry when programme data changes during generation. A delayed
   channel no longer blocks other guides. Channel settings let you recheck
   blocked maintenance and see which active outputs carry teletext. Independent
