@@ -22,7 +22,10 @@ fn read<T>(
     )
 }
 
-pub(crate) fn workspace(selected: Option<i64>) -> Result<Workspace, String> {
+pub(crate) fn workspace(
+    selected: Option<i64>,
+    search: Option<String>,
+) -> Result<Workspace, String> {
     let state = expect_context::<AppState>();
     let language = use_i18n();
     read(async {
@@ -92,7 +95,22 @@ pub(crate) fn workspace(selected: Option<i64>) -> Result<Workspace, String> {
         } else {
             None
         };
+        let repertoire = preview(&state.pool, selected).await?;
+        let candidates = if let (Some(_), Some(term)) = (selected, search) {
+            crate::admin::server_fns::media_browser::list_music_videos(term, 0, 30, false)
+                .await
+                .map_err(|_| std::io::Error::other("Could not search music videos"))?
+                .0
+                .into_iter()
+                .map(|r| (r.id, r.title, r.subtitle.unwrap_or_default()))
+                .collect()
+        } else {
+            Vec::new()
+        };
         Ok(Workspace {
+            prepared: viewer::unpublished_collections(&state.pool).await?,
+            candidates,
+            repertoire,
             collections,
             channels,
             addons,
@@ -100,6 +118,23 @@ pub(crate) fn workspace(selected: Option<i64>) -> Result<Workspace, String> {
             edition,
         })
     })
+}
+
+async fn preview(
+    pool: &ersatzrs_infra::db::DbPool,
+    selected: Option<i64>,
+) -> Result<crate::admin::pages::channels::jukebox::ResultPreview, viewer::ViewerError> {
+    let Some(id) = selected else { return Ok(None) };
+    match viewer::preview_repertoire(pool, id).await {
+        Ok(videos) => Ok(Some(
+            videos
+                .into_iter()
+                .map(|v| (v.media_item_id, v.title, v.artist))
+                .collect(),
+        )),
+        Err(viewer::ViewerError::Invalid(_)) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// Request-page theme choices as (`addon_id:key`, label).

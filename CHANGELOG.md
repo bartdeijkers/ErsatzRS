@@ -17,7 +17,7 @@ release section when tagging a release.
 
 - The optional **Setting up ErsatzRS** wizard on Home lets you choose a language, add and scan multiple local libraries, or connect Emby, Jellyfin and Plex. You can pause and resume setup or start it manually. It also guides you through reconnecting media sources, importing compatible ErsatzTV graphics and restoring backups offline.
 - Choose a local profile folder during setup, including a portable path next to the server executable. Reuse an existing profile or confirm replacement with a new one. Switching and replacement take effect at restart, with a backup retained on replacement. Explicit startup settings keep the profile location fixed.
-- Rearrange occupied jukebox codes in one save by pasting current and desired positions from a spreadsheet. The entire edit is rejected if the edition changed or any position is invalid.
+- Manage jukebox clips in a searchable, paginated list. Select rows and drag them together, insert at a three-digit code or swap only the destination clips. Review changes, undo them or save the whole edit at once. Spreadsheet moves and native forms remain available. Separate views show publication changes, repeat intervals, channel settings and viewer requests.
 - Pin, exclude or return several items to automatic selection by pasting their exact provider IDs. Unknown or repeated IDs reject the whole change. The first publication review stays separate.
 - Channel editors can list one XMLTV programme per named block, including smart collections. Mirrors choose independently. Playback and the existing default guide stay unchanged.
 - Restore global teletext capacity from saved authoring and output JSON files in the channel broadcast check. Both files are validated and saved together.

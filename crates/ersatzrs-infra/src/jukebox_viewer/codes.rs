@@ -182,7 +182,35 @@ pub async fn rearrange_codes(
     if !targets.keys().eq(destinations.iter()) {
         return Err(invalid);
     }
+    apply_code_draft(pool, collection, generation, moves).await
+}
+
+/// Commit explicit code edits (including free positions) as a single edition.
+/// The client can name only original codes, never supply replacement media.
+///
+/// # Errors
+/// Rejects stale generations, unknown or duplicate sources, collisions and invalid codes.
+pub async fn apply_code_draft(
+    pool: &DbPool,
+    collection: i64,
+    generation: &str,
+    moves: &[(u16, u16)],
+) -> Result<()> {
+    let invalid = ViewerError::Invalid("Invalid clip code draft.");
+    if !(1..=999).contains(&moves.len()) {
+        return Err(invalid);
+    }
+    let mut targets = BTreeMap::new();
+    for &(from, to) in moves {
+        if !(1..=999).contains(&from)
+            || !(1..=999).contains(&to)
+            || targets.insert(from, to).is_some()
+        {
+            return Err(invalid);
+        }
+    }
     let (tx, mut doc) = edit(pool, collection, generation).await?;
+    let mut used = BTreeSet::new();
     for entry in &mut doc.entries {
         let current = entry
             .code
@@ -190,6 +218,9 @@ pub async fn rearrange_codes(
             .map_err(|_| ViewerError::Changed)?;
         if let Some(to) = targets.remove(&current) {
             entry.code = format!("{to:03}");
+        }
+        if !used.insert(entry.code.clone()) {
+            return Err(ViewerError::Occupied);
         }
     }
     if !targets.is_empty() {

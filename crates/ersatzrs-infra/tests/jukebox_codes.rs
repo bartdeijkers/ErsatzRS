@@ -4,6 +4,52 @@ use ersatzrs_infra::{
 };
 
 #[tokio::test]
+async fn jukebox_draft_moves_to_free_codes_and_swaps_atomically() {
+    let pool = db::init("sqlite::memory:").await.unwrap();
+    sqlx::query("INSERT INTO Collection(Id,Name,UseCustomPlaybackOrder) VALUES (9,'Records',0)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let rows = [15,16,500,745,747].map(|id| serde_json::json!({"code":format!("{id:03}"),"media_item_id":id,"artist":"","title":"Track"}));
+    let doc = serde_json::json!({"generation":"initial","title":"Jukebox","prompt":"Choose","entries":rows});
+    sqlx::query("INSERT INTO JukeboxEdition(CollectionId,AddonId,ContentSha256,Generation,Document) VALUES (9,'addon','digest','initial',?)").bind(doc.to_string()).execute(&pool).await.unwrap();
+    for bad in [
+        vec![(745, 15)],
+        vec![(15, 1), (15, 2)],
+        vec![(15, 1), (16, 1)],
+        vec![(16, 0)],
+        vec![(16, 1000)],
+        vec![(15, 1), (8, 9)],
+    ] {
+        assert!(viewer::apply_code_draft(&pool, 9, "initial", &bad)
+            .await
+            .is_err());
+    }
+    let moves = [(745, 15), (747, 16), (15, 745), (16, 747), (500, 999)];
+    viewer::apply_code_draft(&pool, 9, "initial", &moves)
+        .await
+        .unwrap();
+    assert!(matches!(
+        viewer::apply_code_draft(&pool, 9, "initial", &moves).await,
+        Err(ViewerError::Changed)
+    ));
+    let next = viewer::collection_catalog(&pool, 9).await.unwrap().unwrap();
+    assert_eq!(
+        next.entries
+            .iter()
+            .map(|e| (e.code.as_str(), e.media_item_id))
+            .collect::<Vec<_>>(),
+        [
+            ("015", 745),
+            ("016", 747),
+            ("745", 15),
+            ("747", 16),
+            ("999", 500)
+        ]
+    );
+}
+
+#[tokio::test]
 async fn jukebox_migration_all_999_positions_can_be_swapped_without_losing_another_code() {
     let pool = db::init("sqlite::memory:").await.unwrap();
     sqlx::query("INSERT INTO Collection(Id,Name,UseCustomPlaybackOrder) VALUES (9,'Records',0)")
