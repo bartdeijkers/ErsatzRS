@@ -795,7 +795,8 @@ async fn insert_default_ffmpeg_profile(
     .bind(profile.video_profile)
     .bind("veryfast")
     .bind(Option::<&str>::None)
-    .bind(0_i32)
+    // AllowBFrames: on by default, as upstream FFmpegProfile.New (048be561).
+    .bind(1_i32)
     .bind(Option::<&str>::None)
     .bind(0_i32)
     .bind(Option::<f64>::None)
@@ -1023,6 +1024,60 @@ mod tests {
         assert_eq!(rows[1].get::<String, _>("VideoTune"), "ll");
         assert_eq!(rows[2].get::<String, _>("VideoPreset"), "veryfast");
         assert_eq!(rows[2].get::<Option<String>, _>("VideoTune"), None);
+    }
+
+    #[tokio::test]
+    async fn existing_sqlite_profiles_allow_b_frames_after_upgrade() {
+        // Upstream 048be561 enables Allow B-Frames on every existing profile.
+        const ALLOW_B_FRAMES_VERSION: i64 = 202_612_142_330;
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("connect upgrade database");
+        let previous = sqlx::migrate::Migrator::with_migrations(
+            super::SQLITE_MIGRATOR
+                .iter()
+                .filter(|migration| migration.version < ALLOW_B_FRAMES_VERSION)
+                .cloned()
+                .collect(),
+        );
+        previous.run(&pool).await.expect("migrate previous schema");
+        sqlx::query(r#"INSERT INTO "Resolution" ("Id", "Name", "Width", "Height") VALUES (811, 'test', 1920, 1080)"#)
+            .execute(&pool)
+            .await
+            .expect("seed resolution");
+        for (id, allow_b_frames) in [(812_i64, 0_i32), (813, 1)] {
+            sqlx::query(
+                r#"INSERT INTO "FFmpegProfile" (
+                    "Id", "Name", "ThreadCount", "TranscodeVideo", "TranscodeAudio",
+                    "ResolutionId", "ScalingBehavior", "VideoFormat", "AudioFormat",
+                    "VideoBitrate", "VideoBufferSize", "AudioBitrate", "AudioBufferSize",
+                    "NormalizeLoudnessMode", "AudioChannels", "AudioSampleRate",
+                    "HardwareAcceleration", "QsvExtraHardwareFrames", "VaapiDriver",
+                    "TonemapAlgorithm", "AllowBFrames", "BitDepth", "NormalizeFramerate",
+                    "NormalizeColors", "DeinterlaceVideo", "PadMode", "VideoPreset"
+                ) VALUES (?, ?, 0, 1, 1, 811, 0, 1, 1, 4000, 8000, 192, 384,
+                    0, 2, 48, 0, 64, 0, 0, ?, 0, 1, 1, 1, 0, 'veryfast')"#,
+            )
+            .bind(id)
+            .bind(format!("profile-{id}"))
+            .bind(allow_b_frames)
+            .execute(&pool)
+            .await
+            .expect("seed existing profile");
+        }
+
+        super::SQLITE_MIGRATOR
+            .run(&pool)
+            .await
+            .expect("apply Allow B-Frames migration");
+        let allowed: Vec<i64> =
+            sqlx::query_scalar(r#"SELECT "AllowBFrames" FROM "FFmpegProfile" ORDER BY "Id""#)
+                .fetch_all(&pool)
+                .await
+                .expect("load migrated profiles");
+        assert_eq!(allowed, vec![1, 1]);
     }
 
     #[tokio::test]
@@ -1528,7 +1583,7 @@ mod tests {
                 .expect("video preset"),
             "veryfast"
         );
-        assert_eq!(row.try_get::<i32, _>("AllowBFrames").expect("bframes"), 0);
+        assert_eq!(row.try_get::<i32, _>("AllowBFrames").expect("bframes"), 1);
         assert_eq!(
             row.try_get::<i32, _>("DeinterlaceVideo")
                 .expect("deinterlace"),
