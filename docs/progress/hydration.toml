@@ -66,7 +66,7 @@ notes  = 'Whole-app smoke passed 56/56 on 2026-06-23. Seeded browser spot-check 
 name   = 'JukeboxCollectionsPage'
 status = '✅'
 routes = ['/collections/jukebox']
-notes  = 'The in-order SSR editor uses native forms. The Chromium trial in `scripts/e2e/jukebox_viewer.cjs` edited named ranges, swapped occupied codes and verified bulk numbering in two published channel views (p10b-03). Its `jukebox_cooldowns.cjs` checks saved collection and item overrides with JavaScript disabled (p10b-04).'
+notes  = 'The in-order SSR editor retains native forms. JukeboxGrid adds selection, search, paged drag, keyboard moves and previews before one generation-checked POST. The Chromium trial in `scripts/e2e/jukebox_viewer.cjs` covers named ranges, occupied codes and bulk numbering in two published channel views (p10b-03). It includes `jukebox_cooldowns.cjs` for collection and item overrides without JavaScript (p10b-04) and `jukebox_grid.cjs` for the hydrated 748-clip editor.'
 
 [[page]]
 name   = 'ChannelJukeboxPage'

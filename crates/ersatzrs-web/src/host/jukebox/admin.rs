@@ -52,10 +52,36 @@ pub(super) fn routes() -> Router<AppState> {
             post(prepare_collection),
         )
         .route("/admin-api/collections/jukebox/publish", post(publish))
+        .route("/admin-api/collections/jukebox/member", post(change_member))
         .route("/admin-api/channels/{id}/jukebox/save", post(save))
         .route("/admin-api/channels/{id}/jukebox/disable", post(disable))
         .route("/admin-api/channels/{id}/jukebox/moderate", post(moderate))
         .route_layer(from_fn(crate::host::form_origin::same_origin))
+}
+
+#[derive(Deserialize)]
+struct Member {
+    collection_id: i64,
+    media_id: i64,
+    operation: String,
+}
+
+async fn change_member(State(state): State<AppState>, Form(input): Form<Member>) -> Response {
+    let id = input.collection_id;
+    let change = ersatzrs_app::commands::ChangeCollectionItem {
+        collection_id: id,
+        media_item_id: input.media_id,
+    };
+    let result = match input.operation.as_str() {
+        "add" => state.application.add_default_collection_item(change).await,
+        "remove" => state.application.remove_collection_item(change).await,
+        _ => return StatusCode::BAD_REQUEST.into_response(),
+    };
+    let code = if result.is_ok() { "saved" } else { "invalid" };
+    Redirect::to(&format!(
+        "/collections/jukebox?collection_id={id}&tab=content&result={code}"
+    ))
+    .into_response()
 }
 
 #[derive(Deserialize)]
@@ -302,6 +328,25 @@ async fn renumber(
     let Some(id) = get("collection_id").and_then(|s| s.parse::<i64>().ok()) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
+    if let Some(raw) = get("draft") {
+        let (Some(generation), Some(changes), Some(focus), 4) = (
+            get("generation"),
+            parse_pairs(raw),
+            get("focus")
+                .and_then(|v| v.parse::<u16>().ok())
+                .filter(|n| (1..=999).contains(n)),
+            fields.len(),
+        ) else {
+            return return_to_codes(id, Err(ViewerError::Invalid("Invalid code draft")))
+                .into_response();
+        };
+        let result = viewer::apply_code_draft(&state.pool, id, generation, &changes).await;
+        return Redirect::to(&format!(
+            "/collections/jukebox?collection_id={id}&result={}&focus={focus:03}#clip-codes",
+            outcome(result)
+        ))
+        .into_response();
+    }
     if let Some(raw) = get("moves") {
         let invalid = || {
             Redirect::to(&format!(
@@ -338,6 +383,10 @@ async fn renumber(
 }
 
 fn code_moves(raw: &str) -> Option<Vec<(u16, u16)>> {
+    parse_pairs(raw).filter(|moves| moves.len() >= 2)
+}
+
+fn parse_pairs(raw: &str) -> Option<Vec<(u16, u16)>> {
     let code = |s: &str| {
         if !(1..=3).contains(&s.len()) || !s.bytes().all(|b| b.is_ascii_digit()) {
             return None;
@@ -353,7 +402,7 @@ fn code_moves(raw: &str) -> Option<Vec<(u16, u16)>> {
         }
         moves.push(pair);
     }
-    (moves.len() >= 2).then_some(moves)
+    (!moves.is_empty()).then_some(moves)
 }
 
 fn selected_media_ids(fields: &[(String, String)]) -> Option<Vec<i64>> {

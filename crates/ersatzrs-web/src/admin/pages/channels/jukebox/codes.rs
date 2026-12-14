@@ -10,10 +10,10 @@ pub(crate) struct Edition {
     pub ranges: Vec<(String, u16, u16)>,
 }
 
-pub(super) fn identity(id: i64, generation: &str) -> impl IntoView {
+pub(super) fn identity(id: i64, generation: String) -> impl IntoView {
     view! {
         <input type="hidden" name="collection_id" value=id.to_string()/>
-        <input type="hidden" name="generation" value=generation.to_owned()/>
+        <input type="hidden" name="generation" value=generation/>
     }
 }
 
@@ -28,7 +28,7 @@ fn reservation(id: i64, generation: &str, range: Option<(String, u16, u16)>) -> 
     let (name, first, last) = range.unwrap_or_default();
     view! {
         <form method="post" action="/admin-api/collections/jukebox/island/save">
-        {identity(id,generation)}
+        {identity(id,generation.to_owned())}
         <label class=style::field><span class=style::label>{tr(TextKey::Name)}</span>
             <input class=style::input name="name" value=name maxlength="80" required/>
         </label>
@@ -46,8 +46,26 @@ pub(super) fn editor(
     edit: Option<i64>,
     all: bool,
     cooldown_result: &str,
+    focus: u16,
 ) -> AnyView {
     let generation = edition.generation;
+    let rows = edition
+        .clips
+        .iter()
+        .filter_map(|(media, code, title, artist)| {
+            let (interval, custom) = edition.cooldowns.interval(*media);
+            Some(super::draft::Clip {
+                key: code.parse().ok()?,
+                media: *media,
+                title: title.clone(),
+                artist: artist.clone(),
+                interval,
+                custom,
+            })
+        })
+        .collect::<Vec<_>>();
+    let ranges = edition.ranges.clone();
+    let default_interval = edition.cooldowns.default_interval();
     let range_starts = edition
         .ranges
         .iter()
@@ -61,41 +79,43 @@ pub(super) fn editor(
     let clear_url = format!("/collections/jukebox?collection_id={id}#clip-codes");
     view!{
         <datalist id="jukebox-range-starts">{range_starts}</datalist>
-        {cooldowns::collection_form(id, &generation, &edition.cooldowns, if edit.is_none() { cooldown_result } else { "" })}
-        <section id="code-ranges"><h3>{tr(TextKey::JukeboxIslands)}</h3>
+        <section id="clip-codes" class="jb-clips">
+        <details id="code-ranges"><summary>{tr(TextKey::JukeboxDeskRanges)}</summary>
             <p>{tr(TextKey::JukeboxIslandHint)}</p>
             {edition.ranges.into_iter().map(|r|{
                 let summary=format!("{:03}–{:03} · {}",r.1,r.2,r.0);
                 view!{<details><summary>{summary}</summary>{reservation(id,&generation,Some(r))}</details>}
             }).collect_view()}
             {reservation(id,&generation,None)}
-        </section>
-        <section id="clip-codes"><h3>{tr(TextKey::JukeboxCodes)}</h3>
+        </details>
         {selected.map(|(clip,code,title,_)|view!{<form id="edit-clip" method="post" action="/admin-api/collections/jukebox/renumber">
             <h4>{title.clone()}</h4>
-            {identity(id,&generation)}
+            {identity(id,generation.clone())}
             <input type="hidden" name="media_id" value=clip.to_string()/>
             {number("start",TextKey::JukeboxStart,code.clone(),false)}
             <label class=style::checkbox_label><input name="swap" type="checkbox" value="true"/> " "{tr(TextKey::JukeboxSwap)}</label>
             <button class=btn_class(ButtonVariant::Primary) type="submit">{tr(TextKey::Save)}</button>
         </form>})}
         {selected.map(|(clip,_,title,_)|cooldowns::item_form(id, &generation, *clip, title, edition.cooldowns.item(*clip), cooldown_result))}
+        {selected.map(|_|view!{<a href=clear_url.clone()>{tr(TextKey::JukeboxDeskClips)}</a>})}
         {if edition.clips.is_empty(){view!{<p>{tr(TextKey::JukeboxNoEligible)}</p>}.into_any()}else{
             view!{
-            <details>
-                <summary>{tr(TextKey::JukeboxRearrange)}</summary>
+            <super::grid::JukeboxGrid id=id focus=focus generation=generation.clone() clips=rows ranges=ranges interval=default_interval/>
+            <details id="jb-paste">
+                <summary>{tr(TextKey::JukeboxDeskPaste)}</summary>
                 <form method="post" action="/admin-api/collections/jukebox/renumber">
-                    {identity(id,&generation)}
+                    {identity(id,generation.clone())}
                     <label for="clip-code-moves">{tr(TextKey::JukeboxRearrangeHelp)}</label>
                     <textarea id="clip-code-moves" class=style::input name="moves" rows="5"
                         required spellcheck="false" placeholder="001 002\n002 003\n003 001"></textarea>
                     <button class=style::btn_primary type="submit">{tr(TextKey::JukeboxRearrange)}</button>
                 </form>
             </details>
+            <div class="jb-fallback">
             <p>{tr(TextKey::JukeboxBulk)}</p>
             <p><a href=select_url>{tr(TextKey::JukeboxSelectAll)}</a>" · "<a href=clear_url>{tr(TextKey::ClearSelection)}</a></p>
             <form method="post" action="/admin-api/collections/jukebox/renumber">
-                {identity(id,&generation)}
+                {identity(id,generation.clone())}
                 <ul>{edition.clips.into_iter().map(|(clip,code,title,artist)|{
                     let edit_url=format!("/collections/jukebox?collection_id={id}&clip={clip}#edit-clip");
                     let cooldown_url=format!("/collections/jukebox?collection_id={id}&clip={clip}#item-cooldown");
@@ -108,9 +128,12 @@ pub(super) fn editor(
                 }).collect_view()}</ul>
                 {number("start",TextKey::JukeboxStart,String::new(),false)}
                 <button class=style::btn_primary type="submit">{tr(TextKey::JukeboxAssign)}</button>
-            </form>}.into_any()
+            </form></div>}.into_any()
         }}
         </section>
+        <div class="jb-fallback">
+        {cooldowns::collection_form(id, &generation, &edition.cooldowns, if edit.is_none() { cooldown_result } else { "" },false)}
+        </div>
     }.into_any()
 }
 
@@ -137,6 +160,7 @@ mod tests {
                 Some(12),
                 true,
                 "",
+                0,
             )
             .to_html()
         });

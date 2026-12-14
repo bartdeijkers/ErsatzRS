@@ -3,7 +3,8 @@
 mod codes;
 mod themes;
 pub use codes::{
-    code_islands, delete_island, rearrange_codes, renumber, save_island, swap_codes, CodeIsland,
+    apply_code_draft, code_islands, delete_island, rearrange_codes, renumber, save_island,
+    swap_codes, CodeIsland,
 };
 pub use themes::{request_page_stylesheet, request_themes, RequestTheme};
 
@@ -114,6 +115,14 @@ struct Proposal {
     title: String,
     prompt: String,
     entries: Vec<Assignment>,
+}
+
+/// Preview the same eligible videos that the producer will receive at publication.
+///
+/// # Errors
+/// Returns a storage or capacity error if the repertoire cannot be published.
+pub async fn preview_repertoire(pool: &DbPool, collection: i64) -> Result<Vec<CatalogVideo>> {
+    repertoire(&mut *pool.acquire().await?, collection).await
 }
 
 async fn repertoire(db: &mut SqliteConnection, collection: i64) -> Result<Vec<CatalogVideo>> {
@@ -332,6 +341,15 @@ pub async fn prepare_collection(pool: &DbPool, collection: i64) -> Result<()> {
         return Err(ViewerError::Invalid("Choose an existing collection."));
     }
     Ok(())
+}
+
+/// Find prepared collections which still need their first edition.
+///
+/// # Errors
+/// Returns a storage error if the inventory cannot be read.
+pub async fn unpublished_collections(pool: &DbPool) -> Result<Vec<i64>> {
+    Ok(sqlx::query_scalar("SELECT Id FROM Collection c WHERE IsJukebox=1 AND NOT EXISTS (SELECT 1 FROM JukeboxEdition e WHERE e.CollectionId=c.Id) ORDER BY Name,Id")
+        .fetch_all(pool).await?)
 }
 
 /// List published repertoires and the channels using them as their default.

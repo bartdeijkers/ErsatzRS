@@ -1,0 +1,148 @@
+/* Scoped to the two jukebox management routes. */
+.jb-workspace {
+  --jb-accent:light-dark(#116a39,#8be5a0);
+  --color-muted:light-dark(#505c65,#b7bfc6);
+  --color-border:light-dark(#dce0e3,#383b3f);
+  --jb-tint:color-mix(in srgb,#1aa34e 18%,var(--color-surface));
+  color:var(--color-text); width:100%; max-width:90rem; min-width:0;
+  display:grid; grid-template-columns:minmax(0,1fr); gap:1.35rem;
+  font-size:.94rem; line-height:1.5; container-type:inline-size; overflow-wrap:anywhere;
+}
+.jb-workspace [hidden], .jb-grid:not([data-ready=true]),
+.jb-workspace:has(.jb-grid[data-ready=true]) .jb-fallback {display:none!important}
+.jb-workspace :is(h1,h2,h3,h4,p,ul) {margin:0}
+.jb-workspace :is(h1,h2,h3,h4) {font-weight:550; color:inherit}
+.jb-workspace h1 {font-size:1.6rem}
+.jb-workspace h2 {font-size:1.15rem}
+.jb-workspace h3 {font-size:1rem}
+.jb-workspace a,.jb-workspace summary {color:var(--jb-accent);cursor:pointer}
+.jb-workspace a:hover {text-decoration:underline}
+.jb-workspace small {display:block;color:var(--color-muted);font-size:.82rem;font-weight:400}
+.jb-workspace :focus-visible {outline:2px solid var(--jb-accent);outline-offset:2px}
+.jb-workspace :is(input,select,button,textarea) {
+  font:inherit; max-width:100%; min-width:0; color:inherit; background:var(--color-surface);
+  border:1px solid var(--color-border);border-radius:5px;padding:8px 12px;min-height:40px
+}
+.jb-workspace :is(input,select,textarea) {border-color:color-mix(in srgb,currentColor 45%,transparent)}
+.jb-workspace :is(input[type=checkbox],input[type=radio]) {min-height:0;width:17px;height:17px;accent-color:#118438;margin:0;padding:0}
+.jb-workspace button {cursor:pointer}
+.jb-workspace button:hover:not(:disabled) {background:var(--jb-tint);color:var(--jb-accent)}
+.jb-workspace button:disabled {opacity:.45;cursor:default}
+.jb-workspace :is(button[type=submit],.jb-primary) {background:#087533;border-color:#087533;color:white}
+.jb-workspace :is(.jb-link,.jb-handle,.jb-pick) {border:none;background:none;color:var(--jb-accent)}
+.jb-workspace .jb-link {padding-inline:4px}
+.jb-workspace :is(nav,.jb-meta,.jb-pager,.jb-tools,.jb-selection,.jb-modes,.jb-dialog-actions,.jb-footer form) {
+  display:flex;align-items:center;gap:14px;flex-wrap:wrap
+}
+.jb-workspace .jb-meta {margin-top:8px;color:var(--color-muted)}
+.jb-workspace nav {border-bottom:1px solid var(--color-border);gap:0 28px}
+.jb-workspace nav a {color:var(--color-muted);padding:14px 0;border-bottom:2px solid transparent;text-decoration:none}
+.jb-workspace nav a[aria-current] {color:var(--jb-accent);border-color:currentColor}
+.jb-workspace section {
+  display:grid;gap:20px;grid-template-columns:minmax(0,1fr);
+  background:var(--color-surface);border-radius:6px;padding:clamp(14px,2.4cqw,32px)
+}
+.jb-workspace .jb-publication {grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:5cqw}
+.jb-publication :is(aside,section>div),.jb-workspace section>form,.jb-workspace details form,.jb-publication form {display:grid;align-content:start;gap:16px;max-width:48rem}
+.jb-workspace form>button {justify-self:start}
+.jb-workspace form label {display:grid;gap:7px;min-width:0}
+.jb-workspace .jb-requests,.jb-workspace .jb-collections,.jb-publication ul {padding:0;list-style:none}
+.jb-workspace li {padding:12px 0}
+.jb-workspace .jb-requests li,.jb-collections>li {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.jb-collections>li>a {font-size:1.06rem;margin-right:auto}
+.jb-collections ul {display:flex;flex-wrap:wrap;list-style:none;gap:10px}
+.jb-workspace .jb-requests form {margin-left:auto}
+.jb-workspace .jb-clips {padding:0;gap:0}
+.jb-clips> :not(leptos-island,.jb-grid) {padding:16px 22px}
+.jb-workspace .jb-publication form:is(.jb-search,.jb-member) {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.jb-workspace .jb-search {margin-top:16px}
+.jb-workspace .jb-search input[type=search] {flex:1}
+.jb-workspace .jb-member>div {flex:1;min-width:120px}
+.jb-publication ul {max-height:48vh;overflow:auto}
+.jb-workspace input::placeholder {color:var(--color-muted)}
+.jb-workspace .jb-grid td a[data-custom=false] {color:var(--color-muted)}
+.jb-workspace .jb-grid td a[data-custom=true] {color:var(--color-text);font-weight:550}
+.jb-clips #code-ranges {padding-bottom:0}
+.jb-clips #code-ranges[open] {display:grid;gap:18px;padding-bottom:22px}
+.jb-clips #code-ranges form {display:flex;align-items:end;gap:16px;flex-wrap:wrap}
+.jb-grid {min-width:0;font-size:.9rem;font-variant-numeric:tabular-nums}
+.jb-grid .jb-tools {padding:20px 22px 10px;gap:22px}
+.jb-tools input[type=search] {flex:1 1 270px;max-width:420px}
+.jb-grid label {display:flex;gap:9px;align-items:center}
+.jb-grid .jb-selection {position:sticky;top:0;min-height:58px;background:var(--color-surface);z-index:3;padding:6px 22px;font-size:.84rem}
+.jb-selection>:first-child,.jb-selection [role=status] {margin-right:auto}
+.jb-grid :is([role=status],.jb-number+small,[data-custom=true]) {color:var(--jb-accent)}
+.jb-grid [role=alert] {color:light-dark(#aa2828,#ffa9a9)}
+.jb-menu {position:relative;margin-left:auto}
+.jb-selection [role=status]:not([hidden])~.jb-menu {margin-left:0}
+.jb-menu>div {position:absolute;right:0;top:100%;background:var(--color-surface);padding:6px;box-shadow:0 6px 24px #0005;border:1px solid var(--color-border);width:min(235px,75vw)}
+.jb-menu button {border:none;width:100%;text-align:left}
+.jb-grid table {width:100%;table-layout:fixed;border-collapse:collapse;font-size:inherit;color:inherit}
+.jb-grid :is(th,td) {text-align:left;padding:11px 14px;vertical-align:middle;border:0}
+.jb-grid th {font-size:.83rem;color:var(--color-muted);font-weight:500;background:var(--color-bg)}
+.jb-grid th:first-child {width:52px}
+.jb-grid th:nth-child(2) {width:126px}
+.jb-grid th:nth-child(3) {width:21%}
+.jb-grid th:nth-child(5) {width:19%}
+.jb-grid th:last-child {width:110px}
+.jb-grid tr {scroll-margin-block:110px 155px}
+.jb-grid tbody tr {cursor:pointer;border-top:1px solid var(--color-border);user-select:none}
+.jb-grid tbody tr:hover {background:color-mix(in srgb,currentColor 4%,var(--color-surface))}
+.jb-grid tr[aria-selected=true],.jb-grid tr[aria-selected=true]:hover {background:var(--jb-tint);box-shadow:inset 3px 0 var(--jb-accent)}
+.jb-grid td:first-child {padding-inline:6px 0;text-align:center}
+.jb-grid .jb-pick {padding:0;text-align:left;width:100%;display:flex;justify-content:space-between;align-items:center;gap:6px;color:inherit}
+.jb-grid .jb-pick small {display:none}
+.jb-pick span+span {color:var(--jb-accent);font-size:1.2rem}
+.jb-grid .jb-handle {cursor:grab;color:var(--color-muted);padding:4px 8px;touch-action:none;font-size:1.15rem;min-height:44px}
+.jb-grid .jb-number {display:flex;max-width:93px;border:1px solid color-mix(in srgb,currentColor 40%,transparent);border-radius:5px}
+.jb-grid .jb-number input {border:none;text-align:center;width:55px;min-width:0;padding:4px;background:none}
+.jb-grid .jb-number button {font-size:10px;display:block;padding:0;border:0;border-left:1px solid var(--color-border);min-height:24px;width:34px;background:none}
+.jb-grid .jb-pager {padding:18px 22px;justify-content:end;font-size:.84rem}
+.jb-pager label {margin-right:auto}
+.jb-grid .jb-footer {position:sticky;bottom:0;background:var(--color-surface);z-index:4;padding:14px 20px;box-shadow:0 -4px 16px #0002}
+.jb-grid .jb-footer [role=status] {margin-right:auto}
+.jb-grid dialog {margin:auto;position:fixed;inset:0;max-width:94vw;width:490px;padding:clamp(16px,4vw,28px);background:var(--color-surface);color:inherit;border:1px solid var(--color-border);border-radius:7px;max-height:94dvh}
+.jb-grid dialog::backdrop {background:#0009}
+.jb-grid dialog>*+* {margin-top:18px}
+.jb-grid dialog input[inputmode] {width:6em;text-align:center}
+.jb-preview {max-height:36dvh;overflow:auto;overscroll-behavior:contain}
+.jb-preview div {display:flex;gap:16px;padding:9px 10px}
+.jb-preview [data-other=false] {background:var(--jb-tint)}
+.jb-preview code {white-space:nowrap;flex:none;color:var(--jb-accent)}
+.jb-dialog-actions {justify-content:end}
+.jb-grid .jb-line,.jb-grid .jb-ghost,.jb-grid .jb-turn {position:fixed;z-index:20;pointer-events:none;color:var(--jb-accent)}
+.jb-line {height:3px;transform:translateY(-50%);background:currentColor;box-shadow:0 0 0 1px var(--color-surface)}
+.jb-line::before,.jb-line::after {content:"";position:absolute;top:-3px;background:currentColor;border-radius:50%;width:9px;height:9px}
+.jb-line::before {left:-4px}
+.jb-line::after {right:-4px}
+.jb-ghost,.jb-turn {background:var(--color-surface);padding:9px 14px;border:1px solid currentColor;border-radius:5px;text-align:center;box-shadow:0 6px 18px #0003}
+.jb-turn {height:44px}
+.jb-turn.over {background:var(--jb-tint)}
+.jb-dragging,.jb-dragging tbody tr {cursor:grabbing}
+@container(max-width:850px) {
+  .jb-workspace .jb-publication {grid-template-columns:minmax(0,1fr)}
+  .jb-grid :is(th,td):nth-child(3) {display:none}
+  .jb-grid .jb-pick small {display:block}
+  .jb-grid .jb-tools,.jb-grid .jb-selection,.jb-grid .jb-pager,.jb-grid .jb-footer {padding-inline:12px;gap:10px}
+}
+@container(max-width:615px) {
+  .jb-grid table,.jb-grid tbody {display:block}
+  .jb-grid thead {position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
+  .jb-grid tbody tr {display:grid;grid-template-columns:34px minmax(78px,93px) minmax(0,1fr);padding:12px 6px;align-items:center;gap:6px}
+  .jb-grid tbody td {padding:0}
+  .jb-grid td:first-child {grid-column:1;grid-row:1/4;padding:0;align-self:stretch}
+  .jb-grid .jb-handle {height:100%;padding-inline:3px;width:100%}
+  .jb-grid td:nth-child(2) {grid-column:2;grid-row:1/3}
+  .jb-grid td:nth-child(n+4) {grid-column:3}
+  .jb-grid .jb-footer form {gap:6px;font-size:.8rem}
+  .jb-grid .jb-selection {position:sticky;padding:6px;gap:6px}
+  .jb-grid .jb-selection button {padding:6px}
+  .jb-grid .jb-number button {min-height:36px}
+  .jb-grid .jb-number input {width:52px}
+  .jb-grid .jb-preview div {flex-wrap:wrap;gap:6px}
+  .jb-grid input {font-size:16px}
+}
+@media (pointer:coarse) {
+  .jb-grid .jb-number button {min-height:44px}
+  .jb-grid .jb-handle {min-width:32px}
+}
