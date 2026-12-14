@@ -210,6 +210,14 @@ impl SqlitePlayoutRepository {
                 "jukebox_claim_requires_preserving_refresh".into(),
             ));
         }
+        if removing_items {
+            super::super::jukebox::preservation::retire_pruned_votes(
+                &mut tx,
+                playout.channel_id,
+                &write_time,
+            )
+            .await?;
+        }
         let mut claims = Vec::new();
         for item in &result.added_items {
             let claim = item.jukebox_request_id;

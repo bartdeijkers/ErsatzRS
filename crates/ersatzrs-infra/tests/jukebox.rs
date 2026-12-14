@@ -378,6 +378,94 @@ async fn jukebox_votes_before_and_during_playback_share_one_confirmation() {
 }
 
 #[tokio::test]
+async fn jukebox_pruning_closes_unconfirmed_votes_once_without_losing_live_receipts() {
+    use ersatzrs_core::repositories::PlayoutRepository;
+    use ersatzrs_core::scheduling::SchedulingResult;
+    use ersatzrs_domain::Playout;
+    use sqlx::Executor;
+
+    let pool = common::test_db().await;
+    seed_catalog(&pool).await;
+    pool.execute(
+        r#"INSERT INTO "Playout" ("Id","ChannelId","ScheduleKind","Seed") VALUES (1,1,2,0)"#,
+    )
+    .await
+    .unwrap();
+    let repos = make_repositories(pool.clone());
+    let now = ersatzrs_time::Utc::now();
+    let past = now - Duration::minutes(10);
+    let vote = |who: &str| Submission {
+        requester_id: who.to_owned(),
+        ..submission(who, 1)
+    };
+    let lead = recorded(
+        repos
+            .jukebox
+            .submit(&vote("one"), Admission::AutoApprove, past)
+            .await
+            .unwrap(),
+    );
+    let other = recorded(
+        repos
+            .jukebox
+            .submit(&vote("two"), Admission::AutoApprove, past)
+            .await
+            .unwrap(),
+    );
+    let insert = r#"INSERT INTO "PlayoutItem" ("PlayoutId","MediaItemId","Start","Finish","OutPoint","InPoint","GuideGroup","FillerKind","DisableWatermarks","JukeboxRequestId")
+        VALUES (1,1,?,?,'00:03:00','00:00:00',1,0,0,?)"#;
+    let item = sqlx::query(insert)
+        .bind(past.format("%Y-%m-%d %H:%M:%S").to_string())
+        .bind(
+            (past + Duration::minutes(3))
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string(),
+        )
+        .bind(lead.id)
+        .execute(&pool)
+        .await
+        .unwrap()
+        .last_insert_rowid();
+    let playout = Playout {
+        id: 1,
+        channel_id: 1,
+        ..Default::default()
+    };
+    let states = || {
+        sqlx::query_scalar::<_, String>(
+            r#"SELECT "State" FROM "JukeboxRequest" WHERE "Id" IN (?,?) ORDER BY "Id""#,
+        )
+        .bind(lead.id)
+        .bind(other.id)
+        .fetch_all(&pool)
+    };
+    let mut result = SchedulingResult {
+        remove_before: Some(past - Duration::hours(1)),
+        ..Default::default()
+    };
+    repos
+        .playout
+        .apply_build_result(&result, &playout, Duration::zero())
+        .await
+        .unwrap();
+    assert_eq!(states().await.unwrap(), ["Queued", "Queued"]);
+    result.items_to_remove.push(item);
+    for _ in 0..2 {
+        repos
+            .playout
+            .apply_build_result(&result, &playout, Duration::zero())
+            .await
+            .unwrap();
+        assert_eq!(states().await.unwrap(), ["Failed", "Failed"]);
+    }
+    repos.jukebox.recover(now).await.unwrap();
+    let events: Vec<i64> = sqlx::query_scalar(
+        r#"SELECT "RequestId" FROM "JukeboxEvent" WHERE "State"='Failed' AND "Reason"='completion_unconfirmed' ORDER BY "RequestId""#
+    ).fetch_all(&pool).await.unwrap();
+    assert_eq!(events, [lead.id, other.id]);
+}
+
+#[tokio::test]
 async fn jukebox_materialization_and_playback_events_share_durable_identity() {
     use ersatzrs_domain::jukebox::PlaybackObservation;
     use sqlx::Executor;
