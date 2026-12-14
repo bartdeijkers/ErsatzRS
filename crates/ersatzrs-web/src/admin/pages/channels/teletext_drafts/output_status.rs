@@ -74,7 +74,9 @@ fn selection(selection: &TeletextOutputSelectionObservation) -> String {
                 || tr(TextKey::TeletextGuideInitialSeed).to_owned(),
                 |id| format!("{} {id}", tr(TextKey::TeletextGuideRuntimeSnapshot)),
             );
-            let freshness = tr(if refresh.stale {
+            let freshness = tr(if refresh.static_only {
+                TextKey::TeletextGuideStaticOnly
+            } else if refresh.stale {
                 TextKey::TeletextGuideStale
             } else {
                 TextKey::TeletextGuideFresh

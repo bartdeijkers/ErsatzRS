@@ -6,7 +6,8 @@ use ersatzrs_core::{
     health::{HealthCheck, HealthCheckResult, HealthCheckStatus, Result},
     repositories::{
         teletext_guide_refresh_stale_ceiling, teletext_guide_refresh_status,
-        TeletextGuideRefreshStatus, MAX_TELETEXT_GUIDE_SOURCE_TEXT_BYTES,
+        TeletextGuideJobHealth, TeletextGuideRefreshFailure, TeletextGuideRefreshStatus,
+        MAX_TELETEXT_GUIDE_SOURCE_TEXT_BYTES,
     },
 };
 use ersatzrs_time::{DateTime, Utc};
@@ -35,6 +36,8 @@ struct Counts {
     refreshing: usize,
     invalid: usize,
     attention: Vec<String>,
+    details: Vec<TeletextGuideJobHealth>,
+    overdue: bool,
 }
 
 impl TeletextGuideRefreshHealthCheck {
@@ -63,7 +66,7 @@ impl TeletextGuideRefreshHealthCheck {
         let missing = self.missing_base_authorizations(now).await?;
         // No Document or Source BLOB is returned. SQLite extracts only a bounded
         // UTC capture scalar from the already stored private source association.
-        let rows = sqlx::query(r#"SELECT c."LastSuccessAt",c."FirstFailureAt",c."Failure",c."Revoked",c."LeaseUntil",
+        let rows = sqlx::query(r#"SELECT c."ChannelId",c."Role",c."SeedId",c."LastFailureAt",c."NextDueAt",c."LastSuccessAt",c."FirstFailureAt",c."Failure",c."Revoked",c."LeaseUntil",
             CASE WHEN length(CAST(ch."Number" AS BLOB)) BETWEEN 1 AND 16
                 THEN ch."Number" END AS "ChannelNumber",
             CASE WHEN c."LeaseOwner" IS NOT NULL THEN 1 ELSE 0 END AS "Refreshing",
@@ -94,6 +97,7 @@ impl TeletextGuideRefreshHealthCheck {
             }
         }
         let status = if incomplete
+            || counts.overdue
             || missing > 0
             || counts.stale + counts.unavailable + counts.review + counts.invalid > 0
         {
@@ -113,7 +117,9 @@ impl TeletextGuideRefreshHealthCheck {
         if missing > 0 {
             let _ = write!(message, " Missing Base guide refresh authorization: {missing}. Reprepare the Base guide, request publication and publish explicitly; ordinary audio/video playback remains available.");
         }
-        Ok(self.result(status, &message))
+        let mut result = self.result(status, &message);
+        result.guide_jobs = counts.details;
+        Ok(result)
     }
 
     async fn missing_base_authorizations(&self, now: DateTime<Utc>) -> Result<i64> {
@@ -183,9 +189,47 @@ fn classify(row: &DbRow, now: DateTime<Utc>, counts: &mut Counts) -> std::result
         refreshing == 1,
         first_loss,
     );
+    let next = date(row, "NextDueAt")?;
+    let last_failure = optional_date(row, "LastFailureAt")?;
+    let late = revoked == 0
+        && !matches!(failure, Some(3 | 4))
+        && now.signed_duration_since(next) > ersatzrs_time::Duration::minutes(1);
+    counts.overdue |= late;
+    if let Some(number) = row
+        .try_get::<String, _>("ChannelNumber")
+        .ok()
+        .filter(|n| ersatzrs_domain::is_valid_channel_number(n))
+    {
+        let channel: i64 = row.try_get("ChannelId").map_err(|_| ())?;
+        let role: i64 = row.try_get("Role").map_err(|_| ())?;
+        let seed = row.try_get("SeedId").map_err(|_| ())?;
+        if channel <= 0 || seed <= 0 || !matches!(role, 1 | 2) {
+            return Err(());
+        }
+        let reason = match (revoked, failure) {
+            (1, _) | (_, Some(4)) => Some(TeletextGuideRefreshFailure::Disabled),
+            (_, Some(3)) => Some(TeletextGuideRefreshFailure::NeedsReview),
+            (_, Some(2)) => Some(TeletextGuideRefreshFailure::PreparationFailed),
+            (_, Some(1)) => Some(TeletextGuideRefreshFailure::SourceUnavailable),
+            _ => None,
+        };
+        counts.details.push(TeletextGuideJobHealth {
+            channel,
+            seed,
+            number,
+            effective: role == 2,
+            status,
+            failure: reason,
+            overdue: late,
+            success_at: last_success,
+            failure_at: last_failure,
+            next_at: (revoked == 0 && !matches!(failure, Some(3 | 4))).then_some(next),
+        });
+    }
     // Bound the examples independently of the counts. Never include stored
     // names, private source data or unvalidated channel text in diagnostics.
-    if (failure == Some(3)
+    if (late
+        || failure == Some(3)
         || !matches!(
             status,
             TeletextGuideRefreshStatus::Fresh | TeletextGuideRefreshStatus::Revoked

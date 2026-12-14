@@ -356,6 +356,7 @@ fn workspace(
                 }).collect_view()}
             </nav>
             {capacity.map(|key|view!{<p role="status">{tr(key)}" "<a href=advanced.clone()>{tr(TextKey::TeletextReadinessCapacity)}</a></p>})}
+            {data.readiness.as_ref().map(|r| super::readiness::maintenance(data.channel_id,r))}
             <form action="/admin-api/teletext/atlas/save" method="post" data-edition>
                 {hidden("revision",edition.revision.to_string())}{hidden("expected_installation",install)}
                 {hidden("expected_binding_revision",binding.map_or_default(|b|b.revision.to_string()))}

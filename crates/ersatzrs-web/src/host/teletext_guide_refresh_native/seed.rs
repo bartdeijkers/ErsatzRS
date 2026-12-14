@@ -26,13 +26,19 @@ pub(crate) async fn reload_guide_refresh_seed(
     Error::check_deadline(context.deadline)?;
     if !matches!(
         status,
-        TeletextGuideRefreshStatus::Fresh | TeletextGuideRefreshStatus::Stale
+        TeletextGuideRefreshStatus::Fresh
+            | TeletextGuideRefreshStatus::Stale
+            | TeletextGuideRefreshStatus::Unavailable
     ) || seed.id <= 0
         || seed.generation.id <= 0
     {
         return Err(Error::NeedsReview);
     }
-    let deadline = output_deadline(&seed.qualification, available_until)?;
+    let deadline = if status == TeletextGuideRefreshStatus::Unavailable {
+        context.deadline
+    } else {
+        output_deadline(&seed.qualification, available_until)?
+    };
     let restored = restore_seed(seed, &context, deadline).await?;
     let captured = if status == TeletextGuideRefreshStatus::Fresh {
         Some(capture_seed_source(seed, &context, deadline).await?)
@@ -141,7 +147,7 @@ async fn restore_seed(
         context.hold.clone(),
     )
     .await
-    .map_err(|error| Error::from_design(&error))?
+    .map_err(Error::from_design)?
     .ok_or(Error::NeedsReview)?;
     let view = restored.view();
     if view.design_id() != request.design_id

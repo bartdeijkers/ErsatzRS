@@ -75,6 +75,21 @@ scopes and the separate publication-request workflow.
 Every page that changes teletext uses the same step bar:
 **Check → Preview → Publish**. Saving settings never publishes.
 
+## Guide maintenance
+
+Health lists bounded per-channel observations and links to the channel.
+Configuration, validation and publication record lifecycle steps. The
+availability check on the channel reports the service that passes current
+output selection. A stale guide can only run until its original boundary
+or the first-failure limit. Static-only output uses the retained opening
+page, otherwise 100 or the lowest remaining address. A failed check can
+also leave availability unknown.
+
+Delivery counts reflect acknowledgements on active outputs. Zero viewers
+provides no transmission evidence. Zero confirmed deliveries with active
+viewers means that those outputs have no confirmed teletext. Confirmed
+static-only outputs are counted separately.
+
 ## Preview frame
 
 `preview_frame()` draws the 4:3 black screen, caption (page and subpage),

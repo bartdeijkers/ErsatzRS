@@ -37,6 +37,9 @@ pub struct TeletextGuideRefreshOutputObservation {
     pub revision: i64,
     pub captured_at: ersatzrs_time::DateTime<ersatzrs_time::Utc>,
     pub stale: bool,
+    /// Only the independent subset was proposed or acknowledged.
+    #[serde(default)]
+    pub static_only: bool,
 }
 
 /// Requested or last acknowledged output, including explicit absence.

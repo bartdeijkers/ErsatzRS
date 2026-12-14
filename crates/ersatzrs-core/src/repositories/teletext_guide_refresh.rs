@@ -110,6 +110,7 @@ pub struct TeletextGuideRefreshCurrentMetadata {
     pub runtime: Option<TeletextGuideRuntimeSnapshotMetadata>,
     pub next_due_at: DateTime<Utc>,
     pub last_success_at: DateTime<Utc>,
+    pub last_failure_at: Option<DateTime<Utc>>,
     pub first_failure_at: Option<DateTime<Utc>>,
     pub failure: Option<TeletextGuideRefreshFailure>,
     pub revoked: bool,
@@ -154,8 +155,24 @@ pub struct TeletextGuideRefreshCandidate {
     pub selection: TeletextGuideRefreshSelection,
 }
 
+/// Redacted per-origin diagnostics in the last health snapshot. Live delivery
+/// is observed separately and never persisted as current transmission.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TeletextGuideJobHealth {
+    pub channel: EntityId,
+    pub number: String,
+    pub seed: EntityId,
+    pub effective: bool,
+    pub status: TeletextGuideRefreshStatus,
+    pub failure: Option<TeletextGuideRefreshFailure>,
+    pub overdue: bool,
+    pub success_at: DateTime<Utc>,
+    pub failure_at: Option<DateTime<Utc>>,
+    pub next_at: Option<DateTime<Utc>>,
+}
+
 /// Persisted, redacted reason; never a producer stderr or source-bearing string.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TeletextGuideRefreshFailure {
     /// Source freshness is unavailable; this does not imply producer failure.
     SourceUnavailable,
@@ -164,7 +181,7 @@ pub enum TeletextGuideRefreshFailure {
     Disabled,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TeletextGuideRefreshStatus {
     Fresh,
     Stale,
@@ -283,7 +300,13 @@ pub struct TeletextGuideRefreshOutputConfirmation {
 #[derive(Clone)]
 pub enum TeletextGuideRefreshOutputCheck {
     Fresh(TeletextGuideGenerationCheck),
-    Stale { deadline: std::time::Instant },
+    Stale {
+        deadline: std::time::Instant,
+    },
+    /// No source authority. Only the independently compiled, fixed host pages.
+    Static {
+        deadline: std::time::Instant,
+    },
 }
 
 impl TeletextGuideRefreshOutputCheck {
@@ -291,7 +314,7 @@ impl TeletextGuideRefreshOutputCheck {
     pub const fn deadline(&self) -> std::time::Instant {
         match self {
             Self::Fresh(check) => check.deadline,
-            Self::Stale { deadline } => *deadline,
+            Self::Stale { deadline } | Self::Static { deadline } => *deadline,
         }
     }
 }
@@ -324,6 +347,26 @@ pub trait TeletextGuideRefreshRepository: Send + Sync {
         role: TeletextGuideRefreshRole,
         max_document_bytes: usize,
     ) -> Result<Option<TeletextGuideRefreshCurrent>>;
+    /// One scalar key before decoding the seed. Even corrupt documents cannot pin the cursor.
+    async fn due_key(&self, now: DateTime<Utc>, after: EntityId)
+        -> Result<Option<(EntityId, i64)>>;
+    /// Delay only the observed unclaimed attempt. Deferral is not a source failure.
+    async fn defer(
+        &self,
+        seed_id: EntityId,
+        revision: i64,
+        now: DateTime<Utc>,
+        failed: bool,
+    ) -> Result<()>;
+    /// Explicit operator retry of the exact reviewed origin. Grants no publication authority.
+    async fn recheck(
+        &self,
+        channel: EntityId,
+        seed_id: EntityId,
+        revision: i64,
+        now: DateTime<Utc>,
+        maximum: usize,
+    ) -> Result<bool>;
     async fn due(&self, now: DateTime<Utc>, limit: usize) -> Result<Vec<TeletextGuideRefreshSeed>>;
     async fn changed(
         &self,

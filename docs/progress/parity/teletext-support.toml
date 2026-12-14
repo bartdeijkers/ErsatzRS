@@ -2,24 +2,23 @@ feature    = 'Teletext support'
 etv_source = 'No teletext-specific policy was located in the 2026-10-10 `$ERSATZTV_SRC` audit at 46118d43313b7828780fbfcfb46e980390ea8b0d; p9a-01 records existing subtitle behavior as the baseline and authored pages as an ErsatzRS extension under ADRs 0120/0121'
 rs_target  = '`crates/ersatzrs-domain`, `crates/ersatzrs-core`, `crates/ersatzrs-app`, `crates/ersatzrs-infra`, `crates/ersatzrs-scanner`, `crates/ersatzrs-ffmpeg`, `crates/ersatzrs-web`, first-party FFmpeg runtime packaging, `crates/ersatzrs-addon-contract`, one new tvguide teletext add-on in the separate ErsatzRS-Addons repository'
 status     = 'In progress'
-adr        = ['0120', '0121', '0122', '0123', '0124', '0126', '0127', '0133', '0134', '0140']
+adr        = ['0120', '0121', '0122', '0123', '0124', '0126', '0127', '0133', '0134', '0140', '0150']
 summary = '''
-Current agreed Phase9 delivery Complete2026-11-03: P9A-04/P9B-01/P9B-02 accept
-required Level1/1.5, lossless generic authoring/TTI/metadata, profiles/themes/zones/
-Lua, localized administration, playback and four package/runtime scopes. Stable
-appv1.2.0/sourceCAC, Nextrs7/source95206a81 and Addonsv0.11.12/source47f2ab4 have
-exact-source CI and actual download proofs at P9B-02/release_delivery. No current
-required work remains; Docker currentrelease delivery is explicitly Deferred.
+ADR 0150 adds fair retries, explicit review recovery and verified static
+fallback for mixed guides. See the Hybrid trial in TEST.md.
 
-At that delivery, five retained enhanced-only/optional-QTM debts remained
-unresolved and Deferred. They are not current Phase9
-work or accepted enhanced capability. Required1.5 and production9B components are
-Complete; macOS and nativeARM assumptions retain their separate owners. A new
-applicable maintainer task/capability is required to resume deferred work.
+Phase 9 accepted 2026-11-03 (P9A-04/P9B-01/P9B-02). Scope covers Level 1/1.5,
+lossless generic authoring/TTI/metadata, profiles/themes/zones/Lua, localized
+admin, playback and four package/runtime targets. P9B-02/release_delivery
+records CI and downloads for app v1.2.0/sourceCAC, Next rs7/source95206a81
+and Addons v0.11.12/source47f2ab4. Docker delivery remains deferred.
 
-The 2026-11-13 parity-debt task separately owns the operational recovery proof
-below. Its open transport and native Windows items do not reopen accepted
-Phase9 engine/release components or resume enhanced-only/editor work.
+Five enhanced-only/optional QTM debts remain deferred pending a new maintainer
+task and capability. Production 9B and required 1.5 are complete. Separate
+owners retain macOS and native ARM assumptions.
+
+The 2026-11-13 recovery debt below retains transport and native Windows proof
+without reopening Phase 9 or resuming enhanced or editor work.
 
 Atlas (ADR 0140), verified 2026-11-25 with the native host and guide 0.1.4:
 4:3 at 4K, unpublished previews, mixed index and FastText links, TTI reveal,

@@ -30,6 +30,102 @@ pub(crate) struct CurrentGuidePreview {
 }
 
 impl super::state::AppState {
+    /// Read the same selected generation and native service as a new viewer.
+    /// No producer runs. An admission failure provides no evidence of absence.
+    pub(crate) async fn guide_maintenance(
+        &self,
+        channel_id: i64,
+    ) -> Option<crate::admin::server_fns::teletext::GuideMaintenance> {
+        use crate::{
+            admin::server_fns::teletext::{GuideAvailability, GuideMaintenance},
+            transport::iptv,
+        };
+        use ersatzrs_core::repositories::TeletextGuideRefreshFailure as Failure;
+        let app = &self.application;
+        let raw = app
+            .get_optional_setting(NATIVE_TELETEXT_RUNTIME_POLICY_SETTING)
+            .await
+            .ok()??;
+        let policy = parse_native_teletext_runtime_policy(&raw).ok()?;
+        if !policy.guide_refresh {
+            return None;
+        }
+        let runtime = iptv::GuideRuntime {
+            pool: self.pool.clone(),
+            limits: policy.guide_limits?,
+            refresh: true,
+        };
+        let now = ersatzrs_time::Utc::now();
+        let deadline = Instant::now().checked_add(policy.recovery_timeout)?;
+        let observed = iptv::observe_selected_teletext_output_with_guide(
+            app,
+            channel_id,
+            Some(&runtime),
+            policy.design.max_serialized_bytes,
+        );
+        let meta = tokio::time::timeout_at(deadline.into(), observed)
+            .await
+            .ok()?
+            .ok()?
+            .guide_refresh?;
+        let result = Box::pin(iptv::recover_current_guide_for_preview(
+            app,
+            channel_id,
+            policy.design,
+            policy.encoding,
+            deadline,
+            &runtime,
+            policy.live_updates?.poll_interval(),
+        ))
+        .await;
+        let availability = match result {
+            Ok(Some(candidate))
+                if candidate.generation() == &meta.seed.generation
+                    && candidate
+                        .output_observation()
+                        .and_then(|o| o.guide_refresh)
+                        .is_some_and(|g| g.revision == meta.revision) =>
+            {
+                if candidate.static_only() {
+                    GuideAvailability::Static
+                } else if candidate
+                    .output_observation()
+                    .and_then(|o| o.guide_refresh)
+                    .is_some_and(|g| g.stale)
+                {
+                    GuideAvailability::Stale
+                } else {
+                    GuideAvailability::Full
+                }
+            }
+            Ok(None) => GuideAvailability::Unavailable,
+            _ => GuideAvailability::Unknown,
+        };
+        let category = if meta.revoked {
+            Some("revoked")
+        } else {
+            meta.failure.map(|f| match f {
+                Failure::NeedsReview => "review",
+                Failure::SourceUnavailable => "source",
+                Failure::PreparationFailed => "preparation",
+                Failure::Disabled => "revoked",
+            })
+        };
+        let scheduled = !matches!(category, Some("review" | "revoked"));
+        Some(GuideMaintenance {
+            availability,
+            seed: meta.seed.id,
+            revision: meta.revision,
+            success: meta.last_success_at.to_rfc3339(),
+            failure_at: meta.last_failure_at.map(|v| v.to_rfc3339()),
+            next: scheduled.then(|| meta.next_due_at.to_rfc3339()),
+            overdue: scheduled
+                && now.signed_duration_since(meta.next_due_at)
+                    > ersatzrs_time::Duration::minutes(1),
+            category: category.map(str::to_owned),
+        })
+    }
+
     pub(crate) async fn preview_current_guide<T: Send + 'static>(
         &self,
         channel_id: i64,

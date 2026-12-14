@@ -85,6 +85,10 @@ pub struct TeletextElementOptionData {
 /// is configuration or durable state; none claims receiver/client display.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TeletextReadinessData {
+    #[serde(default)]
+    pub maintenance: Option<GuideMaintenance>,
+    #[serde(default)]
+    pub static_outputs: usize,
     /// `absent`, `profile`, `custom`, `invalid` or `unreadable`.
     pub authoring_policy: String,
     pub output_policy: String,
@@ -280,7 +284,13 @@ pub async fn load_channel_teletext(
     channel_id: i64,
 ) -> Result<Option<ChannelTeletextData>, ServerFnError> {
     let state = expect_context::<crate::host::state::AppState>();
-    load_channel_teletext_for_application(&state.application, channel_id).await
+    let mut data = load_channel_teletext_for_application(&state.application, channel_id).await?;
+    if let Some(readiness) = data.as_mut().and_then(|d| d.readiness.as_mut()) {
+        if readiness.published_generation.is_some() {
+            readiness.maintenance = Box::pin(state.guide_maintenance(channel_id)).await;
+        }
+    }
+    Ok(data)
 }
 
 #[cfg(feature = "ssr")]
@@ -647,21 +657,30 @@ async fn readiness(
     let failure = observations
         .as_ref()
         .and_then(|observed| observed.last_failure.clone());
-    let (active_outputs, delivering_outputs) = observations.map_or((0, 0), |observed| {
-        let delivering = observed
-            .outputs
-            .iter()
-            .filter(|output| {
-                output.phase == ersatzrs_domain::TeletextOutputObservationPhase::Applied
-                    && output
-                        .applied
-                        .as_ref()
-                        .is_some_and(|applied| applied.authored)
-            })
-            .count();
-        (observed.outputs.len(), delivering)
-    });
+    let (active_outputs, delivering_outputs, static_outputs) =
+        observations.map_or((0, 0, 0), |observed| {
+            let mut delivering = 0;
+            let mut independent = 0;
+            for output in &observed.outputs {
+                if output.phase != ersatzrs_domain::TeletextOutputObservationPhase::Applied {
+                    continue;
+                }
+                if let Some(applied) = output.applied.as_ref().filter(|o| o.authored) {
+                    delivering += 1;
+                    independent += usize::from(
+                        applied
+                            .generation
+                            .as_ref()
+                            .and_then(|g| g.guide_refresh.as_ref())
+                            .is_some_and(|g| g.static_only),
+                    );
+                }
+            }
+            (observed.outputs.len(), delivering, independent)
+        });
     Ok(TeletextReadinessData {
+        maintenance: None,
+        static_outputs,
         authoring_policy: authoring.code().to_owned(),
         output_policy: output.code().to_owned(),
         capacity_profile,
@@ -888,6 +907,28 @@ fn inherited_value(
         },
         Some(definition),
     ))
+}
+
+/// Native availability at observation time. Independent of applied sink receipts.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GuideAvailability {
+    Full,
+    Stale,
+    Static,
+    Unavailable,
+    Unknown,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuideMaintenance {
+    pub availability: GuideAvailability,
+    pub seed: i64,
+    pub revision: i64,
+    pub success: String,
+    pub failure_at: Option<String>,
+    pub next: Option<String>,
+    pub category: Option<String>,
+    pub overdue: bool,
 }
 
 #[cfg(all(test, feature = "ssr"))]

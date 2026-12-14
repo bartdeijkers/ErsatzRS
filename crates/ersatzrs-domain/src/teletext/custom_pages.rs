@@ -326,6 +326,25 @@ impl TeletextCustomPagesDocument {
         })
     }
 
+    /// Select a surviving entry without changing any page or navigation intent.
+    /// # Errors
+    /// The chosen page must occur in this validated document.
+    pub fn select_initial_page(
+        &mut self,
+        page: TeletextPageNumber,
+    ) -> Result<(), TeletextCustomPagesError> {
+        if !self
+            .draft
+            .pages
+            .iter()
+            .any(|item| item.address.page == page)
+        {
+            return Err(TeletextCustomPagesError::Address { page: page.get() });
+        }
+        self.draft.initial_page = page;
+        Ok(())
+    }
+
     #[must_use]
     pub const fn draft(&self) -> &TeletextPageSetDraft {
         &self.draft
