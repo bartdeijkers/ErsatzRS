@@ -922,6 +922,18 @@ struct BlockChangeSet {
     items_to_remove: Vec<EntityId>,
 }
 
+// Incremental maintenance must never replace a committed request or
+// reshuffle the earlier clips that lead up to it.
+fn replaceable_from(request: &SchedulingRequest) -> DateTime<Utc> {
+    request
+        .reference_data
+        .existing_items
+        .iter()
+        .filter(|item| item.jukebox_request_id.is_some())
+        .map(|item| item.finish)
+        .fold(request.start, DateTime::max)
+}
+
 fn block_changes(
     request: &SchedulingRequest,
     blocks: &[EffectiveBlock],
@@ -950,15 +962,7 @@ fn block_changes(
 
     let mut updated_starts = BTreeSet::new();
     let mut updated_item_ids = BTreeSet::new();
-    // Incremental maintenance must never replace a committed request or
-    // reshuffle the earlier clips that lead up to it.
-    let replace_from = request
-        .reference_data
-        .existing_items
-        .iter()
-        .filter(|item| item.jukebox_request_id.is_some())
-        .map(|item| item.finish)
-        .fold(request.start, DateTime::max);
+    let replace_from = replaceable_from(request);
     let mut earliest_block_by_key = BTreeMap::<BlockKey, DateTime<Utc>>::new();
     let mut earliest_block_by_id = BTreeMap::<EntityId, DateTime<Utc>>::new();
 
@@ -983,9 +987,6 @@ fn block_changes(
 
     for item in &request.reference_data.existing_items {
         let Some(block_key) = item_block_keys.get(&item.id) else {
-            if item.filler_kind != FillerKind::DecoDefault {
-                continue;
-            }
             continue;
         };
 
