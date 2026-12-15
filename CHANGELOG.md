@@ -67,6 +67,12 @@ release section when tagging a release.
   built-in scripts are updated at startup.
 ### Changed
 
+- **Allow B-Frames** is now on by default for new FFmpeg profiles, and the
+  upgrade turns it on for existing profiles, as ErsatzTV does. The Native
+  engine then lets the encoder use B-frames; uncheck the option for decoders
+  that cannot handle them. Next profiles follow once the Next release that
+  supports the setting is adopted.
+
 - New installations start with an empty lineup. Create the first channel in **Channels** when you are ready. Existing channels and their settings stay intact.
 
 - Managed playback now uses the published Next 0.2.11 worker
