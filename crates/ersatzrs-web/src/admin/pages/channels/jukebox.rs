@@ -49,8 +49,8 @@ pub(crate) struct ChannelDesk {
     pub(crate) current: Option<i64>,
     pub(crate) automatic: bool,
     pub(crate) viewer_url: Option<String>,
-    pub(crate) requests: Vec<(i64, String, RequestState)>,
-    pub(crate) recent: Vec<(i64, String, RequestState)>,
+    pub(crate) requests: RequestRows,
+    pub(crate) recent: RequestRows,
 }
 
 fn feedback(result: &str) -> AnyView {
@@ -376,18 +376,26 @@ pub fn ChannelJukeboxPage() -> impl IntoView {
                     })}</li>}).collect_view()}</ul>
                 {(after>0).then(||view!{<a href=format!("/channels/{id}/jukebox")>{tr(TextKey::FirstPage)}</a>})}
                 {next.map(|last|view!{<a href=format!("/channels/{id}/jukebox?after={last}")>{tr(TextKey::NextPage)}</a>})}
-                {(!desk.recent.is_empty()).then(||view!{
-                    <details>
-                        <summary>{tr(TextKey::JukeboxRecentFinished)}" ("{desk.recent.len()}")"</summary>
-                        <ul class="jb-requests">
-                            {desk.recent.into_iter().map(|(_,title,state)|view!{
-                                <li>{title}" · "{tr(state_text(state))}</li>
-                            }).collect_view()}
-                        </ul>
-                    </details>
-                })}
+                {recent_results(desk.recent)}
             </section>
         </div>}.into_any()
+    })
+}
+
+pub(crate) type RequestRows = Vec<(i64, String, RequestState)>;
+
+fn recent_results(recent: RequestRows) -> impl IntoView {
+    (!recent.is_empty()).then(|| {
+        view! {
+            <details>
+                <summary>{tr(TextKey::JukeboxRecentFinished)}" ("{recent.len()}")"</summary>
+                <ul class="jb-requests">
+                    {recent.into_iter().map(|(_,title,state)|view!{
+                        <li>{title}" · "{tr(state_text(state))}</li>
+                    }).collect_view()}
+                </ul>
+            </details>
+        }
     })
 }
 
