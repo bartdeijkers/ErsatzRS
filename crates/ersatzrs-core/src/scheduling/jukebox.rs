@@ -42,7 +42,9 @@ impl JukeboxCooldowns {
         self.remaining(start, last_video, last_artist) == Duration::zero()
     }
 
-    fn remaining(
+    /// Time left until both repeat restrictions have elapsed.
+    #[must_use]
+    pub fn remaining(
         self,
         start: DateTime<Utc>,
         last_video: Option<DateTime<Utc>>,

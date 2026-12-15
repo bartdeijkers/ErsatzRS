@@ -221,16 +221,32 @@ pub(crate) fn channel(id: i64, after: i64) -> Result<Option<ChannelDesk>, String
         } else {
             None
         };
-        let rows = state
+        let now = Utc::now();
+        let mut rows = state
             .repositories
             .jukebox
             .requests(
                 id,
                 RequestActor::Operator,
-                RequestQuery::After(after),
-                Utc::now(),
+                RequestQuery::ActiveAfter(after),
+                now,
             )
             .await?;
+        let active = rows.len();
+        if after == 0 {
+            rows.extend(
+                state
+                    .repositories
+                    .jukebox
+                    .requests(
+                        id,
+                        RequestActor::Operator,
+                        RequestQuery::RecentFinished,
+                        now,
+                    )
+                    .await?,
+            );
+        }
         let mut requests = Vec::with_capacity(rows.len());
         let mut names = BTreeMap::new();
         for row in rows {
@@ -252,7 +268,9 @@ pub(crate) fn channel(id: i64, after: i64) -> Result<Option<ChannelDesk>, String
             };
             requests.push((row.id, title, row.state));
         }
+        let recent = requests.split_off(active);
         Ok(Some(ChannelDesk {
+            recent,
             show_request_qr: binding.as_ref().is_some_and(|b| b.show_request_qr),
             themes: theme_options(language, &state.pool).await?,
             theme: binding.as_ref().and_then(selected_theme),

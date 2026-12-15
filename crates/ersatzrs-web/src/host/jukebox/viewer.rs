@@ -258,6 +258,7 @@ async fn submit(
     .await
     {
         Ok(SubmitOutcome::Recorded(request)) => {
+            super::schedule_accepted(&state, &request).await;
             return Redirect::to(&format!("/jukebox/watch/{channel}?request={}", request.id))
                 .into_response();
         }

@@ -25,6 +25,12 @@ release section when tagging a release.
 
 ### Fixed
 
+- Changing a collection during a block no longer duplicates the clips already
+  on air. Approved jukebox requests prompt an immediate scheduling pass for
+  the next eligible clip even when older broadcasts overlap in the history.
+  Viewer receipts show remaining cooldowns and distinguish scheduling failures
+  from missing playback confirmation. Channel management keeps active requests
+  visible and folds up to eight recent outcomes into a 12-hour history.
 - Jukebox requests keep their reserved slots when a block starts late. New
   requests can use the next eligible clip in that block. When the schedule
   drops a past airing without playback confirmation, its requests are

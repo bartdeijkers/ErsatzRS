@@ -332,24 +332,35 @@ impl JukeboxRepository for SqliteJukeboxRepository {
             RequestActor::Operator => None,
             RequestActor::Source(source) => Some(source),
         };
-        let (after, id) = match query {
-            RequestQuery::After(after) => (after, None),
-            RequestQuery::ById(id) => (0, Some(id)),
-        };
         expire_due(&self.0, channel_id, now).await?;
-        let rows = sqlx::query(
-            r#"SELECT * FROM "JukeboxRequest" WHERE "ChannelId"=? AND (? IS NULL OR "SourceId"=?)
-            AND "Id">? AND (? IS NULL OR "Id"=?) ORDER BY "Id" LIMIT 100"#,
-        )
-        .bind(channel_id)
-        .bind(source)
-        .bind(source)
-        .bind(after)
-        .bind(id)
-        .bind(id)
-        .fetch_all(&self.0)
-        .await
-        .repository()?;
+        let mut sql = sqlx::QueryBuilder::new("SELECT * FROM JukeboxRequest WHERE ChannelId=");
+        sql.push_bind(channel_id)
+            .push(" AND (")
+            .push_bind(source)
+            .push(" IS NULL OR SourceId=")
+            .push_bind(source)
+            .push(")");
+        match query {
+            RequestQuery::After(after) | RequestQuery::ActiveAfter(after) => {
+                if matches!(query, RequestQuery::ActiveAfter(_)) {
+                    sql.push(" AND State IN ('Pending','Accepted','Queued','Playing')");
+                }
+                sql.push(" AND Id>")
+                    .push_bind(after)
+                    .push(" ORDER BY Id LIMIT 100");
+            }
+            RequestQuery::ById(id) => {
+                sql.push(" AND Id=").push_bind(id);
+            }
+            RequestQuery::RecentFinished => {
+                sql.push(
+                    " AND State NOT IN ('Pending','Accepted','Queued','Playing') AND UpdatedAt>=",
+                )
+                .push_bind(encode_datetime(now - ersatzrs_time::Duration::hours(12)))
+                .push(" ORDER BY UpdatedAt DESC, Id DESC LIMIT 8");
+            }
+        }
+        let rows = sql.build().fetch_all(&self.0).await.repository()?;
         rows.iter().map(decode).collect()
     }
 

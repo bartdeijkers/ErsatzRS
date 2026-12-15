@@ -58,6 +58,62 @@ fn recorded(outcome: SubmitOutcome) -> VideoRequest {
 }
 
 #[tokio::test]
+async fn jukebox_desk_separates_active_requests_from_bounded_recent_results() {
+    use ersatzrs_core::repositories::jukebox::RequestQuery;
+    let pool = common::test_db().await;
+    seed_catalog(&pool).await;
+    let repo = make_repositories(pool.clone()).jukebox;
+    let now = ersatzrs_time::Utc::now();
+    for i in 0..11 {
+        let at = now - Duration::minutes(11 - i);
+        let vote = recorded(
+            repo.submit(
+                &submission(&format!("v{i}"), if i == 0 { 1 } else { 11 }),
+                Admission::Moderate,
+                at,
+            )
+            .await
+            .unwrap(),
+        );
+        if i > 0 {
+            repo.review(1, vote.id, RequestActor::Operator, Review::Reject, at)
+                .await
+                .unwrap();
+        }
+    }
+    let active = repo
+        .requests(1, RequestActor::Operator, RequestQuery::ActiveAfter(0), now)
+        .await
+        .unwrap();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].state, RequestState::Pending);
+    let recent = repo
+        .requests(1, RequestActor::Operator, RequestQuery::RecentFinished, now)
+        .await
+        .unwrap();
+    assert_eq!(recent.len(), 8);
+    assert!(recent.windows(2).all(|pair| pair[0].id > pair[1].id));
+    let later = now + Duration::hours(12);
+    assert!(repo
+        .requests(
+            1,
+            RequestActor::Operator,
+            RequestQuery::RecentFinished,
+            later
+        )
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        repo.requests(1, RequestActor::Operator, RequestQuery::After(0), later)
+            .await
+            .unwrap()
+            .len(),
+        11
+    );
+}
+
+#[tokio::test]
 async fn jukebox_on_air_requests_queue_on_first_approval() {
     let pool = common::test_db().await;
     seed_catalog(&pool).await;

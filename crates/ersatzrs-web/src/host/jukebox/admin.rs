@@ -245,7 +245,10 @@ async fn moderate(
     )
     .await
     {
-        Ok(_) => "saved",
+        Ok(request) => {
+            super::schedule_accepted(&state, &request).await;
+            "saved"
+        }
         Err(ersatzrs_core::repositories::RepositoryError::Conflict(_)) => "stale",
         Err(_) => "unavailable",
     };

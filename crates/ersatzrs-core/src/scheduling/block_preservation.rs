@@ -106,8 +106,15 @@ impl Preservation {
                     .max_by_key(|item| item.start)
                     .map_or(now, |item| item.start)
             };
-            request.start =
-                crate::scheduling::programme::preserved_programme_finish(existing, clock)?;
+            request.start = if !reset && request.reference_data.jukebox.is_some() {
+                crate::scheduling::programme::jukebox_programme_finish(
+                    existing,
+                    clock,
+                    requested_start,
+                )?
+            } else {
+                crate::scheduling::programme::preserved_programme_finish(existing, clock)?
+            };
             if !reset {
                 let safe_after = request
                     .reference_data
@@ -287,6 +294,10 @@ fn source_slot<'a>(
         block,
         block.items.iter().position(|i| i.id == slot.item_id)?,
     ))
+}
+
+pub(super) fn retained_slot(item: &PlayoutItem, block: &EffectiveBlock) -> Option<usize> {
+    source_slot(item, std::iter::once(block)).map(|(_, index)| index)
 }
 
 fn next_jukebox_slot(

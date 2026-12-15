@@ -47,7 +47,24 @@ pub(super) fn preserved_programme_finish(
     items: &[PlayoutItem],
     now: DateTime<Utc>,
 ) -> Result<DateTime<Utc>, SchedulingError> {
-    resolve_programme_finish(items, now, false)
+    resolve_programme_finish(items, now, false, None)
+}
+
+/// A producer's safe handover may be later than the wall clock. Only
+/// disregard conflicts entirely behind the actual on-air clip, never
+/// conflicts in that clip, the buffered prefix or a future reservation.
+pub(super) fn jukebox_programme_finish(
+    items: &[PlayoutItem],
+    clock: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Result<DateTime<Utc>, SchedulingError> {
+    let live_start = items
+        .iter()
+        .filter(|item| item.start <= now && item.finish > now)
+        .map(|item| item.start)
+        .min()
+        .unwrap_or(now);
+    resolve_programme_finish(items, clock, false, Some(live_start.min(clock)))
 }
 
 /// Classic may replace an invalid future after a verified retained boundary.
@@ -56,13 +73,14 @@ pub(super) fn preserved_programme_finish_for_repair(
     items: &[PlayoutItem],
     now: DateTime<Utc>,
 ) -> Result<DateTime<Utc>, SchedulingError> {
-    resolve_programme_finish(items, now, true)
+    resolve_programme_finish(items, now, true, None)
 }
 
 fn resolve_programme_finish(
     items: &[PlayoutItem],
     now: DateTime<Utc>,
     repair_future: bool,
+    validate_from: Option<DateTime<Utc>>,
 ) -> Result<DateTime<Utc>, SchedulingError> {
     let mut items = items.iter().collect::<Vec<_>>();
     items.sort_by_key(|item| (item.start, item.finish));
@@ -92,6 +110,9 @@ fn resolve_programme_finish(
     }
     if repair_future {
         items.retain(|item| item.start < finish);
+    }
+    if let Some(from) = validate_from {
+        items.retain(|item| item.finish > from || item.finish <= item.start);
     }
     if items.iter().any(|item| item.finish <= item.start)
         || items.windows(2).any(|pair| pair[1].start < pair[0].finish)
