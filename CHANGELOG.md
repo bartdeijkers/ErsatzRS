@@ -25,6 +25,10 @@ release section when tagging a release.
 
 ### Fixed
 
+- An eligible jukebox request can now play before an earlier request that
+  is waiting for its cooldown, even if the earlier request already has an
+  estimated airtime. The planner keeps buffered clips in place and updates
+  all viewers of a rescheduled clip together.
 - Changing a collection during a block no longer duplicates the clips already
   on air. Approved jukebox requests prompt an immediate scheduling pass for
   the next eligible clip even when older broadcasts overlap in the history.

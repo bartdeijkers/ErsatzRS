@@ -155,6 +155,9 @@ impl SqlitePlayoutRepository {
             || !result.items_to_remove.is_empty()
             || result.remove_before.is_some();
         let write_time = encode_datetime(Utc::now());
+        let moving =
+            super::super::jukebox::replan::validate(&mut tx, playout.id, result, &write_time)
+                .await?;
         let reserved = if removing_items {
             super::super::jukebox::preservation::reserved_count(&mut tx, playout.id, &write_time)
                 .await?
@@ -201,10 +204,10 @@ impl SqlitePlayoutRepository {
             }
         }
 
-        if reserved > 0
+        if (reserved > 0 || moving > 0)
             && super::super::jukebox::preservation::reserved_count(&mut tx, playout.id, &write_time)
                 .await?
-                != reserved
+                != reserved - moving
         {
             return Err(RepositoryError::Conflict(
                 "jukebox_claim_requires_preserving_refresh".into(),
@@ -221,6 +224,7 @@ impl SqlitePlayoutRepository {
         let mut claims = Vec::new();
         for item in &result.added_items {
             let claim = item.jukebox_request_id;
+            let previous = claim.and_then(|id| result.jukebox_replacements.get(&id));
             if let Some(request) = claim {
                 let collection = super::super::jukebox::preservation::eligible_collection(
                     &mut tx,
@@ -278,11 +282,15 @@ impl SqlitePlayoutRepository {
             .bind(&item.collection_key)
             .bind(&item.collection_etag)
             .bind(&item.scheduling_context)
-            .bind(claim)
+            .bind(claim.filter(|_| previous.is_none()))
             .execute(&mut *tx)
             .await
             .repository()?;
             let inserted_id = crate::db::last_insert_id(inserted);
+            if let Some(&old) = previous {
+                super::super::jukebox::replan::relink(&mut tx, old, inserted_id, item, &write_time)
+                    .await?;
+            }
 
             for &wm_id in &item.watermark_ids {
                 sqlx::query(

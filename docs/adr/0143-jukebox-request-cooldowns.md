@@ -67,8 +67,10 @@ next unclaimed scheduling decision without republishing the viewer catalogue.
 The scheduler and transactional playout writer must resolve the same rules
 and cover the full applicable history, including intervals longer than one
 hour. If a concurrent edit makes a proposed start ineligible, the writer
-leaves the request available for a later slot. Already committed reservations
-keep their slots. Request lifetime, duplicate admission and per-source rate
+leaves the request available for a later slot. An edit alone does not revoke
+an existing claim. Under the 2026-12-15 amendment to ADR 0141, a Block
+refresh may revise unbuffered airtimes to fill earlier rotation slots with
+eligible requests. Request lifetime, duplicate admission and per-source rate
 limits retain the semantics of ADR 0141.
 
 ## Consequences

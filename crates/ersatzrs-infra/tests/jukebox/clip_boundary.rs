@@ -68,6 +68,158 @@ async fn running_block() -> (
     (pool, now)
 }
 
+#[tokio::test]
+async fn later_request_uses_open_clip_before_a_cooling_reservation_and_keeps_shared_votes() {
+    let (pool, start) = running_block().await;
+    let now = start + Duration::minutes(14);
+    let lock = EntityLocker::new();
+    let repo = make_repositories(pool.clone()).jukebox;
+    let refresh = || {
+        run_requested_playout_build(
+            &pool,
+            &lock,
+            PlayoutBuildRequest::new(1, PlayoutBuildMode::Refresh),
+            now,
+            None,
+        )
+    };
+    let at = |minutes| {
+        (start + Duration::minutes(minutes))
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string()
+    };
+    pool.execute(
+        "INSERT INTO JukeboxItemCooldown(CollectionId,MediaItemId,VideoCooldownMinutes)
+        VALUES(1,11,6)",
+    )
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT OR REPLACE INTO JukeboxLastVideoStart(ChannelId,MediaItemId,Start) VALUES(1,11,?)",
+    )
+    .bind(at(13))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let first = recorded(
+        repo.submit(&submission("cooling", 11), Admission::AutoApprove, now)
+            .await
+            .unwrap(),
+    );
+    refresh().await.unwrap();
+    let queued = || {
+        sqlx::query_as::<_, (i64, String, i64, i64)>(
+            "SELECT r.Id,r.ScheduledStart,r.PlayoutItemId,r.QueuePosition FROM JukeboxRequest r
+            JOIN PlayoutItem p ON p.Id=r.PlayoutItemId AND p.MediaItemId=r.MediaItemId
+            AND p.Start=r.ScheduledStart AND p.Finish=r.ScheduledFinish
+            WHERE r.State='Queued' ORDER BY r.ScheduledStart,r.Id",
+        )
+        .fetch_all(&pool)
+    };
+    let original = queued().await.unwrap();
+    assert_eq!(original.len(), 1);
+    assert_eq!(original[0].1, at(19));
+    let mut vote = submission("same-clip", 11);
+    vote.requester_id = "another-listener".into();
+    let shared = recorded(
+        repo.submit(&vote, Admission::AutoApprove, now)
+            .await
+            .unwrap(),
+    );
+    // The newly requested clip is longer than the ordinary draw it replaces.
+    pool.execute("UPDATE MediaVersion SET Duration='00:04:00' WHERE MusicVideoId=1")
+        .await
+        .unwrap();
+    let second = recorded(
+        repo.submit(&submission("ready", 1), Admission::AutoApprove, now)
+            .await
+            .unwrap(),
+    );
+    refresh().await.unwrap();
+    let revised = queued().await.unwrap();
+    assert_eq!(revised.len(), 3);
+    assert_eq!((revised[0].0, &revised[0].1), (second.id, &at(16)));
+    assert_eq!((revised[1].0, &revised[1].1), (first.id, &at(20)));
+    assert_eq!((revised[2].0, &revised[2].1), (shared.id, &at(20)));
+    assert_eq!(revised[1].2, revised[2].2);
+    assert_eq!(revised[1].3, original[0].3);
+    refresh().await.unwrap();
+    assert_eq!(queued().await.unwrap(), revised);
+    assert_no_overlaps(&pool).await;
+    let events: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM JukeboxEvent WHERE State='Queued'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(events, 3);
+}
+
+#[tokio::test]
+async fn refresh_can_promote_a_later_queued_clip_only_before_its_slot_is_protected() {
+    for protected in [false, true] {
+        let (pool, start) = running_block().await;
+        let at = |minutes| {
+            (start + Duration::minutes(minutes))
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string()
+        };
+        let lock = EntityLocker::new();
+        let repo = make_repositories(pool.clone()).jukebox;
+        let now = start + Duration::minutes(14);
+        let refresh = |clock| {
+            run_requested_playout_build(
+                &pool,
+                &lock,
+                PlayoutBuildRequest::new(1, PlayoutBuildMode::Refresh),
+                clock,
+                None,
+            )
+        };
+        pool.execute(
+            "INSERT INTO JukeboxItemCooldown(CollectionId,MediaItemId,VideoCooldownMinutes)
+            VALUES(1,11,6),(1,1,6)",
+        )
+        .await
+        .unwrap();
+        for id in [11, 1] {
+            sqlx::query("INSERT OR REPLACE INTO JukeboxLastVideoStart(ChannelId,MediaItemId,Start) VALUES(1,?,?)")
+                .bind(id).bind(at(13)).execute(&pool).await.unwrap();
+            recorded(
+                repo.submit(
+                    &submission(&format!("queued-{id}"), id),
+                    Admission::AutoApprove,
+                    now,
+                )
+                .await
+                .unwrap(),
+            );
+        }
+        refresh(now).await.unwrap();
+        let schedule = || {
+            sqlx::query_as::<_,(i64,String)>(
+            "SELECT MediaItemId,ScheduledStart FROM JukeboxRequest WHERE State='Queued' ORDER BY ScheduledStart").fetch_all(&pool)
+        };
+        let original = schedule().await.unwrap();
+        assert_eq!(original, [(11, at(19)), (1, at(22))]);
+        pool.execute("UPDATE JukeboxItemCooldown SET VideoCooldownMinutes=0 WHERE MediaItemId=1")
+            .await
+            .unwrap();
+        refresh(if protected {
+            start + Duration::minutes(16)
+        } else {
+            now
+        })
+        .await
+        .unwrap();
+        let updated = schedule().await.unwrap();
+        if protected {
+            assert_eq!(updated, original);
+        } else {
+            assert_eq!(updated, [(1, at(16)), (11, at(19))]);
+        }
+        assert_no_overlaps(&pool).await;
+    }
+}
+
 async fn assert_no_overlaps(pool: &sqlx::SqlitePool) {
     let overlaps: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM (SELECT Start, LAG(Finish) OVER (ORDER BY Start,Id) AS previous
