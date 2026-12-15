@@ -13,34 +13,98 @@ use ersatzrs_time::Duration;
 use sqlx::Executor;
 
 #[tokio::test]
-async fn pruned_block_history_recovers_at_the_next_clip_and_missing_boundary_retries() {
-    for missing_boundary in [false, true] {
-        let (pool, now, first) = approved_block_request().await;
-        let repo = make_repositories(pool.clone()).jukebox;
-        repo.review(1, first.id, RequestActor::Operator, Review::Cancel, now)
+async fn accepted_request_wakes_only_its_channel_and_replay_respects_backoff() {
+    use ersatzrs_infra::scan_refresh::pending_channel_refreshes;
+    let (pool, now, first) = approved_block_request().await;
+    assert_eq!(pending_channel_refreshes(&pool, 1).await.unwrap(), vec![1]);
+    assert!(pending_channel_refreshes(&pool, 2)
+        .await
+        .unwrap()
+        .is_empty());
+    pool.execute("UPDATE ScanPlayoutRefreshIntent SET NextAttempt=datetime('now','+1 hour') WHERE PlayoutId=1")
+        .await.unwrap();
+    let repo = make_repositories(pool.clone()).jukebox;
+    let replay = recorded(
+        repo.submit(&submission("block", 11), Admission::AutoApprove, now)
             .await
-            .unwrap();
-        pool.execute("UPDATE Block SET Minutes=60 WHERE Id=2;
-            INSERT INTO BlockItem(Id,[Index],BlockId,CollectionType,CollectionId,PlaybackOrder,IncludeInProgramGuide)
-            SELECT 2+n,n,2,'Collection',1,'Chronological',1 FROM (SELECT 1 n UNION SELECT 2 UNION SELECT 3 UNION SELECT 4);
-            INSERT INTO JukeboxEdition(CollectionId,AddonId,ContentSha256,Generation,Document,VideoCooldownMinutes,ArtistCooldownMinutes)
-            VALUES(1,'fixture','digest','initial','{}',0,0)").await.unwrap();
-        // Put the wall clock inside the running rotation clip for the live health check.
-        let now = now - Duration::minutes(14);
-        pool.execute("UPDATE TemplateItem SET StartTime=time(StartTime, '-14 minutes')")
-            .await
-            .unwrap();
-        let lock = EntityLocker::new();
-        run_requested_playout_build(
-            &pool,
-            &lock,
-            PlayoutBuildRequest::new(1, PlayoutBuildMode::Reset),
-            now,
-            None,
-        )
+            .unwrap(),
+    );
+    assert_eq!(replay.id, first.id);
+    assert!(pending_channel_refreshes(&pool, 1)
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+async fn running_block() -> (
+    sqlx::SqlitePool,
+    ersatzrs_time::DateTime<ersatzrs_time::Utc>,
+) {
+    let (pool, now, first) = approved_block_request().await;
+    let repo = make_repositories(pool.clone()).jukebox;
+    repo.review(1, first.id, RequestActor::Operator, Review::Cancel, now)
         .await
         .unwrap();
+    pool.execute("UPDATE Block SET Minutes=60 WHERE Id=2;
+        INSERT INTO BlockItem(Id,[Index],BlockId,CollectionType,CollectionId,PlaybackOrder,IncludeInProgramGuide)
+        SELECT 2+n,n,2,'Collection',1,'Chronological',1 FROM (SELECT 1 n UNION SELECT 2 UNION SELECT 3 UNION SELECT 4);
+        INSERT INTO JukeboxEdition(CollectionId,AddonId,ContentSha256,Generation,Document,VideoCooldownMinutes,ArtistCooldownMinutes)
+        VALUES(1,'fixture','digest','initial','{}',0,0)").await.unwrap();
+    // Put the wall clock inside the running rotation clip for the live health check.
+    let now = now - Duration::minutes(14);
+    pool.execute("UPDATE TemplateItem SET StartTime=time(StartTime, '-14 minutes')")
+        .await
+        .unwrap();
+    let lock = EntityLocker::new();
+    run_requested_playout_build(
+        &pool,
+        &lock,
+        PlayoutBuildRequest::new(1, PlayoutBuildMode::Reset),
+        now,
+        None,
+    )
+    .await
+    .unwrap();
+    (pool, now)
+}
+
+async fn assert_no_overlaps(pool: &sqlx::SqlitePool) {
+    let overlaps: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM (SELECT Start, LAG(Finish) OVER (ORDER BY Start,Id) AS previous
+           FROM PlayoutItem WHERE PlayoutId=1) WHERE previous>Start",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(overlaps, 0);
+}
+
+#[tokio::test]
+async fn pruned_block_history_recovers_at_the_next_clip_and_missing_boundary_retries() {
+    for missing_boundary in [false, true] {
+        let (pool, now) = running_block().await;
+        let repo = make_repositories(pool.clone()).jukebox;
+        let lock = EntityLocker::new();
         let during = now + Duration::minutes(14);
+        if !missing_boundary {
+            // A rescan changes the collection while the second clip is on air.
+            // Keep its end and start the regenerated suffix exactly there.
+            pool.execute(
+                "UPDATE MediaVersion SET Duration='00:03:10' WHERE MusicVideoId IN (1,11)",
+            )
+            .await
+            .unwrap();
+            run_requested_playout_build(
+                &pool,
+                &lock,
+                PlayoutBuildRequest::new(1, PlayoutBuildMode::Continue),
+                during,
+                None,
+            )
+            .await
+            .unwrap();
+            assert_no_overlaps(&pool).await;
+        }
         sqlx::query("DELETE FROM PlayoutHistory WHERE PlayoutId=1 AND [When] < ?")
             .bind(
                 (now + Duration::minutes(if missing_boundary { 16 } else { 13 }))
@@ -68,7 +132,11 @@ async fn pruned_block_history_recovers_at_the_next_clip_and_missing_boundary_ret
             INSERT OR REPLACE INTO JukeboxLastVideoStart(ChannelId,MediaItemId,Start) VALUES(1,11,datetime('now'))").await.unwrap();
         let receipt = || jukebox_viewer::receipt(&pool, 1, requested.id, "listener");
         let waiting = receipt().await.unwrap().unwrap();
-        assert!(waiting.cooling && !waiting.retrying && waiting.scheduled_start.is_none());
+        assert!(
+            waiting.cooldown_left > Duration::minutes(4)
+                && !waiting.retrying
+                && waiting.scheduled_start.is_none()
+        );
         assert!(jukebox_viewer::receipt(&pool, 1, requested.id, "other")
             .await
             .unwrap()
@@ -86,7 +154,7 @@ async fn pruned_block_history_recovers_at_the_next_clip_and_missing_boundary_ret
         .await;
         let updated = receipt().await.unwrap().unwrap();
         assert_eq!(updated.retrying, missing_boundary);
-        assert!(!updated.cooling);
+        assert_eq!(updated.cooldown_left, Duration::zero());
         if missing_boundary {
             assert!(updated.scheduled_start.is_none());
             assert!(build

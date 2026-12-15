@@ -867,7 +867,7 @@ pub struct ViewerReceipt {
     pub title: String,
     pub scheduled_start: Option<ersatzrs_time::DateTime<ersatzrs_time::Utc>>,
     pub retrying: bool,
-    pub cooling: bool,
+    pub cooldown_left: ersatzrs_time::Duration,
 }
 
 /// Read the requesting browser's receipt and wait reason from a single snapshot.
@@ -905,15 +905,20 @@ pub async fn receipt(
         .transpose()?;
     let accepted = request.state == ersatzrs_domain::jukebox::RequestState::Accepted;
     let retrying = accepted && row.try_get::<i64, _>("SchedulingAttempts")? > 0;
-    let mut cooling = false;
+    let mut cooldown_left = ersatzrs_time::Duration::zero();
     if let Some(collection) = row
         .try_get::<Option<i64>, _>("JukeboxCollectionId")?
-        .filter(|_| accepted && !retrying)
+        .filter(|_| {
+            !retrying
+                && (accepted
+                    || scheduled_start.is_some_and(|at| at > now)
+                        && request.state == ersatzrs_domain::jukebox::RequestState::Queued)
+        })
     {
         let policy = crate::jukebox_cooldowns::load(&mut tx, collection)
             .await?
             .effective(Some(request.media_item_id));
-        cooling = !jukebox::preservation::cooldown_permits(
+        cooldown_left = jukebox::preservation::cooldown_remaining(
             &mut tx,
             channel,
             request.media_item_id,
@@ -929,7 +934,7 @@ pub async fn receipt(
         title: row.try_get("Title")?,
         scheduled_start,
         retrying,
-        cooling,
+        cooldown_left,
     }))
 }
 

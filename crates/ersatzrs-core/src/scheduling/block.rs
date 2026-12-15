@@ -487,17 +487,28 @@ fn next_block_boundary(
     request: &SchedulingRequest,
     block: &EffectiveBlock,
     result: &SchedulingResult,
-) -> DateTime<Utc> {
-    request
-        .reference_data
-        .existing_items
+) -> (DateTime<Utc>, usize) {
+    let mut resume = result
+        .added_items
         .iter()
-        .filter(|item| item.start < block.start && !result.items_to_remove.contains(&item.id))
-        .chain(result.added_items.iter())
         .map(|item| item.finish)
-        .max()
-        .unwrap_or(block.start)
-        .max(block.start)
+        .fold(block.start, DateTime::max);
+    let mut consumed = 0;
+    let end = block.start + block.duration;
+    for item in &request.reference_data.existing_items {
+        if item.start >= end || result.items_to_remove.contains(&item.id) {
+            continue;
+        }
+        resume = resume.max(item.finish);
+        // A retained prefix already consumed its template slots. A preserving
+        // rebuild may already have drained them from the effective block.
+        if item.start >= block.start {
+            if let Some(index) = preservation::retained_slot(item, block) {
+                consumed = consumed.max(index + 1);
+            }
+        }
+    }
+    (resume, consumed)
 }
 
 fn schedule_block_items(
@@ -508,14 +519,14 @@ fn schedule_block_items(
     result: &mut SchedulingResult,
 ) -> Result<(), SchedulingError> {
     let block_finish = block.start + block.duration;
-    let mut current_time = next_block_boundary(request, block, result);
+    let (mut current_time, consumed) = next_block_boundary(request, block, result);
 
     if request.mode == super::PlayoutBuildMode::Refresh
         && request.reference_data.preservation == super::PlayoutPreservation::KeepCurrent
     {
         current_time = current_time.max(request.start);
     }
-    for block_item in &block.items {
+    for block_item in &block.items[consumed..] {
         if current_time >= block_finish {
             break;
         }
@@ -911,6 +922,18 @@ struct BlockChangeSet {
     items_to_remove: Vec<EntityId>,
 }
 
+// Incremental maintenance must never replace a committed request or
+// reshuffle the earlier clips that lead up to it.
+fn replaceable_from(request: &SchedulingRequest) -> DateTime<Utc> {
+    request
+        .reference_data
+        .existing_items
+        .iter()
+        .filter(|item| item.jukebox_request_id.is_some())
+        .map(|item| item.finish)
+        .fold(request.start, DateTime::max)
+}
+
 fn block_changes(
     request: &SchedulingRequest,
     blocks: &[EffectiveBlock],
@@ -939,6 +962,7 @@ fn block_changes(
 
     let mut updated_starts = BTreeSet::new();
     let mut updated_item_ids = BTreeSet::new();
+    let replace_from = replaceable_from(request);
     let mut earliest_block_by_key = BTreeMap::<BlockKey, DateTime<Utc>>::new();
     let mut earliest_block_by_id = BTreeMap::<EntityId, DateTime<Utc>>::new();
 
@@ -963,9 +987,6 @@ fn block_changes(
 
     for item in &request.reference_data.existing_items {
         let Some(block_key) = item_block_keys.get(&item.id) else {
-            if item.filler_kind != FillerKind::DecoDefault {
-                continue;
-            }
             continue;
         };
 
@@ -977,7 +998,7 @@ fn block_changes(
         let id_affected = earliest_block_by_id
             .get(&block_key.block_id)
             .is_some_and(|start| *start <= item.start);
-        if item.start >= request.start
+        if item.start >= replace_from
             && (!block_keys_to_schedule.contains(block_key)
                 || collection_changed
                 || effective_item_changed
@@ -997,16 +1018,26 @@ fn block_changes(
         }
     }
 
+    // Scheduling regenerates a whole suffix, including unchanged sources
+    // in the same block. Leaving those old rows in place duplicates airtime.
     for block in blocks
         .iter()
-        .filter(|block| block.start > last_scheduled_item)
+        .filter(|block| updated_starts.contains(&block.start))
     {
-        updated_starts.insert(block.start);
+        let from = block.start.max(replace_from);
+        let until = block.start + block.duration;
+        updated_item_ids.extend(
+            request
+                .reference_data
+                .existing_items
+                .iter()
+                .filter(|item| item.start >= from && item.start < until)
+                .map(|item| item.id),
+        );
     }
-
     let blocks_to_update = blocks
         .iter()
-        .filter(|block| updated_starts.contains(&block.start))
+        .filter(|block| block.start > last_scheduled_item || updated_starts.contains(&block.start))
         .cloned()
         .collect();
     BlockChangeSet {

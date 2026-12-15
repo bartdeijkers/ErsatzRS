@@ -1,5 +1,6 @@
 //! SSR reads for ordinary admin form navigation.
 use crate::admin::i18n::{tr, use_i18n, TextKey};
+use crate::admin::pages::channels::jukebox::RequestRows;
 use crate::admin::pages::channels::jukebox::{codes, cooldowns, ChannelDesk, Published, Workspace};
 use crate::host::state::AppState;
 use ersatzrs_core::repositories::{
@@ -167,6 +168,62 @@ fn selected_theme(binding: &viewer::ViewerBinding) -> Option<String> {
     ))
 }
 
+async fn request_rows(
+    state: &AppState,
+    id: i64,
+    after: i64,
+) -> Result<(RequestRows, RequestRows), Box<dyn std::error::Error + Send + Sync>> {
+    let now = Utc::now();
+    let mut rows = state
+        .repositories
+        .jukebox
+        .requests(
+            id,
+            RequestActor::Operator,
+            RequestQuery::ActiveAfter(after),
+            now,
+        )
+        .await?;
+    let active = rows.len();
+    if after == 0 {
+        rows.extend(
+            state
+                .repositories
+                .jukebox
+                .requests(
+                    id,
+                    RequestActor::Operator,
+                    RequestQuery::RecentFinished,
+                    now,
+                )
+                .await?,
+        );
+    }
+    let mut requests = Vec::with_capacity(rows.len());
+    let mut names = BTreeMap::new();
+    for row in rows {
+        let title = if let Some(title) = names.get(&row.media_item_id) {
+            String::clone(title)
+        } else {
+            let title = match state
+                .repositories
+                .metadata
+                .get_music_video_metadata(row.media_item_id)
+                .await
+            {
+                Ok(m) => m.metadata.title,
+                Err(RepositoryError::NotFound { .. }) => format!("#{}", row.media_item_id),
+                Err(error) => return Err(error.into()),
+            };
+            names.insert(row.media_item_id, title.clone());
+            title
+        };
+        requests.push((row.id, title, row.state));
+    }
+    let recent = requests.split_off(active);
+    Ok((requests, recent))
+}
+
 pub(crate) fn channel(id: i64, after: i64) -> Result<Option<ChannelDesk>, String> {
     let language = use_i18n();
     let state = expect_context::<AppState>();
@@ -221,38 +278,9 @@ pub(crate) fn channel(id: i64, after: i64) -> Result<Option<ChannelDesk>, String
         } else {
             None
         };
-        let rows = state
-            .repositories
-            .jukebox
-            .requests(
-                id,
-                RequestActor::Operator,
-                RequestQuery::After(after),
-                Utc::now(),
-            )
-            .await?;
-        let mut requests = Vec::with_capacity(rows.len());
-        let mut names = BTreeMap::new();
-        for row in rows {
-            let title = if let Some(title) = names.get(&row.media_item_id) {
-                String::clone(title)
-            } else {
-                let title = match state
-                    .repositories
-                    .metadata
-                    .get_music_video_metadata(row.media_item_id)
-                    .await
-                {
-                    Ok(m) => m.metadata.title,
-                    Err(RepositoryError::NotFound { .. }) => format!("#{}", row.media_item_id),
-                    Err(error) => return Err(error.into()),
-                };
-                names.insert(row.media_item_id, title.clone());
-                title
-            };
-            requests.push((row.id, title, row.state));
-        }
+        let (requests, recent) = request_rows(&state, id, after).await?;
         Ok(Some(ChannelDesk {
+            recent,
             show_request_qr: binding.as_ref().is_some_and(|b| b.show_request_qr),
             themes: theme_options(language, &state.pool).await?,
             theme: binding.as_ref().and_then(selected_theme),

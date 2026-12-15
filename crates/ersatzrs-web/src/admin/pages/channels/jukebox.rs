@@ -49,7 +49,8 @@ pub(crate) struct ChannelDesk {
     pub(crate) current: Option<i64>,
     pub(crate) automatic: bool,
     pub(crate) viewer_url: Option<String>,
-    pub(crate) requests: Vec<(i64, String, RequestState)>,
+    pub(crate) requests: RequestRows,
+    pub(crate) recent: RequestRows,
 }
 
 fn feedback(result: &str) -> AnyView {
@@ -361,8 +362,9 @@ pub fn ChannelJukeboxPage() -> impl IntoView {
                     <button class=btn_class(ButtonVariant::Secondary) type="submit">{tr(TextKey::Disable)}</button></form></details>
                 })}
             </section>
-            <section hidden=settings><ul class="jb-requests">
-                {desk.requests.is_empty().then(||view!{<p>{tr(TextKey::NoItems)}</p>})}
+            <section hidden=settings>
+                {desk.requests.is_empty().then(||view!{<p>{tr(TextKey::JukeboxEmptyQueue)}</p>})}
+                <ul class="jb-requests">
                 {desk.requests.into_iter().map(|(request,title,state)|view!{<li><strong>{title}</strong>" · "{tr(state_text(state))}
                     {matches!(state,RequestState::Pending|RequestState::Accepted).then(||view!{
                         <form method="post" action=format!("/admin-api/channels/{id}/jukebox/moderate")>
@@ -374,8 +376,26 @@ pub fn ChannelJukeboxPage() -> impl IntoView {
                     })}</li>}).collect_view()}</ul>
                 {(after>0).then(||view!{<a href=format!("/channels/{id}/jukebox")>{tr(TextKey::FirstPage)}</a>})}
                 {next.map(|last|view!{<a href=format!("/channels/{id}/jukebox?after={last}")>{tr(TextKey::NextPage)}</a>})}
+                {recent_results(desk.recent)}
             </section>
         </div>}.into_any()
+    })
+}
+
+pub(crate) type RequestRows = Vec<(i64, String, RequestState)>;
+
+fn recent_results(recent: RequestRows) -> impl IntoView {
+    (!recent.is_empty()).then(|| {
+        view! {
+            <details>
+                <summary>{tr(TextKey::JukeboxRecentFinished)}" ("{recent.len()}")"</summary>
+                <ul class="jb-requests">
+                    {recent.into_iter().map(|(_,title,state)|view!{
+                        <li>{title}" · "{tr(state_text(state))}</li>
+                    }).collect_view()}
+                </ul>
+            </details>
+        }
     })
 }
 

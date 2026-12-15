@@ -136,6 +136,20 @@ pub(crate) async fn cooldown_permits(
     start: DateTime<Utc>,
     cooldowns: ersatzrs_core::scheduling::jukebox::JukeboxCooldowns,
 ) -> Result<bool> {
+    Ok(
+        cooldown_remaining(db, channel, media_id, request_id, start, cooldowns).await?
+            == ersatzrs_time::Duration::zero(),
+    )
+}
+
+pub(crate) async fn cooldown_remaining(
+    db: &mut SqliteConnection,
+    channel: i64,
+    media_id: i64,
+    request_id: Option<i64>,
+    start: DateTime<Utc>,
+    cooldowns: ersatzrs_core::scheduling::jukebox::JukeboxCooldowns,
+) -> Result<ersatzrs_time::Duration> {
     let (video, artist): (Option<String>, Option<String>) = sqlx::query_as(
         r#"WITH recent AS (
             SELECT pi."Start" AS start, pi."MediaItemId" AS media FROM "PlayoutItem" pi
@@ -169,5 +183,5 @@ pub(crate) async fn cooldown_permits(
             .map(|s| decode_datetime("jukebox cooldown start", s))
             .transpose()
     };
-    Ok(cooldowns.permits(start, timestamp(video)?, timestamp(artist)?))
+    Ok(cooldowns.remaining(start, timestamp(video)?, timestamp(artist)?))
 }

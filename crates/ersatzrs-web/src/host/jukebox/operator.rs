@@ -156,16 +156,18 @@ async fn moderate(
         "cancel" => Review::Cancel,
         _ => return StatusCode::BAD_REQUEST.into_response(),
     };
-    json(
-        app::moderate(
-            &state.repositories.jukebox,
-            &SystemJukeboxClock,
-            channel,
-            id,
-            review,
-        )
-        .await,
+    let result = app::moderate(
+        &state.repositories.jukebox,
+        &SystemJukeboxClock,
+        channel,
+        id,
+        review,
     )
+    .await;
+    if let Ok(request) = &result {
+        super::schedule_accepted(&state, request).await;
+    }
+    json(result)
 }
 
 pub(crate) fn describe_operator_api(document: &mut serde_json::Value) {

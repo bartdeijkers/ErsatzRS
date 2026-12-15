@@ -282,6 +282,64 @@ fn block_incompatible_anchor_is_refused_and_explicit_reset_recovers() {
 }
 
 #[test]
+fn block_collection_change_inside_a_running_block_keeps_the_consumed_slots() {
+    let start = utc("2026-04-15T12:00:00Z");
+    for order in [
+        PlaybackOrder::Chronological,
+        PlaybackOrder::Shuffle,
+        PlaybackOrder::Random,
+    ] {
+        let mut reference = randomized_reference(start, order);
+        reference.effective_blocks.truncate(1);
+        let block = &mut reference.effective_blocks[0];
+        let source = block.items[0].clone();
+        block.items = (1..=4)
+            .map(|id| EffectiveBlockItem {
+                id,
+                ..source.clone()
+            })
+            .collect();
+        for video in reference.media_by_key.get_mut("series").unwrap() {
+            video.duration = Duration::minutes(4);
+        }
+        let full = schedule(reference.clone(), start, Duration::hours(1), 100, 127);
+        publish(&mut reference, &full);
+        let now = start + Duration::minutes(5);
+        reference
+            .media_by_key
+            .get_mut("series")
+            .unwrap()
+            .push(SchedulingMediaItem::new(77, Duration::minutes(4)));
+        let update = BlockSchedulingEngine
+            .schedule(request(reference.clone(), now, PlayoutBuildMode::Continue))
+            .unwrap();
+        assert_eq!(update.items_to_remove, [3, 4]);
+        assert_eq!(update.added_items[0].start, full.added_items[1].finish);
+        assert_eq!(update.added_items.len(), 2);
+        for (new, old) in update.added_items.iter().zip(&full.added_items[2..]) {
+            assert_eq!(new.guide_start, Some(start));
+            let slot = |item: &ersatzrs_domain::PlayoutItem| {
+                serde_json::from_str::<serde_json::Value>(item.scheduling_context.as_ref().unwrap())
+                    .unwrap()["BlockItemId"]
+                    .clone()
+            };
+            assert_eq!(slot(new), slot(old));
+        }
+        reference
+            .existing_items
+            .retain(|i| !update.items_to_remove.contains(&i.id));
+        reference
+            .existing_history
+            .retain(|h| !update.history_to_remove.contains(&h.id));
+        publish(&mut reference, &update);
+        let repeated = BlockSchedulingEngine
+            .schedule(request(reference, now, PlayoutBuildMode::Continue))
+            .unwrap();
+        assert!(repeated.items_to_remove.is_empty() && repeated.added_items.is_empty());
+    }
+}
+
+#[test]
 fn jukebox_refresh_claims_next_free_clip_inside_a_partially_pruned_block() {
     use crate::scheduling::jukebox::{JukeboxCooldowns, JukeboxRotation, RotationRequest};
     for order in [PlaybackOrder::Shuffle, PlaybackOrder::Chronological] {
@@ -328,6 +386,21 @@ fn jukebox_refresh_claims_next_free_clip_inside_a_partially_pruned_block() {
             prior_artist_starts: BTreeMap::new(),
             artist_keys: BTreeMap::new(),
         }));
+        // A previous build left an overlapping, already finished clip. The
+        // running clip and its successor are unambiguous. Never ignore a
+        // conflict involving either of them, including under a prefetch floor.
+        let mut conflict = reference.clone();
+        conflict
+            .existing_items
+            .push(reference.existing_items[1].clone());
+        conflict.preservation_not_before = Some(start + Duration::minutes(12));
+        assert!(BlockSchedulingEngine
+            .schedule(request(conflict, now, PlayoutBuildMode::Refresh))
+            .is_err());
+        let mut old = reference.existing_items[0].clone();
+        old.id = 99;
+        old.finish -= Duration::seconds(1);
+        reference.existing_items.push(old);
         for (floor, next_index) in [(now, 2), (start + Duration::minutes(12), 3)] {
             reference.preservation_not_before = Some(floor);
             let rebuilt = BlockSchedulingEngine

@@ -77,6 +77,17 @@ rotation and check again at the next clip. Restore each source from its latest
 verified draw before the change. Recheck the claim and timing when the playout
 writer publishes the shared channel schedule.
 
+On approval, immediately offer the channel's due refresh intents to the
+existing build queue. Keep periodic retries for unavailable or busy workers.
+Incremental maintenance resumes after retained clips and committed requests
+when a collection changes mid-block. A jukebox refresh may ignore overlaps
+wholly before the current clip. Overlaps involving live or buffered material
+and future reservations still prevent unsafe publication.
+
+Keep the operator's active queue separate from the eight most recently
+finished requests within the last twelve hours. This display window leaves
+the durable ledger, replay decisions and playback history intact.
+
 Publish a dedicated jukebox block as one programme in XMLTV and the admin
 guide, using its name and materialized guide boundaries. Determine whether
 the block qualifies from the source collections of its guide-visible items.

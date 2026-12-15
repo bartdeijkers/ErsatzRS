@@ -429,6 +429,30 @@ pub async fn pending_refreshes(
         .collect()
 }
 
+/// Return only due refreshes for the channel that just accepted a request.
+/// A replay must respect both an active builder and the durable retry delay.
+///
+/// # Errors
+///
+/// Returns an error when the persisted intent cannot be read.
+pub async fn pending_channel_refreshes(
+    pool: &DbPool,
+    channel_id: EntityId,
+) -> Result<Vec<EntityId>, sqlx::Error> {
+    sqlx::query_scalar(
+        r#"SELECT i."PlayoutId" FROM "ScanPlayoutRefreshIntent" i
+           JOIN "Playout" p ON p."Id" = i."PlayoutId"
+           WHERE p."ChannelId" = ? AND i."State" = ?
+             AND (i."NextAttempt" IS NULL OR i."NextAttempt" <= ?)
+           ORDER BY i."PlayoutId""#,
+    )
+    .bind(channel_id)
+    .bind(INTENT_STATE_PENDING)
+    .bind(crate::repositories::common::encode_datetime(Utc::now()))
+    .fetch_all(pool)
+    .await
+}
+
 /// Capture the current intent generation when a Refresh actually starts.
 ///
 /// # Errors
