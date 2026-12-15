@@ -2,6 +2,7 @@ mod access;
 mod catalog;
 mod monitoring;
 pub(crate) mod preservation;
+pub(crate) mod replan;
 pub(crate) mod retry;
 pub(crate) mod rotation;
 

@@ -112,6 +112,9 @@ impl JukeboxRotation {
         for request in &self.requests {
             if collection != request.collection_id
                 || start >= request.expires_at
+                || existing
+                    .iter()
+                    .any(|item| item.jukebox_request_id == Some(request.id))
                 || request
                     .deferred
                     .iter()

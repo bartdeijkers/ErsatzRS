@@ -11,10 +11,11 @@ pub(crate) async fn load(
     channel: i64,
     now: DateTime<Utc>,
     reference: &ersatzrs_core::scheduling::SchedulingReferenceData,
+    movable_after: Option<DateTime<Utc>>,
 ) -> Result<Option<JukeboxRotation>> {
     // Read-only transaction: Queue order and cooldowns must come from the same scheduling snapshot.
     let mut tx = pool.begin().await.repository()?;
-    let requests = accepted_requests(&mut tx, channel, now).await?;
+    let requests = rotation_requests(&mut tx, channel, now, movable_after).await?;
     let collections = collection_policies(&mut tx, channel, reference).await?;
     let intervals = collections.values().map(|policy| {
         let minutes = policy.video_minutes.values().copied().max().unwrap_or(0);
@@ -180,20 +181,26 @@ async fn artist_credits(
     Ok(artist_keys)
 }
 
-async fn accepted_requests(
+async fn rotation_requests(
     db: &mut sqlx::SqliteConnection,
     channel: i64,
     now: DateTime<Utc>,
+    movable_after: Option<DateTime<Utc>>,
 ) -> Result<Vec<RotationRequest>> {
     let rows = sqlx::query(
         r#"SELECT r."Id",r."MediaItemId",r."ExpiresAt",c."CollectionId" FROM "JukeboxRequest" r
         JOIN "JukeboxRequestCatalog" c ON c."RequestId"=r."Id"
-        WHERE r."State"='Accepted' AND r."ChannelId"=? AND r."ExpiresAt">?2
-            AND NOT EXISTS (SELECT 1 FROM JukeboxActiveReservation slot WHERE slot.ChannelId=r.ChannelId AND slot.MediaItemId=r.MediaItemId)
-            AND (r."RetryAfter" IS NULL OR r."RetryAfter"<=?2) ORDER BY r."QueuePosition""#,
+        WHERE r."ChannelId"=?1 AND r."ExpiresAt">?2 AND (
+            (r."State"='Accepted' AND (r."RetryAfter" IS NULL OR r."RetryAfter"<=?2)
+             AND NOT EXISTS (SELECT 1 FROM JukeboxActiveReservation slot
+                 WHERE slot.ChannelId=r.ChannelId AND slot.MediaItemId=r.MediaItemId))
+            OR (r."State"='Queued' AND r."ScheduledStart">?3
+                AND EXISTS (SELECT 1 FROM JukeboxActiveReservation slot WHERE slot.Id=r.Id))
+        ) ORDER BY r."QueuePosition""#,
     )
     .bind(channel)
     .bind(encode_datetime(now))
+    .bind(movable_after.map(encode_datetime))
     .fetch_all(&mut *db)
     .await
     .repository()?;
