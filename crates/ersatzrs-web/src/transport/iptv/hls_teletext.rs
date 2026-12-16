@@ -84,15 +84,19 @@ impl Projection {
 
 // A refresh can commit between snapshot recovery and final authorization.
 // Never extend the viewer deadline or reuse an unconfirmed service.
-async fn load_across_promotion<T>(
+async fn load_across_promotion<T, L, P>(
     deadline: Instant,
-    mut load: impl AsyncFnMut() -> Option<T>,
-    promoted: impl AsyncFnOnce() -> bool,
-) -> Option<T> {
+    mut load: impl FnMut() -> L,
+    promoted: P,
+) -> Option<T>
+where
+    L: std::future::Future<Output = Option<T>>,
+    P: std::future::Future<Output = bool>,
+{
     let candidate = load().await;
     if candidate.is_some()
         || Instant::now() >= deadline
-        || !promoted().await
+        || !promoted.await
         || Instant::now() >= deadline
     {
         return candidate;
@@ -179,7 +183,7 @@ impl HlsTeletextSessions {
                     active.policy == raw && active.candidate.channel_id() == channel.id
                 })
                 .and_then(|active| active.candidate.guide_refresh_confirmation());
-            let load = async || {
+            let load = || async {
                 load_selected_teletext_output_candidate_with_guide(
                     &state.application,
                     channel.id,
@@ -192,7 +196,7 @@ impl HlsTeletextSessions {
                 .ok()
                 .flatten()
             };
-            let promoted = async || {
+            let promoted = async {
                 let Some(previous) = previous else {
                     return false;
                 };
@@ -272,11 +276,11 @@ mod tests {
         let mut attempts = 0;
         let result = load_across_promotion(
             deadline,
-            async || {
+            || {
                 attempts += 1;
-                (attempts == 2).then_some(42)
+                std::future::ready((attempts == 2).then_some(42))
             },
-            async || true,
+            std::future::ready(true),
         )
         .await;
         assert_eq!(result, Some(42));
@@ -291,11 +295,11 @@ mod tests {
             let mut attempts = 0;
             let result = load_across_promotion(
                 deadline,
-                async || {
+                || {
                     attempts += 1;
-                    None::<u8>
+                    std::future::ready(None::<u8>)
                 },
-                async || promoted,
+                std::future::ready(promoted),
             )
             .await;
             assert_eq!(result, None);
