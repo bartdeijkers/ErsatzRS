@@ -803,7 +803,7 @@ pub(crate) async fn load_selected_teletext_output_candidate_with_guide(
             budget.max_serialized_bytes,
         )
         .await?;
-        load_observed_teletext_output(
+        Box::pin(load_observed_teletext_output(
             application,
             channel_id,
             budget,
@@ -811,7 +811,7 @@ pub(crate) async fn load_selected_teletext_output_candidate_with_guide(
             deadline,
             live,
             observation,
-        )
+        ))
         .await
     };
     match tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), Box::pin(work)).await {
