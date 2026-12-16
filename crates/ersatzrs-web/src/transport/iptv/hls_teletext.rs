@@ -13,12 +13,14 @@ use tokio::{
 };
 
 use super::teletext_selected_output::{
-    load_selected_teletext_output_candidate_with_guide, SelectedTeletextOutputCandidate,
+    load_observed_teletext_output, observe_selected_teletext_output_with_guide,
+    SelectedTeletextOutputCandidate,
 };
 use crate::host::{
     state::AppState,
     teletext_runtime_policy::{
-        parse_native_teletext_runtime_policy, NATIVE_TELETEXT_RUNTIME_POLICY_SETTING,
+        parse_native_teletext_runtime_policy, NativeTeletextRuntimePolicy,
+        NATIVE_TELETEXT_RUNTIME_POLICY_SETTING,
     },
 };
 
@@ -37,6 +39,17 @@ struct Projection {
 }
 
 impl Projection {
+    // Only a freshly authorized replacement can take over. A timed-out
+    // renderer may still own the old mux. Never wait for it.
+    fn continue_counter(mux: &mut HlsTeletext, previous: Option<Self>) -> Option<()> {
+        if let Some(previous) = previous {
+            if let Ok(owned) = Arc::try_unwrap(previous.mux) {
+                mux.continue_from(owned.into_inner().ok()?);
+            }
+        }
+        Some(())
+    }
+
     async fn render(
         &self,
         state: &AppState,
@@ -112,25 +125,76 @@ impl Projection {
 
 // A refresh can commit between snapshot recovery and final authorization.
 // Never extend the viewer deadline or reuse an unconfirmed service.
-async fn load_across_promotion<T, L, P>(
+async fn load_across_promotion<S, T, L, P>(
     deadline: Instant,
-    mut load: impl FnMut() -> L,
+    initial: S,
+    mut load: impl FnMut(S) -> L,
     promoted: P,
 ) -> Option<T>
 where
     L: std::future::Future<Output = Option<T>>,
-    P: std::future::Future<Output = bool>,
+    P: std::future::Future<Output = Option<S>>,
 {
-    let candidate = load().await;
-    if candidate.is_some()
-        || Instant::now() >= deadline
-        || !promoted.await
-        || Instant::now() >= deadline
-    {
+    let candidate = load(initial).await;
+    if candidate.is_some() || Instant::now() >= deadline {
         return candidate;
     }
+    let next = promoted.await?;
+    if Instant::now() >= deadline {
+        return None;
+    }
     tracing::debug!("rechecking HLS teletext after guide promotion");
-    load().await
+    load(next).await
+}
+
+async fn recover_selection(
+    state: &AppState,
+    channel_id: i64,
+    policy: &NativeTeletextRuntimePolicy,
+    cadence: Option<Duration>,
+    deadline: Instant,
+) -> Option<Arc<SelectedTeletextOutputCandidate>> {
+    let maximum = policy.design.max_serialized_bytes;
+    let guide = super::stream::ordinary_teletext::guide_runtime(state, policy);
+    // The very first segment has no cached projection. Anchor the
+    // handoff to the actual selection being recovered on every miss.
+    let observe = || {
+        observe_selected_teletext_output_with_guide(
+            &state.application,
+            channel_id,
+            guide.as_ref(),
+            maximum,
+        )
+    };
+    let initial = observe().await.ok()?;
+    let observed = initial
+        .guide_refresh
+        .as_ref()
+        .filter(|m| !m.revoked)
+        .map(|m| (m.seed.clone(), m.revision, m.refreshing));
+    let promoted = async {
+        let (seed, revision, refreshing) = observed?;
+        let next = observe().await.ok()?;
+        let metadata = next.guide_refresh.as_ref()?;
+        let changed = metadata.revision > revision
+            || (metadata.revision == revision && metadata.refreshing != refreshing);
+        (changed && metadata.seed == seed && !metadata.revoked).then_some(next)
+    };
+    let load = |selection| async {
+        Box::pin(load_observed_teletext_output(
+            &state.application,
+            channel_id,
+            policy.design,
+            policy.encoding.clone(),
+            deadline.into_std(),
+            guide.as_ref().zip(cadence),
+            selection,
+        ))
+        .await
+        .ok()
+        .flatten()
+    };
+    load_across_promotion(deadline, initial, load, promoted).await
 }
 
 impl HlsTeletextSessions {
@@ -204,50 +268,13 @@ impl HlsTeletextSessions {
             false
         };
         if !valid {
-            let guide = super::stream::ordinary_teletext::guide_runtime(state, &policy);
-            let previous = current
-                .as_ref()
-                .filter(|active| {
-                    active.policy == raw && active.candidate.channel_id() == channel.id
-                })
-                .and_then(|active| active.candidate.guide_refresh_confirmation());
-            let load = || async {
-                load_selected_teletext_output_candidate_with_guide(
-                    &state.application,
-                    channel.id,
-                    policy.design,
-                    policy.encoding.clone(),
-                    deadline.into_std(),
-                    guide.as_ref().zip(cadence),
-                )
-                .await
-                .ok()
-                .flatten()
-            };
-            let promoted = async {
-                let Some(previous) = previous else {
-                    return false;
-                };
-                let current = state
-                    .application
-                    .observe_current_guide_refresh(channel.id, previous.seed.role, maximum)
-                    .await;
-                matches!(current, Ok(Some(next)) if !next.revoked
-                    && next.seed == previous.seed
-                    && next.revision > previous.current_revision)
-            };
-            let candidate = load_across_promotion(deadline, load, promoted).await?;
+            let recovery = recover_selection(state, channel.id, &policy, cadence, deadline);
+            let candidate = timeout_at(deadline, recovery).await.ok()??;
             let mut mux = HlsTeletext::new(
                 Arc::clone(candidate.service()?),
                 policy.source.limits().elementary_pid,
             )?;
-            // Only a freshly authorized replacement can take over. A
-            // timed-out renderer may still own the old mux. Never wait for it.
-            if let Some(previous) = current.take() {
-                if let Ok(owned) = Arc::try_unwrap(previous.mux) {
-                    mux.continue_from(owned.into_inner().ok()?);
-                }
-            }
+            Projection::continue_counter(&mut mux, current.take())?;
             *current = Some(Projection {
                 policy: raw,
                 candidate,
@@ -284,16 +311,17 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn promotion_during_recovery_allows_one_new_authorization() {
+    async fn first_segment_recovers_the_observed_successor_without_a_cached_projection() {
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut attempts = 0;
         let result = load_across_promotion(
             deadline,
-            || {
+            41,
+            |revision| {
                 attempts += 1;
-                std::future::ready((attempts == 2).then_some(42))
+                std::future::ready((revision == 42).then_some(revision))
             },
-            std::future::ready(true),
+            std::future::ready(Some(42)),
         )
         .await;
         assert_eq!(result, Some(42));
@@ -308,11 +336,12 @@ mod tests {
             let mut attempts = 0;
             let result = load_across_promotion(
                 deadline,
-                || {
+                (),
+                |()| {
                     attempts += 1;
                     std::future::ready(None::<u8>)
                 },
-                std::future::ready(promoted),
+                std::future::ready(promoted.then_some(())),
             )
             .await;
             assert_eq!(result, None);
