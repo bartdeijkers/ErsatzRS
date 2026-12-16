@@ -37,6 +37,34 @@ struct Projection {
 }
 
 impl Projection {
+    async fn render(
+        &self,
+        state: &AppState,
+        number: &str,
+        producer: &Arc<dyn HlsSessionHandle>,
+        bytes: axum::body::Bytes,
+        deadline: Instant,
+    ) -> Option<Vec<u8>> {
+        let mux = Arc::clone(&self.mux);
+        let output = tokio::task::spawn_blocking(move || mux.lock().ok()?.render(&bytes))
+            .await
+            .ok()??;
+        if Instant::now() >= deadline
+            || self
+                .candidate
+                .next_transition()
+                .is_some_and(|t| Instant::now() >= t)
+            || !state
+                .hls_sessions
+                .try_get(number)
+                .await
+                .is_some_and(|owner| Arc::ptr_eq(&owner, producer))
+        {
+            return None;
+        }
+        Some(output)
+    }
+
     async fn authorized(
         &mut self,
         state: &AppState,
@@ -226,25 +254,10 @@ impl HlsTeletextSessions {
                 mux: Arc::new(std::sync::Mutex::new(mux)),
             });
         }
-        let active = current.as_ref()?;
-        let mux = Arc::clone(&active.mux);
-        let output = tokio::task::spawn_blocking(move || mux.lock().ok()?.render(&bytes))
+        current
+            .as_ref()?
+            .render(state, number, producer, bytes, deadline)
             .await
-            .ok()??;
-        if Instant::now() >= deadline
-            || active
-                .candidate
-                .next_transition()
-                .is_some_and(|t| Instant::now() >= t)
-            || !state
-                .hls_sessions
-                .try_get(number)
-                .await
-                .is_some_and(|owner| Arc::ptr_eq(&owner, producer))
-        {
-            return None;
-        }
-        Some(output)
     }
 
     pub(super) async fn serve(
