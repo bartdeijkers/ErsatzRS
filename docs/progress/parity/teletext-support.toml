@@ -4,6 +4,13 @@ rs_target  = '`crates/ersatzrs-domain`, `crates/ersatzrs-core`, `crates/ersatzrs
 status     = 'In progress'
 adr        = ['0120', '0121', '0122', '0123', '0124', '0126', '0127', '0133', '0134', '0140', '0150']
 summary = '''
+Public HLS Segmenter projects the selected service onto validated TS
+segments after native or Next production. Captured CBR and VBR segments
+retained all 38,361 audio/video packets and exposed DVB teletext in FFprobe.
+The Windows release check covers actual pages and decoded audio and video
+on HLS Segmenter, MPEG-TS Hybrid and MPEG-TS Legacy. Separate browser page
+controls and fMP4 carriage are outside this TS transport change.
+
 ADR 0150 adds fair retries, explicit review recovery and verified static
 fallback for mixed guides. See the Hybrid trial in TEST.md.
 

@@ -39,7 +39,10 @@ pub(super) fn view(
             "invalid" | "unreadable"
         )
         && !matches!(readiness.output_policy.as_str(), "invalid" | "unreadable");
-    let route_ready = matches!(readiness.route.as_str(), "legacy" | "hybrid-builtin");
+    let route_ready = matches!(
+        readiness.route.as_str(),
+        "legacy" | "hybrid-builtin" | "segmenter"
+    );
     let published = readiness.published_generation.is_some();
     let broadcast = readiness.delivering_outputs > 0;
     view! {
@@ -193,7 +196,11 @@ fn route(channel_id: i64, readiness: &TeletextReadinessData) -> AnyView {
             </p>
         }
     });
-    let fixes = (!matches!(readiness.route.as_str(), "legacy" | "hybrid-builtin")).then(|| {
+    let fixes = (!matches!(
+        readiness.route.as_str(),
+        "legacy" | "hybrid-builtin" | "segmenter"
+    ))
+    .then(|| {
         view! {
             <p class=style::help>
                 <a href=format!("/channels/{channel_id}")>{tr(TextKey::TeletextRouteFixChannel)}</a>

@@ -95,7 +95,7 @@ pub struct TeletextReadinessData {
     /// Named capacity profile when both settings equal it exactly.
     pub capacity_profile: Option<String>,
     pub profiles: Vec<TeletextCapacityProfileData>,
-    /// `legacy`, `hybrid-builtin`, `hybrid-script` or `hls`.
+    /// `legacy`, `hybrid-builtin`, `hybrid-script`, `segmenter` or `hls`.
     pub route: String,
     /// The global MPEG-TS script id that takes over muxing, when one is set.
     pub script: Option<String>,
@@ -566,7 +566,7 @@ async fn load_guide_selection(
 
 /// Classify the channel's MPEG-TS route for authored teletext.
 ///
-/// HLS playlists never carry the DVB teletext service; MPEG-TS (legacy concat)
+/// HLS Segmenter projects DVB pages into viewer TS files. MPEG-TS (legacy concat)
 /// uses the host mux; Hybrid uses the host wrapper unless a global MPEG-TS
 /// script owns the final mux, which the host cannot extend.
 pub(crate) fn teletext_output_route(
@@ -575,7 +575,8 @@ pub(crate) fn teletext_output_route(
     script: Option<&str>,
 ) -> &'static str {
     let hybrid = match streaming_mode {
-        2 | 4 => return "hls",
+        2 => return "hls",
+        4 => return "segmenter",
         // A Next channel's legacy transport request is served as Hybrid.
         1 => streaming_engine == 1,
         _ => true,

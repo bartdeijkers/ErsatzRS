@@ -266,6 +266,51 @@ async fn wrapper_playback_segments_for_handle(
     .unwrap_or(false)
 }
 
+fn programme_time(value: &str) -> Option<i64> {
+    // Native playlists use a numeric offset without a colon.
+    DateTime::parse_from_rfc3339(value)
+        .or_else(|_| DateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f%z"))
+        .ok()
+        .map(|time| time.timestamp_millis())
+}
+
+// FFmpeg starts three segments from the end of a live playlist. A cold
+// worker may already have encoded forty seconds ahead. Starting at that
+// future edge starves the copy wrapper until the presentation clock catches up.
+// Trim only complete future entries and leave the producer's timeline intact.
+fn viewer_playlist(playlist: &str, now: i64) -> &str {
+    let mut ends = Vec::new();
+    let mut current = 0;
+    let mut offset = 0;
+    let mut start = None;
+    for raw in playlist.split_inclusive(char::from(10)) {
+        offset += raw.len();
+        let line = raw.trim();
+        if let Some(value) = line.strip_prefix("#EXT-X-PROGRAM-DATE-TIME:") {
+            start = programme_time(value);
+        } else if line == "#EXT-X-ENDLIST" {
+            return playlist;
+        } else if !line.is_empty() && !line.starts_with('#') {
+            let Some(time) = start.take() else {
+                return playlist;
+            };
+            if !is_ts_segment(line) {
+                return playlist;
+            }
+            if time <= now {
+                current = ends.len();
+            }
+            ends.push(offset);
+        }
+    }
+    let count = current + MIN_STABLE_INITIAL_SEGMENT_COUNT;
+    if ends.len() > count {
+        &playlist[..ends[count - 1]]
+    } else {
+        playlist
+    }
+}
+
 fn wrapper_probe_segments(playlist: &str, minimum_segments: usize) -> Option<Vec<(&str, i64)>> {
     let mut segments = Vec::new();
     let mut pending_segment = false;
@@ -275,12 +320,7 @@ fn wrapper_probe_segments(playlist: &str, minimum_segments: usize) -> Option<Vec
             pending_segment = true;
             started_at = None;
         } else if let Some(value) = line.strip_prefix("#EXT-X-PROGRAM-DATE-TIME:") {
-            // Native playlists use a numeric offset without a colon; accept
-            // the equivalent RFC3339 form as well, without inventing a clock.
-            started_at = DateTime::parse_from_rfc3339(value)
-                .or_else(|_| DateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f%z"))
-                .ok()
-                .map(|time| time.timestamp_millis());
+            started_at = programme_time(value);
         } else if !line.is_empty() && !line.starts_with('#') && pending_segment {
             segments.push((line, started_at));
             pending_segment = false;
@@ -291,6 +331,8 @@ fn wrapper_probe_segments(playlist: &str, minimum_segments: usize) -> Option<Vec
     {
         return None;
     }
+    let visible = viewer_playlist(playlist, Utc::now().timestamp_millis());
+    segments.truncate(count_playlist_segments(visible));
     segments
         .into_iter()
         .rev()
@@ -1298,6 +1340,36 @@ async fn serve_hls_segmenter_playlist(
     hls_response(with_next_subtitles(body, channel, false, subtitles))
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub struct SegmentQuery {
+    #[serde(default)]
+    wrapper: bool,
+}
+
+fn is_ts_segment(name: &str) -> bool {
+    std::path::Path::new(name)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("ts"))
+}
+
+fn session_playlist(mut body: String, query: &SegmentQuery) -> Response {
+    body.truncate(viewer_playlist(&body, Utc::now().timestamp_millis()).len());
+    if !query.wrapper {
+        return hls_response(body);
+    }
+    // The final TS wrapper already owns authored output. Only its media
+    // requests bypass the per-file projection. Leave WebVTT and tags intact.
+    let mut raw = String::with_capacity(body.len());
+    for line in body.lines() {
+        raw.push_str(line);
+        if !line.starts_with('#') && is_ts_segment(line) {
+            raw.push_str("?wrapper=true");
+        }
+        raw.push(char::from(10));
+    }
+    hls_response(raw)
+}
+
 /// `GET /iptv/session/{number}/hls.m3u8` — trimmed variant playlist.
 ///
 /// Ports `IptvController.GetLivePlaylist`: the session worker owns the
@@ -1308,6 +1380,7 @@ async fn serve_hls_segmenter_playlist(
 pub async fn get_session_playlist(
     State(state): State<AppState>,
     Path(channel_number): Path<String>,
+    Query(query): Query<SegmentQuery>,
 ) -> Response {
     if channel_number == TRANSCODE_TROUBLESHOOTING_CHANNEL {
         return serve_troubleshooting_hls_file("live.m3u8").await;
@@ -1320,11 +1393,11 @@ pub async fn get_session_playlist(
         }
         let admission_status = handle.admission_status();
         return match handle.trim_playlist().await {
-            Some(playlist) => hls_response(playlist),
+            Some(playlist) => session_playlist(playlist, &query),
             None if admission_status == HlsAdmissionStatus::AtCapacity => {
                 let startup_timeout = load_segmenter_startup_timeout(&state).await;
                 match wait_for_capacity_playlist(handle, startup_timeout).await {
-                    Some(playlist) => hls_response(playlist),
+                    Some(playlist) => session_playlist(playlist, &query),
                     None => hls_at_capacity_response(),
                 }
             }
@@ -1496,6 +1569,7 @@ pub async fn get_preview_session_segment(
         preview_hls_working_dir(&channel_number).join(&filename),
         &channel_number,
         &filename,
+        None,
     )
     .await
 }
@@ -1503,6 +1577,7 @@ pub async fn get_preview_session_segment(
 pub async fn get_session_segment(
     State(state): State<AppState>,
     Path((channel_number, filename)): Path<(String, String)>,
+    Query(query): Query<SegmentQuery>,
 ) -> Response {
     if channel_number != TRANSCODE_TROUBLESHOOTING_CHANNEL
         && !is_safe_channel_number_path_component(&channel_number)
@@ -1528,7 +1603,11 @@ pub async fn get_session_segment(
         .join("ersatzrs-hls")
         .join(&channel_number)
         .join(&filename);
-    let response = serve_hls_segment_file(path, &channel_number, &filename).await;
+    let viewer = producer
+        .as_ref()
+        .filter(|_| !query.wrapper && is_ts_segment(&filename))
+        .map(|producer| (&state, producer));
+    let response = serve_hls_segment_file(path, &channel_number, &filename, viewer).await;
     if let (Some(producer), Some(receipt)) = (producer, receipt) {
         if response.status().is_success()
             && state
@@ -1547,9 +1626,19 @@ async fn serve_hls_segment_file(
     path: std::path::PathBuf,
     channel_number: &str,
     filename: &str,
+    viewer: Option<(&AppState, &Arc<dyn HlsSessionHandle>)>,
 ) -> Response {
     match tokio::fs::read(path).await {
         Ok(body) => {
+            let body = axum::body::Bytes::from(body);
+            let body = if let Some((state, producer)) = viewer {
+                state
+                    .hls_teletext
+                    .serve(state, channel_number, producer, body)
+                    .await
+            } else {
+                body
+            };
             let mut response = body.into_response();
             match std::path::Path::new(&filename)
                 .extension()
@@ -1697,6 +1786,58 @@ mod tests {
     use std::fmt::Write as _;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Mutex;
+
+    #[test]
+    fn cold_start_uses_air_time_instead_of_the_worker_lookahead() {
+        let mut list = String::from(
+            "#EXTM3U
+#EXT-X-MEDIA-SEQUENCE:41
+",
+        );
+        for i in 0..10 {
+            writeln!(
+                list,
+                "#EXTINF:4.0,
+#EXT-X-PROGRAM-DATE-TIME:2026-01-01T00:00:{:02}+0000
+live{}.ts",
+                i * 4,
+                i + 41
+            )
+            .unwrap();
+        }
+        let start = programme_time("2026-01-01T00:00:00Z").unwrap();
+        assert_eq!(count_playlist_segments(viewer_playlist(&list, start)), 3);
+        let visible = viewer_playlist(&list, start + 8_100);
+        assert!(visible.ends_with(
+            "live45.ts
+"
+        ));
+        assert_eq!(count_playlist_segments(visible), 5);
+        assert_eq!(viewer_playlist(&list, start + 40_000), list);
+        let unknown = list.replace("PROGRAM-DATE-TIME", "OTHER");
+        assert_eq!(viewer_playlist(&unknown, start), unknown);
+    }
+
+    #[tokio::test]
+    async fn wrapper_reads_raw_ts_and_preserves_other_renditions() {
+        let playlist = "#EXTM3U
+#EXTINF:4.0,
+live000003.ts
+captions.vtt
+";
+        for wrapper in [false, true] {
+            let response = session_playlist(playlist.to_owned(), &SegmentQuery { wrapper });
+            let body = axum::body::to_bytes(response.into_body(), 512)
+                .await
+                .unwrap();
+            let expected = if wrapper {
+                playlist.replace("live000003.ts", "live000003.ts?wrapper=true")
+            } else {
+                playlist.to_owned()
+            };
+            assert_eq!(body.as_ref(), expected.as_bytes());
+        }
+    }
 
     #[test]
     fn hybrid_existing_session_requires_a_live_producer_not_cached_slate_readiness() {
@@ -2602,7 +2743,7 @@ mod tests {
         tokio::fs::write(&path, "WEBVTT\n\n00:00.000 --> 00:01.000\nSynthetic cue\n")
             .await
             .unwrap();
-        let response = serve_hls_segment_file(path, "1", "live000001.vtt").await;
+        let response = serve_hls_segment_file(path, "1", "live000001.vtt", None).await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
             response.headers()[header::CONTENT_TYPE],
@@ -2852,7 +2993,12 @@ mod tests {
         assert!(text.contains("/iptv/session/1/hls.m3u8"));
         assert!(text.contains("TYPE=SUBTITLES"));
         assert!(!text.contains("access_token="));
-        let variant = get_session_playlist(State(state.clone()), Path("1".into())).await;
+        let variant = get_session_playlist(
+            State(state.clone()),
+            Path("1".into()),
+            Query(SegmentQuery::default()),
+        )
+        .await;
         assert_eq!(variant.status(), StatusCode::OK);
         let body = axum::body::to_bytes(variant.into_body(), 64 * 1024)
             .await
@@ -2920,7 +3066,12 @@ mod tests {
         assert!(text.contains("SUBTITLES=\"subs\""));
         assert_hls_urls_omit_tokens(&state).await;
         assert_requested_next_master_rendition(&state, &query).await;
-        let variant = get_session_playlist(State(state.clone()), Path("1".into())).await;
+        let variant = get_session_playlist(
+            State(state.clone()),
+            Path("1".into()),
+            Query(SegmentQuery::default()),
+        )
+        .await;
         assert_eq!(variant.status(), StatusCode::OK);
         let body = axum::body::to_bytes(variant.into_body(), 64 * 1024)
             .await

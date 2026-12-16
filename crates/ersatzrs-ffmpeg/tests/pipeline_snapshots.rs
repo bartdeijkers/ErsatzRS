@@ -61,6 +61,26 @@ fn alternate_ac3_tracks_preserve_selection_filters_and_language() {
 }
 
 #[test]
+fn seeking_mixed_tracks_scopes_decoders_and_budgets_every_output() {
+    let desired = DesiredVideoState::h264_1080p();
+    let mut ac3 = SourceAudioStream::new(SourceAudioCodec::Ac3).with_index(4);
+    ac3.channels = Some(6);
+    let mut request = h264_request(desired).with_source_audio_streams(vec![
+        SourceAudioStream::new(SourceAudioCodec::Dts).with_index(1),
+        ac3,
+        SourceAudioStream::new(SourceAudioCodec::Aac).with_index(5),
+    ]);
+    request.include_alternate_audio("/media/movie.mkv");
+    request.state.start = Some(Duration::from_secs(90));
+    let pipeline = SoftwarePipelineBuilder.build(request.clone());
+    let argv = pipeline.command(&request.inputs).arguments.join(" ");
+    assert!(argv.contains("-c:1 dts -core_only:1 true"));
+    assert!(argv.contains("-c:4 ac3 -downmix:4 stereo"));
+    assert!(argv.contains("-muxrate 10291200"));
+    insta::assert_snapshot!(argv);
+}
+
+#[test]
 fn embedded_teletext_copy_uses_the_video_demuxer_in_native_mpegts_segments() {
     let mut desired = DesiredVideoState::h264_1080p();
     desired.frame_rate = None;

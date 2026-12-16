@@ -12,6 +12,7 @@ pub(crate) async fn require_streaming_available(
 }
 pub mod guide;
 pub mod hls;
+pub(crate) mod hls_teletext;
 pub mod identifier;
 pub(crate) mod legacy_wrapper_admission;
 pub mod logos;

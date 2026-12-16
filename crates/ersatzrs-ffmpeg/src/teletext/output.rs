@@ -1575,6 +1575,13 @@ impl TeletextOutputGate {
         self.buffer.as_mut().ok_or(TeletextOutputError::Closed)
     }
 
+    /// Retire the authored service when a host source read expires between
+    /// acknowledged windows. Unlike a failed buffer, all unexposed bytes are
+    /// still available. Pending writes must never be replayed.
+    pub fn expire_source_read(&mut self) {
+        let _: Result<(), _> = self.fence(Err(TeletextOutputError::Deadline));
+    }
+
     fn fence<T>(
         &mut self,
         result: Result<T, TeletextOutputError>,

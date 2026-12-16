@@ -23,7 +23,7 @@ mod source_teletext;
 mod source_caption_recovery;
 
 #[path = "stream_ordinary_teletext.rs"]
-mod ordinary_teletext;
+pub(super) mod ordinary_teletext;
 
 // POSIX process fixtures complement, but do not replace, native Windows acceptance.
 #[cfg(all(test, unix))]
@@ -3398,10 +3398,10 @@ async fn serve_segmenter_wrapper_stream(
             Err(response) => return response,
         };
     let aac_latm_audio = playback_profile.profile.audio_format == FFmpegProfileAudioFormat::AacLatm;
-    let hls_url =
-        build_segmenter_wrapper_hls_url(*streaming_addr, &channel.number, channel.streaming_engine);
+    let hls_url = build_segmenter_wrapper_hls_url(*streaming_addr, &channel.number);
     let metadata = channel_stream_metadata(channel);
-    let wrapper_muxrate_bps = mpeg_ts_wrapper_muxrate_bps(&playback_profile);
+    let wrapper_muxrate_bps =
+        segmenter_wrapper_muxrate(state, channel, &playback_profile, startup_deadline).await;
     let (command, cleanup_paths) = match segmenter_wrapper_command(
         state,
         channel,
@@ -4222,17 +4222,10 @@ fn build_owned_legacy_concat_url(
     )
 }
 
-fn build_segmenter_wrapper_hls_url(
-    address: std::net::SocketAddr,
-    channel_number: &str,
-    engine: ersatzrs_domain::StreamingEngine,
-) -> String {
-    // ADR 0099: live WebVTT in a master stalls FFmpeg's MPEG-TS copy wrapper.
-    // Converted text stays on HLS; this already-started session carries video/audio.
-    if engine == ersatzrs_domain::StreamingEngine::Next {
-        return format!("http://{address}/iptv/session/{channel_number}/hls.m3u8");
-    }
-    format!("http://{address}/iptv/channel/{channel_number}.m3u8?mode=segmenter")
+fn build_segmenter_wrapper_hls_url(address: std::net::SocketAddr, channel_number: &str) -> String {
+    // The worker is started before the wrapper. Read its media playlist
+    // directly to avoid WebVTT stalls (ADR 0099) and duplicate authored PIDs.
+    format!("http://{address}/iptv/session/{channel_number}/hls.m3u8?wrapper=true")
 }
 
 fn channel_stream_metadata(channel: &Channel) -> OutputMetadata {
@@ -4457,9 +4450,43 @@ fn mpeg_ts_capacity_slate_dir(channel_id: i64) -> PathBuf {
         .join(format!("request-{request_id}"))
 }
 
+// The native HLS worker can publish every local audio track. The copy
+// wrapper must reserve transport bandwidth for them before sealing its argv.
+async fn segmenter_wrapper_muxrate(
+    state: &AppState,
+    channel: &Channel,
+    profile: &PlaybackProfile,
+    deadline: tokio::time::Instant,
+) -> i64 {
+    let tracks = async {
+        if channel.streaming_engine != ersatzrs_domain::StreamingEngine::Legacy {
+            return None;
+        }
+        state
+            .repositories
+            .playout
+            .native_hls_audio_tracks(channel.id, Utc::now())
+            .await
+            .ok()
+    };
+    let limit = deadline.min(tokio::time::Instant::now() + Duration::from_millis(500));
+    let count = tokio::time::timeout_at(limit, tracks)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(1);
+    wrapper_rate_for_tracks(profile, count)
+}
+
 fn mpeg_ts_wrapper_muxrate_bps(playback_profile: &PlaybackProfile) -> i64 {
+    wrapper_rate_for_tracks(playback_profile, 1)
+}
+
+fn wrapper_rate_for_tracks(playback_profile: &PlaybackProfile, count: u32) -> i64 {
     let video_kbps = u32::try_from(playback_profile.profile.video_bitrate).ok();
-    let audio_kbps = u32::try_from(playback_profile.profile.audio_bitrate).ok();
+    let audio_kbps = u32::try_from(playback_profile.profile.audio_bitrate)
+        .ok()
+        .map(|rate| rate.saturating_mul(count.max(1)));
     MpegTsMuxingOptions::from_bitrates(video_kbps, audio_kbps).muxrate_bps
 }
 
@@ -9488,32 +9515,11 @@ mod tests {
     }
 
     #[test]
-    fn segmenter_wrapper_url_uses_only_the_mode_query() {
+    fn segmenter_wrapper_uses_unmodified_media_playlist_without_webvtt() {
+        let url = build_segmenter_wrapper_hls_url("127.0.0.1:8409".parse().unwrap(), "7");
         assert_eq!(
-            build_segmenter_wrapper_hls_url(
-                "127.0.0.1:8409".parse().unwrap(),
-                "7",
-                ersatzrs_domain::StreamingEngine::Legacy,
-            ),
-            "http://127.0.0.1:8409/iptv/channel/7.m3u8?mode=segmenter"
-        );
-    }
-
-    #[test]
-    fn next_segmenter_wrapper_uses_authenticated_media_playlist_without_webvtt() {
-        let url = build_segmenter_wrapper_hls_url(
-            "127.0.0.1:8409".parse().unwrap(),
-            "7",
-            ersatzrs_domain::StreamingEngine::Next,
-        );
-        assert_eq!(url, "http://127.0.0.1:8409/iptv/session/7/hls.m3u8");
-        assert_eq!(
-            build_segmenter_wrapper_hls_url(
-                "127.0.0.1:8409".parse().unwrap(),
-                "7",
-                ersatzrs_domain::StreamingEngine::Next,
-            ),
-            "http://127.0.0.1:8409/iptv/session/7/hls.m3u8"
+            url,
+            "http://127.0.0.1:8409/iptv/session/7/hls.m3u8?wrapper=true"
         );
         // Preserve every in-band stream; only the HLS-only WebVTT rendition is absent.
         let command =
@@ -9528,6 +9534,7 @@ mod tests {
     fn mpeg_ts_wrapper_muxrate_uses_profile_bandwidth_overhead() {
         let mut profile = playback_profile();
         assert_eq!(mpeg_ts_wrapper_muxrate_bps(&profile), 9_830_400);
+        assert_eq!(wrapper_rate_for_tracks(&profile, 3), 10_291_200);
 
         profile.profile.video_bitrate = 0;
         profile.profile.audio_bitrate = 0;

@@ -38,6 +38,26 @@ use super::common::{
 pub struct SqlitePlayoutRepository(pub Pool<crate::db::Db>);
 
 impl SqlitePlayoutRepository {
+    /// Estimate the native segmenter's local audio fan-out without opening
+    /// media, starting remote providers or changing the selected language.
+    /// # Errors
+    /// Propagates repository errors for the active item or its audio metadata.
+    pub async fn native_hls_audio_tracks(
+        &self,
+        channel_id: EntityId,
+        now: DateTime<Utc>,
+    ) -> Result<u32> {
+        let Some(item) = self.active_playback(channel_id, now).await? else {
+            return Ok(1);
+        };
+        if item.has_pinned_stream_selection || item.remote.is_some() {
+            return Ok(1);
+        }
+        let audio =
+            crate::playback::load_source_audio_streams(&self.0, item.media_version_id).await?;
+        Ok(u32::try_from(audio.len()).unwrap_or(u32::MAX).max(1))
+    }
+
     pub(crate) const PRESERVATION_PUBLICATION_OPERATION: &'static str =
         "playout programme-boundary publication";
 }
