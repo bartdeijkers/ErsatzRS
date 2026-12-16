@@ -25,6 +25,11 @@ release section when tagging a release.
 
 ### Fixed
 
+- Teletext guides refresh after the page language changes. During a guide
+  outage, published static pages stay available with shortcuts to missing
+  pages temporarily disabled. Tuning in during a refresh can wait for the
+  busy worker within the existing startup deadline.
+
 - An eligible jukebox request can now play before an earlier request that
   is waiting for its cooldown, even if the earlier request already has an
   estimated airtime. The planner keeps buffered clips in place and updates

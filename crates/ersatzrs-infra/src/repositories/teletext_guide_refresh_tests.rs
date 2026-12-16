@@ -1328,3 +1328,43 @@ async fn refresh_static_confirmation_checks_current_origin_switch_and_revocation
         M::Rejected(_)
     ));
 }
+
+#[tokio::test]
+async fn refresh_follows_current_page_language_and_fences_a_second_change() {
+    let (fixture, repo, save) = seeded().await;
+    let port = repo.guide_refresh().unwrap();
+    let seed = base_current(port).await.seed;
+    let now = save.qualification.valid_until + ElapsedDuration::seconds(1);
+    let claim = claim_at(port, seed.id, now).await;
+    let original = unchanged_manual(&repo).await;
+    let language = |locale: &'static str| {
+        sqlx::query(
+            r#"INSERT INTO "ConfigElement" ("Key","Value") VALUES ('pages.language',?)
+            ON CONFLICT("Key") DO UPDATE SET "Value"=excluded."Value""#,
+        )
+        .bind(locale)
+    };
+    language("nl").execute(&repo.0).await.unwrap();
+    let mut candidate = candidate_at(&fixture, now).await;
+    candidate.snapshot.qualification.source.locale = "nl".into();
+    language("de").execute(&repo.0).await.unwrap();
+    assert!(matches!(
+        port.complete(&claim, &candidate, now, &check(), MAXIMUM)
+            .await
+            .unwrap(),
+        M::Rejected(R::Publication(P::GuideChanged))
+    ));
+    assert!(base_current(port).await.runtime.is_none());
+    let mut current = candidate_at(&fixture, now).await;
+    current.snapshot.qualification.source.locale = "de".into();
+    let M::Accepted(snapshot) = port
+        .complete(&claim, &current, now, &check(), MAXIMUM)
+        .await
+        .unwrap()
+    else {
+        panic!("current locale must replace the runtime without manual republication")
+    };
+    assert_eq!(snapshot.saved.qualification.source.locale, "de");
+    assert_eq!(base_current(port).await.seed, seed);
+    assert_eq!(unchanged_manual(&repo).await, original);
+}

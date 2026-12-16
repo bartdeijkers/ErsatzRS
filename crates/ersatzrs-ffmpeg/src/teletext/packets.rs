@@ -321,6 +321,39 @@ fn editorial_links(
     Ok(data)
 }
 
+/// X/27/0, when present, immediately follows the page header. An empty
+/// link set omits the packet entirely. Preserve the CRC, control byte,
+/// positions and targets of retained keys, and every other packet.
+pub(super) fn matches_with_links_removed(
+    magazine: u8,
+    candidate: &[[u8; 46]],
+    original: &[[u8; 46]],
+) -> bool {
+    if candidate == original {
+        return true;
+    }
+    let h = |n| hamming_8_4(n).reverse_bits();
+    let editorial = |unit: &[u8; 46]| unit[4..7] == [h(magazine | 8), h(27 >> 1), h(0)];
+    let ([header, tail @ ..], [old_header, links, rest @ ..]) = (candidate, original) else {
+        return false;
+    };
+    if header != old_header || !editorial(links) {
+        return false;
+    }
+    if tail == rest {
+        return true;
+    }
+    let [new, body @ ..] = tail else { return false };
+    let unused = [15, 15, 15, 7, 15, 3].map(h);
+    body == rest
+        && new[..7] == links[..7]
+        && new[43..] == links[43..]
+        && new[7..43]
+            .chunks_exact(6)
+            .zip(links[7..43].chunks_exact(6))
+            .all(|(slot, old)| slot == old || slot == unused)
+}
+
 // EN 300 706 9.6.1: Fibonacci register stages 7,9,12,16, zero seed;
 // 24 header bytes + 25*40 body bytes, MSB first, including odd parity.
 fn page_crc(rows: &[[u8; 40]; TELETEXT_ROWS]) -> u16 {

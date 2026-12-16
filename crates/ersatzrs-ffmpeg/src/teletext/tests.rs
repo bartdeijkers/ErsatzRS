@@ -44,6 +44,38 @@ fn packet(page: &EncodedTeletextPage, number: u8) -> &[u8; 46] {
 }
 
 #[test]
+fn independent_pages_allow_only_removal_of_editorial_shortcuts() {
+    let mut draft = page(100);
+    let link = |role, target| TeletextNavigationLink {
+        role,
+        target: TeletextNavigationTarget {
+            page: TeletextPageNumber::new(target).unwrap(),
+            subcode: None,
+        },
+    };
+    draft.navigation = vec![
+        link(TeletextNavigationRole::Red, 101),
+        link(TeletextNavigationRole::Cyan, 200),
+    ];
+    let original = encode(&draft).unwrap();
+    let matches =
+        |units: &[[u8; 46]]| packets::matches_with_links_removed(1, units, original.data_units());
+    draft.navigation.pop();
+    let reduced = encode(&draft).unwrap();
+    assert!(matches(reduced.data_units()));
+    let mut changed = reduced.data_units().to_vec();
+    changed[1][45] ^= 1;
+    assert!(!matches(&changed));
+    draft.navigation[0] = link(TeletextNavigationRole::Red, 102);
+    assert!(!matches(encode(&draft).unwrap().data_units()));
+    draft.navigation.clear();
+    let mut bare = encode(&draft).unwrap().data_units().to_vec();
+    assert!(matches(&bare));
+    bare[1][9] ^= 1;
+    assert!(!matches(&bare));
+}
+
+#[test]
 fn protection_matches_normative_vectors_and_odd_parity() {
     let reference = [
         0x15, 0x02, 0x49, 0x5e, 0x64, 0x73, 0x38, 0x2f, 0xd0, 0xc7, 0x8c, 0x9b, 0xa1, 0xb6, 0xfd,
