@@ -803,42 +803,66 @@ pub(crate) async fn load_selected_teletext_output_candidate_with_guide(
             budget.max_serialized_bytes,
         )
         .await?;
-        if observation.generation.is_none() {
-            return Ok(None);
-        }
-        if let Some(metadata) = &observation.guide_refresh {
-            let (runtime, cadence) = live.ok_or(SelectedTeletextReadFailure)?;
-            return load_guide_refresh_output(
-                application,
-                channel_id,
-                metadata,
-                runtime,
-                budget,
-                encoding,
-                deadline,
-                observation.next_transition,
-                true,
-                // Wait only on occupied capacity and keep the original startup
-                // or recovery deadline. The final confirmation still runs.
-                Some(cadence),
-            )
-            .await;
-        }
-        load_historical_selected_output(
+        Box::pin(load_observed_teletext_output(
             application,
             channel_id,
             budget,
             encoding,
             deadline,
-            guide,
+            live,
             observation,
-        )
+        ))
         .await
     };
     match tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), Box::pin(work)).await {
         Ok(result) if Instant::now() < deadline => result,
         _ => Err(SelectedTeletextReadFailure),
     }
+}
+
+/// Recover exactly the observed selection, including the final authority
+/// check. The caller wraps observation and recovery in one timeout.
+pub(super) async fn load_observed_teletext_output(
+    application: &ApplicationServices,
+    channel_id: i64,
+    budget: TeletextDesignDocumentBudget,
+    encoding: TeletextChannelDocumentEncodingPolicy,
+    deadline: Instant,
+    live: Option<(&GuideRuntime, Duration)>,
+    observation: SelectedTeletextObservation,
+) -> Result<Option<Arc<SelectedTeletextOutputCandidate>>, SelectedTeletextReadFailure> {
+    let guide = live.map(|(runtime, _)| runtime);
+    if observation.generation.is_none() {
+        return Ok(None);
+    }
+    if let Some(metadata) = &observation.guide_refresh {
+        let (runtime, cadence) = live.ok_or(SelectedTeletextReadFailure)?;
+        return load_guide_refresh_output(
+            application,
+            channel_id,
+            metadata,
+            runtime,
+            budget,
+            encoding,
+            deadline,
+            observation.next_transition,
+            true,
+            // Wait only on occupied capacity and keep the original startup
+            // or recovery deadline. The final confirmation still runs.
+            Some(cadence),
+        )
+        .await;
+    }
+    load_historical_selected_output(
+        application,
+        channel_id,
+        budget,
+        encoding,
+        deadline,
+        guide,
+        observation,
+    )
+    .await
 }
 
 async fn load_historical_selected_output(

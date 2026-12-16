@@ -29,7 +29,7 @@ release section when tagging a release.
   segments on native and Next channels. Guide updates preserve the teletext
   packet counter within the session. If the guide changes while a segment
   is being prepared, HLS rechecks the replacement within the original time
-  limit. The built-in MPEG-TS wrapper reads
+  limit, including when a viewer first tunes in. The built-in MPEG-TS wrapper reads
   the original media and adds the service once on its final output.
 - Live playlists now start near the scheduled programme time even when
   encoding runs ahead. A source-read timeout between delivered teletext
