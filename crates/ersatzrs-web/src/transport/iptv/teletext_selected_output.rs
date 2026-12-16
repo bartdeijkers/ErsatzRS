@@ -956,10 +956,10 @@ async fn load_guide_refresh_output(
             tracing::debug!(%error, "guide output recovery admission failed");
             SelectedTeletextReadFailure
         })?;
-    // The worker we waited for may have promoted a new snapshot. Re-read
-    // that same publication under the guard, never a different seed or scope.
+    // A refresh can start and finish while waiting, even if the original
+    // observation was idle. Re-read only the same publication under the guard.
     let settled;
-    let metadata = if metadata.refreshing && wait_cadence.is_some() {
+    let metadata = if confirm && wait_cadence.is_some() {
         settled = application
             .observe_current_guide_refresh(
                 channel_id,

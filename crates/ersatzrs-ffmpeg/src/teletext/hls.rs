@@ -42,6 +42,15 @@ impl HlsTeletext {
         })
     }
 
+    /// Preserve the transport counter across a publication change in the
+    /// same producer. Never carry old pages or cached segments into the new
+    /// service, even when both services use the same PID and PCR.
+    pub fn continue_from(&mut self, previous: Self) {
+        if self.packetizer.pid() == previous.packetizer.pid() {
+            self.packetizer = previous.packetizer;
+        }
+    }
+
     /// Build a complete viewer segment or leave the original media available.
     /// No source bytes are changed in place. Validate the entire source before
     /// consuming a batch or exposing an amended programme map.

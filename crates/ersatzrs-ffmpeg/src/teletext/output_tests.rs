@@ -830,3 +830,27 @@ fn hls_teletext_preserves_media_without_stuffing_and_rejects_late_collision() {
     assert!(mux.render(&bytes(&input)).is_none());
     assert!(mux.render(&original[1..]).is_none());
 }
+
+#[test]
+fn hls_guide_replacement_keeps_pid_continuity_without_replaying_cached_packets() {
+    use crate::teletext::{authored_service_tests::candidate, HlsTeletext};
+    let mut previous = HlsTeletext::new(Arc::new(candidate()), 512).unwrap();
+    let input = bytes(&source(200));
+    let counters = |segment: &[u8]| {
+        segment
+            .as_chunks::<188>()
+            .0
+            .iter()
+            .filter(|packet| u16::from(Packet::new(*packet).pid()) == 512)
+            .map(|packet| packet[3] & 15)
+            .collect::<Vec<_>>()
+    };
+    let before = counters(&previous.render(&input).unwrap());
+    let mut next = HlsTeletext::new(Arc::new(candidate()), 512).unwrap();
+    next.continue_from(previous);
+    let after = counters(&next.render(&input).unwrap());
+    let expected = (before.last().unwrap() + 1) & 15;
+    assert_ne!(expected, 0, "fixture must detect a reset");
+    assert_eq!(after[0], expected);
+    assert_eq!(counters(&next.render(&input).unwrap()), after);
+}

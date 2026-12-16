@@ -108,7 +108,6 @@ impl HlsTeletextSessions {
             false
         };
         if !valid {
-            *current = None;
             let guide = super::stream::ordinary_teletext::guide_runtime(state, &policy);
             let candidate = load_selected_teletext_output_candidate_with_guide(
                 &state.application,
@@ -120,10 +119,17 @@ impl HlsTeletextSessions {
             )
             .await
             .ok()??;
-            let mux = HlsTeletext::new(
+            let mut mux = HlsTeletext::new(
                 Arc::clone(candidate.service()?),
                 policy.source.limits().elementary_pid,
             )?;
+            // Only a freshly authorized replacement can take over. A
+            // timed-out renderer may still own the old mux. Never wait for it.
+            if let Some(previous) = current.take() {
+                if let Ok(owned) = Arc::try_unwrap(previous.mux) {
+                    mux.continue_from(owned.into_inner().ok()?);
+                }
+            }
             *current = Some(Projection {
                 policy: raw,
                 candidate,
