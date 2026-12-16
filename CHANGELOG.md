@@ -92,6 +92,10 @@ release section when tagging a release.
   built-in scripts are updated at startup.
 ### Changed
 
+- Updated Rust dependencies for scheduling, process management and validation,
+  along with the GitHub Actions for auditing Next and creating releases.
+  Schedule validation now uses the matching jsonschema 0.66.1 packages.
+
 - **Allow B-Frames** is now on by default for new FFmpeg profiles, and the
   upgrade turns it on for existing profiles, as ErsatzTV does. The Native
   engine then lets the encoder use B-frames; uncheck the option for decoders
