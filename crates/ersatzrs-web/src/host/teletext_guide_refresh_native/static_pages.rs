@@ -1,4 +1,4 @@
-//! ADR 0150. Derive a closed set of unchanged host pages from a verified artifact.
+//! ADR 0150. Derive independent host pages from a verified artifact.
 use super::{
     teletext_work, GuideRefreshNativeError as Error, GuideRefreshReloadContext,
     NativeGuideRuntimeOutput, TeletextGuideRefreshStatus,
@@ -42,36 +42,28 @@ impl NativeGuideRuntimeOutput {
     }
 }
 
-/// A logical page owns its entire subpage rotation. Remove dependencies to
-/// a fixed point, preserving valid cycles and exact FLOF targets unchanged.
+/// Keep complete static rotations. Navigation is optional and cannot give
+/// a missing producer veto power over the host pages pointing to it.
 fn independent(wire: &mut TeletextCustomPagesWire) {
-    let mut excluded = BTreeSet::new();
-    for page in &wire.pages {
-        if !page.dynamic_fields.is_empty() {
-            excluded.insert(page.page);
-        }
-    }
-    loop {
-        wire.pages.retain(|p| !excluded.contains(&p.page));
-        let present: BTreeSet<_> = wire.pages.iter().map(|p| (p.page, p.subcode)).collect();
-        let previous = excluded.len();
-        for page in &wire.pages {
-            if page.channel_links.iter().any(|link| {
-                let target = link.target.page.get();
-                match link.target.subcode {
-                    Some(code) => !present.contains(&(target, code.get())),
-                    None => present
-                        .range((target, 0)..=(target, u16::MAX))
-                        .next()
-                        .is_none(),
-                }
-            }) {
-                excluded.insert(page.page);
+    let dynamic: BTreeSet<_> = wire
+        .pages
+        .iter()
+        .filter(|page| !page.dynamic_fields.is_empty())
+        .map(|page| page.page)
+        .collect();
+    wire.pages.retain(|page| !dynamic.contains(&page.page));
+    let present: BTreeSet<_> = wire.pages.iter().map(|p| (p.page, p.subcode)).collect();
+    for page in &mut wire.pages {
+        page.channel_links.retain(|link| {
+            let target = link.target.page.get();
+            match link.target.subcode {
+                Some(code) => present.contains(&(target, code.get())),
+                None => present
+                    .range((target, 0)..=(target, u16::MAX))
+                    .next()
+                    .is_some(),
             }
-        }
-        if excluded.len() == previous {
-            break;
-        }
+        });
     }
 }
 
@@ -113,15 +105,15 @@ fn compile(
     .encoded
     .ok_or(Error::NeedsReview)?
     .with_resource_lifecycle_variants(deadline)?;
-    // Reject any unrepresented editorial effect, changed navigation, magazine
+    // Reject any unrepresented editorial effect, retargeted navigation, magazine
     // dependency or resource rather than silently publishing different packets.
     if service.magazine_units() != root.magazine_units()
         || !service.pages().iter().all(|page| {
             page.resource_header().is_none()
-                && root.pages().iter().any(|original| {
-                    original.inventory_record() == page.inventory_record()
-                        && original.data_units() == page.data_units()
-                })
+                && root
+                    .pages()
+                    .iter()
+                    .any(|original| page.matches_with_links_removed(original))
         })
     {
         return Err(Error::NeedsReview);
@@ -140,7 +132,7 @@ mod tests {
     };
 
     #[test]
-    fn fallback_retains_closed_links_and_excludes_whole_dynamic_cycles_and_dangling_flof() {
+    fn outage_keeps_static_pages_and_suppresses_only_unavailable_targets() {
         let page = |page, subcode, target: Option<u16>| TeletextCustomPageWire {
             element_id: 1,
             element_revision: 1,
@@ -184,11 +176,20 @@ mod tests {
                 page(105, 0, Some(200)),
             ],
         };
-        let original = wire.pages[..2].to_vec();
+        let mut exact = page(106, 0, Some(101));
+        exact.channel_links[0].target.subcode =
+            Some(ersatzrs_domain::TeletextSubcode::new(1).unwrap());
+        wire.pages.push(exact);
+        let mut expected = wire.pages.clone();
+        expected.retain(|p| p.page != 102);
+        for p in &mut expected {
+            if matches!(p.page, 103 | 105 | 106) {
+                p.channel_links.clear();
+            }
+        }
         independent(&mut wire);
-        assert_eq!(wire.pages, original);
-        wire.pages.remove(0);
+        assert_eq!(wire.pages, expected);
         independent(&mut wire);
-        assert!(wire.pages.is_empty());
+        assert_eq!(wire.pages, expected);
     }
 }

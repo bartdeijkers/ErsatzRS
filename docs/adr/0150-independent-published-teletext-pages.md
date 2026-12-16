@@ -30,12 +30,17 @@ and 15 minutes from the first failure. Never renew it on retry or recheck.
   membership from that original for both base and effective selections.
   Never consult later assignments as a source of page content.
 * Exclude an entire page rotation when any subpage contains dynamic fields.
-  Repeatedly exclude pages whose navigation would leave the remaining set,
-  including exact subpage targets. Do not repair links or invent guide pages.
+  As of 2026-12-16, remove unavailable navigation targets from the temporary
+  service only. A shortcut to a missing page or exact subpage cannot withdraw
+  an otherwise independent page. Preserve each remaining key and destination.
+  The next full service restores the original navigation without writing the
+  temporary version to storage.
 * Select the original entry if retained, then page 100, then the lowest
   address. Validate, compose and encode the remaining service with the native
-  limits and lifecycle checks. Require identical per-page units and inventory
-  and compatible magazine data. A mismatch fails closed. Keep all stored
+  limits and lifecycle checks. Require identical inventory records for retained
+  pages, matching magazine data and identical units except for X/27/0. Only
+  clearing individual shortcuts to the unused value or omitting the empty
+  links packet is permitted. A mismatch fails closed. Keep all stored
   designs, overrides, resource definitions and publication pointers intact.
 * Confirm the same seed, current revision, snapshot, selection, enabled
   channel and publication again in storage. Static confirmation carries no
@@ -56,6 +61,12 @@ and 15 minutes from the first failure. Never renew it on retry or recheck.
   review. Never infer the historical reason from a review flag. An explicit
   operator recheck queues a single version-checked attempt through the
   normal worker. Keep the last failure time nullable on upgrade.
+
+A new automatic capture follows the current supported page language. The host
+validates that locale against the captured inputs. The transaction verifies
+the context digest including the language setting again before promotion.
+The original ordered channel selection and time zone remain fixed. A language
+change during preparation still invalidates that attempt.
 
 ## Consequences
 

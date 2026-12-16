@@ -58,7 +58,7 @@ pub(super) async fn recover_optional_output(
                 policy.design,
                 policy.encoding,
                 bounded_deadline.into_std(),
-                Some(guide),
+                Some((guide, timing.poll_interval())),
             )
             .await
         } else {

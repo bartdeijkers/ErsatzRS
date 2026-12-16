@@ -792,8 +792,9 @@ pub(crate) async fn load_selected_teletext_output_candidate_with_guide(
     budget: TeletextDesignDocumentBudget,
     encoding: TeletextChannelDocumentEncodingPolicy,
     deadline: Instant,
-    guide: Option<&GuideRuntime>,
+    live: Option<(&GuideRuntime, Duration)>,
 ) -> Result<Option<Arc<SelectedTeletextOutputCandidate>>, SelectedTeletextReadFailure> {
+    let guide = live.map(|(runtime, _)| runtime);
     let work = async {
         let observation = observe_selected_teletext_output_with_guide(
             application,
@@ -806,7 +807,7 @@ pub(crate) async fn load_selected_teletext_output_candidate_with_guide(
             return Ok(None);
         }
         if let Some(metadata) = &observation.guide_refresh {
-            let runtime = guide.ok_or(SelectedTeletextReadFailure)?;
+            let (runtime, cadence) = live.ok_or(SelectedTeletextReadFailure)?;
             return load_guide_refresh_output(
                 application,
                 channel_id,
@@ -817,7 +818,9 @@ pub(crate) async fn load_selected_teletext_output_candidate_with_guide(
                 deadline,
                 observation.next_transition,
                 true,
-                None,
+                // Wait only on occupied capacity and keep the original startup
+                // or recovery deadline. The final confirmation still runs.
+                Some(cadence),
             )
             .await;
         }
@@ -941,13 +944,7 @@ async fn load_guide_refresh_output(
     confirm: bool,
     wait_cadence: Option<Duration>,
 ) -> Result<Option<Arc<SelectedTeletextOutputCandidate>>, SelectedTeletextReadFailure> {
-    let now = Utc::now();
-    let status = metadata.status(now);
-    if metadata.revoked
-        || (status == TeletextGuideRefreshStatus::Unavailable && now < metadata.available_until())
-    {
-        return Ok(None);
-    }
+    let status = metadata.status(Utc::now());
     let deadline = if wait_cadence.is_some() && status != TeletextGuideRefreshStatus::Unavailable {
         guide_read_admission_deadline(metadata, scope, deadline)
     } else {
@@ -959,6 +956,31 @@ async fn load_guide_refresh_output(
             tracing::debug!(%error, "guide output recovery admission failed");
             SelectedTeletextReadFailure
         })?;
+    // The worker we waited for may have promoted a new snapshot. Re-read
+    // that same publication under the guard, never a different seed or scope.
+    let settled;
+    let metadata = if metadata.refreshing && wait_cadence.is_some() {
+        settled = application
+            .observe_current_guide_refresh(
+                channel_id,
+                metadata.seed.role,
+                budget.max_serialized_bytes,
+            )
+            .await
+            .map_err(|_| SelectedTeletextReadFailure)?
+            .filter(|next| next.seed == metadata.seed)
+            .ok_or(SelectedTeletextReadFailure)?;
+        &settled
+    } else {
+        metadata
+    };
+    let now = Utc::now();
+    let status = metadata.status(now);
+    if metadata.revoked
+        || (status == TeletextGuideRefreshStatus::Unavailable && now < metadata.available_until())
+    {
+        return Ok(None);
+    }
     // The initial seed needs no runtime BLOB. A separately published runtime
     // document is fetched only for a genuinely new content identity.
     let snapshot = load_snapshot_for_metadata(
@@ -1167,7 +1189,6 @@ pub(super) async fn prepare_guide_refresh_base_output(
 }
 
 /// Prepare the actual current runtime for bounded monitor or preview recovery.
-/// Initial stream recovery remains immediate; these explicit reads may wait.
 pub(crate) async fn prepare_current_guide_successor(
     application: &ApplicationServices,
     channel_id: i64,

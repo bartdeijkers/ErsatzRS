@@ -504,8 +504,9 @@ from failed source/selection validation. Its cached confirmation may wait in pla
 for admission within the existing original recovery deadline, additionally capped
 by the sealed candidate's role and scope expiry. After admission it performs the
 same source hash and final current-selection checks; waiting grants no fresh
-source proof and cannot publish a replacement. Initial stream recovery and the
-global immediate-admission API retain their existing behavior. Failure or expiry
+source proof and cannot publish a replacement. As of 2026-12-16, initial
+and cold live guide recovery may also wait for capacity under the same
+limits. The optional startup budget and immediate-admission API stay unchanged. Failure or expiry
 still withdraws optional teletext while ordinary audio/video continues.
 
 The read-only Current guide preview may use the same bounded capacity-release

@@ -867,8 +867,10 @@ fn matches_origin_source(
     origin: &TeletextGuideSourceFence,
     source: &TeletextGuideSourceFence,
 ) -> bool {
+    // The host resolves the current page language for each new capture.
+    // The transaction recaptures it in the source digest before promotion.
+    // Pinning the first publication's locale would reject every later refresh.
     source.channel_ids == origin.channel_ids
-        && source.locale == origin.locale
         && source.timezone == origin.timezone
         && source.captured_at >= origin.captured_at
 }

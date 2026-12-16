@@ -162,6 +162,21 @@ pub enum EncodedTeletextAuthoredPage {
     Resource(EncodedTeletextResourcePage),
 }
 impl EncodedTeletextAuthoredPage {
+    /// Compare a display page with an authenticated original. Only deletion of
+    /// editorial shortcuts is allowed. All display and enhancement units must match.
+    #[must_use]
+    pub fn matches_with_links_removed(&self, original: &Self) -> bool {
+        let TeletextPhysicalPageInventoryRecord::Display(address) = self.inventory_record() else {
+            return false;
+        };
+        self.inventory_record() == original.inventory_record()
+            && packets::matches_with_links_removed(
+                address.page.wire_magazine(),
+                self.data_units(),
+                original.data_units(),
+            )
+    }
+
     #[must_use]
     pub fn data_units(&self) -> &[[u8; 46]] {
         match self {

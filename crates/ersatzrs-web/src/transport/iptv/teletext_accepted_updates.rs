@@ -750,7 +750,7 @@ impl UpdateBackend for NativeBackend {
                 self.context.budget,
                 self.context.encoding.clone(),
                 deadline.into_std(),
-                Some(guide),
+                Some((guide, self.context.timing.poll_interval())),
             )
             .await
         } else {
