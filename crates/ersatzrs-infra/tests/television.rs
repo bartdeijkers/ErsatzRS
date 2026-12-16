@@ -5,6 +5,67 @@ use ersatzrs_infra::repositories::make_repositories;
 use sqlx::{Executor, SqlitePool};
 
 #[tokio::test]
+async fn kijkwijzer_graphics_use_episode_then_series_age_and_only_current_tags() {
+    use ersatzrs_infra::graphics_template::{
+        graphics_template_variables, render_graphics_template, GraphicsMedia,
+        GraphicsTemplateContext,
+    };
+
+    let pool = common::test_db().await;
+    seed_tv_fixture(&pool).await;
+    pool.execute(
+        r#"INSERT INTO "Tag" ("Name", "ShowMetadataId", "EpisodeMetadataId") VALUES
+        ('Kijkwijzer:angst', 100, NULL), ('Kijkwijzer:geweld', NULL, 300),
+        ('Kijkwijzer:grof', NULL, 301)"#,
+    )
+    .await
+    .unwrap();
+    let now = common::fixed_time();
+    let context = GraphicsTemplateContext {
+        render_time: now,
+        playout_item_id: None,
+        channel_id: 0,
+        channel_number: String::new(),
+        media: GraphicsMedia::Persisted(30),
+        media_path: String::new(),
+        channel_start_time: now,
+        content_start_time: now,
+        content_finish_time: None,
+        stream_seek_seconds: 0.0,
+        duration_seconds: 60.0,
+        frame_width: 1920,
+        frame_height: 1080,
+        scaled_frame_width: 1920,
+        scaled_frame_height: 1080,
+        r_frame_rate: None,
+        frame_rate: None,
+    };
+    for (episode, show, expected) in [
+        ("", "NL:12", "12 geweld angst"),
+        ("NL-16", "NL:12", "16 geweld angst"),
+        ("PG-13", "TV-14", ""),
+    ] {
+        sqlx::query(r#"UPDATE "EpisodeMetadata" SET "ContentRating" = ? WHERE "Id" = 300"#)
+            .bind(episode)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(r#"UPDATE "ShowMetadata" SET "ContentRating" = ? WHERE "Id" = 100"#)
+            .bind(show)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let variables = graphics_template_variables(&pool, &context, 0, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            render_graphics_template("{{ MediaItem_Kijkwijzer }}", &variables).unwrap(),
+            expected
+        );
+    }
+}
+
+#[tokio::test]
 async fn season_poster_falls_back_to_show_for_missing_or_blank_artwork() {
     let pool = common::test_db().await;
     let repos = make_repositories(pool.clone());

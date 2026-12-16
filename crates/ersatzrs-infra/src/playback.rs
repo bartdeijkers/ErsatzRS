@@ -2974,6 +2974,7 @@ async fn render_playback_graphics_overlays_inner(
                 artifacts.dynamic_text_controllers.push(controller);
             } else {
                 let scalar_variables = scalar_template_variables(&variables);
+                let render_context = render_context.with_nfo_variables(&mut variables);
                 for rendered in renderer
                     .render_graphics_elements(
                         std::slice::from_ref(&element),
@@ -3200,6 +3201,21 @@ pub(crate) fn render_graphics_element_templates(
             GraphicsElementConfig::Motion(config)
         }
         GraphicsElementConfig::Script(mut config) => {
+            // XML is data. Never interpolate a sidecar into executable Lua or
+            // the path selecting the script. Scripts receive the tables below.
+            if config.command.as_deref().is_some_and(|command| {
+                command.split("{{").skip(1).any(|part| {
+                    matches!(
+                        part.trim_start().split(['.', '[', ' ', '|', '}']).next(),
+                        Some("Nfo" | "SeasonNfo" | "ShowNfo")
+                    )
+                })
+            }) {
+                return Err(RepositoryError::Decode {
+                    kind: "graphics script",
+                    value: "read NFO data through variables or script arguments".into(),
+                });
+            }
             config.command =
                 render_optional_graphics_template(config.command.as_deref(), variables)?;
             config.args = config

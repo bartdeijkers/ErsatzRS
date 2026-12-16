@@ -36,21 +36,44 @@ where
     result
 }
 
-/// Normalize `/`-separated content-rating strings without interpreting the
-/// rating system or value.
+/// Recognize a Dutch age in either Jellyfin or XMLTV notation.
+#[must_use]
+pub fn kijkwijzer_age(value: &str) -> Option<&'static str> {
+    let (country, age) = value.trim().split_once(['-', ':'])?;
+    if !country.eq_ignore_ascii_case("NL") {
+        return None;
+    }
+    ["AL", "6", "9", "12", "14", "16", "18"]
+        .into_iter()
+        .find(|candidate| candidate.eq_ignore_ascii_case(age.trim()))
+}
+
+/// Normalize slash-separated ratings, preserving the first spelling of a Dutch age.
 #[must_use]
 pub fn normalize_content_ratings<I, S>(values: I) -> Vec<String>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
-    normalize_facet_values(values.into_iter().flat_map(|value| {
+    let mut ages = Vec::new();
+    let mut ratings = normalize_facet_values(values.into_iter().flat_map(|value| {
         value
             .as_ref()
             .split('/')
             .map(str::to_owned)
             .collect::<Vec<_>>()
-    }))
+    }));
+    ratings.retain(|value| {
+        let Some(age) = kijkwijzer_age(value) else {
+            return true;
+        };
+        if ages.contains(&age) {
+            return false;
+        }
+        ages.push(age);
+        true
+    });
+    ratings
 }
 
 /// Normalize explicit language values through the canonical ISO service.
@@ -115,6 +138,16 @@ mod tests {
             normalize_content_ratings([" NL:12 / US:PG-13 ", "nl:12"]),
             ["NL:12", "US:PG-13"]
         );
+    }
+
+    #[test]
+    fn kijkwijzer_preserves_first_spelling_and_other_systems() {
+        assert_eq!(
+            normalize_content_ratings(["NL-16/US:PG-13/nl:16", "nl:al/NL-AL", "NL-X"]),
+            ["NL-16", "US:PG-13", "nl:al", "NL-X"]
+        );
+        assert_eq!(kijkwijzer_age("16"), None);
+        assert_eq!(kijkwijzer_age("PG-13"), None);
     }
 
     #[test]
