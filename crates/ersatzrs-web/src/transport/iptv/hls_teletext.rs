@@ -36,6 +36,71 @@ struct Projection {
     mux: Arc<std::sync::Mutex<HlsTeletext>>,
 }
 
+impl Projection {
+    async fn authorized(
+        &mut self,
+        state: &AppState,
+        maximum: usize,
+        deadline: Instant,
+        cadence: Duration,
+    ) -> bool {
+        let app = &state.application;
+        if self
+            .candidate
+            .confirm_cached(app, maximum, deadline.into_std(), cadence)
+            .await
+        {
+            return true;
+        }
+        let Some(previous) = self.candidate.guide_refresh_confirmation() else {
+            return false;
+        };
+        if self.candidate.static_only() || Instant::now() >= deadline {
+            return false;
+        }
+        // While a refresh is running, the same sealed pages may still be
+        // authorized as last-good. This checks the exact seed, runtime,
+        // selection and expiry without rebuilding the carousel.
+        let Ok(Some(metadata)) = app
+            .observe_current_guide_refresh(self.candidate.channel_id(), previous.seed.role, maximum)
+            .await
+        else {
+            return false;
+        };
+        if !metadata.refreshing {
+            return false;
+        }
+        let Some(confirmed) = self
+            .candidate
+            .reauthorize_guide_cached(&metadata, app, maximum, deadline.into_std(), cadence)
+            .await
+        else {
+            return false;
+        };
+        self.candidate = confirmed;
+        true
+    }
+}
+
+// A refresh can commit between snapshot recovery and final authorization.
+// Never extend the viewer deadline or reuse an unconfirmed service.
+async fn load_across_promotion<T>(
+    deadline: Instant,
+    mut load: impl AsyncFnMut() -> Option<T>,
+    promoted: impl AsyncFnOnce() -> bool,
+) -> Option<T> {
+    let candidate = load().await;
+    if candidate.is_some()
+        || Instant::now() >= deadline
+        || !promoted().await
+        || Instant::now() >= deadline
+    {
+        return candidate;
+    }
+    tracing::debug!("rechecking HLS teletext after guide promotion");
+    load().await
+}
+
 impl HlsTeletextSessions {
     async fn session(
         &self,
@@ -88,7 +153,7 @@ impl HlsTeletextSessions {
         let cadence = policy
             .live_updates
             .map(super::teletext_live_output::TeletextAcceptedUpdatePolicy::poll_interval);
-        let valid = if let Some(active) = current.as_ref() {
+        let valid = if let Some(active) = current.as_mut() {
             active.policy == raw
                 && active.candidate.channel_id() == channel.id
                 && active
@@ -96,11 +161,10 @@ impl HlsTeletextSessions {
                     .next_transition()
                     .is_none_or(|t| Instant::now() < t)
                 && active
-                    .candidate
-                    .confirm_cached(
-                        &state.application,
+                    .authorized(
+                        state,
                         maximum,
-                        deadline.into_std(),
+                        deadline,
                         cadence.unwrap_or(Duration::from_secs(1)),
                     )
                     .await
@@ -109,16 +173,38 @@ impl HlsTeletextSessions {
         };
         if !valid {
             let guide = super::stream::ordinary_teletext::guide_runtime(state, &policy);
-            let candidate = load_selected_teletext_output_candidate_with_guide(
-                &state.application,
-                channel.id,
-                policy.design,
-                policy.encoding,
-                deadline.into_std(),
-                guide.as_ref().zip(cadence),
-            )
-            .await
-            .ok()??;
+            let previous = current
+                .as_ref()
+                .filter(|active| {
+                    active.policy == raw && active.candidate.channel_id() == channel.id
+                })
+                .and_then(|active| active.candidate.guide_refresh_confirmation());
+            let load = async || {
+                load_selected_teletext_output_candidate_with_guide(
+                    &state.application,
+                    channel.id,
+                    policy.design,
+                    policy.encoding.clone(),
+                    deadline.into_std(),
+                    guide.as_ref().zip(cadence),
+                )
+                .await
+                .ok()
+                .flatten()
+            };
+            let promoted = async || {
+                let Some(previous) = previous else {
+                    return false;
+                };
+                let current = state
+                    .application
+                    .observe_current_guide_refresh(channel.id, previous.seed.role, maximum)
+                    .await;
+                matches!(current, Ok(Some(next)) if !next.revoked
+                    && next.seed == previous.seed
+                    && next.revision > previous.current_revision)
+            };
+            let candidate = load_across_promotion(deadline, load, promoted).await?;
             let mut mux = HlsTeletext::new(
                 Arc::clone(candidate.service()?),
                 policy.source.limits().elementary_pid,
@@ -173,5 +259,47 @@ impl HlsTeletextSessions {
         .ok()
         .flatten()
         .map_or(input, Into::into)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn promotion_during_recovery_allows_one_new_authorization() {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut attempts = 0;
+        let result = load_across_promotion(
+            deadline,
+            async || {
+                attempts += 1;
+                (attempts == 2).then_some(42)
+            },
+            async || true,
+        )
+        .await;
+        assert_eq!(result, Some(42));
+        assert_eq!(attempts, 2);
+    }
+
+    #[tokio::test]
+    async fn unavailable_output_stays_bounded() {
+        for (promoted, expired, expected) in [(false, false, 1), (true, true, 1), (true, false, 2)]
+        {
+            let deadline = Instant::now() + Duration::from_secs(if expired { 0 } else { 5 });
+            let mut attempts = 0;
+            let result = load_across_promotion(
+                deadline,
+                async || {
+                    attempts += 1;
+                    None::<u8>
+                },
+                async || promoted,
+            )
+            .await;
+            assert_eq!(result, None);
+            assert_eq!(attempts, expected);
+        }
     }
 }
