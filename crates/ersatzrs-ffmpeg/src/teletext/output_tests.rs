@@ -802,3 +802,31 @@ fn successful_eof_preserves_monotonic_time_on_repeated_close() {
     assert_eq!(gate.finish(Duration::from_millis(199)), Err(error.clone()));
     fenced(&mut gate, error);
 }
+
+#[test]
+fn hls_teletext_preserves_media_without_stuffing_and_rejects_late_collision() {
+    use crate::teletext::{authored_service_tests::candidate, HlsTeletext};
+    let mut mux = HlsTeletext::new(Arc::new(candidate()), 512).unwrap();
+    let mut input = source(200);
+    input.retain(|p| u16::from(Packet::new(p).pid()) != 8191);
+    let original = bytes(&input);
+    let out = mux.render(&original).unwrap();
+    assert_eq!(mux.render(&original).unwrap(), out);
+    assert!(out
+        .as_chunks::<188>()
+        .0
+        .iter()
+        .any(|p| u16::from(Packet::new(p).pid()) == 512));
+    let media = |data: &[u8]| {
+        data.as_chunks::<188>()
+            .0
+            .iter()
+            .filter(|p| u16::from(Packet::new(*p).pid()) == 300)
+            .copied()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(media(&original), media(&out));
+    input.push(packet(512, false, 0, &[7; 184]));
+    assert!(mux.render(&bytes(&input)).is_none());
+    assert!(mux.render(&original[1..]).is_none());
+}

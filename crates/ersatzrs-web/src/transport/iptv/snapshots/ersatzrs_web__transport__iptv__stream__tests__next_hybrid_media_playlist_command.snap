@@ -17,7 +17,7 @@ error
 -readrate_initial_burst
 6
 -i
-http://127.0.0.1:8409/iptv/session/7/hls.m3u8
+http://127.0.0.1:8409/iptv/session/7/hls.m3u8?wrapper=true
 -map
 0
 -c

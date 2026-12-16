@@ -1195,6 +1195,21 @@ finite-source artifacts likewise do not close full-source, exact-boundary,
 final-clear, client or platform acceptance; the canonical P9A-04 F6 record owns
 implementation coverage, actual proof and remaining gaps.
 
+### Public HLS Segmenter amendment (2026-12-16)
+
+The final public TS segment response may carry the selected authored
+service for either producer. Apply the same channel, publication, scope
+and guide checks as final MPEG-TS output. A session cursor lives only
+for that producer and selection. Validate the complete file, including
+PAT, PMT, PID ownership and PCR, before returning a projected segment.
+Variable-rate delivery allows removal of null stuffing and interleaving
+teletext without touching audio, video, subtitles or PCR values. Keep
+the original bytes available on rejection or timeout.
+
+The built-in hybrid wrapper requests the original session segments.
+Its final constant-rate mux remains the only owner of the authored PID.
+Preview files, producer files, fMP4 and WebVTT are unchanged.
+
 ### Engine/source/output matrix
 
 Every row is an implementation obligation, not a claim of current support.
@@ -1206,7 +1221,7 @@ media source and video transcode/copy policy.
 | Native direct/legacy MPEG-TS | DVB page carousel in a signalled PID plus browser viewer. | Exact-page bitmap burn-in when transcoding; explicit selected-source passthrough where PMT/PID/client proof permits it. Video copy requires verified carriage or a source-bound sidecar; never pretend copy burns captions. |
 | Native HLS segmenter/direct | Browser viewer for complete pages; DVB carriage in TS segments only on the explicitly verified TS-segment path. No native browser HLS teletext controls. fMP4 uses the viewer rather than a claimed DVB track. | Exact-page burn-in when transcoding or bounded finite extraction to the existing subtitle delivery path; reject unsupported copy/output combinations visibly. |
 | Next hybrid MPEG-TS | Host-owned post-wrapper DVB carousel plus browser viewer, separately proven from native output. | Finite source-bound extracted captions use the existing Burn/Convert adapter. Exact source teletext passthrough is not assumed from Next track hints. |
-| Next HLS, Burn/Convert | Browser viewer for authored full pages; no claim that Next HLS has a DVB carriage/page-selection protocol. | Finite source-bound extracted captions use the existing Burn/Convert adapter. Unsupported embedded live/one-shot selections retain ADR 0100's visible refusal. |
+| Next HLS, Burn/Convert | Host-projected DVB pages in public TS segments. Next itself owns only the source media. Browser viewer for complete pages. | Finite source-bound extracted captions use the existing Burn/Convert adapter. Unsupported embedded live/one-shot selections retain ADR 0100's visible refusal. |
 
 Apply the following source-lifecycle rules across those rows:
 

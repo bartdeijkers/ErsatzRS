@@ -25,6 +25,15 @@ release section when tagging a release.
 
 ### Fixed
 
+- HLS Segmenter now includes published DVB teletext in viewer MPEG-TS
+  segments on native and Next channels. The built-in MPEG-TS wrapper reads
+  the original media and adds the service once on its final output.
+- Live playlists now start near the scheduled programme time even when
+  encoding runs ahead. A source-read timeout between delivered teletext
+  windows can withdraw the service and keep the original media playing.
+- Seeking mixed DTS and AC-3 programmes no longer forces one decoder on
+  every audio track. Transport bandwidth includes alternate audio tracks
+  so playback can start with the selected language and alternatives intact.
 - Teletext guides refresh after the page language changes. During a guide
   outage, published static pages stay available with shortcuts to missing
   pages temporarily disabled. Tuning in during a refresh can wait for the

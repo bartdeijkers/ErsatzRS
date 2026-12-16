@@ -370,7 +370,10 @@ fn status_line(
 ) -> AnyView {
     // Custom pages are a source of their own (ADR 0120 amendment).
     let on = custom_pages_on || addons.iter().any(source_on);
-    let route_ready = matches!(readiness.route.as_str(), "legacy" | "hybrid-builtin");
+    let route_ready = matches!(
+        readiness.route.as_str(),
+        "legacy" | "hybrid-builtin" | "segmenter"
+    );
     let (tone, label, detail, state) = if !on {
         (
             TeletextTone::Neutral,
@@ -1405,6 +1408,8 @@ mod tests {
         assert_eq!(state(&readiness, &on), "unpublished");
         readiness.route = "hls".into();
         assert_eq!(state(&readiness, &on), "route");
+        readiness.route = "segmenter".into();
+        assert_eq!(state(&readiness, &on), "unpublished");
         readiness.route = "hybrid-builtin".into();
         readiness.published_generation = Some(3);
         assert_eq!(state(&readiness, &on), "published");

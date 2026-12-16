@@ -1,3 +1,4 @@
+use crate::transport::iptv::hls_teletext::HlsTeletextSessions;
 use std::collections::HashMap;
 use std::sync::{
     atomic::{AtomicI32, Ordering},
@@ -86,6 +87,7 @@ pub struct AppState {
     pub health: ersatzrs_infra::health::HealthCheckCoordinator,
     pub device_uuid: Uuid,
     pub tuner_count: Arc<AtomicI32>,
+    pub(crate) hls_teletext: HlsTeletextSessions,
     pub hls_sessions: Arc<dyn HlsSessionRegistry>,
     pub next_engine: Arc<ersatzrs_infra::next_engine::host::NextHost>,
     pub preview_hls_sessions: Arc<dyn HlsSessionRegistry>,
@@ -240,6 +242,7 @@ impl AppState {
             ffmpeg_runtime,
             device_uuid,
             tuner_count,
+            hls_teletext: HlsTeletextSessions::default(),
             hls_sessions,
             preview_hls_sessions,
             hls_direct_indices: Arc::new(RwLock::new(HashMap::new())),

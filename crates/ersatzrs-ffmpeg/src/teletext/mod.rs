@@ -17,6 +17,7 @@ mod base_display;
 mod buffer;
 mod carousel;
 mod charset;
+mod hls;
 pub use charset::teletext_level1_preview_glyph;
 mod clock;
 mod colour_context;
@@ -116,6 +117,7 @@ pub use enhancement_program::{
     EncodedTeletextLocalProgram, TeletextLocalProgramEncodingError,
     TeletextLocalProgramEncodingFailure,
 };
+pub use hls::HlsTeletext;
 pub use lift::lift_teletext_v1_page_set;
 pub use local_object_program::{
     compile_teletext_local_program_with_objects, EncodedTeletextLocalObjectProgram,
