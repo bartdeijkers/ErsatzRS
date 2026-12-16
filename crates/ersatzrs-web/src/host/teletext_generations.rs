@@ -573,9 +573,15 @@ pub(crate) async fn prepare_accepted_teletext_generation(
     deadline: Instant,
 ) -> Result<Option<PreparedTeletextOutputCandidate>, NativeTeletextGenerationError> {
     check_deadline(deadline)?;
-    let guard = super::teletext_work::begin(application, Some(deadline))
-        .await
-        .map_err(NativeTeletextDesignError::from)?;
+    // A viewer can arrive while a different channel is refreshing. Only
+    // wait for its work slot, keeping the original playback deadline.
+    let guard = super::teletext_work::begin_cached_confirmation(
+        application,
+        deadline,
+        std::time::Duration::from_secs(1),
+    )
+    .await
+    .map_err(NativeTeletextDesignError::from)?;
     let hold = guard.hold_work();
     let Some(generation) = application.accepted_teletext_generation(channel_id).await? else {
         return Ok(None);
