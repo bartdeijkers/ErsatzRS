@@ -5,7 +5,9 @@ status     = 'In progress'
 adr        = ['0120', '0121', '0122', '0123', '0124', '0126', '0127', '0133', '0134', '0140', '0150']
 summary = '''
 Public HLS Segmenter projects the selected service onto validated TS
-segments after native or Next production. Captured CBR and VBR segments
+segments after native or Next production. During guide refresh, an unchanged
+runtime can be reauthorized as last-good. A promotion can trigger one fresh
+recovery within the same segment deadline. Captured CBR and VBR segments
 retained all 38,361 audio/video packets and exposed DVB teletext in FFprobe.
 The Windows release check covers actual pages and decoded audio and video
 on HLS Segmenter, MPEG-TS Hybrid and MPEG-TS Legacy. Separate browser page
