@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { expect, type Page } from '@playwright/test';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -56,9 +57,11 @@ export function decodeCustomPageAv(ffmpeg: string, capture: string): void {
 // The public FFprobe demuxer supplies actual PES PTS/data. Decode only the
 // standardized header address/subcode here; libzvbi separately proves visible
 // rows. No product carousel index, wall clock or rewritten TS is an oracle.
-export function qualifyCustomPageCycles(ffprobe: string, capture: string,
-  expected: { page: number; seconds: number }[]): void {
-  const raw = execFileSync(ffprobe, ['-v', 'error', '-select_streams', 'i:512',
+export function servedPageHeaders(ffprobe: string, capture: string, rawPts = false) {
+  // A mid-stream cut can begin before the first PCR. Inspect the on-wire
+  // timestamps directly for these cuts, as in the libzvbi decoder above.
+  const raw = execFileSync(ffprobe, ['-v', 'error', ...(rawPts ? ['-fix_teletext_pts', '0'] : []),
+    '-select_streams', 'i:512',
     '-show_packets', '-show_data', '-show_entries', 'packet=pts,data', '-of', 'json', capture],
     { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 });
   writeFileSync(`${capture}.cycle-packets.json`, raw);
@@ -67,32 +70,41 @@ export function qualifyCustomPageCycles(ffprobe: string, capture: string,
     0xd0, 0xc7, 0x8c, 0x9b, 0xa1, 0xb6, 0xfd, 0xea];
   const nibble = (byte: number) => {
     const reversed = Number.parseInt(byte.toString(2).padStart(8, '0').split('').reverse().join(''), 2);
-    const value = hamming.indexOf(reversed); expect(value).toBeGreaterThanOrEqual(0); return value;
+    const value = hamming.indexOf(reversed); assert(value >= 0); return value;
   };
-  const headers = new Map(expected.map(value => [value.page, [] as { pts: number; subcode: number }[]]));
+  const headers: { page: number; subcode: number; pts: number }[] = [];
   for (const packet of packets) {
-    expect(Number.isSafeInteger(packet.pts)).toBe(true);
+    assert(Number.isSafeInteger(packet.pts));
     const hex = packet.data.trim().split('\n').map(line => {
       const match = line.match(/^[0-9a-f]{8}: ([0-9a-f ]+?)  /i);
-      expect(match).not.toBeNull(); return match![1].replaceAll(' ', '');
+      assert(match); return match![1].replaceAll(' ', '');
     }).join('');
-    const data = Buffer.from(hex, 'hex'); expect(data[0]).toBe(0x10);
-    expect((data.length - 1) % 46).toBe(0);
+    const data = Buffer.from(hex, 'hex'); assert.equal(data[0], 0x10);
+    assert.equal((data.length - 1) % 46, 0);
     for (let offset = 1; offset < data.length; offset += 46) {
-      const unit = data.subarray(offset, offset + 46); expect(unit[1]).toBe(44);
+      const unit = data.subarray(offset, offset + 46); assert.equal(unit[1], 44);
       if (unit[0] === 0xff) continue;
-      expect(unit[0]).toBe(2); expect(unit[3]).toBe(0xe4);
+      assert.equal(unit[0], 2); assert.equal(unit[3], 0xe4);
       const address = nibble(unit[4]) | (nibble(unit[5]) << 4);
       if (address >> 3 !== 0) continue;
       const number = nibble(unit[6]) | (nibble(unit[7]) << 4);
       if ((number & 15) > 9 || (number >> 4) > 9) continue;
       const page = ((address & 7) || 8) * 100 + (number >> 4) * 10 + (number & 15);
-      const selected = headers.get(page); if (!selected) continue;
       const subcode = nibble(unit[8]) | ((nibble(unit[9]) & 7) << 4)
         | (nibble(unit[10]) << 8) | ((nibble(unit[11]) & 3) << 12);
-      expect([1, 2]).toContain(subcode);
-      if (!selected.length || selected.at(-1)!.subcode !== subcode) selected.push({ pts: packet.pts, subcode });
+      headers.push({ page, subcode, pts: packet.pts });
     }
+  }
+  return headers;
+}
+
+export function qualifyCustomPageCycles(ffprobe: string, capture: string,
+  expected: { page: number; seconds: number }[]): void {
+  const headers = new Map(expected.map(value => [value.page, [] as { pts: number; subcode: number }[]]));
+  for (const { page, pts, subcode } of servedPageHeaders(ffprobe, capture)) {
+    const selected = headers.get(page); if (!selected) continue;
+    expect([1, 2]).toContain(subcode);
+    if (!selected.length || selected.at(-1)!.subcode !== subcode) selected.push({ pts, subcode });
   }
   const source = readFileSync('crates/ersatzrs-ffmpeg/src/teletext/output.rs', 'utf8');
   const bound = (name: string) => {

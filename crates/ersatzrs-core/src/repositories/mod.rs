@@ -199,7 +199,7 @@ pub use teletext_generations::{
     TELETEXT_GUIDE_GENERATION_ARTIFACT_VERSION, TELETEXT_LIFECYCLE_GENERATION_ARTIFACT_VERSION,
 };
 pub use teletext_guide_refresh::{
-    teletext_guide_refresh_stale_ceiling, teletext_guide_refresh_status,
+    teletext_guide_refresh_stale_ceiling, teletext_guide_refresh_status, TeletextGuideJobHealth,
     TeletextGuideRefreshCandidate, TeletextGuideRefreshClaim, TeletextGuideRefreshCurrent,
     TeletextGuideRefreshCurrentMetadata, TeletextGuideRefreshFailure,
     TeletextGuideRefreshOutputCheck, TeletextGuideRefreshOutputConfirmation,

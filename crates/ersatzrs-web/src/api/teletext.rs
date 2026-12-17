@@ -266,6 +266,51 @@ pub async fn off(State(state): State<AppState>, Form(pairs): Form<Pairs>) -> Res
     respond(channel, "off", result)
 }
 
+/// Queue an exact reviewed origin. This form cannot publish or change bindings.
+pub async fn recheck_guide(State(state): State<AppState>, Form(pairs): Form<Pairs>) -> Response {
+    use crate::host::teletext_runtime_policy::{
+        parse_native_teletext_runtime_policy, NATIVE_TELETEXT_RUNTIME_POLICY_SETTING,
+    };
+    let channel = redirect_channel(&pairs);
+    let work = async {
+        let mut fields = fields(pairs)?;
+        let channel = positive(&take(&mut fields, "channel_id")?)?;
+        let seed = positive(&take(&mut fields, "seed_id")?)?;
+        let revision = positive(&take(&mut fields, "revision")?)?;
+        if !fields.is_empty() {
+            return Err("invalid");
+        }
+        let raw = state
+            .application
+            .get_optional_setting(NATIVE_TELETEXT_RUNTIME_POLICY_SETTING)
+            .await
+            .map_err(|_| "unavailable")?
+            .ok_or("unavailable")?;
+        let policy = parse_native_teletext_runtime_policy(&raw).map_err(|_| "invalid-output")?;
+        if !policy.guide_refresh {
+            return Err("invalid-output");
+        }
+        state
+            .application
+            .recheck_guide_refresh(
+                channel,
+                seed,
+                revision,
+                ersatzrs_time::Utc::now(),
+                policy.design.max_serialized_bytes,
+            )
+            .await
+            .map_err(|_| "storage")?
+            .then_some(())
+            .ok_or("conflict")
+    };
+    let result = match tokio::time::timeout(std::time::Duration::from_secs(5), work).await {
+        Ok(outcome) => outcome,
+        Err(_) => Err("unavailable"),
+    };
+    respond(channel, "recheck", result)
+}
+
 /// Apply a reviewed capacity profile to the two global teletext policies.
 ///
 /// The form must confirm that the change applies to every teletext channel.

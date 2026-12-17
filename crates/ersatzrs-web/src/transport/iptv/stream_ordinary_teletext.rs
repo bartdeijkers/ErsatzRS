@@ -44,13 +44,7 @@ pub(super) async fn recover_optional_output(
         .live_updates
         .map(|timing| (timing, policy.encoding.clone()));
     if let Some((timing, encoding)) = live {
-        let guide = policy.guide_limits.map(|limits| {
-            Arc::new(GuideRuntime {
-                pool: state.pool.clone(),
-                limits,
-                refresh: policy.guide_refresh,
-            })
-        });
+        let guide = guide_runtime(state, &policy).map(Arc::new);
         let recovered = if let Some(guide) = &guide {
             load_selected_teletext_output_candidate_with_guide(
                 &state.application,
@@ -58,7 +52,7 @@ pub(super) async fn recover_optional_output(
                 policy.design,
                 policy.encoding,
                 bounded_deadline.into_std(),
-                Some(guide),
+                Some((guide, timing.poll_interval())),
             )
             .await
         } else {
@@ -131,6 +125,17 @@ pub(super) async fn recover_optional_output(
             None
         }
     }
+}
+
+pub(in crate::transport::iptv) fn guide_runtime(
+    state: &AppState,
+    policy: &NativeTeletextRuntimePolicy,
+) -> Option<GuideRuntime> {
+    policy.guide_limits.map(|limits| GuideRuntime {
+        pool: state.pool.clone(),
+        limits,
+        refresh: policy.guide_refresh,
+    })
 }
 
 async fn configured_policy(

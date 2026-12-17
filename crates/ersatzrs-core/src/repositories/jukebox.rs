@@ -20,6 +20,10 @@ pub enum RequestActor<'a> {
 pub enum RequestQuery {
     /// Up to 100 requests in ascending identity order.
     After(EntityId),
+    /// Pending and live requests for moderation, oldest first.
+    ActiveAfter(EntityId),
+    /// The eight most recently resolved requests in the past twelve hours.
+    RecentFinished,
     /// The matching request, if visible to the caller.
     ById(EntityId),
 }

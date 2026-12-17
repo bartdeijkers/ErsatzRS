@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const { DatabaseSync } = require("node:sqlite");
 const { chromium, expect } = require("@playwright/test");
 const { verifyCooldowns } = require("./jukebox_cooldowns.cjs");
+const { verifyGrid } = require("./jukebox_grid.cjs");
 
 const addonId = "org.ersatzrs.addon.video-jukebox";
 const teletextAddonId = "org.ersatzrs.addon.jukebox-teletext";
@@ -259,14 +260,28 @@ async function verifyViewer(browser, admin) {
     assert.deepEqual(await publishedCodes(first, 1), before);
     const stale = await submission(first, "001");
     assert.ok(stale.generation && stale.nonce, "viewer form carries edition and submission nonce");
-    assert.equal((await admin.goto("/collections/jukebox?collection_id=10")).status(), 200);
+    assert.equal((await admin.goto("/collections/jukebox?collection_id=10&tab=content")).status(), 200);
     await expect(admin.locator('form[action="/admin-api/collections/jukebox/publish"]')).toBeVisible();
+    await hydrated(admin, "/collections/jukebox?collection_id=10");
+    await admin.locator("#code-ranges > summary").click();
     const range = admin.locator('#code-ranges form[action$="/island/save"]').last();
     await range.locator('[name="name"]').fill("Singles");
     await range.locator('[name="first"]').fill("2");
     await range.locator('[name="last"]').fill("4");
     await saveAdminForm(admin, range);
-    db.prepare("INSERT INTO CollectionItem (CollectionId,MediaItemId) VALUES (10,12)").run();
+    const addSecond = async () => {
+      await admin.locator('a[href$="&tab=content"]').click();
+      await admin.locator(".jb-publication details > summary").click();
+      await admin.locator(".jb-search input[type=search]").fill("Second");
+      await admin.locator(".jb-search button").click();
+      await admin.locator('.jb-member button[value="add"]').click();
+      await expect(admin.locator('.jb-member button[value="remove"]')).toBeVisible();
+    };
+    await addSecond();
+    await admin.locator('.jb-member button[value="remove"]').click();
+    await expect(admin.locator('.jb-member button[value="remove"]')).toHaveCount(0);
+    await addSecond();
+    assert.deepEqual(await publishedCodes(second, 2), before);
     await form(admin, publish, edition, 303);
     await form(first, path, stale, 409);
     const refreshed = await publishedCodes(first, 1);
@@ -276,7 +291,7 @@ async function verifyViewer(browser, admin) {
     console.log("Both channels retained 001, skipped reserved 002–004 and gained 005. The host refused the stale edition.");
 
     await admin.goto("/collections/jukebox?collection_id=10");
-    await admin.locator('a[href*="clip=12#edit-clip"]').click();
+    await admin.locator('.jb-grid a[href*="clip=12#edit-clip"]').click();
     const single = admin.locator("#edit-clip");
     await single.locator('[name="start"]').fill("2");
     await saveAdminForm(admin, single);
@@ -285,7 +300,7 @@ async function verifyViewer(browser, admin) {
       ["1", ["001 Second", "002 Request"]],
       ["2", ["001 Request", "002 Second"]],
     ]) {
-      await admin.locator('a[href*="clip=12#edit-clip"]').click();
+      await admin.locator('.jb-grid a[href*="clip=12#edit-clip"]').click();
       await single.locator('[name="start"]').fill(destination);
       await single.getByLabel("Swap with the clip using that code", { exact: true }).check();
       await saveAdminForm(admin, single);
@@ -302,7 +317,7 @@ async function verifyViewer(browser, admin) {
       ["001\t002\n002\t001", ["001 Second", "002 Request"]],
       ["002 001\n001 002", ["001 Request", "002 Second"]],
     ]) {
-      await admin.locator('#clip-codes details summary').click();
+      await admin.locator('#jb-paste summary').click();
       await moves.locator("textarea").fill(mapping);
       await saveAdminForm(admin, moves);
       if (rejected) {
@@ -312,11 +327,14 @@ async function verifyViewer(browser, admin) {
       assert.deepEqual(await publishedCodes(first, 1), expected);
       assert.deepEqual(await publishedCodes(second, 2), expected);
     }
-    await admin.locator('#clip-codes a[href*="select=all"]').click();
-    const bulk = admin.locator('#clip-codes form[action$="/renumber"]').last();
+    const fallback = await browser.newPage({ baseURL, javaScriptEnabled: false });
+    await fallback.goto("/collections/jukebox?collection_id=10");
+    await fallback.locator('#clip-codes a[href*="select=all"]').click();
+    const bulk = fallback.locator('#clip-codes form[action$="/renumber"]').last();
     assert.equal(await bulk.locator('[name="media_id"]:checked').count(), 2);
     await bulk.locator('[name="start"]').fill("3");
-    await saveAdminForm(admin, bulk);
+    await saveAdminForm(fallback, bulk);
+    await fallback.close();
     assert.deepEqual(db.prepare("SELECT MediaItemId FROM CollectionItem WHERE CollectionId=10 ORDER BY MediaItemId").all().map(row => row.MediaItemId), [11, 12]);
     const after = await publishedCodes(first, 1);
     assert.deepEqual(after, ["003 Request", "004 Second"]);
@@ -354,6 +372,7 @@ async function verifyViewer(browser, admin) {
     assert.deepEqual(await publishedCodes(second, 2), after);
     console.log("A viewer submitted without JavaScript, retried once and read their moderated receipt. A different session could not read it. Disabling one channel preserved the other.");
     await verifyArtistRepertoire(admin, second, db);
+    await verifyGrid(admin, db);
   } finally {
     await owner.close();
     await stranger.close();

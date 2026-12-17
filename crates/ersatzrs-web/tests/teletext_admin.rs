@@ -824,7 +824,7 @@ async fn readiness_explains_each_output_route_and_the_scope_of_its_fix() {
         (
             ersatzrs_domain::StreamingMode::HttpLiveStreamingSegmenter,
             "",
-            "hls",
+            "segmenter",
         ),
         (
             ersatzrs_domain::StreamingMode::HttpLiveStreamingDirect,

@@ -239,6 +239,7 @@ async fn forward_output<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
         seed,
     } = options;
     let mut progress = ForwardProgress {
+        late_read: Vec::new(),
         emitted: 0,
         intervals: 1,
         control: control.map(PumpControl::new),
@@ -271,7 +272,8 @@ async fn forward_output<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
                 return Err(error.into());
             };
             tracing::warn!(%error, "teletext output failed; continuing audio and video without teletext");
-            let continued = continue_plain(source, sink, plain).await?;
+            let mut remaining = progress.late_read.as_slice().chain(source);
+            let continued = continue_plain(&mut remaining, sink, plain).await?;
             progress
                 .emitted
                 .checked_mul(188)
@@ -398,11 +400,20 @@ async fn forward_epoch<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
             .inspect_err(|error| {
                 tracing::debug!(stage = "source-read", first_packet = progress.emitted, elapsed = ?epoch.elapsed(), deadline = ?deadline.saturating_duration_since(epoch), %error, "teletext output forwarding stage failed");
             })
-            .map_err(|_| source_deadline_error(started))?
+            .map_err(|_| {
+                gate.expire_source_read();
+                source_deadline_error(started)
+            })?
             .map_err(|error| TeletextPumpError::Read(error.kind()))?
         };
         if Instant::now() >= deadline {
             tracing::debug!(stage = "after-source-read", first_packet = progress.emitted, elapsed = ?epoch.elapsed(), deadline = ?deadline.saturating_duration_since(epoch), "teletext output forwarding deadline exceeded");
+            // The read completed in the same scheduler turn as the timeout.
+            // These bytes are beyond the gate's retained prefix.
+            progress
+                .late_read
+                .extend_from_slice(&prefetch.scratch[..read]);
+            gate.expire_source_read();
             return Err(source_deadline_error(started));
         }
         if read > 0 {
@@ -452,6 +463,7 @@ fn seed_gate(
 }
 
 struct ForwardProgress {
+    late_read: Vec<u8>,
     emitted: u64,
     intervals: usize,
     control: Option<PumpControl>,

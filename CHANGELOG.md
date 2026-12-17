@@ -19,7 +19,7 @@ release section when tagging a release.
 
 - The optional **Setting up ErsatzRS** wizard on Home lets you choose a language, add and scan multiple local libraries, or connect Emby, Jellyfin and Plex. You can pause and resume setup or start it manually. It also guides you through reconnecting media sources, importing compatible ErsatzTV graphics and restoring backups offline.
 - Choose a local profile folder during setup, including a portable path next to the server executable. Reuse an existing profile or confirm replacement with a new one. Switching and replacement take effect at restart, with a backup retained on replacement. Explicit startup settings keep the profile location fixed.
-- Rearrange occupied jukebox codes in one save by pasting current and desired positions from a spreadsheet. The entire edit is rejected if the edition changed or any position is invalid.
+- Manage jukebox clips in a searchable, paginated list. Select rows and drag them together, insert at a three-digit code or swap only the destination clips. Review changes, undo them or save the whole edit at once. Spreadsheet moves and native forms remain available. Separate views show publication changes, repeat intervals, channel settings and viewer requests.
 - Pin, exclude or return several items to automatic selection by pasting their exact provider IDs. Unknown or repeated IDs reject the whole change. The first publication review stays separate.
 - Channel editors can list one XMLTV programme per named block, including smart collections. Mirrors choose independently. Playback and the existing default guide stay unchanged.
 - Restore global teletext capacity from saved authoring and output JSON files in the channel broadcast check. Both files are validated and saved together.
@@ -27,6 +27,43 @@ release section when tagging a release.
 
 ### Fixed
 
+- HLS Segmenter now includes published DVB teletext in viewer MPEG-TS
+  segments on native and Next channels. Guide updates preserve the teletext
+  packet counter within the session. If the guide changes while a segment
+  is being prepared, HLS rechecks the replacement within the original time
+  limit, including when a viewer first tunes in. The built-in MPEG-TS wrapper reads
+  the original media and adds the service once on its final output.
+- Live playlists now start near the scheduled programme time even when
+  encoding runs ahead. A source-read timeout between delivered teletext
+  windows can withdraw the service and keep the original media playing.
+- Seeking mixed DTS and AC-3 programmes no longer forces one decoder on
+  every audio track. Transport bandwidth includes alternate audio tracks
+  so playback can start with the selected language and alternatives intact.
+- Teletext guides refresh after the page language changes. During a guide
+  outage, published static pages stay available with shortcuts to missing
+  pages temporarily disabled. When another channel is refreshing, both static
+  pages and guides can wait for a busy worker within the original startup deadline.
+
+- An eligible jukebox request can now play before an earlier request that
+  is waiting for its cooldown, even if the earlier request already has an
+  estimated airtime. The planner keeps buffered clips in place and updates
+  all viewers of a rescheduled clip together.
+- Changing a collection during a block no longer duplicates the clips already
+  on air. Approved jukebox requests prompt an immediate scheduling pass for
+  the next eligible clip even when older broadcasts overlap in the history.
+  Viewer receipts show remaining cooldowns and distinguish scheduling failures
+  from missing playback confirmation. Channel management keeps active requests
+  visible and folds up to eight recent outcomes into a 12-hour history.
+- Jukebox requests keep their reserved slots when a block starts late. New
+  requests can use the next eligible clip in that block. When the schedule
+  drops a past airing without playback confirmation, its requests are
+  marked as failed and leave the queue.
+- TV guides retry when programme data changes during generation. A delayed
+  channel no longer blocks other guides. Channel settings let you recheck
+  blocked maintenance and see which active outputs carry teletext. Independent
+  published pages can stay on air while the guide is unavailable.
+
+- The channel list hides jukebox and teletext shortcuts when each feature is off for that channel. Other actions stay aligned.
 - Channel editing warns when HLS or an external MPEG-TS script prevents teletext delivery. The advanced editor keeps required opening-page choices visible, identifies capacity and revision errors and no longer labels an accepted request as pending.
 - MPEG-TS troubleshooting no longer marks every second as a warning when TSDuck reports successful PCR checks with only the initial reference unchecked.
 - Saving an unchanged teletext guide now rebuilds an unavailable generation when automatic guide refresh is enabled.
@@ -58,6 +95,16 @@ release section when tagging a release.
   (`+igndts` removed), as ErsatzTV does. Unchanged copies of the previous
   built-in scripts are updated at startup.
 ### Changed
+
+- Updated Rust dependencies for scheduling, process management and validation,
+  along with the GitHub Actions for auditing Next and creating releases.
+  Schedule validation now uses the matching jsonschema 0.66.1 packages.
+
+- **Allow B-Frames** is now on by default for new FFmpeg profiles, and the
+  upgrade turns it on for existing profiles, as ErsatzTV does. The Native
+  engine then lets the encoder use B-frames; uncheck the option for decoders
+  that cannot handle them. Next profiles follow once the Next release that
+  supports the setting is adopted.
 
 - New installations start with an empty lineup. Create the first channel in **Channels** when you are ready. Existing channels and their settings stay intact.
 

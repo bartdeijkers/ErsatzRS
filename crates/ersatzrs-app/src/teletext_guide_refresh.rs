@@ -88,6 +88,47 @@ impl ApplicationServices {
             .map_err(|_| Error::StorageUnavailable)
     }
 
+    /// Rotate due work independently of source observation.
+    pub async fn due_guide_refresh_key(
+        &self,
+        now: DateTime<Utc>,
+        after: EntityId,
+    ) -> Result<Option<(EntityId, i64)>, Error> {
+        self.guide_refresh_repository()?
+            .due_key(now, after)
+            .await
+            .map_err(|_| Error::StorageUnavailable)
+    }
+
+    /// Back off after an unclaimed attempt without disturbing a concurrent owner.
+    pub async fn defer_guide_refresh(
+        &self,
+        seed: EntityId,
+        revision: i64,
+        now: DateTime<Utc>,
+        failed: bool,
+    ) -> Result<(), Error> {
+        self.guide_refresh_repository()?
+            .defer(seed, revision, now, failed)
+            .await
+            .map_err(|_| Error::StorageUnavailable)
+    }
+
+    /// Request one ordinary maintenance retry for an unchanged selected origin.
+    pub async fn recheck_guide_refresh(
+        &self,
+        channel: EntityId,
+        seed: EntityId,
+        revision: i64,
+        now: DateTime<Utc>,
+        maximum: usize,
+    ) -> Result<bool, Error> {
+        self.guide_refresh_repository()?
+            .recheck(channel, seed, revision, now, maximum)
+            .await
+            .map_err(|_| Error::StorageUnavailable)
+    }
+
     pub async fn due_guide_refresh(
         &self,
         now: DateTime<Utc>,

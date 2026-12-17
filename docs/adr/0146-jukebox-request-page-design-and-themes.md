@@ -44,8 +44,9 @@ defaults, the host shows its own translation instead.
    approved, in the queue and on TV, with the expected start time (`HH:MM`,
    server local time) when the schedule knows it. Delays, repeat intervals and
    every terminal state have a plain-language explanation and a next step.
-   While a request is still on its way, the page reloads itself every 15
-   seconds with a `meta` refresh; it stops once the request ends. The page also
+   For up to 30 seconds after submission, an approved request awaiting a slot
+   reloads every three seconds unless a retry or cooldown applies. Other live
+   receipts use a 15-second `meta` refresh. Reloads stop at completion. The page
    lists the same browser's requests from the last 12 hours, using the existing
    per-path session cookie.
 3. **Readable titles.** The page hides a leading repeat of the artist and
@@ -92,8 +93,8 @@ the form contract, cookies or content policy.
   video and queue remains out of scope.
 - The confirmation step adds one page load before a request. Automated
   clients that post the existing form fields are unaffected.
-- The expected time for the end of a repeat interval is not shown, because
-  the receipt only knows that a repeat interval applies.
+- The receipt rounds the remaining repeat interval up to whole minutes.
+  Only a reserved slot supplies an estimated broadcast time.
 - The `jb-*` class names and `--jb-*` properties become a compatibility
   contract for theme packages. Renaming one needs a new manifest schema or a
   documented migration.

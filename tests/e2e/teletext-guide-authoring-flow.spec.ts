@@ -11,7 +11,7 @@ import { waitForHydration } from './hydration';
 import { addonContentHash } from './fixtures/addon-metadata';
 import { TeletextChannelFixture } from './helpers/teletext-channel-fixture';
 import { captureTeletextChannelTs } from './helpers/teletext-stream-capture';
-import { decodeCustomPage, qualifyCustomPageCycles, uploadCustomPage } from './helpers/teletext-custom-pages';
+import { decodeCustomPage, servedPageHeaders, qualifyCustomPageCycles, uploadCustomPage } from './helpers/teletext-custom-pages';
 import { archiveFiles, type Upload } from './helpers/teletext-native-editor';
 import { startupOwner } from './helpers/isolated-host-startup';
 
@@ -1289,6 +1289,51 @@ test('production TV-guide automatic source refresh on one ordinary HTTP response
   }
 });
 
+function recoveryPolicy(fixture: TeletextChannelFixture): void {
+  const policy = JSON.parse(readFileSync(fileURLToPath(new URL(
+    '../../crates/ersatzrs-web/tests/fixtures/teletext-output-policy-v1.json', specUrl,
+  )), 'utf8'));
+  const guideLimits = { max_records: 1000, max_source_bytes: 1_048_576,
+    max_model_nodes: 10_000, max_model_bytes: 16_777_216,
+    max_digest_fields: 100_000, max_digest_bytes: 16_777_216 };
+  const authoring = { ...policy, version: 2, operation_timeout_ms: 30_000, guide_limits: guideLimits,
+    preview: { max_pages: 16, max_model_records: 32_768, max_pixels: 168_000, max_diagnostics: 1400, max_work: 50_000_000 } };
+  delete authoring.source; delete authoring.recovery_timeout_ms;
+  fixture.setAuthoringPolicy(JSON.stringify(authoring));
+  fixture.setOutputPolicy(JSON.stringify({ ...policy, version: 4, guide_limits: guideLimits,
+    live_updates: { poll_interval_ms: 25, recovery_timeout_ms: 2000 } }));
+  fixture.database.prepare('REPLACE INTO ConfigElement(Key,Value) VALUES (?,?)').run('teletext.work.max_concurrent', '1');
+}
+
+async function bindRecoveryProfile(page: Page, profile: number): Promise<void> {
+  const binding = page.locator(`[data-addon-id="${addonId}"] [data-testid="teletext-binding-form"]`);
+  await binding.locator('[name="profile_choice"]').selectOption(`${profile}:1`);
+  await submit(page, binding, translation('en_us')('TeletextBindingSave'), true);
+}
+
+async function publishRecoveryGuide(page: Page, channel: number, profile: number, source: number, effective = false): Promise<URL> {
+  const text = translation('en_us');
+  await page.goto(`/channels/${channel}/teletext?advanced=1`); await ready(page, true);
+  if (!effective) await bindRecoveryProfile(page, profile);
+  const form = page.getByTestId(effective ? 'teletext-effective-authoring-form' : 'teletext-authoring-form');
+  const advanced = page.getByTestId('teletext-publish-advanced');
+  if (effective && await advanced.getAttribute('open') === null) await advanced.locator(':scope > summary').click();
+  for (const [name, value] of [['name', 'Production source recovery original'], ['entry_page', '200'],
+    ['entry_subcode', '0000'], ['resource_transmissions', '[]']] as const) {
+    await form.locator(`[name="${name}"]`).fill(value);
+  }
+  await form.locator('[name="entry_addon_id"]').selectOption(addonId);
+  await form.locator('[name="v1_region"]').selectOption('western_latin');
+  await form.locator('[name="guide_channel_id"]').selectOption(String(source));
+  await submit(page, form, text('TeletextValidateSaveDraft'), true);
+  await expect(page.getByTestId('teletext-feedback')).toHaveAttribute('data-code', 'draft');
+  const historical = new URL(page.url());
+  historical.searchParams.set('page', '201'); historical.searchParams.set('subcode', '0000');
+  await submit(page, page.getByTestId('teletext-publication-request-form'), text('TeletextPublicationRequest'), true);
+  await submit(page, page.getByTestId('teletext-publication-publish-form'), text('TeletextPublicationPublish'), true);
+  return historical;
+}
+
 test('production TV-guide retains last good on source failure and recovers before its original cap', async ({ browser, isolatedWebHost }, info) => {
   test.skip(!process.env.FFMPEG_PATH, 'Requires pinned FFmpeg9.');
   test.setTimeout(300_000);
@@ -1301,19 +1346,7 @@ test('production TV-guide retains last good on source failure and recovers befor
   try {
     const selectedInstallation = await installProduction(browser, baseURL, isolatedWebHost.databasePath);
     fixture.configureScripted();
-    const policy = JSON.parse(readFileSync(fileURLToPath(new URL(
-      '../../crates/ersatzrs-web/tests/fixtures/teletext-output-policy-v1.json', specUrl,
-    )), 'utf8'));
-    const guideLimits = { max_records: 1000, max_source_bytes: 1_048_576,
-      max_model_nodes: 10_000, max_model_bytes: 16_777_216,
-      max_digest_fields: 100_000, max_digest_bytes: 16_777_216 };
-    const authoring = { ...policy, version: 2, operation_timeout_ms: 30_000, guide_limits: guideLimits,
-      preview: { max_pages: 16, max_model_records: 32_768, max_pixels: 168_000, max_diagnostics: 1400, max_work: 50_000_000 } };
-    delete authoring.source; delete authoring.recovery_timeout_ms;
-    fixture.setAuthoringPolicy(JSON.stringify(authoring));
-    fixture.setOutputPolicy(JSON.stringify({ ...policy, version: 4, guide_limits: guideLimits,
-      live_updates: { poll_interval_ms: 25, recovery_timeout_ms: 2000 } }));
-    fixture.database.prepare('REPLACE INTO ConfigElement(Key,Value) VALUES (?,?)').run('teletext.work.max_concurrent', '1');
+    recoveryPolicy(fixture);
     context = await browser.newContext({ baseURL, javaScriptEnabled: true, viewport: { width: 1280, height: 900 } });
     let page = await context.newPage();
     const errors: string[] = [];
@@ -1325,24 +1358,7 @@ test('production TV-guide retains last good on source failure and recovers befor
     await page.goto(`/channels/${channel}/teletext?advanced=1`); await ready(page, true);
     const profile = await createProfile(page, fixture, 'classic', true);
     for (const id of fixture.channels) await resetGuidePlayout(page, fixture, id);
-    await page.goto(`/channels/${channel}/teletext?advanced=1`); await ready(page, true);
-    const binding = page.locator(`[data-addon-id="${addonId}"] [data-testid="teletext-binding-form"]`);
-    await binding.locator('[name="profile_choice"]').selectOption(`${profile}:1`);
-    await submit(page, binding, text('TeletextBindingSave'), true);
-    const form = page.getByTestId('teletext-authoring-form');
-    for (const [name, value] of [['name', 'Production source recovery original'], ['entry_page', '200'],
-      ['entry_subcode', '0000'], ['resource_transmissions', '[]']] as const) {
-      await form.locator(`[name="${name}"]`).fill(value);
-    }
-    await form.locator('[name="entry_addon_id"]').selectOption(addonId);
-    await form.locator('[name="v1_region"]').selectOption('western_latin');
-    await form.locator('[name="guide_channel_id"]').selectOption(String(source));
-    await submit(page, form, text('TeletextValidateSaveDraft'), true);
-    await expect(page.getByTestId('teletext-feedback')).toHaveAttribute('data-code', 'draft');
-    const historical = new URL(page.url());
-    historical.searchParams.set('page', '201'); historical.searchParams.set('subcode', '0000');
-    await submit(page, page.getByTestId('teletext-publication-request-form'), text('TeletextPublicationRequest'), true);
-    await submit(page, page.getByTestId('teletext-publication-publish-form'), text('TeletextPublicationPublish'), true);
+    const historical = await publishRecoveryGuide(page, channel, profile, source);
     const accepted = acceptedGuide(fixture, channel);
     const original = originalBytes(fixture, channel);
     const initialHost = isolatedWebHost.processIdentity();
@@ -3503,3 +3519,186 @@ test(customCycleBoundary
     }
   }
 });
+
+for (const effective of [false, true]) {
+  const scenario = effective ? 'after restart within a Scripted scope' : 'across guide expiry and automatic recovery';
+  test(`Hybrid retains published static pages ${scenario}`, async ({ browser, isolatedWebHost }, info) => {
+    test.skip(!process.env.FFMPEG_PATH || !process.env.FFPROBE_PATH, 'Requires FFmpeg9, FFprobe, libzvbi and TSDuck.');
+    test.setTimeout(300_000);
+    const { baseURL, databasePath } = isolatedWebHost;
+    const ffmpeg = process.env.FFMPEG_PATH!;
+    const fixture = new TeletextChannelFixture(databasePath, {
+      authoredPages: true, playback: { ffmpeg, durationSeconds: 180 },
+    });
+    const db = fixture.database;
+    const [channel, peer] = fixture.channels;
+    const context = await browser.newContext({ baseURL });
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const stop = new AbortController();
+    try {
+      await installProduction(browser, baseURL, databasePath);
+      fixture.configureScripted();
+      recoveryPolicy(fixture);
+      db.prepare('REPLACE INTO ConfigElement(Key,Value) VALUES (?,?)').run('teletext.work.max_concurrent', '3');
+      db.prepare('REPLACE INTO ConfigElement(Key,Value) VALUES (?,?)').run('ffmpeg.segmenter.active_transcode_limit', '3');
+      db.prepare('UPDATE Channel SET StreamingMode=5 WHERE Id=?').run(channel);
+      db.prepare('REPLACE INTO ConfigElement(Key,Value) VALUES (?,?)').run('ffmpeg.default_mpegts_script', '');
+      await page.request.post('/admin-api/settings/ui/save', { form: { language: 'en-us', is_dark_mode: 'false' }, maxRedirects: 0 });
+      const settings = `/channels/${channel}/teletext?advanced=1`;
+      await page.goto(settings); await ready(page, true);
+      const profile = await createProfile(page, fixture, 'classic', true);
+      await uploadCustomPage(page, channel, 100, ['STATIC ONE']);
+      await uploadCustomPage(page, channel, 101, ['STATIC TWO']);
+      await uploadCustomPage(page, channel, 102, ['DYNAMIC %NOW%%%%%%%%%%%%%%%%%%%%']);
+      if (effective) {
+        await page.goto(settings); await ready(page, true);
+        await bindRecoveryProfile(page, profile);
+      }
+      for (const id of fixture.channels) await resetGuidePlayout(page, fixture, id,
+        { count: 3, durationMilliseconds: 180_000, teletextProfile: effective && id === channel ? profile : undefined });
+      // Each guide reads the other channel. Only the peer's first source span
+      // is shortened, before either guide is built. The output programme runs on.
+      const spans = db.prepare('SELECT Id FROM PlayoutItem WHERE PlayoutId=? ORDER BY Start').all(peer) as { Id: number }[];
+      const boundary = Date.now() + (effective ? 25_000 : 50_000);
+      const edge = new Date(boundary).toISOString().replace('T', ' ').replace('Z', '');
+      db.prepare('UPDATE PlayoutItem SET Finish=? WHERE Id=?').run(edge, spans[0].Id);
+      db.prepare('UPDATE PlayoutItem SET Start=? WHERE Id=?').run(edge, spans[1].Id);
+      await publishRecoveryGuide(page, channel, profile, peer, effective);
+      const original = originalBytes(fixture, channel);
+      const { Number: number } = db.prepare('SELECT Number FROM Channel WHERE Id=?').get(channel) as { Number: string };
+      const url = `${baseURL}/iptv/channel/${number}.ts`;
+      const capture = { maximumBytes: Math.floor(4_000_000 / 188) * 188, maximumTimeMs: 30_000 };
+      if (effective) {
+        // Retain a historical manual publication without a runtime snapshot.
+        expect(db.prepare('UPDATE TeletextGuideRefreshCurrent SET Failure=3 WHERE ChannelId=? AND Role=2 AND RuntimeId IS NULL')
+          .run(channel).changes).toBe(1);
+        await expect.poll(() => Date.now(), { timeout: 35_000 }).toBeGreaterThan(boundary);
+        await isolatedWebHost.restart();
+        const path = info.outputPath('expired-on-restart.ts');
+        await captureTeletextChannelTs(url, path, capture);
+        assertContinuousAuthoredPmt(path, path + '.json', path + '.txt');
+        expect([...new Set(servedPageHeaders(process.env.FFPROBE_PATH!, path, true).map(row => row.page))].sort()).toEqual([100, 101]);
+        expect(decodeCustomPage(ffmpeg, path, 100)).toContain('STATIC ONE');
+        expect(decodeCustomPage(ffmpeg, path, 101)).toContain('STATIC TWO');
+        expect(originalBytes(fixture, channel)).toEqual(original);
+        expect(db.prepare('UPDATE Channel SET TeletextEnabled=0 WHERE Id=?').run(channel).changes).toBe(1);
+        const disabled = info.outputPath('disabled.ts');
+        await captureTeletextChannelTs(url, disabled, capture);
+        const codecs = execFileSync(process.env.FFPROBE_PATH!, ['-v', 'error', '-show_entries', 'stream=codec_name',
+          '-of', 'json', disabled], { encoding: 'utf8', timeout: 15_000 });
+        expect(codecs).toContain('mpeg2video');
+        expect(codecs).not.toContain('dvb_teletext');
+        expect(errors).toEqual([]);
+        return;
+      }
+      await publishRecoveryGuide(page, peer, profile, channel);
+      const current = (id: number) => db.prepare('SELECT * FROM TeletextGuideRefreshCurrent WHERE ChannelId=? AND Role=1')
+        .get(id) as { RuntimeId: number | null; Failure: number | null; NextDueAt: string; LastFailureAt: string | null };
+      expect(utc(current(channel).NextDueAt)).toBe(boundary);
+      // Replay a saved legacy review through the real, hydrated admin screen.
+      db.prepare('UPDATE TeletextGuideRefreshCurrent SET Failure=3 WHERE ChannelId=?').run(channel);
+      await isolatedWebHost.restart();
+      const maintenance = page.getByTestId('guide-maintenance');
+      await page.goto(settings); await ready(page, true);
+      await expect(maintenance).toHaveAttribute('data-category', 'review');
+      await maintenance.getByRole('button').click();
+      await expect.poll(() => current(channel).RuntimeId, { timeout: 15_000 }).not.toBeNull();
+      const first = current(channel);
+      expect(first.Failure).toBeNull();
+      await page.goto(settings); await ready(page, true);
+      await expect(maintenance).toHaveAttribute('data-availability', 'full');
+      const response = await fetch(url, { signal: stop.signal });
+      expect(response.status).toBe(200);
+      const reader = response.body!.getReader();
+      const chunks: Buffer[] = [];
+      let length = 0;
+      let closed = false;
+      const drain = (async () => {
+        while (length < 128 * 1024 * 1024) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(Buffer.from(value)); length += value.length;
+        }
+      })().catch(error => { if (!stop.signal.aborted) errors.push(String(error)); }).finally(() => { closed = true; });
+      const sample = async (label: string, start = Math.ceil(length / 188) * 188) => {
+        await expect.poll(() => length - start, { timeout: 20_000 }).toBeGreaterThan(4_000_000);
+        expect(closed).toBe(false);
+        const path = info.outputPath(`${label}.ts`);
+        writeFileSync(path, Buffer.concat(chunks).subarray(start, length - length % 188));
+        return path;
+      };
+      const check = (path: string, full: boolean) => {
+        assertContinuousAuthoredPmt(path, path + '.json', path + '.txt');
+        const pmt = readFileSync(path + '.json', 'utf8');
+        expect(pmt).toContain('teletext_descriptor');
+        expect(pmt).toMatch(full ? /"page_number":\s*200/ : /"page_number":\s*100/);
+        const headers = [...new Set(servedPageHeaders(process.env.FFPROBE_PATH!, path, true).map(row => row.page))].sort();
+        if (full) {
+          expect(headers).toEqual(expect.arrayContaining([100, 101, 102, 200, 201]));
+          expect(decodeCustomPage(ffmpeg, path, 200)).toContain('DAY GUIDE');
+        } else expect(headers).toEqual([100, 101]);
+        expect(decodeCustomPage(ffmpeg, path, 100)).toContain('STATIC ONE');
+        expect(decodeCustomPage(ffmpeg, path, 101)).toContain('STATIC TWO');
+        const frames = execFileSync(ffmpeg, ['-v', 'fatal', '-i', path, '-map', '0:v:0', '-map', '0:a:0',
+          '-f', 'framemd5', '-'], { encoding: 'utf8', timeout: 15_000 });
+        expect(frames.match(/^0,/gm)!.length).toBeGreaterThan(50);
+        expect(frames.match(/^1,/gm)!.length).toBeGreaterThan(100);
+      };
+      const full = await sample('full', 0);
+      expect(Date.now()).toBeLessThan(boundary);
+      await uploadCustomPage(page, channel, 103, ['UNPUBLISHED']);
+      // A missing ExternalJson snapshot fails source acquisition independently
+      // of the continued programme. Make the peer due in the same interval.
+      db.prepare('UPDATE Playout SET ScheduleKind=20 WHERE Id=? AND ScheduleKind=4').run(peer);
+      db.prepare('UPDATE TeletextGuideRefreshCurrent SET NextDueAt=? WHERE ChannelId=?').run(first.NextDueAt, peer);
+      await expect.poll(() => current(channel).Failure, { timeout: 65_000 }).toBe(1);
+      await expect.poll(() => current(channel).LastFailureAt, { timeout: 65_000 }).not.toBeNull();
+      await expect.poll(() => current(peer).RuntimeId, { timeout: 70_000 }).not.toBeNull();
+      await expect.poll(() => Date.now(), { timeout: 60_000 }).toBeGreaterThan(boundary + 2000);
+      await page.goto(settings); await ready(page, true);
+      await expect(maintenance).toHaveAttribute('data-category', 'source');
+      await expect(maintenance).toHaveAttribute('data-availability', 'static');
+      const fallback = await sample('static');
+      await page.goto('/system/health'); await ready(page, true);
+      const posted = page.waitForResponse(r => r.request().method() === 'POST'
+        && new URL(r.url()).pathname.startsWith('/admin-api/refresh_health_snapshot'), { timeout: 20_000 });
+      await page.getByRole('button', { name: translation('en_us')('Refresh'), exact: true }).click();
+      expect((await posted).status()).toBe(200);
+      await expect(page.locator(`[data-guide-job="source"] a[href="${settings}"]`)).toBeVisible();
+      const cold = info.outputPath('new-viewer.ts');
+      await captureTeletextChannelTs(url, cold, capture);
+      expect(db.prepare('UPDATE Playout SET ScheduleKind=4 WHERE Id=? AND ScheduleKind=20').run(peer).changes).toBe(1);
+      await expect.poll(() => current(channel).RuntimeId, { timeout: 85_000 }).not.toBe(first.RuntimeId);
+      expect(current(channel).Failure).toBeNull();
+      await page.goto(settings); await ready(page, true);
+      await expect(maintenance).toHaveAttribute('data-availability', 'full');
+      const restored = await sample('restored');
+      stop.abort(); await drain;
+      // Run synchronous decoders only once the real-time reader has finished.
+      const path = info.outputPath('continuous.ts');
+      writeFileSync(path, Buffer.concat(chunks).subarray(0, length - length % 188));
+      check(full, true);
+      check(fallback, false);
+      check(cold, false);
+      check(restored, true);
+      assertContinuousAuthoredPmt(path, path + '.json', path + '.txt');
+      const report = JSON.parse(execFileSync('tsanalyze', ['--json', path],
+        { encoding: 'utf8', timeout: 30_000 })) as {
+        ts: { packets: Record<string, number> };
+        pids: { id: number; packets: Record<string, number> }[];
+      };
+      expect(report.ts.packets).toMatchObject({ 'invalid-syncs': 0, 'transport-errors': 0 });
+      for (const { id, packets } of report.pids) {
+        expect(packets, `PID ${id}`).toMatchObject({ discontinuities: 0, 'pcr-leap': 0, 'pts-leap': 0, 'dts-leap': 0 });
+      }
+      expect(originalBytes(fixture, channel)).toEqual(original);
+      expect(errors).toEqual([]);
+    } finally {
+      stop.abort();
+      await context.close();
+      fixture.close();
+    }
+  });
+}

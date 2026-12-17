@@ -683,6 +683,25 @@ async fn refresh_effective_scope_end_cannot_be_extended_by_new_source_or_runtime
         .await
         .unwrap()
         .unwrap();
+    let meta = port
+        .observe_current(1, TeletextGuideRefreshRole::Effective, MAXIMUM)
+        .await
+        .unwrap()
+        .unwrap();
+    let proof = output_confirmation(&meta, expired.selection, later);
+    assert!(matches!(
+        port.confirm_output(
+            &proof,
+            later,
+            &OutputCheck::Static {
+                deadline: check().deadline
+            },
+            MAXIMUM
+        )
+        .await
+        .unwrap(),
+        M::Rejected(_)
+    ));
     assert_eq!(retained.runtime, Some(runtime));
     assert_eq!(
         retained.status(scope_until),
@@ -1013,6 +1032,14 @@ async fn check_draft_alone_keeps_fresh_until_source_loss() {
         review.failure,
         Some(TeletextGuideRefreshFailure::NeedsReview)
     );
+    sqlx::query(r#"UPDATE "Channel" SET "TeletextEnabled"=1 WHERE "Id"=1"#)
+        .execute(&repo.0)
+        .await
+        .unwrap();
+    assert!(!port
+        .recheck(1, review.seed.id, review.revision, now, MAXIMUM)
+        .await
+        .unwrap());
     assert_eq!(review.first_failure_at, None);
     assert_eq!(review.status(now), TeletextGuideRefreshStatus::Fresh);
     assert_eq!(review.available_until(), initial.available_until());
@@ -1175,4 +1202,169 @@ async fn effective_guide_settlement_and_reopened_output_keep_published_host_memb
         );
         assert_eq!(unchanged_manual(&reopened).await, manual);
     }
+}
+
+#[tokio::test]
+async fn refresh_migration_legacy_review_recheck_is_fenced_and_preserves_originals() {
+    let (fixture, repo, _) = seeded().await;
+    let port = repo.guide_refresh().unwrap();
+    let current = base_current(port).await;
+    let now = current.next_due_at;
+    let id = current.seed.id;
+    sqlx::query(r#"UPDATE "Channel" SET "TeletextEnabled"=1 WHERE "Id"=1"#)
+        .execute(&repo.0)
+        .await
+        .unwrap();
+    // Replay the additive migration on the former table with a blocked row.
+    sqlx::query(r#"ALTER TABLE "TeletextGuideRefreshCurrent" DROP COLUMN "LastFailureAt""#)
+        .execute(&repo.0)
+        .await
+        .unwrap();
+    sqlx::query(r#"UPDATE "TeletextGuideRefreshCurrent" SET "Failure"=3,"FirstFailureAt"=? WHERE "SeedId"=?"#)
+        .bind(now.to_rfc3339()).bind(id).execute(&repo.0).await.unwrap();
+    sqlx::query(include_str!(
+        "../../../../migrations/202612132212_teletext_guide_last_failure.sql"
+    ))
+    .execute(&repo.0)
+    .await
+    .unwrap();
+    let before = unchanged_manual(&repo).await;
+    let meta = port
+        .observe_current(1, TeletextGuideRefreshRole::Base, MAXIMUM)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(meta.last_failure_at.is_none());
+    assert!(port.due_key(now, 0).await.unwrap().is_none());
+    assert!(!port
+        .recheck(2, id, meta.revision, now, MAXIMUM)
+        .await
+        .unwrap());
+    assert!(port
+        .recheck(1, id, meta.revision, now, MAXIMUM)
+        .await
+        .unwrap());
+    assert!(!port
+        .recheck(1, id, meta.revision, now, MAXIMUM)
+        .await
+        .unwrap());
+    let reopened = SqliteTeletextGenerationRepository(
+        open(&fixture.root.path().join("requests.sqlite")).await,
+    );
+    let port = reopened.guide_refresh().unwrap();
+    let (due, revision) = port.due_key(now, 0).await.unwrap().unwrap();
+    assert_eq!(due, id);
+    let claim = claim_at(port, id, now).await;
+    port.defer(id, revision, now, true).await.unwrap();
+    assert_eq!(
+        base_current(port).await.available_until(),
+        meta.available_until()
+    );
+    let candidate = candidate_at(&fixture, now).await;
+    assert!(matches!(
+        port.complete(&claim, &candidate, now, &check(), MAXIMUM)
+            .await
+            .unwrap(),
+        M::Accepted(_)
+    ));
+    assert_eq!(base_current(port).await.failure, None);
+    assert_eq!(unchanged_manual(&repo).await, before);
+}
+
+#[tokio::test]
+async fn refresh_static_confirmation_checks_current_origin_switch_and_revocation_after_expiry() {
+    let (fixture, repo, _) = seeded().await;
+    let port = repo.guide_refresh().unwrap();
+    let meta = port
+        .observe_current(1, TeletextGuideRefreshRole::Base, MAXIMUM)
+        .await
+        .unwrap()
+        .unwrap();
+    let at = meta.available_until();
+    let proof = output_confirmation(
+        &meta,
+        TeletextGuideRefreshSelection::Base(fixture.selection.clone()),
+        at,
+    );
+    let bound = OutputCheck::Static {
+        deadline: check().deadline,
+    };
+    let enabled = |value: i64| {
+        sqlx::query(r#"UPDATE "Channel" SET "TeletextEnabled"=? WHERE "Id"=1"#).bind(value)
+    };
+    enabled(1).execute(&repo.0).await.unwrap();
+    assert_eq!(
+        port.confirm_output(&proof, at, &bound, MAXIMUM)
+            .await
+            .unwrap(),
+        M::Accepted(())
+    );
+    assert!(matches!(
+        port.confirm_output(
+            &proof,
+            at,
+            &OutputCheck::Stale {
+                deadline: check().deadline
+            },
+            MAXIMUM
+        )
+        .await
+        .unwrap(),
+        M::Rejected(_)
+    ));
+    enabled(0).execute(&repo.0).await.unwrap();
+    assert!(matches!(
+        port.confirm_output(&proof, at, &bound, MAXIMUM)
+            .await
+            .unwrap(),
+        M::Rejected(_)
+    ));
+    enabled(1).execute(&repo.0).await.unwrap();
+    port.revoke(meta.seed.id, at).await.unwrap();
+    assert!(matches!(
+        port.confirm_output(&proof, at, &bound, MAXIMUM)
+            .await
+            .unwrap(),
+        M::Rejected(_)
+    ));
+}
+
+#[tokio::test]
+async fn refresh_follows_current_page_language_and_fences_a_second_change() {
+    let (fixture, repo, save) = seeded().await;
+    let port = repo.guide_refresh().unwrap();
+    let seed = base_current(port).await.seed;
+    let now = save.qualification.valid_until + ElapsedDuration::seconds(1);
+    let claim = claim_at(port, seed.id, now).await;
+    let original = unchanged_manual(&repo).await;
+    let language = |locale: &'static str| {
+        sqlx::query(
+            r#"INSERT INTO "ConfigElement" ("Key","Value") VALUES ('pages.language',?)
+            ON CONFLICT("Key") DO UPDATE SET "Value"=excluded."Value""#,
+        )
+        .bind(locale)
+    };
+    language("nl").execute(&repo.0).await.unwrap();
+    let mut candidate = candidate_at(&fixture, now).await;
+    candidate.snapshot.qualification.source.locale = "nl".into();
+    language("de").execute(&repo.0).await.unwrap();
+    assert!(matches!(
+        port.complete(&claim, &candidate, now, &check(), MAXIMUM)
+            .await
+            .unwrap(),
+        M::Rejected(R::Publication(P::GuideChanged))
+    ));
+    assert!(base_current(port).await.runtime.is_none());
+    let mut current = candidate_at(&fixture, now).await;
+    current.snapshot.qualification.source.locale = "de".into();
+    let M::Accepted(snapshot) = port
+        .complete(&claim, &current, now, &check(), MAXIMUM)
+        .await
+        .unwrap()
+    else {
+        panic!("current locale must replace the runtime without manual republication")
+    };
+    assert_eq!(snapshot.saved.qualification.source.locale, "de");
+    assert_eq!(base_current(port).await.seed, seed);
+    assert_eq!(unchanged_manual(&repo).await, original);
 }

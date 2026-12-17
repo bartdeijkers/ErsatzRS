@@ -14,6 +14,8 @@ fn minutes(input: &str) -> Result<Option<u32>, ViewerError> {
 
 #[derive(Deserialize)]
 pub(super) struct CollectionForm {
+    #[serde(default)]
+    dedicated: bool,
     collection_id: i64,
     generation: String,
     video_minutes: String,
@@ -46,9 +48,10 @@ pub(super) async fn save_collection(
     }
     .await;
     Redirect::to(&format!(
-        "/collections/jukebox?collection_id={}&cooldown_result={}#collection-cooldowns",
+        "/collections/jukebox?collection_id={}&cooldown_result={}{}#collection-cooldowns",
         input.collection_id,
-        outcome(result)
+        outcome(result),
+        if input.dedicated { "&tab=wait" } else { "" }
     ))
 }
 

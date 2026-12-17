@@ -44,6 +44,34 @@ pub(crate) async fn reserved_count(
         .bind(playout).bind(now).fetch_one(db).await.repository()
 }
 
+/// Retire elapsed votes whose occurrence was pruned. A playback receipt can
+/// arrive after the planned finish, so leave a still-linked occurrence alone.
+/// Several votes may share the same item and only the lead owns its request ID.
+pub(crate) async fn retire_pruned_votes(
+    db: &mut SqliteConnection,
+    channel: i64,
+    now: &str,
+) -> Result<()> {
+    sqlx::query(
+        r#"UPDATE "JukeboxRequest"
+        SET "State"='Failed', "Reason"='completion_unconfirmed', "UpdatedAt"=?2
+        WHERE "ChannelId"=?1 AND "State" IN ('Queued','Playing')
+          AND julianday("ScheduledFinish") <= julianday(?2)
+          AND NOT EXISTS (
+              SELECT 1 FROM "PlayoutItem" p
+              WHERE p."Id"="JukeboxRequest"."PlayoutItemId"
+                AND p."MediaItemId"="JukeboxRequest"."MediaItemId"
+                AND p."JukeboxRequestId" IS NOT NULL
+          )"#,
+    )
+    .bind(channel)
+    .bind(now)
+    .execute(db)
+    .await
+    .repository()?;
+    Ok(())
+}
+
 /// Check the request's original collection under the playout writer lock.
 pub(crate) async fn eligible_collection(
     db: &mut SqliteConnection,
@@ -108,6 +136,20 @@ pub(crate) async fn cooldown_permits(
     start: DateTime<Utc>,
     cooldowns: ersatzrs_core::scheduling::jukebox::JukeboxCooldowns,
 ) -> Result<bool> {
+    Ok(
+        cooldown_remaining(db, channel, media_id, request_id, start, cooldowns).await?
+            == ersatzrs_time::Duration::zero(),
+    )
+}
+
+pub(crate) async fn cooldown_remaining(
+    db: &mut SqliteConnection,
+    channel: i64,
+    media_id: i64,
+    request_id: Option<i64>,
+    start: DateTime<Utc>,
+    cooldowns: ersatzrs_core::scheduling::jukebox::JukeboxCooldowns,
+) -> Result<ersatzrs_time::Duration> {
     let (video, artist): (Option<String>, Option<String>) = sqlx::query_as(
         r#"WITH recent AS (
             SELECT pi."Start" AS start, pi."MediaItemId" AS media FROM "PlayoutItem" pi
@@ -141,5 +183,5 @@ pub(crate) async fn cooldown_permits(
             .map(|s| decode_datetime("jukebox cooldown start", s))
             .transpose()
     };
-    Ok(cooldowns.permits(start, timestamp(video)?, timestamp(artist)?))
+    Ok(cooldowns.remaining(start, timestamp(video)?, timestamp(artist)?))
 }

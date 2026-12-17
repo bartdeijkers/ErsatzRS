@@ -91,29 +91,40 @@ fn stopped_message(frame: &Frame, state: RequestState, reason: Option<&str>) -> 
         (RequestState::Rejected, _) => frame.t(TextKey::JukeboxPageNotApproved),
         (RequestState::Cancelled, _) => frame.t(TextKey::JukeboxPageCancelled),
         (RequestState::Expired, _) => frame.t(TextKey::JukeboxPageExpired),
+        (RequestState::Failed, Some("scheduling_retries_exhausted")) => {
+            frame.t(TextKey::JukeboxScheduleFailed)
+        }
+        (RequestState::Failed, Some("completion_unconfirmed")) => {
+            frame.t(TextKey::JukeboxUnconfirmed)
+        }
         _ => frame.t(TextKey::JukeboxPageFailed),
     }
 }
 
-fn waiting_detail(
-    frame: &Frame,
-    receipt: Option<&ViewerReceipt>,
-    start: Option<DateTime<Utc>>,
-) -> String {
-    if receipt.is_some_and(|r| r.retrying) {
+fn waiting_detail(frame: &Frame, receipt: &ViewerReceipt) -> String {
+    if receipt.retrying {
         return frame.t(TextKey::JukeboxPageDelayed).to_owned();
     }
-    if receipt.is_some_and(|r| r.cooling) {
-        return frame.t(TextKey::JukeboxPageCooling).to_owned();
+    let slot = receipt.scheduled_start.map(|start| {
+        frame
+            .t(TextKey::JukeboxPageAroundTime)
+            .replace("{time}", &clock(start))
+    });
+    if receipt.cooldown_left > ersatzrs_time::Duration::zero() {
+        let minutes = (receipt.cooldown_left.num_seconds() / 60)
+            + i64::from(
+                receipt.cooldown_left.subsec_nanos() != 0
+                    || receipt.cooldown_left.num_seconds() % 60 != 0,
+            );
+        let wait = frame
+            .t(TextKey::JukeboxPageCooling)
+            .replace("{minutes}", &minutes.to_string());
+        return match slot {
+            Some(at) => format!("{at} · {wait}"),
+            None => wait,
+        };
     }
-    start.map_or_else(
-        || frame.t(TextKey::JukeboxPageWaitingSlot).to_owned(),
-        |start| {
-            frame
-                .t(TextKey::JukeboxPageAroundTime)
-                .replace("{time}", &clock(start))
-        },
-    )
+    slot.unwrap_or_else(|| frame.t(TextKey::JukeboxPageWaitingSlot).to_owned())
 }
 
 /// Short state used by the history list.
@@ -205,8 +216,7 @@ fn steps(frame: &Frame, receipt: &ViewerReceipt) -> Vec<(Mark, &'static str, Opt
     } else {
         received
     };
-    let queued_detail = matches!(queued, Mark::Current)
-        .then(|| waiting_detail(frame, Some(receipt), receipt.scheduled_start));
+    let queued_detail = matches!(queued, Mark::Current).then(|| waiting_detail(frame, receipt));
     let tv_detail = match request.state {
         RequestState::Playing => Some(frame.t(TextKey::JukeboxPagePlayingNow).to_owned()),
         RequestState::Played => Some(
@@ -408,7 +418,17 @@ pub(super) fn document(
     history: &[ViewerHistoryEntry],
 ) -> String {
     let (title, prompt) = frame.heading(edition);
-    let refresh = receipt.is_some_and(|r| live(r.receipt.request.state));
+    let refresh = receipt.filter(|r| live(r.receipt.request.state)).map(|r| {
+        if r.receipt.request.state == RequestState::Accepted
+            && !r.receipt.retrying
+            && r.receipt.cooldown_left.is_zero()
+            && Utc::now() - r.receipt.request.created_at < ersatzrs_time::Duration::seconds(30)
+        {
+            "3"
+        } else {
+            REFRESH_SECONDS
+        }
+    });
     let confirming = matches!(body, Body::Confirm { .. });
     let status = receipt.map(|r| status_view(frame, r));
     let middle = match (body, edition) {
@@ -441,7 +461,7 @@ pub(super) fn document(
             <head>
                 <meta charset="utf-8"/>
                 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-                {refresh.then(|| view! { <meta http-equiv="refresh" content=REFRESH_SECONDS/> })}
+                {refresh.map(|seconds| view! { <meta http-equiv="refresh" content=seconds/> })}
                 <title>{title.clone()}</title>
                 <style inner_html=BUILTIN_CSS></style>
                 {theme.map(|css| view! { <style inner_html=css></style> })}
@@ -500,7 +520,7 @@ mod tests {
             title: "Again (Official Video)".into(),
             scheduled_start: None,
             retrying: false,
-            cooling: false,
+            cooldown_left: ersatzrs_time::Duration::zero(),
         }
     }
 
@@ -526,6 +546,39 @@ mod tests {
             Some(&shown),
             &[],
         )
+    }
+
+    #[test]
+    fn receipt_distinguishes_planning_delay_cooldown_and_missing_confirmation() {
+        let lang = UiLanguage::Dutch;
+        let frame = Frame {
+            lang,
+            path: "/jukebox/watch/1",
+            theme: None,
+        };
+        let accepted = render(lang, RequestState::Accepted, None);
+        assert!(accepted.contains(r#"content="3""#));
+        let mut queued = receipt(RequestState::Queued, None);
+        queued.scheduled_start = Some(Utc::now() + ersatzrs_time::Duration::minutes(5));
+        queued.cooldown_left = ersatzrs_time::Duration::seconds(61);
+        let detail = waiting_detail(&frame, &queued);
+        assert!(detail.contains("Op tv rond") && detail.contains("Nog 2 min"));
+        queued.retrying = true;
+        assert_eq!(
+            waiting_detail(&frame, &queued),
+            frame.t(TextKey::JukeboxPageDelayed)
+        );
+        for (reason, key) in [
+            (
+                "scheduling_retries_exhausted",
+                TextKey::JukeboxScheduleFailed,
+            ),
+            ("completion_unconfirmed", TextKey::JukeboxUnconfirmed),
+        ] {
+            let failed = render(lang, RequestState::Failed, Some(reason));
+            assert!(failed.contains(frame.t(key)));
+            assert!(!failed.contains(reason));
+        }
     }
 
     #[test]

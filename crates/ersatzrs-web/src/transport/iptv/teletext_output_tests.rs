@@ -430,6 +430,41 @@ async fn source_stall_with_retained_partial_input_expires_without_output() {
     assert!(sink.writes.lock().unwrap().bytes.is_empty());
 }
 
+#[tokio::test(start_paused = true)]
+async fn late_source_after_commit_withdraws_teletext_and_preserves_every_av_packet() {
+    use tokio::io::AsyncWriteExt;
+    let original = fixture(12);
+    let bytes = flatten(&original);
+    let split = fixture(6).len() * 188 + 7;
+    let (mut sender, mut source) = tokio::io::duplex(bytes.len());
+    sender.write_all(&bytes[..split]).await.unwrap();
+    let tail = bytes[split..].to_vec();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        sender.write_all(&tail).await.unwrap();
+    });
+    let mut delivered = Vec::new();
+    let count = forward_teletext_output(
+        &mut source,
+        &mut delivered,
+        policy(),
+        authored_set(),
+        Duration::from_secs(1),
+    )
+    .await
+    .unwrap();
+    assert_eq!(count, bytes.len() as u64);
+    assert_eq!(delivered.len(), bytes.len());
+    assert!(delivered
+        .chunks_exact(188)
+        .any(|p| p[1] & 31 == 2 && p[2] == 0));
+    for (before, after) in original.iter().zip(delivered.chunks_exact(188)) {
+        if before[1] & 31 == 1 && before[2] == 44 {
+            assert_eq!(before, after);
+        }
+    }
+}
+
 #[tokio::test]
 async fn blocked_sink_write_expires_instead_of_waiting_forever() {
     let mut source = Source::new(flatten(&fixture(3)), usize::MAX, Tail::Eof);

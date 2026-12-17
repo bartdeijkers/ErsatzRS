@@ -42,7 +42,9 @@ impl JukeboxCooldowns {
         self.remaining(start, last_video, last_artist) == Duration::zero()
     }
 
-    fn remaining(
+    /// Time left until both repeat restrictions have elapsed.
+    #[must_use]
+    pub fn remaining(
         self,
         start: DateTime<Utc>,
         last_video: Option<DateTime<Utc>>,
@@ -110,6 +112,9 @@ impl JukeboxRotation {
         for request in &self.requests {
             if collection != request.collection_id
                 || start >= request.expires_at
+                || existing
+                    .iter()
+                    .any(|item| item.jukebox_request_id == Some(request.id))
                 || request
                     .deferred
                     .iter()

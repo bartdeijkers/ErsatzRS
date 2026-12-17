@@ -3,6 +3,17 @@ use super::*;
 use crate::health::TeletextGuideRefreshHealthCheck;
 use ersatzrs_core::health::{HealthCheck as _, HealthCheckStatus};
 
+fn assert_review_job(review: &ersatzrs_core::health::HealthCheckResult) {
+    assert_eq!(review.guide_jobs.len(), 1);
+    let job = &review.guide_jobs[0];
+    assert_eq!(job.number, "17.02");
+    assert_eq!(
+        job.failure,
+        Some(ersatzrs_core::repositories::TeletextGuideRefreshFailure::NeedsReview)
+    );
+    assert!(job.next_at.is_none());
+}
+
 #[tokio::test]
 async fn guide_maintenance_health_separates_review_from_serving_caps_and_bounds_redacted_state() {
     let fixture = Fixture::new().await;
@@ -64,6 +75,8 @@ async fn guide_maintenance_health_separates_review_from_serving_caps_and_bounds_
         .unwrap();
     let review = health.check_at(at).await.unwrap();
     assert!(review.message.contains("Check guides on channels: 17.02."));
+    assert_review_job(&review);
+    assert!(redacted.guide_jobs.is_empty());
     assert_eq!(review.status, HealthCheckStatus::Warning);
     assert!(review.message.contains("fresh=1") && review.message.contains("needs-review=1"));
     let loss = at + ElapsedDuration::seconds(1);
@@ -227,4 +240,45 @@ async fn legacy_pointer(
         .execute(&repo.0)
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn refresh_due_rotation_survives_deferred_oldest_and_failed_claim_across_restart() {
+    let (fixture, repo, save) = seeded().await;
+    let port = repo.guide_refresh().unwrap();
+    let first = base_current(port).await;
+    let at = save.qualification.source.captured_at;
+    add_bounded_health_origins(&repo, first.seed.id, at).await;
+    let now = at + ElapsedDuration::minutes(5);
+    let (oldest, revision) = port.due_key(now, 0).await.unwrap().unwrap();
+    assert_eq!(oldest, first.seed.id);
+    // Reproduce the old LIMIT 1 starvation before changing any due time.
+    for _ in 0..2 {
+        assert_eq!(port.due(now, 1).await.unwrap()[0].id, oldest);
+    }
+    let (second, rev) = port.due_key(now, oldest).await.unwrap().unwrap();
+    assert_ne!(second, oldest);
+    port.defer(oldest, revision, now, false).await.unwrap();
+    port.defer(second, rev, now, true).await.unwrap();
+    assert_eq!(base_current(port).await.first_failure_at, None);
+    let reopened = SqliteTeletextGenerationRepository(
+        open(&fixture.root.path().join("requests.sqlite")).await,
+    );
+    let port = reopened.guide_refresh().unwrap();
+    let next = port.due_key(now, 0).await.unwrap().unwrap();
+    assert!(next.0 > second);
+    let mut cursor = second;
+    let mut count = 0;
+    while let Some((id, _)) = port.due_key(now, cursor).await.unwrap() {
+        assert!(id > cursor);
+        count += 1;
+        cursor = id;
+    }
+    assert_eq!(count, 255);
+    let retry = now + ElapsedDuration::minutes(1);
+    assert_eq!(port.due_key(retry, 0).await.unwrap().unwrap().0, oldest);
+    assert_eq!(
+        port.due_key(retry, oldest).await.unwrap().unwrap().0,
+        second
+    );
 }

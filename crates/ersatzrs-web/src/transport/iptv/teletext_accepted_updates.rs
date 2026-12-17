@@ -187,6 +187,7 @@ pub(super) fn start_accepted_updates(
                     })
                 })),
                 latest_guide: Mutex::new(None),
+                next_static_probe: Mutex::new(None),
                 prepared_handover: Mutex::new(None),
                 next_transition: Mutex::new(
                     initial
@@ -366,6 +367,7 @@ struct NativeBackend {
             Instant,
         )>,
     >,
+    next_static_probe: Mutex<Option<(GuideOutputIdentity, Instant)>>,
     latest_guide: Mutex<Option<ersatzrs_core::repositories::TeletextGuideRefreshCurrentMetadata>>,
     prepared_handover: Mutex<Option<Arc<SelectedTeletextOutputCandidate>>>,
 }
@@ -433,6 +435,64 @@ impl NativeBackend {
         Ok(true)
     }
 
+    async fn reauthorize_selected(
+        &self,
+        candidate: &NativeCandidate,
+        deadline: Instant,
+    ) -> Result<Option<Arc<NativeCandidate>>, ReadFailure> {
+        let selected = if candidate.guide_identity().is_some() {
+            let metadata = self
+                .latest_guide
+                .lock()
+                .map_err(|_| ReadFailure)?
+                .clone()
+                .ok_or(ReadFailure)?;
+            let candidate = candidate
+                .reauthorize_guide_cached(
+                    &metadata,
+                    &self.context.application,
+                    self.context.budget.max_serialized_bytes,
+                    deadline.into_std(),
+                    self.context.timing.poll_interval,
+                )
+                .await;
+            let mut selected = candidate;
+            if let (Some(candidate), Some(guide)) = (&selected, self.context.guide.as_deref()) {
+                if let Some(subset) = candidate
+                    .prepare_static_handover(
+                        &self.context.application,
+                        guide,
+                        self.context.budget,
+                        self.context.encoding.clone(),
+                        deadline.into_std(),
+                        false,
+                    )
+                    .await
+                {
+                    selected = Some(subset);
+                }
+            }
+            selected
+        } else {
+            self.confirm_selected(&candidate.selected, deadline)
+                .await?
+                .then(|| Arc::clone(&candidate.selected))
+        };
+        let Some(selected) = selected else {
+            return Ok(None);
+        };
+        let refreshed =
+            NativeCandidate::prepare(&self.context, selected, Some(candidate), deadline).await?;
+        // Field work never authorizes its own derived bytes or renews a cap.
+        if !self.confirm(&refreshed, deadline).await? {
+            return Ok(None);
+        }
+        if refreshed.guide_identity().is_some() {
+            self.record_guide_validity(&refreshed.selected)?;
+        }
+        Ok(Some(refreshed))
+    }
+
     pub(super) fn record_guide_validity(
         &self,
         candidate: &SelectedTeletextOutputCandidate,
@@ -447,7 +507,9 @@ impl NativeBackend {
             });
         // A stale reauthorization can shorten its cap during this very poll.
         // Wake at that already qualified bound rather than one poll after it.
-        if let Some(cap) = candidate.next_transition() {
+        if candidate.static_only() {
+            *self.next_transition.lock().map_err(|_| ReadFailure)? = candidate.next_transition();
+        } else if let Some(cap) = candidate.next_transition() {
             let mut next = self.next_transition.lock().map_err(|_| ReadFailure)?;
             *next = Some(next.map_or(cap, |previous| previous.min(cap)));
         }
@@ -478,41 +540,61 @@ impl UpdateBackend for NativeBackend {
         candidate: &Self::Candidate,
         deadline: Instant,
     ) -> Result<Option<Self::Candidate>, ReadFailure> {
-        let selected = if candidate.guide_identity().is_some() {
-            let metadata = self
-                .latest_guide
-                .lock()
-                .map_err(|_| ReadFailure)?
-                .clone()
-                .ok_or(ReadFailure)?;
-            let candidate = candidate
-                .reauthorize_guide_cached(
-                    &metadata,
-                    &self.context.application,
-                    self.context.budget.max_serialized_bytes,
-                    deadline.into_std(),
-                    self.context.timing.poll_interval,
-                )
-                .await;
-            if let Some(candidate) = &candidate {
-                self.record_guide_validity(candidate)?;
-            }
-            candidate
-        } else {
-            self.confirm_selected(&candidate.selected, deadline)
-                .await?
-                .then(|| Arc::clone(&candidate.selected))
-        };
-        let Some(selected) = selected else {
-            return Ok(None);
-        };
-        let refreshed =
-            NativeCandidate::prepare(&self.context, selected, Some(candidate), deadline).await?;
-        // Field work never authorizes its own derived bytes or renews a cap.
-        if !self.confirm(&refreshed, deadline).await? {
-            return Ok(None);
+        let selected = self.reauthorize_selected(candidate, deadline).await;
+        if matches!(selected, Ok(Some(_))) || candidate.guide_identity().is_none() {
+            return selected;
         }
-        Ok(Some(refreshed))
+        // The source can disappear before discovery marks it stale, or
+        // discovery can change the revision during the final check. Do not
+        // withdraw a safe track between those two observations.
+        let Some(runtime) = self.context.guide.as_deref() else {
+            return selected;
+        };
+        let subset = if candidate.static_only() {
+            Arc::clone(&candidate.selected)
+        } else {
+            let Some(subset) = candidate
+                .prepare_static_handover(
+                    &self.context.application,
+                    runtime,
+                    self.context.budget,
+                    self.context.encoding.clone(),
+                    deadline.into_std(),
+                    true,
+                )
+                .await
+            else {
+                return selected;
+            };
+            subset
+        };
+        let observed = observe_selected_teletext_output_with_guide(
+            &self.context.application,
+            self.context.channel_id,
+            Some(runtime),
+            self.context.budget.max_serialized_bytes,
+        )
+        .await
+        .map_err(|_| ReadFailure)?;
+        let Some(metadata) = observed.guide_refresh else {
+            return Ok(None);
+        };
+        let Some(confirmed) = subset
+            .reauthorize_guide_cached(
+                &metadata,
+                &self.context.application,
+                self.context.budget.max_serialized_bytes,
+                deadline.into_std(),
+                self.context.timing.poll_interval,
+            )
+            .await
+        else {
+            return Ok(None);
+        };
+        self.record_guide_validity(&confirmed)?;
+        NativeCandidate::prepare(&self.context, confirmed, None, deadline)
+            .await
+            .map(Some)
     }
 
     fn identity(candidate: &Self::Candidate) -> &TeletextAcceptedGeneration {
@@ -597,11 +679,21 @@ impl UpdateBackend for NativeBackend {
             observed.next_transition,
             Instant::now(),
         );
+        // The monotonic cap still retires all dynamic content. If the warm
+        // handover missed its window, allow bounded cold recovery only once
+        // the wall clock independently excludes the dynamic snapshot too.
+        let independent = observed.guide_refresh.as_ref().is_some_and(|meta| {
+            !meta.revoked && ersatzrs_time::Utc::now() >= meta.available_until()
+        });
         *self.latest_guide.lock().map_err(|_| ReadFailure)? = observed.guide_refresh;
         *self.next_transition.lock().map_err(|_| ReadFailure)? = next;
         // Absent after expiry without rescheduling a past deadline. The retained
         // record is diagnostic metadata, never renewed current-guide authority.
-        Ok(if expired { None } else { observed.generation })
+        Ok(if expired && !independent {
+            None
+        } else {
+            observed.generation
+        })
     }
 
     async fn confirm(
@@ -631,6 +723,26 @@ impl UpdateBackend for NativeBackend {
                 .await
                 .map(Some);
         }
+        // An expired guide with no safe pages should not repeat a full
+        // reconstruction on every poll. A new snapshot is eligible immediately.
+        let expired = self
+            .latest_guide
+            .lock()
+            .map_err(|_| ReadFailure)?
+            .as_ref()
+            .filter(|m| ersatzrs_time::Utc::now() >= m.available_until())
+            .map(GuideOutputIdentity::from_metadata);
+        if let Some(identity) = &expired {
+            let now = Instant::now();
+            let mut probe = self.next_static_probe.lock().map_err(|_| ReadFailure)?;
+            if probe
+                .as_ref()
+                .is_some_and(|(previous, until)| previous == identity && now < *until)
+            {
+                return Ok(None);
+            }
+            *probe = Some((identity.clone(), now + Duration::from_mins(1)));
+        }
         let candidate = if let Some(guide) = &self.context.guide {
             load_selected_teletext_output_candidate_with_guide(
                 &self.context.application,
@@ -638,7 +750,7 @@ impl UpdateBackend for NativeBackend {
                 self.context.budget,
                 self.context.encoding.clone(),
                 deadline.into_std(),
-                Some(guide),
+                Some((guide, self.context.timing.poll_interval())),
             )
             .await
         } else {
@@ -653,6 +765,13 @@ impl UpdateBackend for NativeBackend {
         }
         .map_err(|_| ReadFailure)?;
         if let Some(candidate) = &candidate {
+            if expired.is_some()
+                && candidate.guide_identity() == expired.as_ref()
+                && !candidate.static_only()
+            {
+                return Ok(None);
+            }
+            *self.next_static_probe.lock().map_err(|_| ReadFailure)? = None;
             self.record_guide_validity(candidate)?;
             trace_native_candidate(candidate, self.trace_id, "monitor_recovered");
         }
@@ -861,6 +980,12 @@ async fn bounded<T>(
     }
 }
 
+fn observation_static(observation: Option<&TeletextOutputGenerationObservation>) -> bool {
+    observation
+        .and_then(|o| o.guide_refresh.as_ref())
+        .is_some_and(|g| g.static_only)
+}
+
 async fn reconcile<B: UpdateBackend>(
     backend: &B,
     state: &mut MonitorState<B::Candidate, B::ContextIdentity>,
@@ -927,7 +1052,9 @@ async fn reconcile<B: UpdateBackend>(
                 service,
                 B::candidate_context(&candidate),
                 observation,
-                content_changed,
+                content_changed
+                    && observation_static(previous.as_ref())
+                        == observation_static(B::generation_observation(&candidate).as_ref()),
             ),
             None => state.withdraw_with_identity(updates, Some(&identity)),
         };
@@ -1027,7 +1154,11 @@ async fn recover_successor<B: UpdateBackend>(
                 TeletextServiceDescriptor::from_authored_service(&old)
                     == TeletextServiceDescriptor::from_authored_service(&new)
             });
-        if !same_descriptor && !state.withdraw(updates) {
+        let restoring = state.cached.as_ref().is_some_and(|previous| {
+            observation_static(B::generation_observation(previous).as_ref())
+                && B::identity(previous) == observed
+        });
+        if !same_descriptor && !restoring && !state.withdraw(updates) {
             return false;
         }
     }
@@ -1460,6 +1591,7 @@ mod tests {
                     revision: candidate.guide_revision,
                     captured_at: ersatzrs_time::DateTime::from_timestamp(0, 0).unwrap(),
                     stale: candidate.guide_stale,
+                    static_only: false,
                 }
             });
             Some(observation)

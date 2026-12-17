@@ -44,6 +44,9 @@ pub struct HealthCheckResult {
     pub brief_message: String,
     /// Optional remediation link.
     pub link: Option<HealthCheckLink>,
+    /// Optional bounded guide diagnostics. Absent in older snapshots.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guide_jobs: Vec<crate::repositories::TeletextGuideJobHealth>,
 }
 
 impl HealthCheckResult {
@@ -61,6 +64,7 @@ impl HealthCheckResult {
             message: message.into(),
             brief_message: brief_message.into(),
             link: None,
+            guide_jobs: Vec::new(),
         }
     }
 

@@ -849,6 +849,9 @@ pub struct SchedulingResult {
     pub added_items: Vec<PlayoutItem>,
     /// First proposed boundary per new jukebox claim, before decoration shifts its start.
     pub jukebox_boundaries: BTreeMap<EntityId, DateTime<Utc>>,
+    /// Lead request to previous playout item. A preserving Block refresh may
+    /// relocate these unbuffered occurrences only as one complete transaction.
+    pub jukebox_replacements: BTreeMap<EntityId, EntityId>,
     pub added_gaps: Vec<PlayoutGap>,
     pub added_history: Vec<PlayoutHistory>,
     pub history_to_remove: Vec<EntityId>,

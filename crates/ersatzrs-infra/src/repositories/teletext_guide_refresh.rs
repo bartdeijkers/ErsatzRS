@@ -312,7 +312,7 @@ async fn observe_in_tx(
     seed_id: EntityId,
     maximum: usize,
 ) -> Result<Option<TeletextGuideRefreshCurrentMetadata>> {
-    let row=sqlx::query(r#"SELECT "Revision","RuntimeId","NextDueAt","LastSuccessAt","FirstFailureAt","Failure","Revoked",
+    let row=sqlx::query(r#"SELECT "Revision","RuntimeId","NextDueAt","LastSuccessAt","LastFailureAt","FirstFailureAt","Failure","Revoked",
         CASE WHEN "LeaseOwner" IS NOT NULL THEN 1 ELSE 0 END AS "Refreshing"
         FROM "TeletextGuideRefreshCurrent" WHERE "SeedId"=?"#).bind(seed_id).fetch_optional(&mut **tx).await.repository()?;
     let Some(row) = row else { return Ok(None) };
@@ -337,6 +337,7 @@ async fn observe_in_tx(
         refreshing: row.try_get::<i64, _>("Refreshing").repository()? == 1,
         next_due_at: instant(&row, "NextDueAt")?,
         last_success_at: instant(&row, "LastSuccessAt")?,
+        last_failure_at: optional_instant(&row, "LastFailureAt")?,
         first_failure_at: optional_instant(&row, "FirstFailureAt")?,
         failure: row
             .try_get::<Option<i64>, _>("Failure")
@@ -365,7 +366,7 @@ pub(super) async fn register(
         ("ChannelId","Role","SeedId","RuntimeId","Revision","NextDueAt","LastSuccessAt","Revoked") VALUES (?,?,?,NULL,1,?,?,0)
         ON CONFLICT("ChannelId","Role") DO UPDATE SET "SeedId"=excluded."SeedId","RuntimeId"=NULL,
         "Revision"="TeletextGuideRefreshCurrent"."Revision"+1,"NextDueAt"=excluded."NextDueAt",
-        "LastSuccessAt"=excluded."LastSuccessAt","ChangedAt"=NULL,"FirstFailureAt"=NULL,"Failure"=NULL,
+        "LastSuccessAt"=excluded."LastSuccessAt","LastFailureAt"=NULL,"ChangedAt"=NULL,"FirstFailureAt"=NULL,"Failure"=NULL,
         "Revoked"=0,"LeaseOwner"=NULL,"LeaseUntil"=NULL"#)
         .bind(generation.request.channel_id).bind(role.code()).bind(id).bind(next_due.to_rfc3339()).bind(captured.to_rfc3339())
         .execute(&mut **tx).await.repository()?;
@@ -458,6 +459,90 @@ impl TeletextGuideRefreshRepository for SqliteTeletextGenerationRepository {
         tx.rollback().await.repository()?;
         Ok(value)
     }
+    async fn due_key(
+        &self,
+        now: DateTime<Utc>,
+        after: EntityId,
+    ) -> Result<Option<(EntityId, i64)>> {
+        let now = now.to_rfc3339();
+        sqlx::query_as(
+            r#"SELECT "SeedId","Revision" FROM "TeletextGuideRefreshCurrent"
+            WHERE "SeedId">? AND "Revoked"=0 AND ("Failure" IS NULL OR "Failure" IN (1,2))
+            AND "NextDueAt"<=? AND ("LeaseOwner" IS NULL OR "LeaseUntil"<=?)
+            ORDER BY "SeedId" LIMIT 1"#,
+        )
+        .bind(after)
+        .bind(&now)
+        .bind(&now)
+        .fetch_optional(&self.0)
+        .await
+        .repository()
+    }
+
+    async fn defer(
+        &self,
+        seed_id: EntityId,
+        revision: i64,
+        now: DateTime<Utc>,
+        failed: bool,
+    ) -> Result<()> {
+        let next = plus(now, Duration::minutes(1))?.to_rfc3339();
+        let now = now.to_rfc3339();
+        sqlx::query(r#"UPDATE "TeletextGuideRefreshCurrent" SET "NextDueAt"=?,
+            "LastFailureAt"=CASE WHEN ? THEN ? ELSE "LastFailureAt" END,
+            "FirstFailureAt"=CASE WHEN ? THEN COALESCE("FirstFailureAt", "LeaseUntil", ?) ELSE "FirstFailureAt" END,
+            "Failure"=CASE WHEN ? THEN 2 ELSE "Failure" END,
+            "Revision"="Revision"+1
+            WHERE "SeedId"=? AND "Revision"=? AND "Revoked"=0 AND "NextDueAt"<=?
+            AND ("Failure" IS NULL OR "Failure" IN (1,2)) AND ("LeaseOwner" IS NULL OR "LeaseUntil"<=?)"#)
+            .bind(next).bind(failed).bind(&now).bind(failed).bind(&now).bind(failed)
+            .bind(seed_id).bind(revision).bind(&now).bind(&now).execute(&self.0).await.repository()?;
+        Ok(())
+    }
+
+    async fn recheck(
+        &self,
+        channel: EntityId,
+        seed_id: EntityId,
+        revision: i64,
+        now: DateTime<Utc>,
+        maximum: usize,
+    ) -> Result<bool> {
+        if !bounded(maximum) {
+            return Ok(false);
+        }
+        let mut tx = crate::db::begin_write(&self.0).await.repository()?;
+        let Some(current) = observe_in_tx(&mut tx, seed_id, maximum).await? else {
+            return Ok(false);
+        };
+        if current.seed.generation.request.channel_id != channel
+            || current.revision != revision
+            || current.failure != Some(Failure::NeedsReview)
+            || current.revoked
+            || current.refreshing
+            || !origin_current(&mut tx, &current.seed, maximum).await?
+        {
+            return Ok(false);
+        }
+        // Never clear FirstFailureAt or touch manual state. Only the normal worker
+        // can requalify the selection, replay edits and promote a new snapshot.
+        let result = sqlx::query(
+            r#"UPDATE "TeletextGuideRefreshCurrent" SET "NextDueAt"=?,
+            "Failure"=2,"Revision"="Revision"+1 WHERE "SeedId"=? AND "Revision"=? AND "Failure"=3
+            AND "LeaseOwner" IS NULL AND "Revoked"=0
+            AND EXISTS (SELECT 1 FROM "Channel" WHERE "Id"=? AND "TeletextEnabled"=1)"#,
+        )
+        .bind(now.to_rfc3339())
+        .bind(seed_id)
+        .bind(revision)
+        .bind(channel)
+        .execute(&mut *tx)
+        .await
+        .repository()?;
+        tx.commit().await.repository()?;
+        Ok(result.rows_affected() == 1)
+    }
+
     async fn due(&self, now: DateTime<Utc>, count: usize) -> Result<Vec<TeletextGuideRefreshSeed>> {
         if count == 0 || count > MAX_TELETEXT_GUIDE_REFRESH_BATCH {
             return Err(corrupt("refresh discovery limit"));
@@ -642,9 +727,9 @@ impl TeletextGuideRefreshRepository for SqliteTeletextGenerationRepository {
         }
         let mut tx = crate::db::begin_write(&self.0).await.repository()?;
         let result=sqlx::query(r#"UPDATE "TeletextGuideRefreshCurrent" SET "FirstFailureAt"=COALESCE("FirstFailureAt",?),
-            "Failure"=?,"NextDueAt"=?,"Revoked"=?,"LeaseOwner"=NULL,"LeaseUntil"=NULL,"Revision"="Revision"+1
+            "LastFailureAt"=?,"Failure"=?,"NextDueAt"=?,"Revoked"=?,"LeaseOwner"=NULL,"LeaseUntil"=NULL,"Revision"="Revision"+1
             WHERE "SeedId"=? AND "Revision"=? AND "RuntimeId" IS ? AND "LeaseOwner"=? AND "Revoked"=0"#)
-            .bind(now.to_rfc3339()).bind(failure_code(failure)).bind(next.to_rfc3339()).bind(i64::from(failure==Failure::Disabled))
+            .bind(now.to_rfc3339()).bind(now.to_rfc3339()).bind(failure_code(failure)).bind(next.to_rfc3339()).bind(i64::from(failure==Failure::Disabled))
             .bind(claim.seed.id).bind(claim.revision).bind(claim.expected_runtime_id).bind(&claim.lease_owner)
             .execute(&mut *tx).await.repository()?;
         if result.rows_affected() != 1 {
@@ -782,8 +867,10 @@ fn matches_origin_source(
     origin: &TeletextGuideSourceFence,
     source: &TeletextGuideSourceFence,
 ) -> bool {
+    // The host resolves the current page language for each new capture.
+    // The transaction recaptures it in the source digest before promotion.
+    // Pinning the first publication's locale would reject every later refresh.
     source.channel_ids == origin.channel_ids
-        && source.locale == origin.locale
         && source.timezone == origin.timezone
         && source.captured_at >= origin.captured_at
 }
@@ -898,7 +985,7 @@ async fn complete(
         Ok(Ok(Ok(value))) => value,
     };
     if needs_review {
-        return stop_for_review(tx, claim).await;
+        return stop_for_review(tx, claim, observed_now()?).await;
     }
     insert_runtime(tx, claim, saved, observed_now()?).await
 }
@@ -906,13 +993,15 @@ async fn complete(
 async fn stop_for_review(
     mut tx: Transaction<'_, Db>,
     claim: &TeletextGuideRefreshClaim,
+    now: DateTime<Utc>,
 ) -> Result<M<TeletextGuideRuntimeSnapshot>> {
     // A newer manual intent blocks NEW promotion, not already selected output.
     // No source loss is invented and no runtime snapshot or pointer changes.
     sqlx::query(
-        r#"UPDATE "TeletextGuideRefreshCurrent" SET "Failure"=3,
+        r#"UPDATE "TeletextGuideRefreshCurrent" SET "Failure"=3,"LastFailureAt"=?,
         "LeaseOwner"=NULL,"LeaseUntil"=NULL,"Revision"="Revision"+1 WHERE "SeedId"=?"#,
     )
+    .bind(now.to_rfc3339())
     .bind(claim.seed.id)
     .execute(&mut *tx)
     .await

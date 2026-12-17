@@ -58,6 +58,62 @@ fn recorded(outcome: SubmitOutcome) -> VideoRequest {
 }
 
 #[tokio::test]
+async fn jukebox_desk_separates_active_requests_from_bounded_recent_results() {
+    use ersatzrs_core::repositories::jukebox::RequestQuery;
+    let pool = common::test_db().await;
+    seed_catalog(&pool).await;
+    let repo = make_repositories(pool.clone()).jukebox;
+    let now = ersatzrs_time::Utc::now();
+    for i in 0..11 {
+        let at = now - Duration::minutes(11 - i);
+        let vote = recorded(
+            repo.submit(
+                &submission(&format!("v{i}"), if i == 0 { 1 } else { 11 }),
+                Admission::Moderate,
+                at,
+            )
+            .await
+            .unwrap(),
+        );
+        if i > 0 {
+            repo.review(1, vote.id, RequestActor::Operator, Review::Reject, at)
+                .await
+                .unwrap();
+        }
+    }
+    let active = repo
+        .requests(1, RequestActor::Operator, RequestQuery::ActiveAfter(0), now)
+        .await
+        .unwrap();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].state, RequestState::Pending);
+    let recent = repo
+        .requests(1, RequestActor::Operator, RequestQuery::RecentFinished, now)
+        .await
+        .unwrap();
+    assert_eq!(recent.len(), 8);
+    assert!(recent.windows(2).all(|pair| pair[0].id > pair[1].id));
+    let later = now + Duration::hours(12);
+    assert!(repo
+        .requests(
+            1,
+            RequestActor::Operator,
+            RequestQuery::RecentFinished,
+            later
+        )
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        repo.requests(1, RequestActor::Operator, RequestQuery::After(0), later)
+            .await
+            .unwrap()
+            .len(),
+        11
+    );
+}
+
+#[tokio::test]
 async fn jukebox_on_air_requests_queue_on_first_approval() {
     let pool = common::test_db().await;
     seed_catalog(&pool).await;
@@ -375,6 +431,94 @@ async fn jukebox_votes_before_and_during_playback_share_one_confirmation() {
         assert_eq!(events, 1);
     }
     assert_eq!(state(cancelled.id).await.unwrap(), "Cancelled");
+}
+
+#[tokio::test]
+async fn jukebox_pruning_closes_unconfirmed_votes_once_without_losing_live_receipts() {
+    use ersatzrs_core::repositories::PlayoutRepository;
+    use ersatzrs_core::scheduling::SchedulingResult;
+    use ersatzrs_domain::Playout;
+    use sqlx::Executor;
+
+    let pool = common::test_db().await;
+    seed_catalog(&pool).await;
+    pool.execute(
+        r#"INSERT INTO "Playout" ("Id","ChannelId","ScheduleKind","Seed") VALUES (1,1,2,0)"#,
+    )
+    .await
+    .unwrap();
+    let repos = make_repositories(pool.clone());
+    let now = ersatzrs_time::Utc::now();
+    let past = now - Duration::minutes(10);
+    let vote = |who: &str| Submission {
+        requester_id: who.to_owned(),
+        ..submission(who, 1)
+    };
+    let lead = recorded(
+        repos
+            .jukebox
+            .submit(&vote("one"), Admission::AutoApprove, past)
+            .await
+            .unwrap(),
+    );
+    let other = recorded(
+        repos
+            .jukebox
+            .submit(&vote("two"), Admission::AutoApprove, past)
+            .await
+            .unwrap(),
+    );
+    let insert = r#"INSERT INTO "PlayoutItem" ("PlayoutId","MediaItemId","Start","Finish","OutPoint","InPoint","GuideGroup","FillerKind","DisableWatermarks","JukeboxRequestId")
+        VALUES (1,1,?,?,'00:03:00','00:00:00',1,0,0,?)"#;
+    let item = sqlx::query(insert)
+        .bind(past.format("%Y-%m-%d %H:%M:%S").to_string())
+        .bind(
+            (past + Duration::minutes(3))
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string(),
+        )
+        .bind(lead.id)
+        .execute(&pool)
+        .await
+        .unwrap()
+        .last_insert_rowid();
+    let playout = Playout {
+        id: 1,
+        channel_id: 1,
+        ..Default::default()
+    };
+    let states = || {
+        sqlx::query_scalar::<_, String>(
+            r#"SELECT "State" FROM "JukeboxRequest" WHERE "Id" IN (?,?) ORDER BY "Id""#,
+        )
+        .bind(lead.id)
+        .bind(other.id)
+        .fetch_all(&pool)
+    };
+    let mut result = SchedulingResult {
+        remove_before: Some(past - Duration::hours(1)),
+        ..Default::default()
+    };
+    repos
+        .playout
+        .apply_build_result(&result, &playout, Duration::zero())
+        .await
+        .unwrap();
+    assert_eq!(states().await.unwrap(), ["Queued", "Queued"]);
+    result.items_to_remove.push(item);
+    for _ in 0..2 {
+        repos
+            .playout
+            .apply_build_result(&result, &playout, Duration::zero())
+            .await
+            .unwrap();
+        assert_eq!(states().await.unwrap(), ["Failed", "Failed"]);
+    }
+    repos.jukebox.recover(now).await.unwrap();
+    let events: Vec<i64> = sqlx::query_scalar(
+        r#"SELECT "RequestId" FROM "JukeboxEvent" WHERE "State"='Failed' AND "Reason"='completion_unconfirmed' ORDER BY "RequestId""#
+    ).fetch_all(&pool).await.unwrap();
+    assert_eq!(events, [lead.id, other.id]);
 }
 
 #[tokio::test]

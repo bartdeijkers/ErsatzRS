@@ -55,19 +55,47 @@ impl<'a> GuidePreparationContext<'a> {
     }
 }
 
+fn snapshot_status(reason: GuideSnapshotFailure) -> TeletextAuthoringStatus {
+    use ersatzrs_infra::external_json::snapshot::{
+        AcceptedSnapshotError as Accepted, SnapshotError as Snapshot,
+    };
+    use GuideSnapshotFailure as Reason;
+    match reason {
+        Reason::Database
+        | Reason::MissingAccepted
+        | Reason::Accepted(Accepted::Snapshot(Snapshot::Database)) => {
+            TeletextAuthoringStatus::Unavailable
+        }
+        Reason::Accepted(Accepted::Snapshot(
+            Snapshot::ChangedSource | Snapshot::Superseded | Snapshot::Expired,
+        )) => TeletextAuthoringStatus::GuideSourceChanged,
+        // These are explicit document/read limits, distinct from a busy worker.
+        Reason::Admission
+        | Reason::Accepted(
+            Accepted::Budget { .. } | Accepted::Size | Accepted::Snapshot(Snapshot::TooLarge),
+        ) => TeletextAuthoringStatus::ResourceLimit,
+        Reason::InvalidValue
+        | Reason::MissingExpansion
+        | Reason::InvalidWindow
+        | Reason::DuplicateChannel
+        | Reason::MissingChannel
+        | Reason::Accepted(Accepted::Snapshot(Snapshot::Invalid)) => {
+            TeletextAuthoringStatus::InvalidInput
+        }
+    }
+}
+
 fn capture_error(error: TeletextGuideCaptureError) -> TeletextAuthoringError {
     use TeletextGuideCaptureError as E;
     let status = match error {
         E::Work(error) => return work_error(&error),
         E::Candidate(error) => return channel_error(error),
         E::TimedOut => TeletextAuthoringStatus::TimedOut,
-        E::SourceChanged { .. } => TeletextAuthoringStatus::SelectionChanged,
+        E::SourceChanged { .. } => TeletextAuthoringStatus::GuideSourceChanged,
         E::ChannelLimit | E::Digest(_) => TeletextAuthoringStatus::ResourceLimit,
-        E::Snapshot(error) if matches!(error.reason, GuideSnapshotFailure::Admission) => {
-            TeletextAuthoringStatus::ResourceLimit
-        }
+        E::Snapshot(error) => snapshot_status(error.reason),
         E::Worker => TeletextAuthoringStatus::WorkerFailed,
-        E::Clock | E::CalendarWindow | E::Locale | E::Database | E::Snapshot(_) => {
+        E::Clock | E::CalendarWindow | E::Locale | E::Database => {
             TeletextAuthoringStatus::Unavailable
         }
         E::Association | E::Request(_) => TeletextAuthoringStatus::InvalidInput,
@@ -444,13 +472,65 @@ fn current_qualification(
                 .flat_map(ersatzrs_infra::xmltv::CapturedGuideChannel::occurrences),
             Utc::now(),
         )
-        .map_err(|_| failure(TeletextAuthoringStatus::SelectionChanged))?;
+        .map_err(qualification_error)?;
     if let Some(expiry) = scope_expiry {
         qualification.valid_until = qualification.valid_until.min(expiry);
     }
     qualification
         .validate_current(Utc::now())
-        .map_err(|_| failure(TeletextAuthoringStatus::SelectionChanged))?;
+        .map_err(qualification_error)?;
     super::check_deadline(deadline)?;
     Ok(qualification)
+}
+
+fn qualification_error(
+    error: ersatzrs_core::repositories::TeletextGuideQualificationError,
+) -> TeletextAuthoringError {
+    use ersatzrs_core::repositories::TeletextGuideQualificationError as Error;
+    failure(match error {
+        Error::Expired | Error::ClockRewind => TeletextAuthoringStatus::GuideSourceChanged,
+        Error::Source(_) | Error::ContextVersion | Error::Boundary => {
+            TeletextAuthoringStatus::InvalidInput
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host::teletext_guide_refresh_native::GuideRefreshNativeError;
+    use ersatzrs_core::repositories::{
+        TeletextGuideQualificationError as Error, TeletextGuideRefreshFailure as Failure,
+    };
+
+    #[test]
+    fn refresh_retries_programme_boundary_and_recapture_drift_only() {
+        use ersatzrs_infra::external_json::snapshot::{AcceptedSnapshotError, SnapshotError};
+        let classify = |error| GuideRefreshNativeError::from_authoring(&error).failure();
+        let external = |error| {
+            failure(snapshot_status(GuideSnapshotFailure::Accepted(
+                AcceptedSnapshotError::Snapshot(error),
+            )))
+        };
+        for error in [
+            external(SnapshotError::Database),
+            external(SnapshotError::Superseded),
+            failure(snapshot_status(GuideSnapshotFailure::MissingAccepted)),
+            qualification_error(Error::Expired),
+            capture_error(TeletextGuideCaptureError::SourceChanged {
+                channel_id: Some(7),
+            }),
+            capture_error(TeletextGuideCaptureError::SourceChanged { channel_id: None }),
+        ] {
+            assert_eq!(classify(error), Failure::SourceUnavailable);
+        }
+        for error in [
+            external(SnapshotError::Invalid),
+            failure(snapshot_status(GuideSnapshotFailure::InvalidValue)),
+            qualification_error(Error::Boundary),
+            failure(TeletextAuthoringStatus::SelectionChanged),
+        ] {
+            assert_eq!(classify(error), Failure::NeedsReview);
+        }
+    }
 }

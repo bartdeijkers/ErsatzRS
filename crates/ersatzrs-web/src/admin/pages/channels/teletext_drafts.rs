@@ -1008,6 +1008,7 @@ mod tests {
             revision: 6,
             captured_at: ersatzrs_time::DateTime::from_timestamp(1_800_000_000, 0).unwrap(),
             stale: false,
+            static_only: false,
         };
         observation
             .requested

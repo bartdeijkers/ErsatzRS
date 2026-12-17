@@ -5,6 +5,7 @@ production. They do not establish product acceptance. Current results and
 historical review outcomes belong to `docs/progress/milestones.toml` and the
 owning parity TOMLs. The milestone and ADR determine which reference is active.
 
+- [Locked video jukebox administration](jukebox/LOCK.md)
 - [Locked add-on workspace](admin-ux-organize/LOCK.md)
 - [Locked add-on Sources v0.1](addon-sources/LOCK.md) — accepted OAD reference; first run, ZIP installation, state review and light theme. Use the [review guide](addon-sources/README.md) for new revisions before post-jukebox implementation.
 - [Workspace design reference](admin-ux-organize/design.md)

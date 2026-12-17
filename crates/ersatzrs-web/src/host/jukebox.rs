@@ -193,6 +193,38 @@ async fn status(
         Err(error) => failure(&error),
     }
 }
+// The ledger committed its refresh intent before returning Accepted. Admit
+// pending work now, retaining the periodic retry if the queue is busy.
+async fn schedule_accepted(state: &AppState, request: &ersatzrs_domain::jukebox::VideoRequest) {
+    use ersatzrs_app::commands::{RequestPlayoutBuild, RequestPlayoutBuildOutcome as Outcome};
+    use ersatzrs_core::scheduling::PlayoutBuildMode;
+    if request.state != ersatzrs_domain::jukebox::RequestState::Accepted {
+        return;
+    }
+    let channel_id = request.channel_id;
+    let ids = match ersatzrs_infra::scan_refresh::pending_channel_refreshes(&state.pool, channel_id)
+        .await
+    {
+        Ok(ids) => ids,
+        Err(error) => {
+            tracing::warn!(%error, channel_id, "jukebox refresh remains pending");
+            return;
+        }
+    };
+    for id in ids {
+        let outcome = state
+            .application
+            .request_playout_build(RequestPlayoutBuild::new(id, PlayoutBuildMode::Refresh));
+        if matches!(outcome, Outcome::Unavailable { .. } | Outcome::Rejected(_)) {
+            tracing::warn!(
+                channel_id,
+                playout_id = id,
+                "jukebox refresh deferred to retry sweep"
+            );
+        }
+    }
+}
+
 async fn submit(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
@@ -206,7 +238,10 @@ async fn submit(
     )
     .await
     {
-        Ok(SubmitOutcome::Recorded(request)) => Json(request).into_response(),
+        Ok(SubmitOutcome::Recorded(request)) => {
+            schedule_accepted(&state, &request).await;
+            Json(request).into_response()
+        }
         Ok(SubmitOutcome::RateLimited) => (
             StatusCode::TOO_MANY_REQUESTS,
             [(header::RETRY_AFTER, "60")],

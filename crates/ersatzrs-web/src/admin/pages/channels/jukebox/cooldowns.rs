@@ -17,8 +17,17 @@ pub(crate) struct Editor {
     overrides: std::collections::BTreeMap<i64, u32>,
 }
 
-#[cfg(feature = "ssr")]
 impl Editor {
+    pub(super) fn interval(&self, id: i64) -> (String, bool) {
+        let value = self.item(id);
+        (format!("{} min", value.effective), value.saved.is_some())
+    }
+
+    pub(super) fn default_interval(&self) -> String {
+        self.video.description()
+    }
+
+    #[cfg(feature = "ssr")]
     pub(crate) fn from_policy(
         policy: &ersatzrs_infra::jukebox_cooldowns::CollectionCooldowns,
     ) -> Self {
@@ -120,13 +129,15 @@ pub(super) fn collection_form(
     generation: &str,
     values: &Editor,
     result: &str,
+    dedicated: bool,
 ) -> impl IntoView {
     view! {
         <form id="collection-cooldowns" method="post" action="/admin-api/collections/jukebox/cooldowns" aria-labelledby="collection-cooldowns-title">
             <h3 id="collection-cooldowns-title">{tr(TextKey::JukeboxCooldowns)}</h3>
+            <input type="hidden" name="dedicated" value=dedicated.to_string()/>
             {feedback(result)}
             <p id="collection-cooldown-hint">{tr(TextKey::JukeboxCooldownHint)}</p>
-            {identity(id,generation)}
+            {identity(id,generation.to_owned())}
             {field("collection-video-minutes", "video_minutes", TextKey::JukeboxVideoMinutes, "collection-cooldown-hint", values.video)}
             {field("collection-artist-minutes", "artist_minutes", TextKey::JukeboxArtistMinutes, "collection-cooldown-hint", values.artist)}
             <button type="submit" class=btn_class(ButtonVariant::Primary)>{tr(TextKey::Save)}</button>
@@ -147,7 +158,7 @@ pub(super) fn item_form(
             <h4 id="item-cooldown-title">{tr(TextKey::JukeboxCooldowns)}" · "{title.to_owned()}</h4>
             {feedback(result)}
             <p id="item-cooldown-hint">{tr(TextKey::JukeboxCooldownHint)}</p>
-            {identity(id,generation)}
+            {identity(id,generation.to_owned())}
             <input type="hidden" name="media_id" value=media.to_string()/>
             {field("item-video-minutes", "video_minutes", TextKey::JukeboxVideoMinutes, "item-cooldown-hint", video)}
             <button type="submit" class=btn_class(ButtonVariant::Primary)>{tr(TextKey::Save)}</button>

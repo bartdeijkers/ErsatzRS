@@ -34,6 +34,7 @@ use crate::repositories::{SqlitePlayoutRepository, SqliteSchedulingContentReposi
 
 mod external_json;
 mod handover;
+mod jukebox_replan;
 mod publication;
 
 const CONFIG_KEY_LIBRARY_REFRESH_INTERVAL: &str = "scanner.library_refresh_interval";
@@ -987,6 +988,7 @@ async fn load_scheduling_reference_data(
         playout.channel_id,
         now,
         &reference,
+        None,
     ))
     .await?
     .map(std::sync::Arc::new);
@@ -1005,6 +1007,14 @@ async fn build_candidate(
     let now = request.start;
     let mode = request.mode;
     let waiting = request.reference_data.jukebox.clone();
+    if let Some(mut revised) = Box::pin(jukebox_replan::before_reservation(
+        pool, &request, execution, handover, started,
+    ))
+    .await?
+    {
+        revised.publication_guard = Some(publication_guard);
+        return Ok(revised);
+    }
     let candidate = generate_playout(
         pool,
         request,

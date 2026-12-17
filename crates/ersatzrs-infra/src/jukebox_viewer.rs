@@ -3,7 +3,8 @@
 mod codes;
 mod themes;
 pub use codes::{
-    code_islands, delete_island, rearrange_codes, renumber, save_island, swap_codes, CodeIsland,
+    apply_code_draft, code_islands, delete_island, rearrange_codes, renumber, save_island,
+    swap_codes, CodeIsland,
 };
 pub use themes::{request_page_stylesheet, request_themes, RequestTheme};
 
@@ -114,6 +115,14 @@ struct Proposal {
     title: String,
     prompt: String,
     entries: Vec<Assignment>,
+}
+
+/// Preview the same eligible videos that the producer will receive at publication.
+///
+/// # Errors
+/// Returns a storage or capacity error if the repertoire cannot be published.
+pub async fn preview_repertoire(pool: &DbPool, collection: i64) -> Result<Vec<CatalogVideo>> {
+    repertoire(&mut *pool.acquire().await?, collection).await
 }
 
 async fn repertoire(db: &mut SqliteConnection, collection: i64) -> Result<Vec<CatalogVideo>> {
@@ -332,6 +341,15 @@ pub async fn prepare_collection(pool: &DbPool, collection: i64) -> Result<()> {
         return Err(ViewerError::Invalid("Choose an existing collection."));
     }
     Ok(())
+}
+
+/// Find prepared collections which still need their first edition.
+///
+/// # Errors
+/// Returns a storage error if the inventory cannot be read.
+pub async fn unpublished_collections(pool: &DbPool) -> Result<Vec<i64>> {
+    Ok(sqlx::query_scalar("SELECT Id FROM Collection c WHERE IsJukebox=1 AND NOT EXISTS (SELECT 1 FROM JukeboxEdition e WHERE e.CollectionId=c.Id) ORDER BY Name,Id")
+        .fetch_all(pool).await?)
 }
 
 /// List published repertoires and the channels using them as their default.
@@ -849,7 +867,7 @@ pub struct ViewerReceipt {
     pub title: String,
     pub scheduled_start: Option<ersatzrs_time::DateTime<ersatzrs_time::Utc>>,
     pub retrying: bool,
-    pub cooling: bool,
+    pub cooldown_left: ersatzrs_time::Duration,
 }
 
 /// Read the requesting browser's receipt and wait reason from a single snapshot.
@@ -887,15 +905,20 @@ pub async fn receipt(
         .transpose()?;
     let accepted = request.state == ersatzrs_domain::jukebox::RequestState::Accepted;
     let retrying = accepted && row.try_get::<i64, _>("SchedulingAttempts")? > 0;
-    let mut cooling = false;
+    let mut cooldown_left = ersatzrs_time::Duration::zero();
     if let Some(collection) = row
         .try_get::<Option<i64>, _>("JukeboxCollectionId")?
-        .filter(|_| accepted && !retrying)
+        .filter(|_| {
+            !retrying
+                && (accepted
+                    || scheduled_start.is_some_and(|at| at > now)
+                        && request.state == ersatzrs_domain::jukebox::RequestState::Queued)
+        })
     {
         let policy = crate::jukebox_cooldowns::load(&mut tx, collection)
             .await?
             .effective(Some(request.media_item_id));
-        cooling = !jukebox::preservation::cooldown_permits(
+        cooldown_left = jukebox::preservation::cooldown_remaining(
             &mut tx,
             channel,
             request.media_item_id,
@@ -911,7 +934,7 @@ pub async fn receipt(
         title: row.try_get("Title")?,
         scheduled_start,
         retrying,
-        cooling,
+        cooldown_left,
     }))
 }
 

@@ -1,6 +1,5 @@
 ---
 source: crates/ersatzrs-ffmpeg/tests/pipeline_snapshots.rs
-assertion_line: 122
 expression: "command.arguments.join(\"\\n\")"
 ---
 -nostdin
@@ -99,7 +98,7 @@ m3u8
 -segment_start_number
 0
 -segment_format_options
-muxrate=9830400:pcr_period=20:output_ts_offset=17.88s
+muxrate=10060800:pcr_period=20:output_ts_offset=17.88s
 -segment_list
 .private-producer/producer.m3u8
 live%06d.ts

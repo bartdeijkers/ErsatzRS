@@ -107,7 +107,7 @@ impl FfmpegProfileForm {
             video_profile: "high".to_string(),
             video_preset: String::new(),
             video_tune: String::new(),
-            allow_b_frames: false,
+            allow_b_frames: true,
             bit_depth: 0, // EightBit
             video_bitrate: 2000,
             video_buffer_size: 4000,

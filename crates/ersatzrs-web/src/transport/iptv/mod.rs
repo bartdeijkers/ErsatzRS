@@ -12,6 +12,7 @@ pub(crate) async fn require_streaming_available(
 }
 pub mod guide;
 pub mod hls;
+pub(crate) mod hls_teletext;
 pub mod identifier;
 pub(crate) mod legacy_wrapper_admission;
 pub mod logos;
@@ -34,7 +35,7 @@ mod teletext_output_observation;
 mod teletext_retained_output;
 mod teletext_selected_output;
 pub(crate) use teletext_selected_output::{
-    begin_current_guide_preview_work,
+    begin_current_guide_preview_work, observe_selected_teletext_output_with_guide,
     prepare_current_guide_successor as recover_current_guide_for_preview, GuideRuntime,
 };
 pub mod teletext_source_policy;

@@ -189,6 +189,8 @@ fn channel_page(
             super::teletext_drafts::draft_status_text(saved),
             "status",
         )
+    } else if saved == "recheck" {
+        (saved, tr(TextKey::TeletextGuideQueued), "status")
     } else if saved == "capacity" {
         (saved, tr(TextKey::TeletextCapacitySaved), "status")
     } else if matches!(saved, "profile" | "binding" | "off") {
@@ -283,6 +285,7 @@ fn channel_page(
             {status.map(|status| view! {
                 <div class=style::status data-testid="teletext-status">
                     {status}
+                    {data.readiness.as_ref().map(|r| readiness::maintenance(channel_id,r))}
                     <details class=style::check_details data-testid="teletext-broadcast-check">
                         <summary>{tr(TextKey::TeletextBroadcastCheck)}</summary>
                         {readiness}
@@ -367,7 +370,10 @@ fn status_line(
 ) -> AnyView {
     // Custom pages are a source of their own (ADR 0120 amendment).
     let on = custom_pages_on || addons.iter().any(source_on);
-    let route_ready = matches!(readiness.route.as_str(), "legacy" | "hybrid-builtin");
+    let route_ready = matches!(
+        readiness.route.as_str(),
+        "legacy" | "hybrid-builtin" | "segmenter"
+    );
     let (tone, label, detail, state) = if !on {
         (
             TeletextTone::Neutral,
@@ -402,6 +408,20 @@ fn status_line(
             TextKey::TeletextStatusUnpublished,
             TextKey::TeletextStatusPendingDetail,
             "pending",
+        )
+    } else if readiness.static_outputs > 0 {
+        (
+            TeletextTone::Warning,
+            TextKey::TeletextGuideStaticOnly,
+            TextKey::TeletextGuideUnavailable,
+            "static",
+        )
+    } else if readiness.active_outputs > 0 && readiness.delivering_outputs == 0 {
+        (
+            TeletextTone::Warning,
+            TextKey::TeletextStatusNotLive,
+            TextKey::TeletextStatusPublishedIdle,
+            "absent",
         )
     } else if readiness.delivering_outputs > 0 {
         (
@@ -1358,6 +1378,8 @@ mod tests {
         use crate::admin::server_fns::teletext::TeletextReadinessData;
         let owner = Owner::new();
         let mut readiness = TeletextReadinessData {
+            maintenance: None,
+            static_outputs: 0,
             authoring_policy: "profile".into(),
             output_policy: "profile".into(),
             capacity_profile: None,
@@ -1386,6 +1408,8 @@ mod tests {
         assert_eq!(state(&readiness, &on), "unpublished");
         readiness.route = "hls".into();
         assert_eq!(state(&readiness, &on), "route");
+        readiness.route = "segmenter".into();
+        assert_eq!(state(&readiness, &on), "unpublished");
         readiness.route = "hybrid-builtin".into();
         readiness.published_generation = Some(3);
         assert_eq!(state(&readiness, &on), "published");

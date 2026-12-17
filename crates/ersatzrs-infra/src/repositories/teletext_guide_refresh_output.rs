@@ -30,7 +30,9 @@ pub(super) async fn confirm(
     if !bounded(maximum)
         || !matches!(
             (expected.status, check),
-            (Status::Fresh, Check::Fresh(_)) | (Status::Stale, Check::Stale { .. })
+            (Status::Fresh, Check::Fresh(_))
+                | (Status::Stale, Check::Stale { .. })
+                | (Status::Unavailable, Check::Static { .. })
         )
     {
         return Ok(M::Rejected(R::GuideFreshnessRequired));
@@ -98,7 +100,8 @@ async fn association(
     if current.seed != expected.seed
         || current.revision != expected.current_revision
         || current.runtime != expected.runtime
-        || current.status(now) != expected.status
+        || current.revoked
+        || (expected.status != Status::Unavailable && current.status(now) != expected.status)
         || current.available_until() != expected.available_until
     {
         return Ok(Err(R::GenerationConflict));
@@ -109,10 +112,25 @@ async fn association(
         .map_or(&current.seed.qualification, |runtime| {
             &runtime.qualification
         });
-    if qualification != &expected.qualification
-        || qualification.validate_current(now).is_err()
-        || now >= expected.available_until
-    {
+    let valid = if expected.status == Status::Unavailable {
+        // Independent pages can cover a lost source before discovery has
+        // recorded the failure. No programme bytes are authorized by this check.
+        qualification
+            .validate_current(qualification.source.captured_at)
+            .is_ok()
+            && now >= qualification.source.captured_at
+            && sqlx::query_scalar::<_, i64>(
+                r#"SELECT "TeletextEnabled" FROM "Channel" WHERE "Id"=?"#,
+            )
+            .bind(expected.seed.generation.request.channel_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .repository()?
+                == Some(1)
+    } else {
+        qualification.validate_current(now).is_ok() && now < expected.available_until
+    };
+    if qualification != &expected.qualification || !valid {
         return Ok(Err(R::GuideFreshnessRequired));
     }
     if !manual_origin_current(tx, expected).await? {

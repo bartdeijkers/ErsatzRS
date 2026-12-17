@@ -2088,6 +2088,7 @@ fn build_transcode_pipeline(
         &request.state,
         &request.desired,
         effective_acceleration,
+        mpegts_muxing_options(&request.desired, &request.inputs),
     );
 
     FFmpegPipeline {
@@ -2666,6 +2667,7 @@ fn build_pipeline_command_with_optional_source_plan(
             acceleration,
             segment_offset,
             source_video_clock,
+            mpegts_muxing_options(&desired, &pipeline.inputs),
         )?;
         command = generate(&pipeline);
         plan = observe(&pipeline, &command);
@@ -3881,40 +3883,38 @@ fn add_audio_decoder_input_options(request: &mut PipelineRequest) {
         .iter_mut()
         .filter(|input| input.kind == InputKind::Audio)
     {
-        let Some(stream) = request.source_audio_streams.iter().find(|stream| {
+        // A seek can expose a DTS core, AC-3 and other codecs in the same file.
+        // An unqualified decoder would force every track through the first one.
+        for stream in request.source_audio_streams.iter().filter(|stream| {
             input
                 .streams
                 .iter()
-                .any(|input_stream| input_stream.index == stream.index)
-        }) else {
-            continue;
-        };
-
-        if request
-            .state
-            .start
-            .is_some_and(|position| !position.is_zero())
-            && stream.codec == SourceAudioCodec::Dts
-        {
-            input.input_options.extend([
-                "-c:a".to_owned(),
-                "dts".to_owned(),
-                "-core_only".to_owned(),
-                "true".to_owned(),
-            ]);
-            continue;
-        }
-
-        if stream.codec == SourceAudioCodec::Ac3
-            && stream.channels.is_some_and(|channels| channels >= 2)
-            && request.desired.audio_channels == Some(2)
-        {
-            input.input_options.extend([
-                "-c:a".to_owned(),
-                "ac3".to_owned(),
-                "-downmix".to_owned(),
-                "stereo".to_owned(),
-            ]);
+                .any(|mapped| mapped.index == stream.index)
+        }) {
+            let (codec, option, value) = match stream.codec {
+                SourceAudioCodec::Dts if request.state.start.is_some_and(|p| !p.is_zero()) => {
+                    ("dts", "-core_only", "true")
+                }
+                SourceAudioCodec::Ac3
+                    if stream.channels.is_some_and(|c| c >= 2)
+                        && request.desired.audio_channels == Some(2) =>
+                {
+                    ("ac3", "-downmix", "stereo")
+                }
+                _ => continue,
+            };
+            let (decoder, option) =
+                if request.source_audio_streams.len() > 1 || input.streams.len() > 1 {
+                    (
+                        format!("-c:{}", stream.index),
+                        format!("{option}:{}", stream.index),
+                    )
+                } else {
+                    ("-c:a".to_owned(), option.to_owned())
+                };
+            input
+                .input_options
+                .extend([decoder, codec.to_owned(), option, value.to_owned()]);
         }
     }
 }
@@ -4895,8 +4895,18 @@ fn video_bitrate_option(bitrate: u32) -> PipelineStep {
     )
 }
 
-fn mpegts_muxing_options(desired: &DesiredVideoState) -> MpegTsMuxingOptions {
-    MpegTsMuxingOptions::from_bitrates(desired.video_bitrate, desired.audio_bitrate)
+fn mpegts_muxing_options(desired: &DesiredVideoState, inputs: &[InputFile]) -> MpegTsMuxingOptions {
+    // The encoder bitrate is per track. Only the transport needs their sum.
+    let tracks = inputs
+        .iter()
+        .find(|i| i.kind == InputKind::Audio)
+        .map_or(1, |i| i.streams.len().max(1));
+    MpegTsMuxingOptions::from_bitrates(
+        desired.video_bitrate,
+        desired
+            .audio_bitrate
+            .map(|rate| rate.saturating_mul(u32::try_from(tracks).unwrap_or(u32::MAX))),
+    )
 }
 
 fn frame_rate_output_option(frame_rate: FrameRate) -> PipelineStep {
@@ -4936,6 +4946,7 @@ fn add_output_options(
     state: &FfmpegState,
     desired: &DesiredVideoState,
     acceleration: HardwareAccelerationKind,
+    muxing: MpegTsMuxingOptions,
 ) {
     if state.output_format != OutputFormat::Nut
         && desired.audio_format != FFmpegProfileAudioFormat::Copy
@@ -5001,7 +5012,6 @@ fn add_output_options(
     }
 
     if state.output_format == OutputFormat::MpegTs {
-        let muxing = mpegts_muxing_options(desired);
         steps.push(mpegts_muxrate(muxing));
         steps.push(mpegts_pcr_period(muxing));
     }
@@ -5053,6 +5063,7 @@ fn add_output_options(
                     state
                         .output_ts_offset
                         .filter(|_| !state.retained_stream_timestamps),
+                    muxing,
                 ));
             }
         }
@@ -5204,6 +5215,7 @@ fn mpegts_segments_output(
     acceleration: HardwareAccelerationKind,
     offset: Option<Duration>,
     source_video_clock: bool,
+    muxing: MpegTsMuxingOptions,
 ) -> Result<PipelineStep, UnsupportedSource> {
     let segments = hls
         .mpegts_segments
@@ -5215,7 +5227,7 @@ fn mpegts_segments_output(
         // AC-3 priming). Copied teletext retains that fractional TS timestamp.
         options.extend(["-enc_time_base:v", "1:90000", "-fps_mode:v", "vfr"].map(str::to_owned));
     }
-    let inner_options = mpegts_segment_options(hls, desired, offset);
+    let inner_options = mpegts_segment_options(hls, desired, offset, muxing);
     options.extend([
         "-f".into(),
         "segment".into(),
@@ -5246,9 +5258,9 @@ fn mpegts_segment_options(
     hls: &HlsOutput,
     desired: &DesiredVideoState,
     offset: Option<Duration>,
+    muxing: MpegTsMuxingOptions,
 ) -> String {
-    let mut inner_options =
-        mpegts_muxing_options(desired).hls_segment_options(hls.segment_options.as_deref());
+    let mut inner_options = muxing.hls_segment_options(hls.segment_options.as_deref());
     if let Some(offset) = offset.filter(|_| desired.video_format != FFmpegProfileVideoFormat::Copy)
     {
         inner_options.push_str(":output_ts_offset=");
@@ -5264,6 +5276,7 @@ fn hls_output(
     desired: &DesiredVideoState,
     acceleration: HardwareAccelerationKind,
     offset: Option<Duration>,
+    muxing: MpegTsMuxingOptions,
 ) -> PipelineStep {
     let mut options = hls_encoding_options(desired, acceleration);
 
@@ -5295,7 +5308,7 @@ fn hls_output(
 
     let segment_options = match format {
         OutputFormat::Hls => {
-            let mut options = mpegts_segment_options(hls, desired, offset);
+            let mut options = mpegts_segment_options(hls, desired, offset, muxing);
             // The append offset already includes the transport clock origin.
             // Multichannel AC3's mux delay must not add that origin again.
             if offset.is_some_and(|offset| !offset.is_zero())
@@ -5550,6 +5563,7 @@ mod tests {
             &desired,
             HardwareAccelerationKind::None,
             None,
+            mpegts_muxing_options(&desired, &[]),
         )
         .output_options()
         .to_vec()

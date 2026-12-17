@@ -3,6 +3,10 @@ use serde::{Deserialize, Serialize};
 
 /// Lightweight row type for the channel list table.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Channel, EPG, teletext and jukebox settings are independent switches."
+)]
 pub struct ChannelListRow {
     pub id: i64,
     pub number: String,
@@ -12,6 +16,8 @@ pub struct ChannelListRow {
     pub is_enabled: bool,
     #[serde(default)]
     pub teletext_enabled: bool,
+    #[serde(default)]
+    pub jukebox_enabled: bool,
     pub show_in_epg: bool,
     pub streaming_mode: i32,
     pub streaming_mode_label: String,
@@ -536,6 +542,7 @@ pub async fn list_channel_rows(
                         preferred_audio_language_code,
                         is_enabled: row.is_enabled,
                         teletext_enabled: row.teletext_enabled,
+                        jukebox_enabled: row.jukebox_enabled,
                         show_in_epg: row.show_in_epg,
                         streaming_mode: mode,
                         streaming_mode_label: streaming_mode_label(mode),

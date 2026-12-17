@@ -28,6 +28,27 @@ async fn configure_limit(fixture: &Fixture, value: &str) {
 }
 
 #[tokio::test]
+async fn static_playback_waits_for_a_busy_worker_and_recovers_the_same_publication() {
+    let (fixture, _, pending) = generations::prepared().await;
+    let original = generations::accepted(generations::accept(&fixture, &pending, 1, None).await);
+    let guard = begin(&fixture.state.application, None).await.unwrap();
+    let recovery = generations::recover(&fixture);
+    tokio::pin!(recovery);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(30), recovery.as_mut())
+            .await
+            .is_err()
+    );
+    drop(guard);
+    let recovered = tokio::time::timeout(Duration::from_secs(5), recovery)
+        .await
+        .unwrap()
+        .unwrap();
+    generations::assert_same_output(&recovered, &original);
+    fixture.state.pool.close().await;
+}
+
+#[tokio::test]
 async fn saturated_preparation_and_acceptance_preserve_the_exact_accepted_output() {
     let (mut fixture, saved, pending) = generations::prepared().await;
     assert!(fixture

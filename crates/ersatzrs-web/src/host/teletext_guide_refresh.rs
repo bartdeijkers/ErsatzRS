@@ -147,12 +147,18 @@ pub(crate) async fn run_teletext_guide_refresh(
     shutdown: CancellationToken,
 ) {
     let mut cursor = None;
+    let mut due_cursor = 0;
     let mut cache = ConfigurationCache::new();
     loop {
         let mut cadence = COALESCING;
         let turn = async {
-            let raw = tokio::select! { biased; ()=shutdown.cancelled()=>return, raw=application.get_optional_setting(NATIVE_TELETEXT_RUNTIME_POLICY_SETTING)=>raw };
-            let Some(runtime_raw) = raw.ok().flatten() else {
+            let bound = super::bootstrap::SHUTDOWN_DRAIN_TIMEOUT;
+            let setting = application.get_optional_setting(NATIVE_TELETEXT_RUNTIME_POLICY_SETTING);
+            let raw = tokio::select! { biased;
+                () = shutdown.cancelled() => return,
+                raw = tokio::time::timeout(bound, setting) => raw,
+            };
+            let Some(runtime_raw) = raw.ok().and_then(Result::ok).flatten() else {
                 return;
             };
             let Ok(runtime) = parse_native_teletext_runtime_policy(&runtime_raw) else {
@@ -166,37 +172,65 @@ pub(crate) async fn run_teletext_guide_refresh(
             };
             cadence = updates.poll_interval();
             cache.set_maximum(runtime.design.max_serialized_bytes);
-            let seeds = tokio::select! {biased; ()=shutdown.cancelled()=>return, seeds=application.scan_current_guide_refresh(cursor,1)=>seeds};
-            let Ok(seeds) = seeds else {
-                tracing::warn!("guide refresh discovery is unavailable");
-                return;
+            // A scalar cursor advances BEFORE decoding or admission. A malformed
+            // seed, failed write or expired lease can never pin all later work.
+            let due = application.due_guide_refresh_key(Utc::now(), due_cursor);
+            let key = tokio::select! { biased;
+                () = shutdown.cancelled() => return,
+                key = tokio::time::timeout(bound, due) => key,
             };
-            // One discovery observation and one due native attempt per turn.
-            // Keyset continuation wraps, so later seeds cannot starve at256.
-            if let Some(seed) = seeds.first() {
-                cursor = Some(seed.id);
-                observe_seed(&application, &pool, seed, &shutdown, cadence, &mut cache).await;
+            if let Ok(Ok(Some((id, revision)))) = key {
+                due_cursor = id;
+                let after = (id > 1).then(|| id - 1);
+                let scan = application.scan_current_guide_refresh(after, 1);
+                let seeds = tokio::select! { biased;
+                    () = shutdown.cancelled() => return,
+                    seeds = tokio::time::timeout(bound, scan) => seeds,
+                };
+                let outcome = match seeds {
+                    Ok(Ok(seeds)) => match seeds.first().filter(|seed| seed.id == id) {
+                        Some(seed) => {
+                            Box::pin(run_due(
+                                &application,
+                                &pool,
+                                seed,
+                                &runtime_raw,
+                                &shutdown,
+                                cadence,
+                                &mut cache,
+                            ))
+                            .await
+                        }
+                        None => DueOutcome::Handled,
+                    },
+                    _ => DueOutcome::Retry,
+                };
+                if !matches!(outcome, DueOutcome::Handled) && !shutdown.is_cancelled() {
+                    let failed = matches!(outcome, DueOutcome::Retry);
+                    let _ = tokio::time::timeout(
+                        bound,
+                        application.defer_guide_refresh(id, revision, Utc::now(), failed),
+                    )
+                    .await;
+                }
             } else {
-                cursor = None;
+                due_cursor = 0;
             }
             if shutdown.is_cancelled() {
                 return;
             }
-            let seeds = tokio::select! { biased; ()=shutdown.cancelled()=>return, seeds=application.due_guide_refresh(Utc::now(), 1)=>seeds };
-            let Ok(seeds) = seeds else {
-                return;
-            };
-            if let Some(seed) = seeds.first() {
-                Box::pin(run_due(
-                    &application,
-                    &pool,
-                    seed,
-                    &runtime_raw,
-                    &shutdown,
-                    cadence,
-                    &mut cache,
-                ))
-                .await;
+            let seeds = tokio::select! {biased; ()=shutdown.cancelled()=>return,
+            seeds=tokio::time::timeout(bound,application.scan_current_guide_refresh(cursor,1))=>seeds};
+            if let Ok(Ok(seeds)) = seeds {
+                if let Some(seed) = seeds.first() {
+                    cursor = Some(seed.id);
+                    observe_seed(&application, &pool, seed, &shutdown, cadence, &mut cache).await;
+                } else {
+                    cursor = None;
+                }
+            } else {
+                // Step over a corrupt discovery row too.
+                cursor = cursor.unwrap_or_default().checked_add(1);
             }
         };
         // Each owned stage handles cancellation before releasing its real holds;
@@ -214,7 +248,14 @@ async fn context(
     shutdown: &CancellationToken,
 ) -> Result<(TeletextWorkGuard, GuideRefreshPreparationContext, String), GuideRefreshNativeError> {
     let started = Instant::now();
-    let raw = tokio::select! { biased; ()=shutdown.cancelled()=>return Err(GuideRefreshNativeError::Unavailable), raw=application.get_optional_setting(NATIVE_TELETEXT_AUTHORING_POLICY_SETTING)=>raw }.map_err(|_| GuideRefreshNativeError::Unavailable)?.ok_or(GuideRefreshNativeError::InvalidPolicy)?;
+    let setting = application.get_optional_setting(NATIVE_TELETEXT_AUTHORING_POLICY_SETTING);
+    let raw = tokio::select! { biased;
+        () = shutdown.cancelled() => return Err(GuideRefreshNativeError::Unavailable),
+        raw = tokio::time::timeout(super::bootstrap::SHUTDOWN_DRAIN_TIMEOUT, setting) => raw,
+    }
+    .map_err(|_| GuideRefreshNativeError::TimedOut)?
+    .map_err(|_| GuideRefreshNativeError::Unavailable)?
+    .ok_or(GuideRefreshNativeError::InvalidPolicy)?;
     let policy = parse_native_teletext_authoring_policy(&raw)
         .map_err(|_| GuideRefreshNativeError::InvalidPolicy)?;
     let deadline = started
@@ -440,7 +481,10 @@ async fn inspect_seed(
         .await
         .map_err(|_| GuideRefreshNativeError::Unavailable)?
         .ok_or(GuideRefreshNativeError::Unavailable)?;
-    if metadata.seed.id != seed.id || metadata.revoked {
+    if metadata.seed.id != seed.id
+        || metadata.revoked
+        || metadata.failure == Some(TeletextGuideRefreshFailure::NeedsReview)
+    {
         return Ok(Observation::Deferred);
     }
     let expected = current_selection(application, &metadata, context, cache).await?;
@@ -494,7 +538,7 @@ async fn observe_seed(
         result = tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), &mut work) => Some(result.unwrap_or(Err(GuideRefreshNativeError::TimedOut))) }
     };
     drop(context);
-    if !settle(&guard, deadline, cadence).await {
+    if !settle(&guard, finalization_deadline(), cadence).await {
         tracing::warn!(
             seed_id = seed.id,
             "guide refresh source observation cleanup is unconfirmed"
@@ -559,6 +603,9 @@ async fn prepare_and_complete(
     authoring_raw: &str,
     shutdown: &CancellationToken,
 ) -> Result<JobStop, TeletextGuideRefreshFailure> {
+    use ersatzrs_core::repositories::{
+        TeletextGenerationRejection as Reject, TeletextPublicationRejection as Publication,
+    };
     let maximum = context.design_budget().max_serialized_bytes;
     let prepared = prepare_current_guide_refresh(application, pool, claim, context)
         .await
@@ -582,10 +629,25 @@ async fn prepare_and_complete(
         // review without any source loss. Its repository-owned state
         // must not be overwritten by a synthetic preparation failure.
         Ok(TeletextGenerationMutation::Rejected(
-            ersatzrs_core::repositories::TeletextGenerationRejection::GenerationConflict
-            | ersatzrs_core::repositories::TeletextGenerationRejection::AlreadyAccepted,
+            Reject::GenerationConflict | Reject::AlreadyAccepted,
         )) => Ok(JobStop::LeaseLost),
-        _ => Err(TeletextGuideRefreshFailure::SourceUnavailable),
+        // A race at the final fence requires a new capture and qualification.
+        // A persistent incompatible selection is handled by qualify_due.
+        Err(_)
+        | Ok(TeletextGenerationMutation::Rejected(
+            Reject::GuideFreshnessRequired
+            | Reject::Publication(
+                Publication::GuideChanged
+                | Publication::GuideUnavailable
+                | Publication::SelectionChanged,
+            ),
+        )) => Err(TeletextGuideRefreshFailure::SourceUnavailable),
+        Ok(TeletextGenerationMutation::Rejected(Reject::Publication(
+            Publication::GuideTimedOut,
+        ))) => Err(TeletextGuideRefreshFailure::PreparationFailed),
+        Ok(TeletextGenerationMutation::Rejected(Reject::Publication(_))) => {
+            Err(TeletextGuideRefreshFailure::NeedsReview)
+        }
     }
 }
 
@@ -632,6 +694,12 @@ struct DueOperation<'a> {
     cadence: Duration,
 }
 
+enum DueOutcome {
+    Handled,
+    Deferred,
+    Retry,
+}
+
 async fn run_due(
     application: &ApplicationServices,
     pool: &DbPool,
@@ -640,9 +708,9 @@ async fn run_due(
     shutdown: &CancellationToken,
     cadence: Duration,
     cache: &mut ConfigurationCache,
-) {
+) -> DueOutcome {
     let Ok((guard, context, authoring_raw)) = context(application, shutdown).await else {
-        return;
+        return DueOutcome::Retry;
     };
     let deadline = context.deadline();
     // Recheck the immutable-origin recipe before claiming or running any producer.
@@ -659,7 +727,7 @@ async fn run_due(
     {
         let disabled = matches!(qualification, Some(Ok(Configuration::Disabled)));
         drop(context);
-        let _ = settle(&guard, deadline, cadence).await;
+        let _ = settle(&guard, finalization_deadline(), cadence).await;
         if disabled && !shutdown.is_cancelled() {
             let _ = tokio::time::timeout_at(
                 tokio::time::Instant::from_std(deadline),
@@ -667,7 +735,10 @@ async fn run_due(
             )
             .await;
         }
-        return;
+        return match qualification {
+            Some(Ok(Configuration::Deferred | Configuration::Disabled)) => DueOutcome::Deferred,
+            _ => DueOutcome::Retry,
+        };
     }
     let operation = DueOperation {
         application,
@@ -684,7 +755,7 @@ async fn run_due(
         &authoring_raw,
         needs_review,
     ))
-    .await;
+    .await
 }
 
 async fn claim_and_refresh(
@@ -693,7 +764,7 @@ async fn claim_and_refresh(
     context: GuideRefreshPreparationContext,
     authoring_raw: &str,
     needs_review: bool,
-) {
+) -> DueOutcome {
     let DueOperation {
         application,
         seed,
@@ -704,10 +775,10 @@ async fn claim_and_refresh(
     let deadline = context.deadline();
     let now = Utc::now();
     let Some(lease_until) = wall_deadline(now, deadline) else {
-        return;
+        return DueOutcome::Retry;
     };
     let Ok(check) = context.source_check() else {
-        return;
+        return DueOutcome::Retry;
     };
     let claimed = {
         let work = application.claim_guide_refresh(
@@ -724,7 +795,7 @@ async fn claim_and_refresh(
     let Some(Ok(TeletextGenerationMutation::Accepted(Some(claim)))) = claimed else {
         drop(context);
         let _ = settle(&guard, finalization_deadline(), cadence).await;
-        return;
+        return DueOutcome::Retry;
     };
     if needs_review {
         drop(context);
@@ -736,12 +807,15 @@ async fn claim_and_refresh(
             cadence,
         )
         .await;
-        return;
+        return DueOutcome::Handled;
     }
-    let Some(outcome) = execute_claim(operation, &claim, context, authoring_raw).await else {
-        return;
-    };
+    let outcome = execute_claim(operation, &claim, context, authoring_raw)
+        .await
+        .unwrap_or(JobStop::Failed(
+            TeletextGuideRefreshFailure::PreparationFailed,
+        ));
     finalize_claim(application, &claim, &guard, outcome, cadence).await;
+    DueOutcome::Handled
 }
 
 async fn finalize_claim(

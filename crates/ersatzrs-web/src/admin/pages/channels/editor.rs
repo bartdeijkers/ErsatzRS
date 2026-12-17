@@ -941,7 +941,8 @@ mod tests {
         for (enabled, mode, script, warning) in [
             (true, 5, "default", "hybrid-script"),
             (true, 5, "", ""),
-            (true, 4, "default", "hls"),
+            (true, 2, "default", "hls"),
+            (true, 4, "default", ""),
             (true, 1, "default", ""),
             (false, 5, "default", ""),
         ] {
