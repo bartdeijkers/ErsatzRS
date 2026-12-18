@@ -43438,3 +43438,64 @@ verified under QEMU with native execution deferred. Approved macOS, unavailable
 hardware and retained parity debt keep their original owners. The delivery
 receipt and individual review data are in row296-runtime-publication/ci/.
 """
+
+[[milestone]]
+id = 'reliability-parity-01'
+phase = 'Post-Phase 10 — Reliability and parity'
+title = 'Preserve playback choices and add-on settings, schedule chapter breaks and finish jukebox and custom page workflows'
+status = 'Complete'
+feature = 'upstream-baseline-catch-up'
+acceptance = '''
+Local component verification of the four requested outcomes before Channel Packages.
+1. Show safe, localized Next encoder diagnostics. Verify decoded graphics,
+alternate audio and subtitle preservation across programme changes.
+2. Persist compatible add-on option upgrades without reinterpreting earlier
+publications or dropping list and item overrides. Reject incompatible edits.
+3. Insert YAML mid-rolls at selected internal chapters. Preserve the programme,
+track choices and source offsets on Continue and Refresh.
+4. Verify jukebox defaults, upgrade and recurring messages on air. Carry uploaded
+custom-page navigation and supported enhancement data, render the editor preview
+and exercise upload, field binding and channel linking with and without JavaScript.
+The separate explicit legacy remote-provider handoff, broader platform acceptance,
+release qualification and enhanced teletext deferrals retain their existing owners.
+'''
+evidence = '''
+2026-12-18 Linux x64. Seven resolved entries in parity-debt-archive.toml.
+1. ucu18-next-probe-error-health and ucu18-next-canvas-codec. Nextest 2290477b
+passed 20 checks. Three real Next graphics tests passed with worker
+0.2.11-b4bb136f-ersatzrs.1 and FFmpeg 2.1.0. Loopback 44e51d64 passed all
+three legacy trials including eng/nld audio and page 888. Smoke and 93 TSDuck
+checks passed on 3b1df1530dcbea6c28fd9f374e6ead890de5246706ecea78cf55c5a2e6c79d41.
+VBR jitter remains informational. ffmpeg9-legacy-concat-remote-stream-eof
+stays open for supported provider media. ADR 0092 forbids the withdrawn source.
+2. retained-option-schema-evolution. Eight app and 68 infrastructure tests
+passed, including SQLite migration 202612180728, rejected stale writes, reopen
+and original revisions. A changed digest still requires republication or a
+compatible package. Health messages for both areas passed in nine languages.
+3. yaml-chapter-midroll-expressions. 90 YAML and one shared Classic test passed.
+Four SQLite cases passed again in fe889d52 after pinning the two test futures.
+They cover invalid expressions, restart, midnight and Refresh during a break.
+4. jukebox-the-box-ticker-and-alert-defaults and jukebox-ticker-recurring-messages.
+Direct playback on the same rebuilt host verified fresh 0.3.4 and upgrade from
+0.3.3, the 1/5/1/1 second request sequence, message changes and 21 uninterrupted
+titles after disabling messages. teletext-custom-pages-broadcast passed 27 app
+and 11 preparation tests, X/27 reload and 12 Chromium cases. The final matched
+bundle repeated both editor cases. PR317 run 50262977685 on 81da24145
+caught an unintended third suite for custom-page coverage. Moving the editor
+cases into teletext-restart-flow.spec.ts restored the existing ownership map
+(50/50 domain tests). Both Chromium and Firefox verified page 151 after an
+isolated server restart with JS enabled and disabled (4/4).
+PR160 E2 owns the independent guide and
+custom-page refresh decode. Level 2.5 remains experimental.
+Web parity 53f8e1cb passed 2111 tests with 249 skipped. Strict Clippy passed
+on the six affected crates. The version CLI regression verifies that --version
+and -V exit before profile selection, migration or worker startup.
+
+PR317 run 50263581657 on 8e59c5f22 passed domain selection, 4383 general
+Rust tests, 2573 plus 19 teletext tests and 544 Next tests with two smokes.
+General Chromium caught a stale pre-3ed6f850a expectation for HLS Segmenter.
+The corrected channel editor test distinguishes Segmenter from Direct and
+verifies both checkbox transitions. Four local Chromium/Firefox cases passed.
+This superseded CI run is not the final merge verdict. PR317 records the
+exact integration revision and its required checks.
+'''

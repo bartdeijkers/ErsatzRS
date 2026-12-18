@@ -6,6 +6,21 @@ mod preservation_tests;
 #[path = "nested_filler_tests.rs"]
 mod nested_filler_tests;
 
+fn chapter_fixture(request: &mut SchedulingRequest, id: EntityId, minutes: i64) {
+    let chapters = [0, 3, 5, minutes]
+        .windows(2)
+        .map(|pair| ersatzrs_domain::MediaChapter {
+            start_time: Duration::minutes(pair[0]),
+            end_time: Duration::minutes(pair[1]),
+            ..Default::default()
+        })
+        .collect();
+    request
+        .reference_data
+        .classic_chapters_by_media_id
+        .insert((id, None), chapters);
+}
+
 #[test]
 fn sequence_shuffle_preserves_nested_instruction_slots() {
     let member = |content: &str| YamlInstruction {
@@ -898,6 +913,78 @@ playout:
     content: main
 "#
     ));
+}
+
+#[test]
+fn yaml_mid_roll_respects_exact_version_and_never_extends_source() {
+    let (definition, mut input) = request(
+        "sequence:\n  - key: ad\n    items:\n      - count: '1'\n        content: bumpers\nplayout:\n  - mid_roll: true\n    sequence: ad\n  - count: '1'\n    content: main\n",
+    );
+    let pin = ersatzrs_domain::PinnedStreamSelection {
+        media_version_id: 17,
+        video_stream_index: 0,
+        audio_stream_index: Some(2),
+        subtitle_stream_index: Some(4),
+    };
+    input.reference_data.media_by_key.get_mut("main").unwrap()[0].pinned_stream_selection =
+        Some(pin);
+    chapter_fixture(&mut input, 1, 10);
+    let unpinned = YamlPlayoutEngine
+        .schedule_definition(definition.clone(), input.clone())
+        .unwrap();
+    assert_eq!(unpinned.added_items.len(), 1);
+    let key = (1, Some(17));
+    let chapters = &mut input.reference_data.classic_chapters_by_media_id;
+    let mut pinned = chapters[&(1, None)].clone();
+    pinned[0].end_time = Duration::minutes(2);
+    chapters.insert(key, pinned);
+    let split = YamlPlayoutEngine
+        .schedule_definition(definition.clone(), input.clone())
+        .unwrap();
+    assert_eq!(split.added_items.len(), 5);
+    assert_eq!(split.added_items[0].out_point, Duration::minutes(2));
+    assert_eq!(split.added_items[2].in_point, Duration::minutes(2));
+    for item in split.added_items.iter().step_by(2) {
+        assert_eq!(item.pinned_stream_selection, Some(pin));
+    }
+
+    input
+        .reference_data
+        .classic_chapters_by_media_id
+        .get_mut(&key)
+        .unwrap()[1]
+        .end_time = Duration::minutes(11);
+    let invalid = YamlPlayoutEngine
+        .schedule_definition(definition, input)
+        .unwrap();
+    assert_eq!(invalid.added_items, unpinned.added_items);
+    assert_eq!(invalid.warnings.len(), 1);
+}
+
+#[test]
+fn yaml_mid_roll_fallback_is_whole_and_diagnostics_are_redacted() {
+    for (expression, warning) in [
+        ("num > 10", false),
+        ("private_input + 123", true),
+        ("num = 1 or secret", true),
+    ] {
+        let yaml = format!("sequence:\n  - key: ad\n    items:\n      - count: '1'\n        content: bumpers\nplayout:\n  - mid_roll: true\n    sequence: ad\n    expression: '{expression}'\n  - all: main\n");
+        let (definition, mut input) = request(&yaml);
+        chapter_fixture(&mut input, 1, 10);
+        chapter_fixture(&mut input, 2, 15);
+        let result = YamlPlayoutEngine
+            .schedule_definition(definition, input)
+            .unwrap();
+        assert_eq!(result.added_items.len(), 2);
+        for (item, minutes) in result.added_items.iter().zip([10, 15]) {
+            assert_eq!(item.in_point, Duration::zero());
+            assert_eq!(item.out_point, Duration::minutes(minutes));
+        }
+        assert_eq!(result.warnings.len(), usize::from(warning));
+        if warning {
+            assert_eq!(result.warnings[0], "Invalid YAML chapter filler expression at instruction 2. Playing the full programme without mid-roll.");
+        }
+    }
 }
 
 #[test]

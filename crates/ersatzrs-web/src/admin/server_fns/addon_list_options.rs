@@ -65,6 +65,7 @@ pub async fn load_option_editor(
     let Some(editor) = state.application.addon_list_option_editor(list_id).await? else {
         return Ok(None);
     };
+    let provisional = editor.provisional();
     let access = if editor.supports_access_check && ids.len() == 1 {
         Some(ItemAccessEditor {
             item_id: ids[0],
@@ -144,7 +145,7 @@ pub async fn load_option_editor(
         supports_access_check: editor.supports_access_check,
         access,
         list_id,
-        provisional: editor.draft.schema.is_none(),
+        provisional,
         bulk,
         off_page_count: 0,
         titles,

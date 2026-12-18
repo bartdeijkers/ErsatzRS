@@ -217,6 +217,15 @@ impl fmt::Debug for TeletextCustomPagesDocument {
     }
 }
 
+// Four coloured keys plus the X/27 index. Each role has one destination.
+fn valid_links(links: &[crate::TeletextNavigationLink]) -> bool {
+    links.len() <= 5
+        && links
+            .iter()
+            .enumerate()
+            .all(|(i, link)| links[..i].iter().all(|other| other.role != link.role))
+}
+
 impl TeletextCustomPagesDocument {
     /// Check a host response value for the expected correlation.
     /// # Errors
@@ -246,7 +255,7 @@ impl TeletextCustomPagesDocument {
                 subcode: TeletextSubcode::new(page.subcode).map_err(|_| invalid)?,
             };
             if !page.channel_links.is_empty() {
-                if page.channel_links.len() > 4 {
+                if !valid_links(&page.channel_links) {
                     return Err(invalid);
                 }
                 channel_links.push((address, std::mem::take(&mut page.channel_links)));

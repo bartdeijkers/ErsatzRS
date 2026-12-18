@@ -27,7 +27,7 @@ routed  = true
 
 [[route]]
 nav     = '/teletext-elements'
-backing = 'localized custom teletext page library + upload (TTI/T42/EP1/HTT) and `:id` editor with Level 1 preview, field links, details, usage and file actions; server-rendered HTML POST forms'
+backing = 'localized custom teletext page library + upload (TTI/T42/EP1/HTT) and `:id` editor with engine-rendered base rows, an editorial fallback, field links, details, usage, file actions and server-rendered HTML POST forms'
 routed  = true
 
 [[route]]

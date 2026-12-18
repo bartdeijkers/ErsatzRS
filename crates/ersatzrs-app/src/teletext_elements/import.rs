@@ -464,12 +464,25 @@ fn import_packets(
                 let cells: Vec<u8> = packet[2..42].iter().map(|byte| byte & 0x7f).collect();
                 subpage.set_row(usize::from(header.packet), &cells);
             }
+            26 | 28 => {
+                if let Some(packet) = decode_enhancement(header.packet, &packet[2..]) {
+                    if !subpage
+                        .packets
+                        .iter()
+                        .any(|old| old.row == packet.row && old.designation == packet.designation)
+                    {
+                        subpage.packets.push(packet);
+                        continue;
+                    }
+                }
+                warn(warnings, ElementImportWarning::EnhancementsNotImported);
+            }
             27 => {
                 if let Some(links) = fast_links(&packet[2..42], header.magazine) {
                     subpage.fast_links = Some(links);
                 }
             }
-            25..=28 => warn(warnings, ElementImportWarning::EnhancementsNotImported),
+            25 => warn(warnings, ElementImportWarning::EnhancementsNotImported),
             _ => {}
         }
     }
@@ -477,6 +490,41 @@ fn import_packets(
         return Err(ElementImportError::NoPage);
     }
     Ok(page)
+}
+
+// EN 300 706 Annex A. The five odd parity groups locate one flipped bit.
+// The overall parity distinguishes a correctable error from a damaged pair.
+fn triplet(bytes: &[u8]) -> Option<u32> {
+    let mut raw = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], 0]);
+    let mut syndrome = 0;
+    for parity in [1, 2, 4, 8, 16] {
+        let group = (1..24)
+            .filter(|position| position & parity != 0)
+            .fold(0_u32, |acc, pos| acc ^ ((raw >> (pos - 1)) & 1));
+        if group == 0 {
+            syndrome |= parity;
+        }
+    }
+    if syndrome != 0 {
+        if syndrome > 23 || !raw.count_ones().is_multiple_of(2) {
+            return None;
+        }
+        raw ^= 1 << (syndrome - 1);
+    }
+    Some(((raw >> 2) & 1) | ((raw >> 3) & 0x0e) | ((raw >> 4) & 0x7f0) | ((raw >> 5) & 0x3f800))
+}
+
+fn decode_enhancement(row: u8, data: &[u8]) -> Option<ElementPacket> {
+    let designation = hamming_8_4(data[0])?;
+    let mut words = [0; 13];
+    for (word, bytes) in words.iter_mut().zip(data[1..].chunks_exact(3)) {
+        *word = triplet(bytes)?;
+    }
+    Some(ElementPacket {
+        row,
+        designation,
+        words,
+    })
 }
 
 /// Decode packet X/27/0 editorial links into absolute TTI FL page numbers.
@@ -515,6 +563,37 @@ fn ep1_national(code: u8) -> Option<u8> {
     })
 }
 
+// EP1 stores X/26 as unpacked address, mode and data, without Hamming codes.
+// Its end marker uses address 7F and pads the rest of the packet.
+fn ep1_packet(data: &[u8], ordinal: usize) -> Option<ElementPacket> {
+    let designation = data[0];
+    if designation > 15 || usize::from(designation) != ordinal {
+        return None;
+    }
+    let mut words = [0; 13];
+    for (i, triplet) in data[1..].chunks_exact(3).enumerate() {
+        let (mut address, mode, value) = (triplet[0], triplet[1], triplet[2]);
+        let marker = address == 0x7f && mode == 0x1f;
+        if marker {
+            address = 0x3f;
+        }
+        if address > 63 || mode > 31 || value > 127 {
+            return None;
+        }
+        let word = u32::from(address) | (u32::from(mode) << 6) | (u32::from(value) << 11);
+        if marker && value & 1 != 0 {
+            words[i..].fill(word);
+            break;
+        }
+        words[i] = word;
+    }
+    Some(ElementPacket {
+        row: 26,
+        designation,
+        words,
+    })
+}
+
 fn import_ep1(
     bytes: &[u8],
     warnings: &mut Vec<ElementImportWarning>,
@@ -548,8 +627,23 @@ fn import_ep1(
                 .get(position..position + 4)
                 .ok_or(ElementImportError::Damaged)?;
             let length = usize::from(extension[2]) | (usize::from(extension[3]) << 8);
-            position += 4 + length.div_ceil(40) * 40;
-            warn(warnings, ElementImportWarning::EnhancementsNotImported);
+            position += 4;
+            let end = position + length.div_ceil(40) * 40;
+            let packets = bytes
+                .get(position..end)
+                .ok_or(ElementImportError::Damaged)?;
+            position = end;
+            if extension[..2] == [0xc2, 0] && length.is_multiple_of(40) && length <= 16 * 40 {
+                for (index, data) in packets.chunks_exact(40).enumerate() {
+                    if let Some(packet) = ep1_packet(data, index) {
+                        subpage.packets.push(packet);
+                    } else {
+                        warn(warnings, ElementImportWarning::EnhancementsNotImported);
+                    }
+                }
+            } else {
+                warn(warnings, ElementImportWarning::EnhancementsNotImported);
+            }
         }
         for row in 0..24 {
             let cells = bytes

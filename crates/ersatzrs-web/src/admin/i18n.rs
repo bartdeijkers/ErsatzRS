@@ -316,6 +316,7 @@ pub enum TextKey {
     AddonAccessRestricted,
     AddonLocalPlaybackAvailable,
     AddonDerivedMetadataLimited,
+    AddonOptionSchemaChanged,
     AddonAccessNextAttempt,
     AddonAccessExpires,
     AddonAccessRefresh,
@@ -2206,6 +2207,11 @@ pub enum TextKey {
     TeletextCarriageInvalid,
     TeletextCarriageOutput,
     NextRuntimeAvailability,
+    NextEncoderUnknown,
+    NextEncoderUnavailable,
+    NextEncoderSoftware,
+    NextEncoderFailed,
+    NextEncoderNvenc,
     NextOverlayInvalid,
     NextOverlaySchema,
     NextOverlayIncomplete,
@@ -3361,6 +3367,7 @@ pub const ALL_TEXT_KEYS: &[TextKey] = &[
     TextKey::AddonAccessRestricted,
     TextKey::AddonLocalPlaybackAvailable,
     TextKey::AddonDerivedMetadataLimited,
+    TextKey::AddonOptionSchemaChanged,
     TextKey::AddonAccessNextAttempt,
     TextKey::AddonAccessExpires,
     TextKey::AddonAccessRefresh,
@@ -5238,6 +5245,11 @@ pub const ALL_TEXT_KEYS: &[TextKey] = &[
     TextKey::TeletextCarriageInvalid,
     TextKey::TeletextCarriageOutput,
     TextKey::NextRuntimeAvailability,
+    TextKey::NextEncoderUnknown,
+    TextKey::NextEncoderUnavailable,
+    TextKey::NextEncoderSoftware,
+    TextKey::NextEncoderFailed,
+    TextKey::NextEncoderNvenc,
     TextKey::NextOverlayInvalid,
     TextKey::NextOverlaySchema,
     TextKey::NextOverlayIncomplete,
@@ -7188,6 +7200,9 @@ fn addon_list_health_message(
         "Media preparation worker is unavailable. Restart the server before retrying preparation." => {
             TextKey::PreparationWorkerUnavailable
         }
+        "The add-on options have changed. Review and republish the list or restore a compatible add-on version." => {
+            TextKey::AddonOptionSchemaChanged
+        }
         "Derived show metadata reached its size limit"
         | "Some episode facets exceed the bounded show metadata union. Episode metadata remains complete." => {
             TextKey::AddonDerivedMetadataLimited
@@ -7490,13 +7505,33 @@ fn local_date_added_health_message(
     Some(text(language, TextKey::LocalDateAddedRepair).replace("{count}", &count.to_string()))
 }
 
-fn next_overlay_schema_health_message(
-    language: UiLanguage,
-    title: &str,
-    message: &str,
-) -> Option<String> {
-    if title != "Next Runtime Availability" {
+const NEXT_ENCODER_KEYS: [TextKey; 5] = [
+    TextKey::NextEncoderUnknown,
+    TextKey::NextEncoderUnavailable,
+    TextKey::NextEncoderSoftware,
+    TextKey::NextEncoderFailed,
+    TextKey::NextEncoderNvenc,
+];
+
+fn next_encoder_message(language: UiLanguage, message: &str) -> Option<String> {
+    message
+        .lines()
+        .map(|line| {
+            NEXT_ENCODER_KEYS.iter().find_map(|&key| {
+                let detail = line.strip_prefix(text(UiLanguage::English, key))?;
+                Some(format!("{}{detail}", text(language, key)))
+            })
+        })
+        .collect::<Option<Vec<_>>>()
+        .map(|lines| lines.join("\n"))
+}
+
+fn next_runtime_health_message(language: UiLanguage, title: &str, message: &str) -> Option<String> {
+    if title != "Next Runtime Availability" || message.is_empty() {
         return None;
+    }
+    if let Some(localized) = next_encoder_message(language, message) {
+        return Some(localized);
     }
     let versions = message
         .strip_prefix("Next configuration overlay needs a supported version URI (")?
@@ -7535,8 +7570,7 @@ pub fn health_check_message_text(
     if let Some(localized) = local_date_added_health_message(language, title, displayed_message) {
         return localized;
     }
-    if let Some(localized) = next_overlay_schema_health_message(language, title, displayed_message)
-    {
+    if let Some(localized) = next_runtime_health_message(language, title, displayed_message) {
         return localized;
     }
     if let Some(localized) =
@@ -8940,6 +8974,21 @@ mod tests {
     }
 
     #[test]
+    fn next_encoder_health_is_localized_for_every_language() {
+        let english = UiLanguage::English;
+        for definition in crate::admin::languages::LANGUAGES {
+            let language = UiLanguage::from_config(definition.code);
+            for key in NEXT_ENCODER_KEYS {
+                let raw = format!("{} (12.3, cuda, hevc, 10 bit)", text(english, key));
+                assert_eq!(
+                    health_check_message_text(language, "Next Runtime Availability", &raw, ""),
+                    format!("{} (12.3, cuda, hevc, 10 bit)", text(language, key))
+                );
+            }
+        }
+    }
+
+    #[test]
     fn next_overlay_health_is_localized_for_every_language() {
         for definition in crate::admin::languages::LANGUAGES {
             let language = UiLanguage::from_config(definition.code);
@@ -9211,6 +9260,20 @@ mod tests {
                 assert_eq!(
                     health_check_message_text(language, title, unknown, ""),
                     unknown
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn addon_option_schema_health_is_localized_for_every_language() {
+        let message = "The add-on options have changed. Review and republish the list or restore a compatible add-on version.";
+        for definition in crate::admin::languages::LANGUAGES {
+            let language = UiLanguage::from_config(definition.code);
+            for (full, brief) in [(message, ""), ("", message)] {
+                assert_eq!(
+                    health_check_message_text(language, "Add-on media lists", full, brief),
+                    text(language, TextKey::AddonOptionSchemaChanged)
                 );
             }
         }

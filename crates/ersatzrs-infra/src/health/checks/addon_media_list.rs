@@ -8,6 +8,7 @@ use ersatzrs_domain::{
 };
 
 const STUCK_IMPORT_MINUTES: i64 = 15;
+const OPTION_SCHEMA_WARNING: &str = "The add-on options have changed. Review and republish the list or restore a compatible add-on version.";
 
 pub(crate) struct AddonMediaListHealthCheck {
     pool: Pool<Db>,
@@ -54,6 +55,15 @@ impl HealthCheck for AddonMediaListHealthCheck {
         let configured = configured_list_health(&self.pool, &rows, lifecycle_foundation).await?;
         if let Some(result) = configured.failure_result(self.title(), lifecycle_foundation) {
             return Ok(result);
+        }
+        if let Some(id) = changed_option_schema(&rows)? {
+            return Ok(HealthCheckResult::new(
+                self.title(),
+                HealthCheckStatus::Warning,
+                OPTION_SCHEMA_WARNING,
+                OPTION_SCHEMA_WARNING,
+            )
+            .with_link(format!("/media/addon-lists/{id}/settings")));
         }
         if let Some(result) = automatic_publication_hold_warning(&self.pool, self.title()).await? {
             return Ok(result);
@@ -162,6 +172,36 @@ async fn automatic_publication_hold_warning(
     }))
 }
 
+// A draft may have adopted the new declaration while playback still depends
+// on a different immutable snapshot. Ignore older, inactive history.
+fn changed_option_schema(rows: &[crate::db::DbRow]) -> Result<Option<i64>> {
+    for row in rows {
+        let draft: Option<String> = row.try_get("DraftSchemaDigest").map_err(sqlx_error)?;
+        let published: Option<String> = row.try_get("PublishedSchemaDigest").map_err(sqlx_error)?;
+        if (draft.is_none() && published.is_none())
+            || row
+                .try_get::<Option<bool>, _>("AddonEnabled")
+                .map_err(sqlx_error)?
+                != Some(true)
+        {
+            continue;
+        }
+        let manifest: Option<String> = row.try_get("AddonManifestJson").map_err(sqlx_error)?;
+        let installed = manifest
+            .and_then(|json| serde_json::from_str::<AddonManifest>(&json).ok())
+            .and_then(|manifest| manifest.media_list_option_schema_snapshot().ok().flatten())
+            .map(|schema| crate::addon_media_list_options::sha256_hex(schema.as_bytes()));
+        if [draft, published]
+            .into_iter()
+            .flatten()
+            .any(|digest| Some(&digest) != installed.as_ref())
+        {
+            return row.try_get("Id").map(Some).map_err(sqlx_error);
+        }
+    }
+    Ok(None)
+}
+
 async fn addon_media_list_health_rows(pool: &Pool<Db>) -> Result<Vec<crate::db::DbRow>> {
     sqlx::query(
         r#"SELECT "list"."Id", "list"."Name", "list"."LastError", "list"."PresentationError",
@@ -169,12 +209,21 @@ async fn addon_media_list_health_rows(pool: &Pool<Db>) -> Result<Vec<crate::db::
                   "list"."RefreshCadence",
                   "addon"."Enabled" AS "AddonEnabled",
                   "addon"."ManifestJson" AS "AddonManifestJson",
+                  "draft"."SchemaDigest" AS "DraftSchemaDigest",
+                  "published"."SchemaDigest" AS "PublishedSchemaDigest",
                   "refresh"."State" AS "RefreshState",
                   "refresh"."DiagnosticCode" AS "RefreshDiagnosticCode",
                   "source"."MediaSourceId", "managed"."LibraryId", "managed"."ManifestPath"
            FROM "AddonMediaList" AS "list"
            LEFT JOIN "AddonInstallation" AS "addon"
              ON "addon"."AddonId" = "list"."AddonId"
+           LEFT JOIN "AddonMediaListOptionSchema" AS "draft"
+             ON "draft"."Id" = "list"."DraftOptionSchemaId"
+           LEFT JOIN "AddonMediaListRevision" AS "revision"
+             ON "revision"."AddonMediaListId" = "list"."Id"
+            AND "revision"."Revision" = "list"."PublishedRevision"
+           LEFT JOIN "AddonMediaListOptionSchema" AS "published"
+             ON "published"."Id" = "revision"."OptionSchemaId"
            LEFT JOIN "AddonMediaListRefreshState" AS "refresh"
              ON "refresh"."AddonMediaListId" = "list"."Id"
            LEFT JOIN "AddonMediaSource" AS "source"
@@ -1557,6 +1606,8 @@ mod tests {
             );
             CREATE TABLE "AddonMediaList" (
                 "Id" INTEGER PRIMARY KEY,
+                "DraftOptionSchemaId" INTEGER NULL,
+                "PublishedRevision" INTEGER NULL,
                 "AddonId" TEXT NOT NULL,
                 "Name" TEXT NOT NULL,
                 "RefreshCadence" INTEGER NOT NULL DEFAULT 4,
@@ -1679,8 +1730,15 @@ mod tests {
             CREATE TABLE "AddonMediaListImportCheckpoint" (
                 "Id" INTEGER PRIMARY KEY
             );
+            CREATE TABLE "AddonMediaListOptionSchema" (
+                "Id" INTEGER PRIMARY KEY,
+                "SchemaDigest" TEXT NOT NULL
+            );
             CREATE TABLE "AddonMediaListRevision" (
                 "Id" INTEGER PRIMARY KEY,
+                "AddonMediaListId" INTEGER NULL,
+                "Revision" INTEGER NULL,
+                "OptionSchemaId" INTEGER NULL,
                 "SourceDraftRevision" INTEGER NULL,
                 "OptionValuesJson" TEXT NOT NULL DEFAULT '{}',
                 "CompletedAt" TEXT NULL,
@@ -1835,6 +1893,34 @@ mod tests {
         .execute(pool)
         .await
         .expect("fixture add-on");
+    }
+
+    #[tokio::test]
+    async fn option_schema_health_checks_only_the_active_draft_and_publication() {
+        let pool = fixture_pool().await;
+        insert_adaptive_list(&pool, "org.example.list").await;
+        set_fixture_addon(&pool, true, true).await;
+        sqlx::raw_sql(r#"
+            INSERT INTO "AddonMediaListOptionSchema" VALUES (1, 'retained');
+            INSERT INTO "AddonMediaListRevision" ("Id", "AddonMediaListId", "Revision", "OptionSchemaId")
+                VALUES (1, 1, 1, 1);
+            UPDATE "AddonMediaList" SET "PublishedRevision" = 2;
+        "#).execute(&pool).await.unwrap();
+        let rows = addon_media_list_health_rows(&pool).await.unwrap();
+        assert_eq!(changed_option_schema(&rows).unwrap(), None);
+        for update in [
+            r#"UPDATE "AddonMediaList" SET "PublishedRevision" = 1"#,
+            r#"UPDATE "AddonMediaList" SET "PublishedRevision" = 2, "DraftOptionSchemaId" = 1"#,
+        ] {
+            sqlx::query(update).execute(&pool).await.unwrap();
+            let result = AddonMediaListHealthCheck::new(pool.clone())
+                .check()
+                .await
+                .unwrap();
+            assert_eq!(result.status, HealthCheckStatus::Warning);
+            assert_eq!(result.message, OPTION_SCHEMA_WARNING);
+            assert_eq!(result.link.unwrap().link, "/media/addon-lists/1/settings");
+        }
     }
 
     #[tokio::test]
