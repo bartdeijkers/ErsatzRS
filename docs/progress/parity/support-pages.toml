@@ -2,8 +2,13 @@ feature    = 'Support pages (Health / Logs / Troubleshooting)'
 etv_source = '`ErsatzTV/Pages/Index.razor`, `ErsatzTV/Pages/Logs.razor`, `ErsatzTV/Pages/Troubleshooting/`, `ErsatzTV.Infrastructure/Data/DbInitializer.cs:122`'
 rs_target  = '`crates/ersatzrs-web/src/admin/pages/system/`, `crates/ersatzrs-web/src/admin/pages/home/onboarding.rs`, `crates/ersatzrs-web/src/admin/languages/`, `tests/e2e/support-pages.spec.ts`, `tests/e2e/server-setup.spec.ts`'
 status     = 'In progress'
-adr        = ['0013', '0076', '0089', '0095', '0107', '0132', '0149']
+adr        = ['0013', '0076', '0089', '0095', '0107', '0132', '0149', '0152']
 summary    = '''
+P11C–F. Health links missing artwork to the editor and programming
+warnings to the package report. Failed updates retain accepted
+programming. Health warns when older repeated slots have ambiguous
+track ownership. See p11c, p11f and p11g.
+
 ADR 0149 adds optional server setup on Home. New databases keep the default
 profile but omit upstream's seed channel (DbInitializer.cs:122).
 
@@ -49,13 +54,10 @@ prove both engines, reports and narrow layouts. Visible labels/statuses use the 
 layer for `en-us`, `pl`, `pt-br`, and `nl`; focused Rust and e2e tests cover the
 health/logs/troubleshooting/sequential/block/playback route family.
 
-Navigation diverges from ErsatzTV per ADR 0089: the drawer's expanded Support
-group is collapsed into one badged `Support` link (`/system/health`, active
-across `/system/*`), and `/system/health`, `/system/logs`, and
-`/system/troubleshooting` render as in-page route tabs through
-`SystemRouteTabs` / `SystemPageLayout`, mirroring the existing Settings route
-tabs. The health warning/error badge moved from the group header onto the
-Support link and is now visible regardless of drawer scroll position.
+ADR 0089 replaces the upstream drawer group with one Support link to
+`/system/health`, active across `/system/*`. Warning/error badges stay on
+the link while scrolling. Health, Logs and Troubleshooting share Settings-style
+route tabs through `SystemRouteTabs` and `SystemPageLayout`.
 Findings 07/08 for v1.1.1 add shared persisted-mode decoding and owned transient
 preview states with POST Play/Stop, generation-fenced HLS output and explicit
 UTC/programme seek. Both corrections are accepted locally. The feature remains

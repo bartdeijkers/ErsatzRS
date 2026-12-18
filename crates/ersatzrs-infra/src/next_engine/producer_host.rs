@@ -25,6 +25,68 @@ use crate::{
     },
 };
 
+// An ordinary managed producer may have no catalogue tracks until the
+// session-owned probe completes. The validated descriptor already binds
+// these preferences. Never reinterpret a pin, custom selection or a
+// previously published audio choice as an automatic request.
+pub(super) struct AutomaticAudio {
+    language: Option<String>,
+    title: Option<String>,
+}
+
+impl AutomaticAudio {
+    pub(super) fn new(
+        channel: &ersatzrs_domain::Channel,
+        item: &ersatzrs_domain::PlayoutItem,
+        preferences: &crate::ffmpeg_config::PlaybackLanguagePreferences,
+    ) -> Option<Self> {
+        if item.pinned_stream_selection.is_some()
+            || channel.stream_selector_mode != ersatzrs_domain::ChannelStreamSelectorMode::Default
+        {
+            return None;
+        }
+        let title = item
+            .preferred_audio_title
+            .as_ref()
+            .or(channel.preferred_audio_title.as_ref())
+            .cloned();
+        let language = preferences.audio_language(
+            item.preferred_audio_language_code.as_deref(),
+            channel.preferred_audio_language_code.as_deref(),
+            title.as_deref(),
+            ersatzrs_domain::StreamingMode::HttpLiveStreamingSegmenter,
+        );
+        Some(Self { language, title })
+    }
+
+    fn apply(
+        &self,
+        tracks: &mut protocol::Tracks,
+        probe: &crate::ffprobe::FfprobeMediaVersion,
+        source: protocol::Source,
+    ) -> Result<()> {
+        if let Some(index) = self.select(probe)? {
+            tracks.audio = Some(protocol::Track {
+                source: Some(source),
+                stream_index: Some(index),
+            });
+        }
+        Ok(())
+    }
+
+    fn select(&self, probe: &crate::ffprobe::FfprobeMediaVersion) -> Result<Option<u32>> {
+        let streams = crate::playback::source_audio_streams_from_probe(probe)?;
+        crate::playback::select_playback_audio_stream_index(
+            &streams,
+            self.language.as_deref(),
+            self.title.as_deref(),
+        )
+        .or_else(|| streams.first().map(|stream| stream.index))
+        .map(|index| u32::try_from(index).map_err(|_| unavailable()))
+        .transpose()
+    }
+}
+
 impl NextHost {
     #[allow(
         clippy::too_many_arguments,
@@ -110,18 +172,23 @@ impl NextHost {
             } else {
                 subtitle
             };
-            self.validate_producer_publication(&before, &context, request, instance, audio)
+            let automatic = self
+                .validate_producer_publication(&before, &context, request, instance, audio)
                 .await?;
             let mut item = install_fresh_tracks(
                 before.projection.item,
                 &ready.probe,
                 &context.previous_audio,
                 audio,
-                source,
+                source.clone(),
                 None,
                 now,
             )?;
-            item.tracks.as_mut().ok_or_else(unavailable)?.subtitle = subtitle;
+            let tracks = item.tracks.as_mut().ok_or_else(unavailable)?;
+            if let Some(choice) = automatic {
+                choice.apply(tracks, &ready.probe, source)?;
+            }
+            tracks.subtitle = subtitle;
             Ok(item)
         }
         .await;
@@ -142,7 +209,7 @@ impl NextHost {
         request: &NextStart,
         instance: uuid::Uuid,
         audio: Option<usize>,
-    ) -> Result<()> {
+    ) -> Result<Option<AutomaticAudio>> {
         let after = Box::pin(context.origin.clone().snapshot(
             &self.pool,
             &self.locker,
@@ -158,7 +225,11 @@ impl NextHost {
         {
             return Err(unavailable());
         }
-        Ok(())
+        Ok(if audio.is_none() && context.previous_audio.is_empty() {
+            after.automatic_audio
+        } else {
+            None
+        })
     }
 
     fn producer_source(
@@ -447,6 +518,50 @@ fn unavailable() -> RepositoryError {
 mod tests {
     use super::*;
     use crate::{next_engine::selection::DeferredProjection, playback::PlaybackSubtitle};
+
+    #[test]
+    fn producer_audio_uses_first_probe_with_item_then_channel_preferences_and_respects_pins() {
+        use ersatzrs_domain::{
+            Channel, ChannelStreamSelectorMode, MediaStream, MediaStreamKind,
+            PinnedStreamSelection, PlayoutItem,
+        };
+        let mut probe = super::super::probe_hint::tests::metadata();
+        probe.streams = ["eng", "nld"]
+            .into_iter()
+            .zip([1, 2])
+            .map(|(language, index)| MediaStream {
+                kind: MediaStreamKind::Audio,
+                index,
+                language: Some(language.into()),
+                ..Default::default()
+            })
+            .collect();
+        let mut channel = Channel {
+            preferred_audio_language_code: Some("nl".into()),
+            ..Default::default()
+        };
+        let mut item = PlayoutItem::default();
+        let prefs = crate::ffmpeg_config::PlaybackLanguagePreferences::default();
+        let choice = AutomaticAudio::new(&channel, &item, &prefs).unwrap();
+        assert_eq!(choice.select(&probe).unwrap(), Some(2));
+        item.preferred_audio_language_code = Some("eng".into());
+        let choice = AutomaticAudio::new(&channel, &item, &prefs).unwrap();
+        assert_eq!(choice.select(&probe).unwrap(), Some(1));
+        probe.streams.clear();
+        assert_eq!(choice.select(&probe).unwrap(), None);
+        for audio_stream_index in [None, Some(99)] {
+            item.pinned_stream_selection = Some(PinnedStreamSelection {
+                media_version_id: 1,
+                video_stream_index: 0,
+                audio_stream_index,
+                subtitle_stream_index: None,
+            });
+            assert!(AutomaticAudio::new(&channel, &item, &prefs).is_none());
+        }
+        item.pinned_stream_selection = None;
+        channel.stream_selector_mode = ChannelStreamSelectorMode::Custom;
+        assert!(AutomaticAudio::new(&channel, &item, &prefs).is_none());
+    }
 
     fn projection(path: &str) -> DeferredProjection {
         let start = Utc::now();

@@ -1,106 +1,83 @@
-# Channel packages — Phase 11 (first draft)
+# Channel packages — Phase 11
 
-Status: draft for refinement. Nothing implemented. The enabling work (ADR 0072
-source routing, ADR 0073 per-item classification and the seven library
-projections) is on `main`; this plan is what those were built toward.
+[ADR 0152](../docs/adr/0152-channel-packages.md) owns the product decisions.
+The [package reference](../docs/reference/channel-packages.md) owns the wire
+format. See [milestones p11a through p11f](../docs/progress/milestones.toml)
+for acceptance and evidence. P11F closed the original
+[`channel-package-feed-import` debt](../docs/progress/parity-debt-archive.toml).
 
-## The idea
+## Source map
 
-An operator uploads one `.zip` under `/channels` and gets a working channel.
-The package carries the channel's identity — name, artwork, graphics elements —
-and a feed URL. The feed lists the programming: items that are Beeld & Geluid,
-YouTube, or any other add-on source. ErsatzRS routes each item to the add-on
-that handles its host, imports it into a library, and fills the metadata gaps
-the feed left open by asking the add-on.
+ErsatzTV has no equivalent package UI, validators, handlers or persistence.
+The extension composes existing ErsatzRS features.
 
-The point is that nobody fills in a form. Today every add-on list entry is added
-by hand through the admin UI; a channel package is the same machinery driven by
-a document instead of an operator.
+- P11B. Parse the manifest and NDJSON in `ersatzrs-addon-contract`.
+  Keep the offline command, decoding and archive inventory in
+  `ersatzrs-infra`. The add-on ZIP installer writes executable packages.
+  Channel uploads instead use a bounded in-memory inventory of declared
+  files and never extract archive-selected paths.
+- P11C. Reuse Channels editor defaults, logo storage and
+  `repositories/graphics.rs`. Review number allocation and ownership
+  inside the same transaction as the disabled channel, image references
+  and package revision. Stage assets with host-generated names and
+  recover interrupted staging. The channel number and display name
+  cannot establish ownership.
+- P11D. Route via `addon_source_routing::resolve_source_addon`. Check the
+  chosen provider's permissions and required capability families
+  separately. Resolve a source to one provider item before invoking
+  `remote-stream.item.v2`. A package item ID is not a provider ID.
+  Reuse the scanner's bounded enrichment path before publication,
+  since staged playlists bypass interactive enrichment. Fill only missing
+  metadata. Preserve feed order separately from provider grouping.
+- P11D. Use the existing managed publication and scan machinery. Check
+  list ownership before calling `add_or_refresh`, which can reuse an
+  operator list. A queued import is not proof of readiness. Compose
+  the resulting entries through existing scheduling and playout commands
+  and attach image graphics using host-generated references.
+- P11E. `channel_package/lifecycle.rs` controls replacement, HTTPS
+  scheduling and detach. `programming/snapshot.rs` tracks accepted items.
+  `playout/refresh.rs` reconciles playlist slots and schedules Classic
+  refresh. Stale or failed work must preserve operator changes.
+- P11F. Use the Channels toolbar and existing admin primitives for
+  upload, review and lifecycle actions. Align availability groups with
+  the add-on list editor. Keep the browser and plain form paths on the
+  same use cases. Record route and hydration evidence in the owning TOMLs.
 
-## What already exists
+## Integration constraints
 
-| Capability | Where |
-|---|---|
-| URL → add-on routing, provider-neutral | `ersatzrs_infra::addon_source_routing::resolve_source_addon` (ADR 0072) |
-| Fallback when nothing claims a host | `addons.default_remote_stream_addon` |
-| Per-item classification from provider metadata | `AddonMediaListItem.ContentKind` (ADR 0073) |
-| Projection into any library kind | seven presentations behind `reconcile_projection` (ADR 0073) |
-| Metadata enrichment through an add-on | `remote-stream.item.v2` (ADR 0070) |
-| Bounded, safe ZIP installation | `ersatzrs_infra::addons` package install path (ADR 0066) |
-| Durable operator metadata | managed NFO sidecars (ADR 0068/0071) |
+- Keep provider support separate from technical routing. ADR 0092
+  withdraws the service used in the original proposal.
+- Preserve the existing use-case boundary. Keep database and provider
+  access in infrastructure, and project actionable, redacted failure
+  states in Health as each runtime capability lands.
+- Preserve the existing artwork and executable add-on contracts. Channel
+  packages neither install add-ons nor grant them additional permissions.
 
-A channel package should reuse all of it rather than grow a parallel path. The
-ZIP handling in particular already solves bounded extraction, path traversal,
-and content hashing for add-on packages; a channel package is a different
-payload through the same discipline.
+## P11F programme report
 
-## Open questions to settle before implementing
+The Channels administrator opens Manage packages and follows a channel's
+programme link. The existing SSR wrapper renders a bounded list and
+availability filters before ChannelsListIsland. Plain links select one
+page and group. The shared button style and native management POST carry
+the channel, revision and feed position for an individual retry. The host
+projects safe fields through the application port. No provider payload,
+source URL or archive becomes an island property. Show pending, empty,
+failed and ready states and keep local programming distinct from a failed
+candidate. Test recovery in Chromium and Firefox with JavaScript enabled
+and disabled, long translations and a narrow viewport.
 
-These are the decisions the phase-opening ADR has to make. They are listed as
-questions on purpose — this draft does not pre-empt them.
+## P11C visual and hydration source map
 
-1. **What is the package, exactly?** A manifest plus assets plus a feed URL, or
-   may it also carry the feed inline? Inline is reproducible and offline-
-   installable; a URL stays current. Probably both, with one winning.
-2. **What is the feed format?** The operator asked for "as lean as possible".
-   The obvious candidates are a line-per-item NDJSON like the add-on contracts
-   already use, or M3U/XMLTV for familiarity. Reusing the NDJSON shape means the
-   same validator, the same bounds, and the same error vocabulary.
-3. **Who owns the channel?** Is an imported channel editable afterwards like a
-   hand-made one, or does it stay managed and get overwritten on refresh? The
-   add-on media list answer — provider owns the snapshot, operator edits survive
-   in NFO — is the precedent worth following.
-4. **What happens when a feed item has no add-on?** The resolver already returns
-   `None` and `Ambiguous` distinctly. A package import cannot stop and ask, so
-   it needs a policy: skip and report, fail the whole import, or import as a
-   direct URL.
-5. **Where do the graphics elements go?** ErsatzRS has watermarks and `drawvg`
-   graphics elements; a package that ships its own must land in those tables
-   without colliding with operator-made ones.
-6. **Refresh semantics.** Does the feed re-import on a schedule like an add-on
-   list with `auto_refresh`, and what happens to items that disappear from it?
-   `AddonMediaListItem` already has tombstone behavior worth mirroring.
-7. **Trust.** Add-on packages have signed repositories and a tiered trust model
-   (ADR 0066). A channel package executes nothing, but it does fetch a feed and
-   write into libraries. Decide whether it needs signing or whether the
-   unknown-sources gate covers it.
+The Channels list at `/channels` owns the secondary import action beside
+Create. Its server-rendered page wrapper hosts the upload or review panel
+above the existing list island. Reuse the page header and action styles.
+The panel must fit a narrow screen, wrap long origins and hashes, present
+the disabled state before confirmation and keep both actions reachable.
+There is no upstream Razor layout or reference screenshot.
 
-## Rough shape of the work
-
-Sequenced so each step is reviewable and the risky decisions come first.
-
-1. **P11A — product and format ADR.** Blocking, like `p9a-01` and `p10a-01`.
-   Answers the questions above and freezes the feed contract with a version
-   number from day one.
-2. **P11B — package contract and validation.** A `channel-package` manifest
-   type in `ersatzrs-addon-contract` (or a sibling crate if it does not belong
-   with add-ons), bounded like the add-on manifest, plus the standalone
-   validator so a publisher can check a package before shipping it.
-3. **P11C — import.** Upload, safe extraction, asset placement, channel
-   creation. No feed yet: prove the identity half end to end.
-4. **P11D — feed ingestion.** Fetch, validate, route each item through
-   `resolve_source_addon`, import, project, and enrich. This is where the
-   existing add-on-list machinery is reused rather than reimplemented.
-5. **P11E — refresh and lifecycle.** Scheduled refresh, disappearing items,
-   removal, and what happens to a channel whose package is deleted.
-6. **P11F — administration.** The `/channels` surface: upload, state, per-item
-   failures, and the same three-way availability grouping the add-on list editor
-   already uses.
-
-Health checks belong with each step, not at the end: a channel whose feed cannot
-be fetched, whose add-on is missing, or whose assets went away is exactly what
-the health engine exists to report.
-
-## Parity note
-
-ErsatzTV has nothing like this — it has no add-on platform and no packaged
-channels. This is an ErsatzRS extension in the same category as the add-on
-platform itself, so it needs the same treatment: an ADR that states the
-deviation, and parity entries that record it as an extension rather than as
-ErsatzTV coverage.
-
-## Tracking
-
-The motivating debt is `channel-package-feed-import` in
-`docs/progress/parity/addon-platform.toml`. When this phase opens, it becomes
-the phase entry and the debt should point at the milestones instead.
+Use native forms for the preview, confirm and cancel actions under
+`/admin-api/channels/packages/`. The application holds bounded, temporary
+reviews scoped to this server instance. The review link and the one-use
+confirmation token are distinct. Neither the ZIP nor its source URLs
+cross the hydration boundary. Check the same native workflow with
+JavaScript enabled and disabled, including stale forms and restart.

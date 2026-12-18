@@ -1,10 +1,42 @@
 # Current program-level state. Feature/debt details live in parity/*.toml and
 # fine-grained execution state lives in milestones.toml.
 
-current_phase = 'Post-Phase 10 — Reliability and parity'
-current_focus = 'Seven reliability items verified locally across four outcomes. Channel Packages follows integration.'
+current_phase = 'Phase 11 — Channel Packages'
+current_focus = 'P11G complete on Linux x64. PR 318 tracks Channel Packages integration.'
 
 summary = '''
+2026-12-18 — P11G closed all four pre-integration findings. Stable
+provider IDs accept changed URLs and metadata. Corrected ZIPs can recover
+failed first builds. Repeated clips retain separate track choices and
+rejected replacements keep approved bundled retries available. See p11g
+for 130 focused tests, 18 browser cases, 2,117 web tests and all 93
+transport checks with managed ErsatzRS-ffmpeg 2.1.0. The independent
+local n9.0-20260805 build missed the legacy delivery threshold.
+
+2026-12-18 — Phase 11 is an ErsatzRS extension. ADR 0152 records the
+approved v1 contract, including bundled and HTTPS feeds, explicit import
+confirmation, non-destructive refresh and separate unresolved items.
+P11A through P11G are complete on Linux x64. The publisher validator and
+confirmed import support bundled and HTTPS feeds. After confirmation,
+enabled providers supply ordered programming through managed scans.
+Chromium and Firefox verified served IPTV decoding before and after restart
+with a local provider, including a skipped source and linked Health warning.
+HTTPS transport was verified separately. P11E adds reviewed programming
+replacement, manual or daily HTTPS refresh, retained missing slots and
+confirmed detach. Chromium and Firefox verified restart, failure recovery
+and independent deletion. Daily refresh is off by default. Classic
+timeline publication follows the atomic playlist and package update.
+P11F closed channel-package-feed-import. Channels shows three availability
+groups, individual problems and revision-checked retry. Both browser
+modes passed, including Health recovery. Served hybrid MPEG-TS verified
+Dutch alternate audio and external French subtitles with a local provider.
+Web parity passed all 2,116 selected tests. See p11f for proof boundaries.
+
+PR 317 integrated reliability-parity-01 as 374b9c3e1. Heavy PR run
+50275606653 passed on 54513d9de with 4383 general, 2592 teletext and
+544 Next tests, both Next smokes and 910 browser cases. The merge tree
+matched the tested tree. Main CI 50306730839 passed.
+
 2026-12-18 — reliability-parity-01 records the Linux x64 evidence for
 Next diagnostics and international tracks, add-on configuration upgrades,
 YAML chapter breaks, jukebox graphics and custom teletext pages. The seven
@@ -110,8 +142,10 @@ backup, rollback, quarantine and expanded administration, not defers them.
 '''
 
 next_steps = '''
-Channel Packages is the next user-facing expansion. Its scope is separate
-from the completed Linux x64 reliability work in reliability-parity-01.
+No Phase 11 implementation items remain. See PR 318 for integration CI.
+Review and
+release qualification are separate from the Linux x64 working-tree
+evidence. Preserve the ADR 0100 limits on embedded text subtitles.
 Keep the independent CI milestone, platform deferrals and experimental
 Level 2.5 boundary. ADR 0151 is proposed. For the remaining explicit legacy
 TS handoff, use only a supported provider with two bounded items. ADR 0092
@@ -120,6 +154,9 @@ withdraws the original service. See mpeg-ts-channel-streaming for the gap.
 
 # Preserved historical handoffs; excluded from progress next.
 handoff_history = '''
+Channel Packages is the next user-facing expansion. Its scope is separate
+from the completed Linux x64 reliability work in reliability-parity-01.
+
 Earlier handoffs and the historical November debt inventory follow.
 Use the active feature records for current debt.
 

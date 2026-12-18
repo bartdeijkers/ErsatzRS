@@ -2,7 +2,7 @@
 
 [[route]]
 nav     = '/channels'
-backing = '`ChannelsListPage` + add/`:id` editor + `:id/watch` browser player + `:id/teletext` native profile/binding forms + `:id/jukebox` collection assignment and viewer-request moderation'
+backing = '`ChannelsListPage` + `?package=upload` review, confirm or replace + `?package=manage` refresh, daily schedule and confirmed detach + `?package=items-{id}` filtered report, `?package=retained-{id}` accepted bundle and individual retry under /admin-api/channels/packages (ADR 0152) + add/`:id` editor + `:id/watch` browser player + `:id/teletext` native profile/binding forms + `:id/jukebox` collection assignment and viewer-request moderation'
 routed  = true
 
 [[route]]

@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "id": "demo.news",
+  "name": "News",
+  "logo": "logo.png",
+  "graphics": [
+    {
+      "id": "station",
+      "image": "logo.png",
+      "position": "top-right",
+      "width_percent": 12,
+      "opacity_percent": 80
+    }
+  ],
+  "feed": {"file": "feed.ndjson"}
+}

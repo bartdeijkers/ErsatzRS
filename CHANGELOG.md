@@ -15,6 +15,9 @@ release section when tagging a release.
 
 ### Added
 
+- **Channels** can [import a channel package](docs/how-to/import-channel-package.md) after review. The server uses enabled providers to programme bundled or HTTPS feeds in order, then enables the channel after a successful playout build. Health reports missing artwork and programming problems. Publishers can validate packages offline with `ersatzrs-channel-validator`.
+- **Manage packages** lets you replace programming after review, refresh HTTPS feeds manually or daily, and detach a package while keeping the channel and media. Returning programmes retain their local track preferences.
+- **Channel programming** shows which programmes a provider can play, which it cannot play and which still need checking. Review a problem in your admin language and [retry one programme](docs/how-to/import-channel-package.md#find-and-retry-a-programme) after fixing the provider.
 - Health checks the encoder selected by each enabled Next channel. It reports when a device, format or bit depth calls for software encoding, and flags incomplete checks without exposing worker logs.
 - Custom teletext pages inherit uploaded colour and index links on each subpage. Channel overrides and disabled keys take precedence. The editor uses the broadcast engine to preview base rows when available. T42 and HTT uploads keep X/26 and X/28 packets, and EP1 uploads keep X/26. Stored enhancement packets do not enable enhanced broadcasting.
 
@@ -28,6 +31,9 @@ release section when tagging a release.
 
 ### Fixed
 
+- Channel packages refresh changed provider URLs and metadata for existing items. A corrected ZIP can recover an untouched failed first build. Playlist edits preserve track choices for repeated clips, and a rejected replacement keeps individual retries available for the accepted bundled feed.
+
+- Next could send silent audio when a remote add-on first supplied its audio tracks during playback. Automatic selection now uses the session probe and the preferred language and title.
 - Running `ersatzrs-web --version` or `-V` prints the package version and exits before opening a profile, migrating the database or starting background work.
 - Add-on lists can adopt compatible option updates when saved or prepared. Existing list and item overrides survive, published revisions retain their original definitions, and Health flags incompatible changes.
 - Sequential YAML Count and All instructions can insert mid-roll sequences at selected chapter boundaries. The programme resumes at the source offset with its audio and subtitle choices intact.

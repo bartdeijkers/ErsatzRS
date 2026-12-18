@@ -3,6 +3,7 @@
 pub mod addon_list_selection;
 pub mod addon_media_list;
 pub mod addon_media_list_playback;
+pub mod channel_packages;
 pub mod content_variants;
 pub mod health;
 pub mod hls;
