@@ -194,9 +194,8 @@ pub fn split_ratings(
     let Some(raw) = raw else {
         return Vec::new();
     };
-    raw.split('/')
-        .map(str::trim)
-        .filter(|segment| !segment.is_empty())
+    ersatzrs_core::metadata_facets::normalize_content_ratings([raw])
+        .into_iter()
         .map(|segment| {
             let is_us = if case_insensitive {
                 segment
@@ -210,6 +209,11 @@ pub fn split_ratings(
                     system: Some(system_name.to_owned()),
                     value: segment[3..].to_owned(),
                 }
+            } else if let Some(age) = ersatzrs_core::metadata_facets::kijkwijzer_age(&segment) {
+                RatingEntry {
+                    system: Some("Kijkwijzer".to_owned()),
+                    value: age.to_owned(),
+                }
             } else if segment
                 .get(..3)
                 .is_some_and(|prefix| prefix.eq_ignore_ascii_case("nl:"))
@@ -221,7 +225,7 @@ pub fn split_ratings(
             } else {
                 RatingEntry {
                     system: None,
-                    value: segment.to_owned(),
+                    value: segment,
                 }
             }
         })
@@ -745,6 +749,16 @@ mod tests {
         let entries = split_ratings(Some("nl:12"), "MPAA", false);
         assert_eq!(entries[0].system.as_deref(), Some("Kijkwijzer"));
         assert_eq!(entries[0].value, "12");
+    }
+
+    #[test]
+    fn kijkwijzer_renders_jellyfin_and_nfo_ages_once() {
+        let entries = split_ratings(Some("NL-16/nl:16/us:R/NL-al"), "MPAA", false);
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].system.as_deref(), Some("Kijkwijzer"));
+        assert_eq!(entries[0].value, "16");
+        assert_eq!(entries[1].system.as_deref(), Some("MPAA"));
+        assert_eq!(entries[2].value, "AL");
     }
 
     #[test]

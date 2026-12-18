@@ -214,6 +214,7 @@ pub fn lower_third_overlay(
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct GraphicsRenderContext {
+    nfo: BTreeMap<String, serde_json::Value>,
     pub frame_size: FrameSize,
     pub square_pixel_frame_size: FrameSize,
     motion_source_durations: BTreeMap<i64, f64>,
@@ -238,6 +239,7 @@ impl GraphicsRenderContext {
     #[must_use]
     pub fn new(frame_size: FrameSize, square_pixel_frame_size: FrameSize) -> Self {
         Self {
+            nfo: BTreeMap::new(),
             frame_size,
             square_pixel_frame_size,
             motion_source_durations: BTreeMap::new(),
@@ -245,6 +247,20 @@ impl GraphicsRenderContext {
             stream_duration: None,
             image_sources: BTreeMap::new(),
         }
+    }
+
+    /// Move parsed sidecars into the Lua context without flattening repeated
+    /// fields or exposing a filesystem API to scripts.
+    #[must_use]
+    pub fn with_nfo_variables(mut self, variables: &mut serde_json::Value) -> Self {
+        if let Some(fields) = variables.as_object_mut() {
+            for name in ["Nfo", "ShowNfo", "SeasonNfo"] {
+                if let Some(document) = fields.remove(name).filter(serde_json::Value::is_object) {
+                    self.nfo.insert(name.to_owned(), document);
+                }
+            }
+        }
+        self
     }
 
     /// Programme-relative source phase for native playback and canvas chunks.
@@ -1106,11 +1122,12 @@ fn render_script_drawvg(
 ) -> Result<String, GraphicsTemplateError> {
     let lua = bounded_graphics_lua(element.id)?;
     let globals = lua.globals();
-    let variables_table =
-        lua_table_from_map(&lua, variables).map_err(|source| GraphicsTemplateError::Script {
+    let variables_table = lua_table_from_map(&lua, variables, context).map_err(|source| {
+        GraphicsTemplateError::Script {
             id: element.id,
             source,
-        })?;
+        }
+    })?;
     let args_table = lua_table_from_args(&lua, &config.args).map_err(|source| {
         GraphicsTemplateError::Script {
             id: element.id,
@@ -1167,12 +1184,41 @@ fn render_script_drawvg(
     script_drawvg_from_lua_value(element.id, value)
 }
 
-fn lua_table_from_map(lua: &Lua, values: &BTreeMap<String, String>) -> mlua::Result<Table> {
+fn lua_table_from_map(
+    lua: &Lua,
+    values: &BTreeMap<String, String>,
+    context: &GraphicsRenderContext,
+) -> mlua::Result<Table> {
     let table = lua.create_table()?;
     for (key, value) in values {
         table.set(key.as_str(), value.as_str())?;
     }
+    for (name, document) in &context.nfo {
+        table.set(name.as_str(), nfo_value(lua, document)?)?;
+    }
     Ok(table)
+}
+
+fn nfo_value(lua: &Lua, value: &serde_json::Value) -> mlua::Result<Value> {
+    use serde_json::Value as Json;
+    match value {
+        Json::String(text) => Ok(Value::String(lua.create_string(text)?)),
+        Json::Array(values) => {
+            let table = lua.create_table_with_capacity(values.len(), 0)?;
+            for (index, child) in values.iter().enumerate() {
+                table.raw_set(index + 1, nfo_value(lua, child)?)?;
+            }
+            Ok(Value::Table(table))
+        }
+        Json::Object(fields) => {
+            let table = lua.create_table_with_capacity(0, fields.len())?;
+            for (key, child) in fields {
+                table.raw_set(key.as_str(), nfo_value(lua, child)?)?;
+            }
+            Ok(Value::Table(table))
+        }
+        _ => Ok(Value::Nil),
+    }
 }
 
 fn lua_table_from_args(lua: &Lua, args: &[String]) -> mlua::Result<Table> {

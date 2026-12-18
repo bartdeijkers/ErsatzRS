@@ -971,6 +971,18 @@ async fn playback_graphics_deco_disables_during_filler() {
 async fn graphics_template_variables_include_epg_duration_and_per_item_overrides() {
     let pool = common::test_db().await;
     seed_movie_with_subtitles(&pool).await;
+    sqlx::query(r#"UPDATE "MovieMetadata" SET "ContentRating" = 'us:R/NL-16' WHERE "Id" = 20"#)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        r#"INSERT INTO "Tag" ("MovieMetadataId", "Name") VALUES
+        (20, 'Kijkwijzer:grof'), (20, 'angst'), (20, 'Kijkwijzer:Angst'),
+        (20, 'Kijkwijzer:angst'), (20, 'Kijkwijzer:unknown'), (20, 'geweld')"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     let repos = make_repositories(pool.clone());
     common::seed_profile_and_channel(&repos, 110).await;
     seed_playout_item(&pool, 110, None, 1009, 10).await;
@@ -1011,6 +1023,8 @@ async fn graphics_template_variables_include_epg_duration_and_per_item_overrides
         .unwrap(),
         "Override Slot Movie"
     );
+    assert_eq!(variables["MediaItem_Kijkwijzer"], "16 angst grof");
+    assert_eq!(variables["MediaItem_ContentRating"], "us:R/NL-16");
     assert_eq!(variables["MediaItem_SeekSeconds"], 12.0);
     assert_eq!(variables["MediaItem_StreamSeek"]["TotalSeconds"], 12.0);
     assert_eq!(

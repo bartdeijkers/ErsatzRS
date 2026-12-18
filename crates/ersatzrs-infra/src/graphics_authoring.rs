@@ -164,16 +164,14 @@ async fn prepare(
         }
         Config::Script(_) => {
             let size = FrameSize::new(request.width, request.height);
+            let render_context = ersatzrs_ffmpeg::GraphicsRenderContext::new(size, size)
+                .with_nfo_variables(&mut variables);
             let variables = crate::graphics_template::scalar_template_variables(&variables);
             tokio::task::spawn_blocking(move || {
                 let directory =
                     tempfile::tempdir().map_err(|_| invalid("graphics-authoring-invalid"))?;
                 ersatzrs_ffmpeg::GraphicsTemplateRenderer::new(directory.path())
-                    .render_graphics_elements(
-                        &[element],
-                        &variables,
-                        &ersatzrs_ffmpeg::GraphicsRenderContext::new(size, size),
-                    )
+                    .render_graphics_elements(&[element], &variables, &render_context)
                     .map_err(|_| invalid("graphics-authoring-invalid"))
             })
             .await
