@@ -104,36 +104,69 @@ fn hides_text_under_double_height(rows: &[[u8; 40]]) -> bool {
     })
 }
 
+/// The editor and the channel compiler share the same physical body. The
+/// receiver owns row zero. Library previews have no channel navigation or
+/// publication authority.
+#[must_use]
+pub fn element_preview_page(
+    element: &TeletextElement,
+    subpage: &super::model::ElementSubpage,
+) -> Option<TeletextCustomPageWire> {
+    Some(TeletextCustomPageWire {
+        element_id: element.id,
+        element_revision: element.revision,
+        page: display_page(element.page_number)?,
+        subcode: 0,
+        national_option: subpage.national_option(),
+        cycle_seconds: Some(element.cycle_seconds),
+        rows: physical_rows(subpage),
+        dynamic_fields: Vec::new(),
+        channel_links: Vec::new(),
+    })
+}
+
+fn physical_rows(subpage: &super::model::ElementSubpage) -> Vec<TeletextCustomRowWire> {
+    (1..=24_u8)
+        .map(|row| TeletextCustomRowWire::new(row, &subpage.rows[usize::from(row)]))
+        .collect()
+}
+
 fn fasttext_links(
     instance: Option<&ersatzrs_domain::TeletextElementInstance>,
+    uploaded: Option<[u16; 6]>,
 ) -> Vec<ersatzrs_domain::TeletextNavigationLink> {
-    instance
-        .iter()
-        .flat_map(|i| {
-            i.links
-                .iter()
-                .filter(|(key, _)| !i.inactive_keys.contains(key))
+    use ersatzrs_domain::{
+        TeletextNavigationLink, TeletextNavigationRole as R, TeletextNavigationTarget,
+        TeletextPageNumber,
+    };
+    // Same slots as teletext_export_project::fast_links and X/27/0. The fifth
+    // slot is reserved. A channel can explicitly clear a colour or disable it
+    // for this edition. Neither operation may revive an uploaded destination.
+    [
+        (0, "red", R::Red),
+        (1, "green", R::Green),
+        (2, "yellow", R::Yellow),
+        (3, "blue", R::Cyan),
+        (5, "index", R::Index),
+    ]
+    .into_iter()
+    .filter_map(|(slot, key, role)| {
+        if instance.is_some_and(|i| i.inactive_keys.iter().any(|k| k == key)) {
+            return None;
+        }
+        let page = match instance.and_then(|i| i.links.get(key)) {
+            Some(target) => (*target)?,
+            None => TeletextPageNumber::new(display_page(uploaded?[slot])?).ok()?,
+        };
+        Some(TeletextNavigationLink {
+            role,
+            target: TeletextNavigationTarget {
+                page,
+                subcode: None,
+            },
         })
-        .filter_map(|(key, number)| {
-            use ersatzrs_domain::{
-                TeletextNavigationLink, TeletextNavigationRole as R, TeletextNavigationTarget,
-            };
-            let role = match key.as_str() {
-                "red" => R::Red,
-                "green" => R::Green,
-                "yellow" => R::Yellow,
-                "blue" => R::Cyan,
-                _ => return None,
-            };
-            Some(TeletextNavigationLink {
-                role,
-                target: TeletextNavigationTarget {
-                    page: (*number)?,
-                    subcode: None,
-                },
-            })
-        })
-        .collect()
+    })
+    .collect()
 }
 
 fn apply_instance(
@@ -513,16 +546,14 @@ impl ApplicationServices {
             let count = filled.subpages.len();
             for (index, subpage) in filled.subpages.iter().enumerate() {
                 plan.pages.push(TeletextCustomPageWire {
-                    channel_links: fasttext_links(link.instance.as_ref()),
+                    channel_links: fasttext_links(link.instance.as_ref(), subpage.fast_links),
                     element_id: element.id,
                     element_revision: element.revision,
                     page: page_number,
                     subcode: subcode(index, count),
                     national_option: subpage.national_option(),
                     cycle_seconds: Some(element.cycle_seconds),
-                    rows: (1..=24_u8)
-                        .map(|row| TeletextCustomRowWire::new(row, &subpage.rows[usize::from(row)]))
-                        .collect(),
+                    rows: physical_rows(subpage),
                     dynamic_fields: dynamic_fields(&element.bindings, index),
                 });
             }
@@ -612,6 +643,27 @@ mod tests {
         assert_eq!(bindings[1].subpage, 1);
         assert_eq!(bindings[1].static_text, "older static value");
         assert!(dynamic_fields(&bindings, 2).is_empty());
+    }
+
+    #[test]
+    fn uploaded_fastlinks_respect_instance_overrides_and_disabled_destinations() {
+        use ersatzrs_domain::{
+            TeletextElementInstance, TeletextNavigationRole as R, TeletextPageNumber,
+        };
+        let links = Some([0x101, 0x202, 0x303, 0x404, 0x505, 0x800]);
+        let mut instance = TeletextElementInstance::default();
+        instance
+            .links
+            .insert("red".into(), Some(TeletextPageNumber::new(159).unwrap()));
+        instance.links.insert("green".into(), None);
+        instance.inactive_keys.push("yellow".into());
+        let actual: Vec<_> = fasttext_links(Some(&instance), links)
+            .into_iter()
+            .map(|link| (link.role, link.target.page.get()))
+            .collect();
+        assert_eq!(actual, [(R::Red, 159), (R::Cyan, 404), (R::Index, 800)]);
+        assert!(fasttext_links(None, Some([0x8ff; 6])).is_empty());
+        assert!(fasttext_links(None, None).is_empty());
     }
 
     #[test]

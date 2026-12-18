@@ -15,6 +15,9 @@ release section when tagging a release.
 
 ### Added
 
+- Health checks the encoder selected by each enabled Next channel. It reports when a device, format or bit depth calls for software encoding, and flags incomplete checks without exposing worker logs.
+- Custom teletext pages inherit uploaded colour and index links on each subpage. Channel overrides and disabled keys take precedence. The editor uses the broadcast engine to preview base rows when available. T42 and HTT uploads keep X/26 and X/28 packets, and EP1 uploads keep X/26. Stored enhancement packets do not enable enhanced broadcasting.
+
 - The optional **Setting up ErsatzRS** wizard on Home lets you choose a language, add and scan multiple local libraries, or connect Emby, Jellyfin and Plex. You can pause and resume setup or start it manually. It also guides you through reconnecting media sources, importing compatible ErsatzTV graphics and restoring backups offline.
 - Choose a local profile folder during setup, including a portable path next to the server executable. Reuse an existing profile or confirm replacement with a new one. Switching and replacement take effect at restart, with a backup retained on replacement. Explicit startup settings keep the profile location fixed.
 - Manage jukebox clips in a searchable, paginated list. Select rows and drag them together, insert at a three-digit code or swap only the destination clips. Review changes, undo them or save the whole edit at once. Spreadsheet moves and native forms remain available. Separate views show publication changes, repeat intervals, channel settings and viewer requests.
@@ -24,6 +27,10 @@ release section when tagging a release.
 - Search results show when only primary versions are included and offer a link to include alternate versions and extras without changing saved queries.
 
 ### Fixed
+
+- Running `ersatzrs-web --version` or `-V` prints the package version and exits before opening a profile, migrating the database or starting background work.
+- Add-on lists can adopt compatible option updates when saved or prepared. Existing list and item overrides survive, published revisions retain their original definitions, and Health flags incompatible changes.
+- Sequential YAML Count and All instructions can insert mid-roll sequences at selected chapter boundaries. The programme resumes at the source offset with its audio and subtitle choices intact.
 
 - HLS Segmenter now includes published DVB teletext in viewer MPEG-TS
   segments on native and Next channels. Guide updates preserve the teletext

@@ -4,6 +4,7 @@ rs_target  = 'plans/upstream-catch-up.md; docs/automation/parity-baseline.md'
 status     = 'In progress'
 adr        = ['0005', '0008', '0063', '0095', '0096', '0097', '0098', '0099', '0100', '0101', '0102', '0103', '0104', '0105', '0106', '0116', '0117', '0125', '0128', '0129', '0130', '0131', '0135', '0136', '0137']
 summary    = """
+Next encoder Health and FFV1 canvas verification are complete on Linux x64 (reliability-parity-01).
 UCU-00–16 and the continuation are accepted through row296. Milestone
 ucu-16-continuation owns the seven dispositions, proof and main merge24c1fe6e.
 See the authoritative Pin table. Native and Next remain available.
@@ -68,36 +69,6 @@ description = 'Send Allow B-Frames to Next as the channel setting video.b_frames
 discovered = '2026-12-14'
 adr = '0135'
 evidence = 'Upstream 048be561 adds video.b_frames to the Next channel configuration (channel schema 0.1.9) for the unreleased Next build v0.2.12-dc54581e-develop. Maintainer decision 2026-12-14: enable Allow B-Frames by default for the Native engine now (editor default, startup seed and a migration for existing profiles) and follow with Next at its release. Upstream 0.1.9 collides with the ErsatzRS indexed-layout extension of row305 patch 0011, which must move to 0.1.10 in the Next v0.2.12 candidate.'
-resolved = false
-
-[[debt]]
-id = 'ucu18-next-canvas-codec'
-description = 'At the Next v0.2.11 candidate rebase, prove that the released Next still decodes the ErsatzRS FFV1/BGRA/NUT graphics canvas, or switch the canvas renderer and its probe hints to QOI/RGBA/image2pipe as upstream did.'
-discovered = '2026-12-12'
-adr = '0135'
-evidence = 'Upstream ErsatzTV ef6475a1 (row 334) announces the Next canvas source as image2pipe/qoi/rgba and writes QOI frames from its graphics engine. ErsatzRS keeps its FFmpeg canvas producer with self-consistent FFV1/NUT probe hints (ADR 0105); only released Next builds are adopted, so the check belongs to the Next v0.2.11 qualification. 2026-12-13: released Next v0.2.11 adds image2pipe canvas input next to NUT (27c2302c) and its canvas tests still cover ffv1/bgra NUT, so the source keeps FFV1 support; the qualification run of candidate 0.2.11-b4bb136f-ersatzrs.1 must still prove decoded canvases.'
-resolved = false
-
-[[debt]]
-id = 'ucu18-next-probe-error-health'
-description = 'Integrate verified Next encoder capability data into Health and include a safe probe reason when a Next channel falls back to software encoding.'
-discovered = '2026-12-02'
-adr = '0135'
-evidence = '''
-Rechecked against the accepted ErsatzTV source cad89684 on 2026-12-12.
-HardwareAccelerationHealthCheck.cs uses NextHardware.Check for the requested
-accelerator, device, codec and bit depth. Row 315 (575e83b5) adds the probe
-reason to SoftwareEncode and tests it in HardwareAccelerationHealthCheckTests.
-The earlier row 281 claim overstates the implementation. At 21419be2 and
-aa97f00e, health/checks/hardware_acceleration.rs reads the FFmpeg report.
-health/checks/next_runtime.rs checks runtime identity and configuration.
-next_engine/indexed_runtime.rs verifies describe contracts for indexed sessions.
-None supplies a per-encoder Next probe result to Health.
-Closure requires capability evidence bound to the selected executable and
-device, handling absent or stale results, and localized, redacted warnings
-with fallback and unaffected Native regressions. Preserve the existing
-hardware and platform evidence limits. Never echo arbitrary worker diagnostics.
-'''
 resolved = false
 
 [[debt]]

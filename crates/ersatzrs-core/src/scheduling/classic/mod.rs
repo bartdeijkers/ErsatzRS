@@ -6969,4 +6969,4 @@ mod mid_roll;
 #[cfg(test)]
 mod playlist_tests;
 
-mod chapter_expression;
+pub(super) mod chapter_expression;

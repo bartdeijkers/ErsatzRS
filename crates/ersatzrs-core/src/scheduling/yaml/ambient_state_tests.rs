@@ -95,6 +95,8 @@ playout:
     content: main
 ";
     let (definition, mut request) = request(yaml);
+    chapter_fixture(&mut request, 1, 10);
+    chapter_fixture(&mut request, 2, 15);
     request.finish = request.start + Duration::minutes(35);
     let oracle = YamlPlayoutEngine
         .schedule_definition(definition.clone(), request.clone())
@@ -104,7 +106,7 @@ playout:
     let first = YamlPlayoutEngine
         .schedule_definition(definition.clone(), first_request)
         .unwrap();
-    assert_eq!(first.added_items.len(), 3);
+    assert_eq!(first.added_items.len(), 6);
     request.start = first.anchor.as_ref().unwrap().next_start;
     request.playout.anchor = first.anchor;
     request.reference_data.existing_history = first.added_history;

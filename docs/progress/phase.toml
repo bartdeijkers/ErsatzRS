@@ -1,10 +1,18 @@
 # Current program-level state. Feature/debt details live in parity/*.toml and
 # fine-grained execution state lives in milestones.toml.
 
-current_phase = 'Post-Phase 10 — Official add-on distribution and Sources UX'
-current_focus = 'OAD closed at OAD-03. OAD-04 was withdrawn by the maintainer on 2026-12-02.'
+current_phase = 'Post-Phase 10 — Reliability and parity'
+current_focus = 'Seven reliability items verified locally across four outcomes. Channel Packages follows integration.'
 
 summary = '''
+2026-12-18 — reliability-parity-01 records the Linux x64 evidence for
+Next diagnostics and international tracks, add-on configuration upgrades,
+YAML chapter breaks, jukebox graphics and custom teletext pages. The seven
+resolved IDs are in parity-debt-archive.toml. At this checkpoint the count
+of unresolved parity entries fell from 29 to 22, including deferred work.
+The supported-provider test
+remains open. OAD closed at OAD-03 and OAD-04 remains withdrawn.
+
 The five original Phase 10 milestones are Complete under ADR 0141. The native and Next
 public playback trials verified one reservation and one completed request after
 restart. Milestone p10b-02 owns phase closeout and p10a-03 owns qualification
@@ -102,6 +110,19 @@ backup, rollback, quarantine and expanded administration, not defers them.
 '''
 
 next_steps = '''
+Channel Packages is the next user-facing expansion. Its scope is separate
+from the completed Linux x64 reliability work in reliability-parity-01.
+Keep the independent CI milestone, platform deferrals and experimental
+Level 2.5 boundary. ADR 0151 is proposed. For the remaining explicit legacy
+TS handoff, use only a supported provider with two bounded items. ADR 0092
+withdraws the original service. See mpeg-ts-channel-streaming for the gap.
+'''
+
+# Preserved historical handoffs; excluded from progress next.
+handoff_history = '''
+Earlier handoffs and the historical November debt inventory follow.
+Use the active feature records for current debt.
+
 P10B-05 is complete on Linux x64. Direct MPEG-TS, native HLS and qualified
 Next HLS verified the first eligible change and a protected intervening clip
 for two viewers, including pruned history, restart, refresh and receipt timing.
@@ -563,10 +584,7 @@ their recorded capability/new applicable maintainer task. Do not start Phase10 o
 invent substitute work. NativeARM is assumed from build/package/QEMU, not verified
 hardware operation. Keep2.5 experimental/optionalCI and QTM optional/upstream wait.
 No DVBViewer/new client hunt. Reopen only for a concrete evidenced regression.
-'''
 
-# Preserved historical handoffs; excluded from progress next.
-handoff_history = '''
 F5 retained provider input component now joins dedicated configurable20/8/2GiB
 shared storage, full authenticated source acquisition, exact native/track/audio
 qualification and occurrence-bound seekable AV from the same caption bytes.

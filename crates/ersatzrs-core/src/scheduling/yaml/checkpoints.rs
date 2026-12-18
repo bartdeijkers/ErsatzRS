@@ -110,6 +110,13 @@ pub(super) fn preservation_boundary(
             FillerKind::PreRoll if awaiting_main => {}
             FillerKind::None if awaiting_main => {
                 awaiting_main = false;
+                // A pre-roll can have its own guide group. Resolve the whole
+                // following programme, including all chapter interruptions.
+                finish = super::super::programme::preserved_programme_finish(
+                    &request.reference_data.existing_items,
+                    item.start,
+                )?;
+                continue;
             }
             FillerKind::MidRoll | FillerKind::PostRoll => {}
             _ => break,

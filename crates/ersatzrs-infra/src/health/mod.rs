@@ -282,7 +282,10 @@ fn registered_health_checks(
         Box::new(TeletextGuideRefreshHealthCheck::new(pool.clone())),
         Box::new(FFmpegReportsHealthCheck::new(pool.clone())),
         Box::new(DynamicTextGraphicsHealthCheck::new(pool.clone())),
-        Box::new(NextRuntimeHealthCheck::new(pool.clone())),
+        Box::new(NextRuntimeHealthCheck::new(
+            pool.clone(),
+            ffmpeg_runtime.ffmpeg.path.clone(),
+        )),
         Box::new(AudioScriptHealthCheck),
         Box::new(HardwareAccelerationHealthCheck::new(
             pool.clone(),

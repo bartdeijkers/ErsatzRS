@@ -536,6 +536,128 @@ async fn published_option_snapshot_rechecks_revision_after_a_concurrent_edit() {
 }
 
 #[tokio::test]
+async fn option_schema_migration_keeps_published_bindings_and_upgrades_only_explicit_drafts() {
+    let directory = tempfile::tempdir().unwrap();
+    let url = format!(
+        "sqlite:{}?mode=rwc",
+        directory.path().join("options.db").display()
+    );
+    let pool = sqlx::SqlitePool::connect(&url).await.unwrap();
+    let migrations = sqlx::migrate!("../../migrations");
+    sqlx::migrate::Migrator::with_migrations(
+        migrations
+            .iter()
+            .filter(|m| m.version < 202_612_180_728)
+            .cloned()
+            .collect(),
+    )
+    .run(&pool)
+    .await
+    .unwrap();
+    seed_list(&pool).await;
+    let old = register_option_schema_fixture(&pool).await;
+    let mut draft = draft_option_fixture(&old);
+    draft.item_values.truncate(1);
+    let lists = make_repositories(pool.clone()).addon_media_lists;
+    draft.draft_revision = lists.save_draft_options(&draft).await.unwrap();
+    lists
+        .retain_published_options(1, 1, 1, precise_time())
+        .await
+        .unwrap();
+    let published = lists
+        .published_options(1, 1, Some(&old))
+        .await
+        .unwrap()
+        .unwrap();
+    migrations.run(&pool).await.unwrap();
+
+    let mut next: ersatzrs_addon_contract::AddonCapability =
+        serde_json::from_str(&schema_definition("Updated translation.")).unwrap();
+    let mut extra = next.options[0].clone();
+    extra.key = "extra".into();
+    next.options.push(extra);
+    let definition_json = serde_json::to_string(&next).unwrap();
+    let schema = AddonMediaListOptionSchema {
+        schema: AddonMediaListOptionSchemaRef {
+            schema_digest: sha256_hex(definition_json.as_bytes()),
+            ..old.clone()
+        },
+        definition_json,
+        created_at: fixed_time(),
+    };
+    lists.register_option_schema(&schema).await.unwrap();
+    let mut upgraded = draft.clone();
+    upgraded.schema = Some(schema.schema.clone());
+    // The prepared schema is registered but the provider declaration has changed.
+    assert!(matches!(
+        lists.save_draft_options(&upgraded).await,
+        Err(RepositoryError::Conflict(_))
+    ));
+    assert_eq!(lists.draft_options(1, None).await.unwrap(), Some(draft));
+    sqlx::query(r#"UPDATE "AddonInstallation" SET "ManifestJson" = ?"#)
+        .bind(serde_json::json!({"capabilities": [next]}).to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let revision = lists.save_draft_options(&upgraded).await.unwrap();
+    assert_eq!(revision, 2);
+    assert!(lists.save_draft_options(&upgraded).await.is_err());
+    upgraded.draft_revision = revision;
+    pool.close().await;
+
+    let reopened = sqlx::SqlitePool::connect(&url).await.unwrap();
+    let lists = make_repositories(reopened.clone()).addon_media_lists;
+    assert_eq!(
+        lists.draft_options(1, Some(&schema.schema)).await.unwrap(),
+        Some(upgraded)
+    );
+    assert_eq!(
+        lists.published_options(1, 1, Some(&old)).await.unwrap(),
+        Some(published)
+    );
+    assert!(lists
+        .published_options(1, 1, Some(&schema.schema))
+        .await
+        .is_err());
+    assert!(lists.option_schema(&old).await.unwrap().is_some());
+    assert!(sqlx::query("PRAGMA foreign_key_check")
+        .fetch_all(&reopened)
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn option_schema_registration_is_idempotent_per_version() {
+    let pool = common::test_db().await;
+    seed_list(&pool).await;
+    let lists = make_repositories(pool.clone()).addon_media_lists;
+    let old = register_option_schema_fixture(&pool).await;
+    let valid = lists.option_schema(&old).await.unwrap().unwrap();
+    let changed_definition = schema_definition("Changed fixture description.");
+    let changed = AddonMediaListOptionSchema {
+        schema: AddonMediaListOptionSchemaRef {
+            schema_digest: sha256_hex(changed_definition.as_bytes()),
+            ..valid.schema.clone()
+        },
+        definition_json: changed_definition,
+        ..valid.clone()
+    };
+    for schema in [&changed, &changed, &valid] {
+        lists.register_option_schema(schema).await.unwrap();
+        assert_eq!(
+            lists.option_schema(&schema.schema).await.unwrap().as_ref(),
+            Some(schema)
+        );
+    }
+    let count: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM "AddonMediaListOptionSchema""#)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 2);
+}
+
+#[tokio::test]
 async fn option_schema_digest_and_saved_binding_fail_closed() {
     let pool = common::test_db().await;
     let repositories = make_repositories(pool.clone());
@@ -568,23 +690,6 @@ async fn option_schema_digest_and_saved_binding_fail_closed() {
         repositories
             .addon_media_lists
             .register_option_schema(&wrong_digest)
-            .await,
-        Err(RepositoryError::Conflict(_))
-    ));
-
-    let changed_definition = schema_definition("Changed fixture description.");
-    assert!(matches!(
-        repositories
-            .addon_media_lists
-            .register_option_schema(&AddonMediaListOptionSchema {
-                schema: AddonMediaListOptionSchemaRef {
-                    addon_id: "org.example.lifecycle".into(),
-                    capability_id: "media-list.options.v1".into(),
-                    schema_digest: sha256_hex(changed_definition.as_bytes()),
-                },
-                definition_json: changed_definition,
-                ..valid
-            })
             .await,
         Err(RepositoryError::Conflict(_))
     ));

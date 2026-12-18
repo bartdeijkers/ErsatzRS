@@ -25,7 +25,7 @@ struct ExpressionParser;
 /// Errors deliberately exclude expressions, chapter titles and parser input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("invalid chapter filler expression")]
-pub(super) struct ExpressionError;
+pub(in crate::scheduling) struct ExpressionError;
 
 type Result<T> = std::result::Result<T, ExpressionError>;
 
@@ -97,7 +97,7 @@ pub(super) fn filter_chapters_or_fallback(
     }
 }
 
-pub(super) fn filter_chapters(
+pub(in crate::scheduling) fn filter_chapters(
     expression: &str,
     chapters: &[MediaChapter],
     content_duration: Duration,

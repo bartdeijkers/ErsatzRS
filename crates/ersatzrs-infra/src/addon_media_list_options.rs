@@ -293,7 +293,7 @@ fn invalid_options() -> RepositoryError {
     RepositoryError::Conflict("the saved item options do not match their declared schema".into())
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     let mut result = String::with_capacity(64);
     for byte in Sha256::digest(bytes) {
         let _ = write!(result, "{byte:02x}");

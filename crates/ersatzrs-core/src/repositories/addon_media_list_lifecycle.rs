@@ -479,7 +479,7 @@ pub trait AddonMediaListLifecycleRepository: Send + Sync {
         policy: &AddonProcessedArtifactPolicy,
     ) -> Result<()>;
 
-    /// Insert an immutable schema. Reusing a capability ID with different bytes fails closed.
+    /// Retain an immutable definition per add-on, capability and schema digest.
     async fn register_option_schema(&self, schema: &AddonMediaListOptionSchema) -> Result<()>;
 
     /// Load and revalidate the exact stored schema definition.

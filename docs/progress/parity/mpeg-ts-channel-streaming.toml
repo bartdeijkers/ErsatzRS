@@ -2,7 +2,7 @@ feature    = 'MPEG-TS channel streaming'
 etv_source = '`$ERSATZTV_SRC/ErsatzTV/Controllers/IptvController.cs` (ts branch), `$ERSATZTV_SRC/ErsatzTV.Core/FFmpeg/FFmpegStreamSelector.cs`, `$ERSATZTV_SRC/ErsatzTV.Core/FFmpeg/FFmpegLibraryProcessService.cs`'
 rs_target  = '`crates/ersatzrs-web/src/transport/iptv/stream.rs`, `crates/ersatzrs-infra/src/playback.rs`, `crates/ersatzrs-ffmpeg`'
 status     = 'In progress'
-adr        = ['0135']
+adr        = ['0092', '0135']
 summary    = '''
 Native playback checks the remaining item against the normalized output or source frame rate and advances past a sub-frame interval before encoding (row 299).
 Row 302 retires streaming JWTs. A configured legacy signing key disables IPTV and HDHomeRun until removed. Generated stream and guide URLs omit access tokens.
@@ -52,30 +52,25 @@ Mirror channels resolve active media from their generated source at
 timeline. FFmpeg profile, branding, selectors, watermarks, and language choices
 continue to come from the requested target channel.
 
-Runtime proof: the 2026-06-29 TSDuck gate passed86 checks across all four
-pipelines with no transport/leap faults. Current Native/Next acceptance belongs
-to UCU-11; VBR stitched PCR jitter remains informational.
-
-Live add-on proof: On 2026-08-17, the transport-mode resolver was corrected so
-channels configured for Transport Stream Hybrid and explicit `mode=ts`
-requests select the documented HLS segmenter wrapper instead of legacy concat.
-A 45-second TSDuck capture of the Teleac user-profile channel crossed two
-adjacent Beeld & Geluid Remote Stream items and reported 307,772 packets, 2,241
-PCR samples, and zero continuity-counter, PTS, DTS, PCR-leap, sync, or
-transport errors.
+The June 2026 gate passed 86 checks. The August Hybrid fix crossed both
+items in 45 seconds with 307,772 packets, 2,241 PCR samples and zero faults.
+That provider is withdrawn. On 2026-12-18 the local gate passed 93 checks.
+Legacy HTTP retained English and Dutch audio and English page 888.
+See reliability-parity-01. VBR jitter remains informational.
 
 ParityDebt:
 - FFmpeg 9's single-request HTTP reader mishandles chunked EOF in legacy concat.
   Per-entry multiple_requests=1 fixes the synthetic handoff: five HTTP requests
   and 20.497 seconds of real-server calibration playback without transport faults.
-  The original provider case remains unconfirmed; hybrid routing is unchanged.
+  The original provider was withdrawn under ADR 0092. Keep the synthetic
+  regression and distinguish it from confirmation on supported provider media.
 '''
 
 [[debt]]
 id          = 'ffmpeg9-legacy-concat-remote-stream-eof'
-description = 'An accelerated two-item provider proof showed explicit `mode=ts-legacy` exiting at the first chunked EOF. Per-entry persistent HTTP handling now fixes the same failure on local synthetic media while preserving legacy concat semantics. Confirmation against the original bounded provider scenario remains open; normal Hybrid playback continues using the stable segmenter wrapper.'
+description = 'An accelerated two-item provider proof showed explicit `mode=ts-legacy` exiting at the first chunked EOF. Per-entry persistent HTTP handling fixes the same failure on local synthetic media. The original source in d8b57747f is withdrawn under ADR 0092. Do not retry it. Confirmation on two bounded items from a supported provider remains unproven. Normal Hybrid playback continues using the stable segmenter wrapper.'
 discovered  = '2026-08-17'
-evidence    = 'Original bounded provider proof reported EIO and Illegal seek after file 0; Hybrid crossed two items with 307,772 packets and zero faults. UCU-05 reproduced legacy EIO/ENOSYS using local synthetic media. Per-entry multiple_requests=1 fixes the isolated chunked HTTP fixture and yields a 20.497-second real-server legacy capture with 141,215 packets and zero transport faults. Focused concat tests and the reviewed snapshot pass (da26145b). Confirmation of the original provider case remains open.'
+evidence    = 'Original bounded provider proof reported EIO and Illegal seek after file 0. Hybrid crossed two items with 307,772 packets and zero faults. UCU-05 reproduced legacy EIO/ENOSYS using local synthetic media. Per-entry multiple_requests=1 fixes the isolated chunked HTTP fixture and yields a 20.497-second real-server legacy capture with 141,215 packets and zero transport faults. Focused concat tests and the reviewed snapshot pass (da26145b). 2026-12-18 Linux x64 nextest 44e51d64-8ce5-4d3e-b183-12a1a5691d9e passed three real FFmpeg legacy HTTP wrapper trials, including two distinct programmes with eng/nld audio PIDs 257/259 and eng caption PID 258, a shorter second opening and a long first entry. The isolated host also passed smoke and 93 four-route TSDuck checks with VBR jitter informational. The withdrawn scenario has no passing result.'
 resolved    = false
 
 [[debt]]

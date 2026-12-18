@@ -272,12 +272,13 @@ fn preview_column(data: &EditorData) -> AnyView {
     }
     .into_any();
     let label = format!("{} {}", tr(TextKey::Preview), data.name);
-    preview_frame(
-        &caption,
-        teletext_screen(&data.screen, label, false),
-        subpages,
-        footer,
-    )
+    let picture = match &data.engine_image {
+        Some(image) => view! {
+            <img src=image.clone() alt=label style="width:100%;height:100%;display:block" data-teletext-screen data-teletext-engine-preview/>
+        }.into_any(),
+        None => teletext_screen(&data.screen, label, false),
+    };
+    preview_frame(&caption, picture, subpages, footer)
 }
 
 fn field_row(field: &FieldRow) -> impl IntoView {
