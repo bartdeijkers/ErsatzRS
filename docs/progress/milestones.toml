@@ -43480,7 +43480,12 @@ Direct playback on the same rebuilt host verified fresh 0.3.4 and upgrade from
 0.3.3, the 1/5/1/1 second request sequence, message changes and 21 uninterrupted
 titles after disabling messages. teletext-custom-pages-broadcast passed 27 app
 and 11 preparation tests, X/27 reload and 12 Chromium cases. The final matched
-bundle repeated both editor cases. PR160 E2 owns the independent guide and
+bundle repeated both editor cases. PR317 run 50262977685 on 81da24145
+caught an unintended third suite for custom-page coverage. Moving the editor
+cases into teletext-restart-flow.spec.ts restored the existing ownership map
+(50/50 domain tests). Both Chromium and Firefox verified page 151 after an
+isolated server restart with JS enabled and disabled (4/4).
+PR160 E2 owns the independent guide and
 custom-page refresh decode. Level 2.5 remains experimental.
 Web parity 53f8e1cb passed 2111 tests with 249 skipped. Strict Clippy passed
 on the six affected crates. The version CLI regression verifies that --version
