@@ -43490,4 +43490,12 @@ custom-page refresh decode. Level 2.5 remains experimental.
 Web parity 53f8e1cb passed 2111 tests with 249 skipped. Strict Clippy passed
 on the six affected crates. The version CLI regression verifies that --version
 and -V exit before profile selection, migration or worker startup.
+
+PR317 run 50263581657 on 8e59c5f22 passed domain selection, 4383 general
+Rust tests, 2573 plus 19 teletext tests and 544 Next tests with two smokes.
+General Chromium caught a stale pre-3ed6f850a expectation for HLS Segmenter.
+The corrected channel editor test distinguishes Segmenter from Direct and
+verifies both checkbox transitions. Four local Chromium/Firefox cases passed.
+This superseded CI run is not the final merge verdict. PR317 records the
+exact integration revision and its required checks.
 '''

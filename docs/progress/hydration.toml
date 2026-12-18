@@ -162,7 +162,7 @@ notes  = 'Copy Profile server fn smoke clean.'
 name   = 'ChannelEditorPage'
 status = '✅'
 routes = ['/channels/add', '/channels/:id']
-notes  = 'SSR multipart form; `/channels/add` and `/channels/:id` smoke clean.'
+notes  = 'SSR multipart form. Both routes passed smoke. On 2026-12-18 channel-streaming-engine.spec.ts passed in Chromium and Firefox with and without JavaScript (4/4). The interactive form hides the teletext warning for HLS Segmenter on Next and Native, shows it for HLS Direct on Native and tracks the teletext checkbox.'
 
 [[page]]
 name   = 'LocalLibrariesPage'

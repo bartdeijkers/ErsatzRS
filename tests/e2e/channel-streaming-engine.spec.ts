@@ -88,12 +88,21 @@ test.describe('channel streaming engine', () => {
         await expect(scriptWarning).toBeHidden();
         await teletext.check();
         if (javaScriptEnabled) {
+          // HLS Segmenter carries DVB teletext in TS segments on both engines.
           await mode.selectOption('4');
+          await expect(hlsWarning).toBeHidden();
+          await expect(scriptWarning).toBeHidden();
+          await engine.selectOption('0');
+          await expect(hlsWarning).toBeHidden();
+          // Only Native offers HLS Direct, which cannot carry the pages.
+          await mode.selectOption('2');
           await expect(hlsWarning).toBeVisible();
+          await expect(hlsWarning).toContainText('HLS Direct and fMP4 do not');
           await expect(scriptWarning).toBeHidden();
           await teletext.uncheck();
           await expect(hlsWarning).toBeHidden();
           await teletext.check();
+          await expect(hlsWarning).toBeVisible();
           await mode.selectOption('5');
           await expect(hlsWarning).toBeHidden();
         }
