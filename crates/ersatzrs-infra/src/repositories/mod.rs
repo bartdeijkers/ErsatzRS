@@ -42,6 +42,7 @@ pub use addon_media_list::{project_one_pending_detail_batch, SqliteAddonMediaLis
 pub use admin_settings::SqliteAdminSettingsRepository;
 pub use artwork::SqliteArtworkRepository;
 pub use block::SqliteBlockRepository;
+pub(crate) use channel::insert_package_channel;
 pub use channel::SqliteChannelRepository;
 pub use collection::SqliteCollectionRepository;
 pub use config::SqliteConfigRepository;

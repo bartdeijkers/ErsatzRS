@@ -260,6 +260,11 @@ pub fn spawn_background_tasks(
             maintenance.application.clone(),
             shutdown.clone(),
         )),
+        tokio::spawn(super::channel_programming::run(
+            maintenance.pool.clone(),
+            maintenance.application.clone(),
+            shutdown.clone(),
+        )),
         tokio::spawn(run_addon_media_list_imports(
             maintenance.pool.clone(),
             maintenance.application.clone(),

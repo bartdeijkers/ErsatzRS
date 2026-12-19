@@ -2,9 +2,11 @@ use std::sync::Arc;
 
 use super::teletext_output_observations::OutputObservations;
 use async_trait::async_trait;
+use ersatzrs_app::channel_packages::{Action, Availability, PackageState, Report, ReviewError};
 use ersatzrs_app::{ChannelRuntime, ChannelRuntimeError};
 use ersatzrs_core::hls::HlsSessionRegistry;
 use ersatzrs_domain::EntityId;
+use ersatzrs_infra::channel_package::lifecycle;
 use ersatzrs_infra::db::DbPool;
 
 /// Native channel runtime assembled by the web composition root.
@@ -41,6 +43,90 @@ impl NativeChannelRuntime {
 
 #[async_trait]
 impl ChannelRuntime for NativeChannelRuntime {
+    async fn package_report(
+        &self,
+        channel_id: EntityId,
+        filter: Option<Availability>,
+        page: i64,
+        retained: bool,
+    ) -> Result<Report, ReviewError> {
+        ersatzrs_infra::channel_package::report::read(
+            &self.pool, channel_id, filter, page, retained,
+        )
+        .await
+        .map_err(super::channel_packages::review_error)
+    }
+
+    async fn packages(&self) -> Result<Vec<PackageState>, ReviewError> {
+        let rows = lifecycle::list(&self.pool)
+            .await
+            .map_err(super::channel_packages::review_error)?;
+        Ok(rows
+            .into_iter()
+            .map(|p| PackageState {
+                channel_id: p.channel_id,
+                package_id: p.package_id,
+                name: p.name,
+                sha256: p.sha256,
+                revision: p.revision,
+                remote: p.remote,
+                scheduled: p.scheduled,
+                busy: p.busy,
+            })
+            .collect())
+    }
+
+    async fn replace_package(
+        &self,
+        channel_id: EntityId,
+        revision: i64,
+        bytes: Vec<u8>,
+        sha256: &str,
+    ) -> Result<EntityId, ReviewError> {
+        lifecycle::replace(&self.pool, channel_id, revision, bytes, sha256)
+            .await
+            .map_err(super::channel_packages::review_error)
+    }
+
+    async fn manage_package(
+        &self,
+        channel_id: EntityId,
+        revision: i64,
+        action: Action,
+    ) -> Result<(), ReviewError> {
+        let action = match action {
+            Action::Retry(position) => {
+                return lifecycle::retry(&self.pool, channel_id, revision, position)
+                    .await
+                    .map_err(super::channel_packages::review_error);
+            }
+            Action::Refresh => lifecycle::Action::Refresh,
+            Action::SetDaily(value) => lifecycle::Action::SetDaily(value),
+            Action::Detach => lifecycle::Action::Detach,
+        };
+        lifecycle::manage(&self.pool, channel_id, revision, action)
+            .await
+            .map_err(super::channel_packages::review_error)
+    }
+
+    async fn inspect_package(
+        &self,
+        bytes: Vec<u8>,
+    ) -> Result<
+        (Vec<u8>, ersatzrs_app::channel_packages::Summary),
+        ersatzrs_app::channel_packages::ReviewError,
+    > {
+        super::channel_packages::inspect(bytes).await
+    }
+
+    async fn import_package(
+        &self,
+        bytes: Vec<u8>,
+        sha256: &str,
+    ) -> Result<i64, ersatzrs_app::channel_packages::ReviewError> {
+        super::channel_packages::import(&self.pool, bytes, sha256).await
+    }
+
     async fn playout_projection_dependents(
         &self,
         change: ersatzrs_domain::PlayoutProjectionChange,

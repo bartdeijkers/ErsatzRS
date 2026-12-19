@@ -146,6 +146,92 @@ async function capture(baseURL: string, channel: number, output: string, authore
 }
 
 test.describe.configure({ mode: 'serial' });
+
+for (const javaScriptEnabled of [true, false]) {
+  test(`custom page upload, field binding and channel link (JavaScript ${javaScriptEnabled})`, async ({ browser, isolatedWebHost }) => {
+    test.skip(process.platform === 'win32', 'Fixture runs a POSIX sample producer.');
+    test.setTimeout(90_000);
+    const fixture = new TeletextChannelFixture(isolatedWebHost.databasePath);
+    const context = await browser.newContext({ baseURL: isolatedWebHost.baseURL, javaScriptEnabled });
+    const page = await context.newPage();
+    const submitNative = async (form: Locator) => {
+      const request = page.waitForResponse(r => r.request().method() === 'POST'
+        && new URL(r.url()).pathname.includes('/teletext-elements/'));
+      const navigated = page.waitForEvent('framenavigated', { predicate: frame => frame === page.mainFrame() });
+      await form.locator('button[type="submit"]').click();
+      expect((await request).status()).toBe(303);
+      await navigated;
+      await page.waitForLoadState('domcontentloaded');
+      if (javaScriptEnabled) await waitForHydration(page);
+    };
+    let id: string | undefined;
+    try {
+      fixture.setAuthoringPolicy();
+      await page.goto('/teletext-elements/add');
+      if (javaScriptEnabled) await waitForHydration(page);
+      const upload = page.locator('[data-teletext-element-upload]');
+      await upload.locator('input[type=file]').setInputFiles({
+        name: 'weather.tti', mimeType: 'text/plain',
+        buffer: Buffer.from('DE,Weather\r\nPN,15000\r\nSC,0000\r\nPS,8000\r\nOL,4,%CITY%%%%%%%\r\n'),
+      });
+      await submitNative(upload);
+      await expect(page).toHaveURL(/\/teletext-elements\/\d+\?saved=uploaded/);
+      id = new URL(page.url()).pathname.split('/').pop()!;
+      const image = page.locator('[data-teletext-engine-preview]');
+      await expect(image).toBeVisible();
+      const previous = await image.getAttribute('src');
+      const fields = page.locator('[data-teletext-fields-form]');
+      await fields.locator('select[name$="_source"]').selectOption('static');
+      await fields.locator('input[name$="_text"]').fill('Utrecht');
+      await submitNative(fields);
+      await expect(page).toHaveURL(/saved=fields/);
+      await expect(fields.locator('input[name$="_text"]')).toHaveValue('Utrecht');
+      const preview = page.locator('[data-teletext-preview-form]');
+      await preview.locator('[name=channel]').selectOption(String(fixture.channels[0]));
+      await preview.locator('button[type=submit]').click();
+      await expect(page).toHaveURL(new RegExp(`channel=${fixture.channels[0]}(?:&|$)`));
+      if (javaScriptEnabled) await waitForHydration(page);
+      await expect(image).toHaveAttribute('src', /^data:image\/svg\+xml;base64,/);
+      await expect(image).not.toHaveAttribute('src', previous!);
+      const channelPath = `/channels/${fixture.channels[0]}/teletext?advanced=1`;
+      await page.goto(channelPath);
+      await ready(page, javaScriptEnabled);
+      const advanced = page.getByTestId('teletext-full-editor');
+      if (await advanced.count() && await advanced.getAttribute('open') === null) {
+        await advanced.locator(':scope > summary').click();
+      }
+      const add = page.getByTestId('teletext-custom-page-add');
+      await add.locator('[name=element_id]').selectOption(id);
+      await add.locator('[name=page_number]').fill('151');
+      await submitNative(add);
+      const link = page.locator(`[data-testid="teletext-custom-page"][data-element-id="${id}"]`);
+      await expect(link).toHaveAttribute('data-state', 'on');
+      await expect(link.locator('[name=page_number]')).toHaveValue('151');
+      await page.goto('about:blank');
+      const restarted = await isolatedWebHost.restart();
+      expect(restarted.stop.forced).toBe(false);
+      expect(restarted.stop.exitCode).toBe(0);
+      expect(restarted.after.generation).toBeGreaterThan(restarted.before.generation);
+      await page.goto(channelPath);
+      await ready(page, javaScriptEnabled);
+      await expect(link).toHaveAttribute('data-state', 'on');
+      await expect(link.locator('[name=page_number]')).toHaveValue('151');
+      if (await advanced.count() && await advanced.getAttribute('open') === null) {
+        await advanced.locator(':scope > summary').click();
+      }
+      await submitNative(link.locator('form[action$="/remove"]'));
+      await expect(link).toHaveCount(0);
+    } finally {
+      fixture.close();
+      try {
+        if (id) await page.request.post(`/admin-api/teletext-elements/${id}/delete`, {
+          form: { confirm: 'yes' }, maxRedirects: 0,
+        });
+      } finally { await context.close(); }
+    }
+  });
+}
+
 for (const standalone of [false, true]) for (const [language, module, js, dark] of [['en-us', 'en_us', true, false], ['nl', 'nl', false, true]] as const) for (const openClients of standalone ? [false, true] : [false]) {
   test(`teletext ${standalone ? 'standalone Level 1.5 ' : ''}real restart flow (${language}, JavaScript ${js}, dark ${dark}${openClients ? ', open admin clients' : ''})`, async ({ browser, isolatedWebHost }, testInfo) => {
     test.skip(process.platform === 'win32', 'Intentional POSIX synthetic teletext package; Windows runtime acceptance remains separate.');

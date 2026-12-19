@@ -9,6 +9,12 @@ async function openList(page: Page, path: string) {
   expect((await page.goto(path))?.status()).toBe(200);
   await waitForHydration(page);
   await expect(page.locator('[data-row-actions]').first()).toBeVisible();
+  if (path === '/channels') {
+    // Exercise a long profile even when no previous playback spec seeded one.
+    await page.locator('td[data-label="FFmpeg Profile"] span').first().evaluate(profile => {
+      profile.textContent = 'E2E prepared playback software with LongUnbrokenProfileIdentifier';
+    });
+  }
 }
 
 async function pageScrolls(page: Page): Promise<boolean> {

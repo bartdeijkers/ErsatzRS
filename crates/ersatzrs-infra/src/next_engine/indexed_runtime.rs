@@ -267,6 +267,27 @@ async fn probe_contract(
     expected_sha256: Option<&str>,
     validate: fn(&[u8]) -> Result<(), IndexedRuntimeError>,
 ) -> Result<(PathBuf, [u8; 32]), IndexedRuntimeError> {
+    let (path, digest, output) = describe(binary, timeout, expected_sha256, None).await?;
+    validate(&output)?;
+    Ok((path, digest))
+}
+
+/// Use the same process, size and executable identity guards as session admission.
+pub(crate) async fn describe_hardware(
+    binary: &Path,
+    config: &Path,
+) -> Result<Vec<u8>, IndexedRuntimeError> {
+    let (_, _, bytes) = describe(binary, Duration::from_secs(45), None, Some(config)).await?;
+    validate_session(&bytes)?;
+    Ok(bytes)
+}
+
+async fn describe(
+    binary: &Path,
+    timeout: Duration,
+    expected_sha256: Option<&str>,
+    probe_config: Option<&Path>,
+) -> Result<(PathBuf, [u8; 32], Vec<u8>), IndexedRuntimeError> {
     let binary = tokio::fs::canonicalize(binary)
         .await
         .map_err(|_| IndexedRuntimeError::Identity)?;
@@ -282,8 +303,11 @@ async fn probe_contract(
         }
     }
     let mut command = Command::new(binary);
+    command.arg("describe");
+    if let Some(path) = probe_config {
+        command.arg("--probe").arg(path);
+    }
     command
-        .arg("describe")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -304,7 +328,7 @@ async fn probe_contract(
         if !status.success() {
             return Err(IndexedRuntimeError::Probe);
         }
-        validate(&output)
+        Ok(())
     })
     .await;
     match result {
@@ -320,7 +344,7 @@ async fn probe_contract(
     if identity(binary).await? != digest {
         return Err(IndexedRuntimeError::Identity);
     }
-    Ok((binary.to_owned(), digest))
+    Ok((binary.to_owned(), digest, output))
 }
 
 #[cfg(test)]

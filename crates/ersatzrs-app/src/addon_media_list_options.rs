@@ -22,13 +22,22 @@ use crate::{ApplicationError, ApplicationServices, Result};
 
 const MAX_OPTION_EDIT_ITEMS: usize = 10_000;
 
-/// Read-only editor state. An unbound draft's displayed defaults are provisional.
+/// Read-only editor state. Installed defaults are provisional until the draft
+/// is bound to this exact schema.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AddonListOptionEditor {
     pub supports_access_check: bool,
     pub draft: AddonMediaListDraftOptions,
     pub schema: AddonMediaListOptionSchema,
     pub definition: AddonCapability,
+}
+
+impl AddonListOptionEditor {
+    /// Saving an option adopts the declaration before it can be used for access.
+    #[must_use]
+    pub fn provisional(&self) -> bool {
+        self.draft.schema.as_ref() != Some(&self.schema.schema)
+    }
 }
 
 /// Exact scope resolved by the UI before preview; never a mutable filter expression.
@@ -93,12 +102,6 @@ impl ApplicationServices {
         command: &crate::commands::PublishAddonMediaList,
     ) -> Result<i32> {
         let lifecycle = self.ports().addon_media_list_lifecycle();
-        let Some(draft) = lifecycle.draft_options(command.id, None).await? else {
-            return Err(conflict("the saved draft is unavailable"));
-        };
-        if draft.schema.is_some() {
-            return Ok(command.saved_revision);
-        }
         if !crate::commands::validate_addon_media_list_publication(
             command,
             self.ports().addon_media_lists(),
@@ -129,15 +132,13 @@ impl ApplicationServices {
         expected_revision: i32,
     ) -> Result<i64> {
         self.validate_access_item(list_id, item_id).await?;
-        let draft = self
-            .ports()
-            .addon_media_list_lifecycle()
-            .draft_options(list_id, None)
+        let editor = self
+            .addon_list_option_editor(list_id)
             .await?
             .ok_or_else(|| conflict("the saved draft is unavailable"))?;
         if expected_revision < 0
-            || draft.draft_revision != expected_revision
-            || draft.schema.is_none()
+            || editor.draft.draft_revision != expected_revision
+            || editor.provisional()
         {
             return Err(conflict(
                 "save the current draft options before checking access",
@@ -237,21 +238,26 @@ impl ApplicationServices {
             }
             return Ok(None);
         };
-        let schema = if let Some(saved) = &draft.schema {
-            if saved != &installed.schema {
-                return Err(conflict(
-                    "the installed option schema differs from the saved draft",
-                ));
-            }
-            lifecycle
+        let schema = installed;
+        let definition: AddonCapability = serde_json::from_str(&schema.definition_json)
+            .map_err(|_| conflict("the installed option schema is invalid"))?;
+        if let Some(saved) = &draft.schema {
+            let previous = lifecycle
                 .option_schema(saved)
                 .await?
-                .ok_or_else(|| conflict("the saved option schema is missing"))?
-        } else {
-            installed
-        };
-        let definition = serde_json::from_str(&schema.definition_json)
-            .map_err(|_| conflict("the saved option schema is invalid"))?;
+                .ok_or_else(|| conflict("the saved option schema is missing"))?;
+            if saved != &schema.schema {
+                let prior: AddonCapability = serde_json::from_str(&previous.definition_json)
+                    .map_err(|_| conflict("the saved option schema is invalid"))?;
+                if saved.addon_id != schema.schema.addon_id
+                    || !definition.preserves_list_options(&prior)
+                {
+                    return Err(conflict(
+                        "the installed option schema differs from the saved draft",
+                    ));
+                }
+            }
+        }
         Ok(Some(AddonListOptionEditor {
             supports_access_check: self
                 .ports()
@@ -284,9 +290,12 @@ impl ApplicationServices {
         let mut prepared: Option<AddonMediaListDraftOptions> = None;
         for edit in edits {
             let (mut editor, items) = self.load_option_edit(&edit).await?;
-            let previous_schema = editor.draft.schema.clone();
+            let previous_schema = undo_schema(&editor);
             if let Some(draft) = &prepared {
-                if draft.list_id != edit.list_id || draft.draft_revision != edit.expected_revision {
+                if draft.list_id != edit.list_id
+                    || draft.draft_revision != edit.expected_revision
+                    || draft.schema.as_ref() != Some(&edit.schema)
+                {
                     return Err(conflict("option controls must share one list revision"));
                 }
                 editor.draft = draft.clone();
@@ -328,6 +337,12 @@ impl ApplicationServices {
             .first()
             .ok_or_else(|| conflict("missing option undo receipt"))?;
         let previous_schema = first.previous_schema.clone();
+        if previous_schema
+            .as_ref()
+            .is_some_and(|schema| schema != &first.schema)
+        {
+            return Err(conflict("option undo cannot replace the saved schema"));
+        }
         let mut prepared: Option<AddonMediaListDraftOptions> = None;
         for receipt in &receipts {
             if receipt.list_id != first.list_id
@@ -379,7 +394,7 @@ impl ApplicationServices {
             list_id: edit.list_id,
             expected_revision: revision,
             schema: edit.schema,
-            previous_schema: editor.draft.schema,
+            previous_schema: undo_schema(&editor),
             key: edit.key,
             previous: rows
                 .into_iter()
@@ -426,6 +441,16 @@ impl ApplicationServices {
         };
         Ok((editor, items))
     }
+}
+
+// Undo the sparse edits, keeping an adopted version compatible with the
+// installed package. Only a first-time binding may return to an unbound draft.
+fn undo_schema(editor: &AddonListOptionEditor) -> Option<AddonMediaListOptionSchemaRef> {
+    editor
+        .draft
+        .schema
+        .as_ref()
+        .map(|_| editor.schema.schema.clone())
 }
 
 fn undo_edit(undo: &AddonListOptionUndo) -> Result<AddonListOptionEdit> {
@@ -709,10 +734,12 @@ fn prepare_default_activation(
     if editor.draft.draft_revision != expected_revision {
         return Err(conflict("the saved draft changed before preparation"));
     }
-    if editor.draft.schema.is_some() {
+    if !editor.provisional() {
         return Ok(None);
     }
-    if !editor.draft.list_values.is_empty() || !editor.draft.item_values.is_empty() {
+    if editor.draft.schema.is_none()
+        && (!editor.draft.list_values.is_empty() || !editor.draft.item_values.is_empty())
+    {
         return Err(conflict(
             "unbound draft options cannot be adopted as defaults",
         ));
@@ -750,6 +777,39 @@ mod tests {
         assert!(prepare_default_activation(&editor, revision)
             .unwrap()
             .is_none());
+    }
+
+    #[test]
+    fn compatible_upgrade_preserves_overrides_and_only_binds_on_explicit_save() {
+        let (mut editor, _, stale) = fixture();
+        assert!(!editor.provisional());
+        let original = editor.draft.clone();
+        let prior = editor.definition.clone();
+        editor.definition.options[0]
+            .label
+            .insert("en-US".into(), "Edited label".into());
+        let mut extra = prior.options[0].clone();
+        extra.key = "extra".into();
+        editor.definition.options.push(extra);
+        assert!(editor.definition.preserves_list_options(&prior));
+        editor.schema.schema.schema_digest = "new-digest".into();
+        assert!(editor.provisional());
+        let changed = prepare_default_activation(&editor, original.draft_revision)
+            .unwrap()
+            .unwrap();
+        assert_eq!(changed.schema, Some(editor.schema.schema.clone()));
+        assert_eq!(changed.list_values, original.list_values);
+        assert_eq!(changed.item_values, original.item_values);
+        assert_eq!(editor.draft, original);
+        assert_eq!(undo_schema(&editor), changed.schema);
+        assert!(check_fence(&editor, &stale).is_err());
+        assert!(prepare_default_activation(&editor, original.draft_revision - 1).is_err());
+        let mut incompatible = editor.definition.clone();
+        incompatible.options[0].requires_preparation = false;
+        assert!(!incompatible.preserves_list_options(&prior));
+        incompatible = editor.definition.clone();
+        incompatible.options[1].choices.pop();
+        assert!(!incompatible.preserves_list_options(&prior));
     }
 
     fn fixture() -> (

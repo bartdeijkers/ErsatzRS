@@ -84,7 +84,7 @@ pub(super) fn schedule_next_with_rolls(
 
     let media_item = context.current_media_for_content(content);
     if let Some((media_item, history_context)) = media_item {
-        add_media_item(
+        let item = prepare_media_item(
             context,
             instruction,
             content,
@@ -92,17 +92,17 @@ pub(super) fn schedule_next_with_rolls(
             media_item.duration,
             history_context,
         );
-        context.advance_content(content);
-    }
-
-    if context.filler_stack.is_empty() {
-        if let Some((sequence, expression)) = context.mid_roll_sequence.clone() {
-            if expression.trim().eq_ignore_ascii_case("true") {
-                context.filler_stack.push(FillerKind::MidRoll);
-                execute_sequence(context, definition, &sequence)?;
-                context.filler_stack.pop();
-            }
+        // Only Count and All use AddItemAndMidRoll upstream. A timed fill
+        // must not overrun its target by inserting chapter breaks.
+        if context.filler_stack.is_empty()
+            && (instruction.count.is_some() || instruction.all.is_some())
+        {
+            add_item_and_mid_roll(context, definition, &media_item, item)?;
+        } else {
+            context.current_time = item.finish;
+            context.added_items.push(item);
         }
+        context.advance_content(content);
     }
 
     if context.filler_stack.is_empty() {
@@ -123,6 +123,28 @@ pub(super) fn add_media_item(
     duration: Duration,
     history_context: CurrentHistoryContext,
 ) {
+    let item = prepare_media_item(
+        context,
+        instruction,
+        content,
+        media_item,
+        duration,
+        history_context,
+    );
+    context.current_time = item.finish;
+    context.added_items.push(item);
+}
+
+// Capture the original selection, graphics, history and shuffle unit once.
+// Inserting breaks must never consume another item from the main enumerator.
+fn prepare_media_item(
+    context: &mut YamlContext,
+    instruction: &YamlInstruction,
+    content: &str,
+    media_item: &SchedulingMediaItem,
+    duration: Duration,
+    history_context: CurrentHistoryContext,
+) -> PlayoutItem {
     let graphics_element_ids = context
         .graphics_elements
         .keys()
@@ -197,9 +219,94 @@ pub(super) fn add_media_item(
             ));
         }
     }
-    context.current_time = item.finish;
-    context.added_items.push(item);
     context.advance_guide_group();
+    item
+}
+
+fn add_item_and_mid_roll(
+    context: &mut YamlContext,
+    definition: &YamlPlayoutDefinition,
+    media: &SchedulingMediaItem,
+    item: PlayoutItem,
+) -> Result<(), SchedulingError> {
+    let Some((sequence, chapters)) = selected_chapters(context, media) else {
+        context.current_time = item.finish;
+        context.added_items.push(item);
+        return Ok(());
+    };
+
+    let mut start = item.in_point;
+    for (index, chapter) in chapters.iter().enumerate() {
+        let last = index + 1 == chapters.len();
+        let end = if last {
+            item.out_point
+        } else {
+            chapter.end_time
+        };
+        let mut part = item.clone();
+        part.in_point = start;
+        part.out_point = end;
+        part.start = context.current_time;
+        part.finish = part.start + (end - start);
+        part.chapter_title = (!chapter.title.is_empty()).then(|| chapter.title.clone());
+        context.current_time = part.finish;
+        context.added_items.push(part);
+        start = end;
+        if !last {
+            // Preserve a single programme boundary, including every nested
+            // filler, so Refresh inside a break resumes after the final part.
+            let first = context.added_items.len();
+            context.filler_stack.push(FillerKind::MidRoll);
+            execute_sequence(context, definition, &sequence)?;
+            context.filler_stack.pop();
+            for filler in &mut context.added_items[first..] {
+                filler.guide_group = item.guide_group;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn selected_chapters(
+    context: &mut YamlContext,
+    media: &SchedulingMediaItem,
+) -> Option<(String, Vec<ersatzrs_domain::MediaChapter>)> {
+    let (sequence, expression) = context.mid_roll_sequence.as_ref()?;
+    let chapters = context
+        .reference_data
+        .classic_chapters_by_media_id
+        .get(&media.chapter_key(None))?;
+    if chapters.len() < 2 || media.chapter.is_some() {
+        return None;
+    }
+    let Ok(selected) = crate::scheduling::classic::chapter_expression::filter_chapters(
+        expression,
+        chapters,
+        media.duration,
+    ) else {
+        context.warnings.insert(format!(
+            "Invalid YAML chapter filler expression at instruction {}. Playing the full programme without mid-roll.",
+            context.instruction_index + 1
+        ));
+        return None;
+    };
+    if selected.len() < 2 {
+        return None;
+    }
+    // Use only internal cut points. A missing intro/outro chapter must
+    // neither discard source material nor extend a programme past its end.
+    let mut previous = Duration::zero();
+    for point in &selected[..selected.len() - 1] {
+        if point.end_time <= previous || point.end_time >= media.duration {
+            context.warnings.insert(format!(
+                "Invalid YAML chapter boundaries for media item {}. Playing the full programme without mid-roll.",
+                media.id
+            ));
+            return None;
+        }
+        previous = point.end_time;
+    }
+    Some((sequence.clone(), selected))
 }
 
 fn record_smart_shuffle_unit(

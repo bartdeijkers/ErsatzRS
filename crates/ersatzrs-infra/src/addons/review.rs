@@ -31,7 +31,7 @@ fn valid_token(token: &str) -> bool {
             .is_ok_and(|id| id.get_version_num() == 4 && id.to_string() == token)
 }
 
-async fn require_enabled(conn: &mut SqliteConnection) -> Result<(), AddonError> {
+pub(crate) async fn require_enabled(conn: &mut SqliteConnection) -> Result<(), AddonError> {
     let enabled: bool = sqlx::query_scalar(
         r#"SELECT EXISTS(SELECT 1 FROM "ConfigElement"
         WHERE "Key" = ? AND lower(trim("Value")) IN ('1', 'true', 'yes'))"#,

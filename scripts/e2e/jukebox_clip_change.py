@@ -7,10 +7,12 @@ from contextlib import closing
 import datetime as dt
 from http.cookiejar import CookieJar
 from ipaddress import IPv4Address
+from itertools import accumulate
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -188,20 +190,140 @@ def gold_pixels(strip):
     }
 
 
-def expected_code_pixels(ffmpeg, code, width, band, full_height=None):
+def expected_code_pixels(ffmpeg, code, width, band, full_height=None, position=0.99):
     font_dir = Path(__file__).resolve().parents[2] / "assets/fonts"
     pixels = subprocess.check_output(
         [
             ffmpeg, "-nostdin", "-v", "error", "-f", "lavfi", "-i",
             f"color=black:s={width}x{full_height or band},format=rgba,"
             f"drawtext=fontfile=Roboto-Regular.ttf:text={code}:fontsize={full_height * 0.05 if full_height else band * 0.66}:"
-            f"fontcolor=0xffcc00:x=(w-tw)/2:y=(h-th)*{0.99 if full_height else 0.5},crop=iw:{band}:0:ih-{band}",
+            f"fontcolor=0xffcc00:x=(w-tw)/2:y=(h-th)*{position if full_height else 0.5},crop=iw:{band}:0:ih-{band}",
             "-frames:v", "1", "-threads", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
         ],
         cwd=font_dir,
         timeout=10,
     )
     return gold_pixels(pixels)
+
+
+def upgrade_graphics(conn, addon_id, package):
+    updated = tomllib.loads(package.read_text())
+    old_version, = conn.execute("SELECT Version FROM AddonInstallation WHERE AddonId=?", (addon_id,)).fetchone()
+    assert updated["id"] == addon_id and updated["version"] != old_version
+
+    def upgrade():
+        conn.execute("UPDATE AddonInstallation SET Version=?,ManifestJson=? WHERE AddonId=?",
+                     (updated["version"], json.dumps(updated), addon_id))
+
+    # Exercise an explicitly bound, edited graphic and the untouched defaults
+    # independently from the same pre-upgrade state.
+    conn.execute("SAVEPOINT edited")
+    cards, = conn.execute("SELECT GraphicsElementId FROM JukeboxPackageGraphic WHERE Role='cards'").fetchone()
+    alert, = conn.execute("SELECT GraphicsElementId FROM JukeboxPackageGraphic WHERE Role='request'").fetchone()
+    edited = updated["jukebox_graphics"]["request"]["template"].replace("Thanks!", "Station ID")
+    assert "Station ID" in edited
+    conn.execute("UPDATE GraphicsElement SET Config=json_set(Config,'$.template',?) WHERE Id=?", (edited, alert))
+    conn.execute("UPDATE JukeboxViewerBinding SET CatalogueGraphicId=?,RequestGraphicId=? WHERE ChannelId=1",
+                 (cards, alert))
+    upgrade()
+    assert conn.execute(
+        "SELECT b.CatalogueGraphicId,b.RequestGraphicId,g.Config->>'$.template' "
+        "FROM JukeboxViewerBinding b JOIN GraphicsElement g ON g.Id=b.RequestGraphicId WHERE b.ChannelId=1"
+    ).fetchone() == (cards, alert, edited)
+    conn.execute("ROLLBACK TO edited")
+    conn.execute("RELEASE edited")
+    upgrade()
+    assert conn.execute(
+        "SELECT CatalogueGraphicId,RequestGraphicId FROM JukeboxViewerBinding WHERE ChannelId=1"
+    ).fetchone() == (None, None)
+
+
+def assert_default_graphics(package, rows):
+    graphics = tomllib.loads(package.read_text())["jukebox_graphics"]
+    assert rows(
+        "SELECT g.Name,g.Config->>'$.template' FROM GraphicsElement g "
+        "JOIN JukeboxTickerGraphic t ON t.GraphicsElementId=g.Id"
+    ) == [("Jukebox ticker", graphics["ticker"]["template"])]
+    assert rows(
+        "SELECT g.Name,g.Config->>'$.template' FROM GraphicsElement g "
+        "JOIN JukeboxPackageGraphic p ON p.GraphicsElementId=g.Id WHERE p.Role='request'"
+    ) == [("Jukebox request alert", graphics["request"]["template"])]
+    print("Both default elements match the package names and authored templates.", flush=True)
+
+
+def check_messages(ffmpeg, viewer, origin, url, rows, root):
+    """Compare decoded gold text at screen centre with independently typeset ASS labels."""
+    element, source = rows(
+        "SELECT g.Id,g.Config->>'$.template' FROM GraphicsElement g "
+        "JOIN JukeboxTickerGraphic t ON t.GraphicsElementId=g.Id"
+    )[0]
+    template = source.replace("; JukeboxSpeed: 60", "; JukeboxSpeed: 240")
+    assert template != source
+    labels = ["LIVE NOW", "UP NEXT", "001  INTRO", "002  A", "003  C", "004  OTHER", "005  B"]
+    references = {}
+    (root / "fonts").mkdir()
+    shutil.copy(Path(__file__).resolve().parents[2] / "assets/fonts/Roboto-Regular.ttf", root / "fonts")
+    for label in labels:
+        event = r"Dialogue: 0,0:00:00.00,0:00:01.00,Crawl,,0,0,0,,{\an4\pos(0,17)}" + label
+        (root / "expected.ass").write_text(source.replace("{{ JukeboxCrawl }}", event), encoding="utf-8")
+        rendered = subprocess.check_output([
+            ffmpeg, "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+            "color=black:s=640x26,format=rgba,subtitles=expected.ass:fontsdir=fonts",
+            "-frames:v", "1", "-threads", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
+        ], cwd=root, timeout=10)
+        mask = gold_pixels(rendered)
+        references[label] = mask, max(i % 640 for i in mask) + 1
+
+    def observe(text, interval, enabled=True):
+        instruction = json.dumps(dict(messages=[text], every_items=interval, enabled=enabled))
+        edited = template.replace("; JukeboxGap:", f"; JukeboxMessages: {instruction}\n; JukeboxGap:")
+        fields = dict(id=element, intent="save", kind="Subtitle", name="Jukebox ticker", template=edited)
+        with viewer.open(origin + "/admin-api/graphics-elements/author", urlencode(fields).encode(), timeout=12) as result:
+            assert "saved=1" in result.geturl(), result.geturl()
+        # A new viewer receives the current graphic on the same live channel.
+        strip_size = 640 * 26 * 3
+        strips = subprocess.check_output([
+            ffmpeg, "-nostdin", "-v", "error", "-rw_timeout", "20000000", "-threads", "1",
+            "-probesize", "24000000", "-analyzeduration", "15000000", "-i", url,
+            "-an", "-vf", "fps=10,crop=640:26:0:334", "-frames:v", "130",
+            "-threads", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
+        ], timeout=45)
+        assert len(strips) == 130 * strip_size
+        observed = []
+        for offset in range(0, len(strips), strip_size):
+            gold = gold_pixels(strips[offset:offset + strip_size])
+            counts = [0] * 640
+            for i in gold:
+                counts[i % 640] += 1
+            totals = list(accumulate(counts, initial=0))
+
+            # Compare intersection over union in the label's own rectangle.
+            # Three samples across the centre at 120 px/s tolerate subpixel motion.
+            def similarity(label):
+                mask, width = references[label]
+                best = 0
+                for x in range(302, 339):
+                    overlap = sum(i + x in gold for i in mask)
+                    actual = totals[x + width] - totals[x]
+                    best = max(best, overlap / (len(mask) + actual - overlap))
+                return best
+            score, match = max((similarity(label), label) for label in labels)
+            if score >= 0.45 and (not observed or observed[-1] != match):
+                observed.append(match)
+        print("Decoded ticker:", observed, flush=True)
+        assert not rows("SELECT 1 FROM JukeboxRequest")
+        tracks = [labels.index(label) - 2 for label in observed if label in labels[2:]]
+        assert len(tracks) >= 5 and all(b == (a + 1) % 5 for a, b in zip(tracks, tracks[1:]))
+        messages = [i for i, label in enumerate(observed) if label in labels[:2]]
+        if enabled:
+            assert len(messages) >= 3 and all(observed[i] == text for i in messages)
+            assert all(b - a == interval + 1 for a, b in zip(messages, messages[1:]))
+        else:
+            assert not messages
+
+    observe("LIVE NOW", 3)
+    observe("UP NEXT", 1)
+    observe("UP NEXT", 1, enabled=False)
 
 
 def configure_request_sequence(viewer, origin, rows):
@@ -239,13 +361,15 @@ def published_jukebox_block(viewer, origin, rows):
     return programme.findtext("title"), bounds
 
 
-def check_on_air_code(ffmpeg, url, vote, root, duration=5, qr_url=None, sequence=False):
+def check_on_air_code(ffmpeg, url, vote, root, duration=5, qr_url=None, sequence=False, defaults=False):
     """Decode one continuous viewer connection across ticker, code and ticker."""
     width, height, band, rate = 640, 360, 26, 10
-    wanted = expected_code_pixels(ffmpeg, "005", width, band, height if qr_url else None)
-    control = expected_code_pixels(ffmpeg, "003", width, band, height if qr_url else None)
+    position = 0.97 if defaults else 0.99
+    full_height = height if qr_url or defaults else None
+    wanted = expected_code_pixels(ffmpeg, "005", width, band, full_height, position)
+    control = expected_code_pixels(ffmpeg, "003", width, band, full_height, position)
     assert wanted and wanted != control
-    thanks = expected_code_pixels(ffmpeg, "bedankt!", width, band, height) if sequence else set()
+    thanks = expected_code_pixels(ffmpeg, "Thanks!" if defaults else "bedankt!", width, band, height, position) if sequence else set()
     with (root / "notice-decoder.log").open("wb") as log, subprocess.Popen(
         [
             ffmpeg, "-nostdin", "-v", "error", "-rw_timeout", "35000000",
@@ -461,7 +585,9 @@ def exercise(args, root):
             lambda: active() and active()[0][0] == 12, 30, "materialized A in current Block"
         )
         with closing(sqlite3.connect(db)) as conn, conn:
-            addon_id = bind_fixture(conn, clips, args.graphics_package)
+            addon_id = bind_fixture(conn, clips, args.upgrade_from or args.graphics_package)
+            if args.upgrade_from:
+                upgrade_graphics(conn, addon_id, args.graphics_package)
             intro = conn.execute(
                 "SELECT Start, Finish FROM PlayoutItem WHERE PlayoutId=10 AND MediaItemId=11 AND Finish<=? ORDER BY Finish DESC LIMIT 1",
                 (active()[0][1],),
@@ -474,7 +600,9 @@ def exercise(args, root):
                 "SELECT 1 FROM PlayoutHistory WHERE PlayoutId=10 AND [When]=?", (intro[0],)
             ).fetchone()
         if args.graphics_package:
-            if args.on_air_sequence:
+            if args.on_air_defaults:
+                assert_default_graphics(args.graphics_package, rows)
+            elif args.on_air_sequence:
                 configure_request_sequence(viewer, origin, rows)
             else:
                 subprocess.run(
@@ -484,14 +612,20 @@ def exercise(args, root):
             assert rows("SELECT Enabled FROM AddonInstallation WHERE AddonId=?", (addon_id,)) == [(1,)]
             assert not rows("SELECT Value FROM AddonSetting WHERE AddonId=? AND Key='PUBLIC_BASE_URL'", (addon_id,))
             desk = viewer.open(origin + "/channels/1/jukebox").read().decode()
-            assert 'name="show_request_qr"' in desk
+            if args.on_air_defaults:
+                assert "Jukebox ticker" in desk
+            else:
+                assert 'name="show_request_qr"' in desk
             for name in ("Jukebox cards", "Jukebox catalogue pages", "Jukebox request alert"):
                 assert name in desk
-            saved = viewer.open(origin + "/admin-api/channels/1/jukebox/save", urlencode(dict(
-                collection_id=10, automatic_approval="true", catalogue_graphic_id=0,
-                request_graphic_id=0, show_request_qr="true")).encode(), timeout=12)
+            settings = dict(collection_id=10, automatic_approval="true", catalogue_graphic_id=0,
+                            request_graphic_id=0)
+            if not args.on_air_defaults:
+                settings["show_request_qr"] = "true"
+            saved = viewer.open(origin + "/admin-api/channels/1/jukebox/save", urlencode(settings).encode(), timeout=12)
             assert "result=saved" in saved.geturl(), saved.geturl()
-            assert rows("SELECT ShowRequestQr FROM JukeboxViewerBinding WHERE ChannelId=1") == [(1,)]
+            assert rows("SELECT CatalogueGraphicId,RequestGraphicId,ShowRequestQr FROM JukeboxViewerBinding "
+                        "WHERE ChannelId=1") == [(None, None, int(not args.on_air_defaults))]
         before = active()[0]
         if args.protected:
             future = rows(
@@ -503,6 +637,9 @@ def exercise(args, root):
         else:
             seam = before[2]
         transport = direct if args.mode == "direct" else hls
+        if args.on_air_messages:
+            check_messages(args.ffmpeg, viewer, origin, transport, rows, root)
+            return
         assert colors(args.ffmpeg, transport, 1, root, "before") == ["A"]
         if args.mode == "next":
             identity = (
@@ -528,6 +665,10 @@ def exercise(args, root):
             assert "request=" in response.geturl() and ">B<" in response.read().decode()
             return response.geturl()
 
+        if args.on_air_defaults:
+            check_on_air_code(args.ffmpeg, transport, lambda: vote(viewer), root, sequence=True, defaults=True)
+            assert rows("SELECT Code,DurationMs FROM JukeboxOnAirRequest") == [("005", 8000)]
+            return
         if args.on_air_code:
             seconds = 8 if args.graphics_package else 5
             if args.on_air_sequence:
@@ -750,7 +891,20 @@ if __name__ == "__main__":
         help="decode one ongoing synthetic clip around a real request and verify its on-air notice",
     )
     parser.add_argument("--on-air-sequence", action="store_true", help="decode a four-stage request on a synthetic clip")
+    parser.add_argument("--on-air-defaults", action="store_true", help="decode the original package ticker and Thanks! alert")
+    parser.add_argument("--on-air-messages", action="store_true", help="edit and decode recurring ticker messages")
+    parser.add_argument("--upgrade-from", type=Path, help="seed this previous addon.toml before updating the defaults")
     args = parser.parse_args()
+    if args.on_air_messages:
+        if args.mode != "direct" or args.on_air_defaults or args.upgrade_from:
+            parser.error("--on-air-messages requires --mode direct without --on-air-defaults or --upgrade-from")
+        args.on_air_defaults = True
+    if args.upgrade_from and not args.on_air_defaults:
+        parser.error("--upgrade-from requires --on-air-defaults")
+    if args.on_air_defaults:
+        if not args.graphics_package or args.on_air_sequence:
+            parser.error("--on-air-defaults requires --graphics-package without --on-air-sequence")
+        args.on_air_code = True
     if args.on_air_sequence:
         if not args.graphics_package:
             parser.error("--on-air-sequence requires --graphics-package")

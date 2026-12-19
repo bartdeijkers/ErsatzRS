@@ -316,6 +316,7 @@ pub enum TextKey {
     AddonAccessRestricted,
     AddonLocalPlaybackAvailable,
     AddonDerivedMetadataLimited,
+    AddonOptionSchemaChanged,
     AddonAccessNextAttempt,
     AddonAccessExpires,
     AddonAccessRefresh,
@@ -2206,6 +2207,11 @@ pub enum TextKey {
     TeletextCarriageInvalid,
     TeletextCarriageOutput,
     NextRuntimeAvailability,
+    NextEncoderUnknown,
+    NextEncoderUnavailable,
+    NextEncoderSoftware,
+    NextEncoderFailed,
+    NextEncoderNvenc,
     NextOverlayInvalid,
     NextOverlaySchema,
     NextOverlayIncomplete,
@@ -2510,6 +2516,60 @@ pub enum TextKey {
     Sync,
     WaitingForPlexAuthorization,
     AddChannel,
+    ChannelPackageImport,
+    ChannelPackageFile,
+    ChannelPackageHelp,
+    ChannelPackageReview,
+    ChannelPackageBundled,
+    ChannelPackageHost,
+    ChannelPackageScope,
+    ChannelPackageCreate,
+    ChannelPackageCreated,
+    ChannelPackageManage,
+    ChannelPackageNone,
+    ChannelPackageManageHelp,
+    ChannelPackageManageFailed,
+    ChannelPackageRefresh,
+    ChannelPackageRefreshQueued,
+    ChannelPackageDailyStart,
+    ChannelPackageDailyStop,
+    ChannelPackageDailyEnabled,
+    ChannelPackageDailyDisabled,
+    ChannelPackageDetach,
+    ChannelPackageDetachScope,
+    ChannelPackageDetached,
+    ChannelPackageReplace,
+    ChannelPackageReplaceScope,
+    ChannelPackageReplaced,
+    ChannelPackageImported,
+    ChannelPackageReady,
+    ChannelPackageRetained,
+    ChannelPackageActiveBundle,
+    ChannelPackageLastAttempt,
+    ChannelPackageRecovery,
+    ChannelPackageRetried,
+    ChannelPackageNoProvider,
+    ChannelPackageAmbiguous,
+    ChannelPackageUnsupported,
+    ChannelPackageProviderFailed,
+    ChannelPackageNotSingle,
+    ChannelPackageUnavailable,
+    ChannelPackageUnknown,
+    ChannelPackageInterrupted,
+    ChannelProgramming,
+    ChannelProgrammingPending,
+    ChannelProgrammingFeed,
+    ChannelProgrammingUnresolved,
+    ChannelProgrammingPublication,
+    ChannelPackageCancelled,
+    ChannelPackageInvalid,
+    ChannelPackageTooLarge,
+    ChannelPackageStale,
+    ChannelPackageConflict,
+    ChannelPackageFailed,
+    ChannelPackageHealth,
+    ChannelPackageArtworkMissing,
+    ChannelPackageArtworkMissingBrief,
     Any,
     BlockPlayoutTroubleshooting,
     BlockPlayoutHistory,
@@ -3361,6 +3421,7 @@ pub const ALL_TEXT_KEYS: &[TextKey] = &[
     TextKey::AddonAccessRestricted,
     TextKey::AddonLocalPlaybackAvailable,
     TextKey::AddonDerivedMetadataLimited,
+    TextKey::AddonOptionSchemaChanged,
     TextKey::AddonAccessNextAttempt,
     TextKey::AddonAccessExpires,
     TextKey::AddonAccessRefresh,
@@ -5238,6 +5299,11 @@ pub const ALL_TEXT_KEYS: &[TextKey] = &[
     TextKey::TeletextCarriageInvalid,
     TextKey::TeletextCarriageOutput,
     TextKey::NextRuntimeAvailability,
+    TextKey::NextEncoderUnknown,
+    TextKey::NextEncoderUnavailable,
+    TextKey::NextEncoderSoftware,
+    TextKey::NextEncoderFailed,
+    TextKey::NextEncoderNvenc,
     TextKey::NextOverlayInvalid,
     TextKey::NextOverlaySchema,
     TextKey::NextOverlayIncomplete,
@@ -5542,6 +5608,60 @@ pub const ALL_TEXT_KEYS: &[TextKey] = &[
     TextKey::Sync,
     TextKey::WaitingForPlexAuthorization,
     TextKey::AddChannel,
+    TextKey::ChannelPackageImport,
+    TextKey::ChannelPackageFile,
+    TextKey::ChannelPackageHelp,
+    TextKey::ChannelPackageReview,
+    TextKey::ChannelPackageBundled,
+    TextKey::ChannelPackageHost,
+    TextKey::ChannelPackageScope,
+    TextKey::ChannelPackageCreate,
+    TextKey::ChannelPackageCreated,
+    TextKey::ChannelPackageManage,
+    TextKey::ChannelPackageNone,
+    TextKey::ChannelPackageManageHelp,
+    TextKey::ChannelPackageManageFailed,
+    TextKey::ChannelPackageRefresh,
+    TextKey::ChannelPackageRefreshQueued,
+    TextKey::ChannelPackageDailyStart,
+    TextKey::ChannelPackageDailyStop,
+    TextKey::ChannelPackageDailyEnabled,
+    TextKey::ChannelPackageDailyDisabled,
+    TextKey::ChannelPackageDetach,
+    TextKey::ChannelPackageDetachScope,
+    TextKey::ChannelPackageDetached,
+    TextKey::ChannelPackageReplace,
+    TextKey::ChannelPackageReplaceScope,
+    TextKey::ChannelPackageReplaced,
+    TextKey::ChannelPackageImported,
+    TextKey::ChannelPackageReady,
+    TextKey::ChannelPackageRetained,
+    TextKey::ChannelPackageActiveBundle,
+    TextKey::ChannelPackageLastAttempt,
+    TextKey::ChannelPackageRecovery,
+    TextKey::ChannelPackageRetried,
+    TextKey::ChannelPackageNoProvider,
+    TextKey::ChannelPackageAmbiguous,
+    TextKey::ChannelPackageUnsupported,
+    TextKey::ChannelPackageProviderFailed,
+    TextKey::ChannelPackageNotSingle,
+    TextKey::ChannelPackageUnavailable,
+    TextKey::ChannelPackageUnknown,
+    TextKey::ChannelPackageInterrupted,
+    TextKey::ChannelProgramming,
+    TextKey::ChannelProgrammingPending,
+    TextKey::ChannelProgrammingFeed,
+    TextKey::ChannelProgrammingUnresolved,
+    TextKey::ChannelProgrammingPublication,
+    TextKey::ChannelPackageCancelled,
+    TextKey::ChannelPackageInvalid,
+    TextKey::ChannelPackageTooLarge,
+    TextKey::ChannelPackageStale,
+    TextKey::ChannelPackageConflict,
+    TextKey::ChannelPackageFailed,
+    TextKey::ChannelPackageHealth,
+    TextKey::ChannelPackageArtworkMissing,
+    TextKey::ChannelPackageArtworkMissingBrief,
     TextKey::Any,
     TextKey::BlockPlayoutTroubleshooting,
     TextKey::BlockPlayoutHistory,
@@ -6780,6 +6900,8 @@ pub fn health_check_title_text(language: UiLanguage, title: &str) -> String {
         "Teletext output configuration" => TextKey::TeletextOutputTitle,
         "Teletext authoring configuration" => TextKey::TeletextAuthoringHealthTitle,
         "Next Runtime Availability" => TextKey::NextRuntimeAvailability,
+        "Channel Packages" => TextKey::ChannelPackageHealth,
+        "Channel programming" => TextKey::ChannelProgramming,
         "JavaScript Audio Selection" => TextKey::JavascriptAudioSelectionTitle,
         "Add-on list disk usage" => TextKey::AddonListDiskUsageTitle,
         "Database Migration" => TextKey::HealthDatabaseMigration,
@@ -6994,12 +7116,27 @@ fn static_health_message(
             TextKey::HealthSqliteDefaultsOk,
         ),
         ("Search Projection", TextKey::HealthSearchProjectionOk),
+        ("Channel programming", TextKey::ChannelProgrammingPending),
+        ("Channel programming", TextKey::ChannelProgrammingFeed),
+        ("Channel programming", TextKey::ChannelProgrammingUnresolved),
+        (
+            "Channel programming",
+            TextKey::ChannelProgrammingPublication,
+        ),
     ] {
         if title == check && message == text(UiLanguage::English, key) {
             return Some(text(language, key));
         }
     }
     let key = match (title, message, brief) {
+        (
+            "Channel Packages",
+            "A channel package logo or graphic is missing. Check the linked channel artwork and graphics.",
+            _,
+        ) => TextKey::ChannelPackageArtworkMissing,
+        ("Channel Packages", "Missing channel package artwork", _) => {
+            TextKey::ChannelPackageArtworkMissingBrief
+        }
         ("FFmpeg Capabilities", _, "AV1 output requires native HLS") => {
             TextKey::Av1OutputCompatibility
         }
@@ -7187,6 +7324,9 @@ fn addon_list_health_message(
         }
         "Media preparation worker is unavailable. Restart the server before retrying preparation." => {
             TextKey::PreparationWorkerUnavailable
+        }
+        "The add-on options have changed. Review and republish the list or restore a compatible add-on version." => {
+            TextKey::AddonOptionSchemaChanged
         }
         "Derived show metadata reached its size limit"
         | "Some episode facets exceed the bounded show metadata union. Episode metadata remains complete." => {
@@ -7490,13 +7630,33 @@ fn local_date_added_health_message(
     Some(text(language, TextKey::LocalDateAddedRepair).replace("{count}", &count.to_string()))
 }
 
-fn next_overlay_schema_health_message(
-    language: UiLanguage,
-    title: &str,
-    message: &str,
-) -> Option<String> {
-    if title != "Next Runtime Availability" {
+const NEXT_ENCODER_KEYS: [TextKey; 5] = [
+    TextKey::NextEncoderUnknown,
+    TextKey::NextEncoderUnavailable,
+    TextKey::NextEncoderSoftware,
+    TextKey::NextEncoderFailed,
+    TextKey::NextEncoderNvenc,
+];
+
+fn next_encoder_message(language: UiLanguage, message: &str) -> Option<String> {
+    message
+        .lines()
+        .map(|line| {
+            NEXT_ENCODER_KEYS.iter().find_map(|&key| {
+                let detail = line.strip_prefix(text(UiLanguage::English, key))?;
+                Some(format!("{}{detail}", text(language, key)))
+            })
+        })
+        .collect::<Option<Vec<_>>>()
+        .map(|lines| lines.join("\n"))
+}
+
+fn next_runtime_health_message(language: UiLanguage, title: &str, message: &str) -> Option<String> {
+    if title != "Next Runtime Availability" || message.is_empty() {
         return None;
+    }
+    if let Some(localized) = next_encoder_message(language, message) {
+        return Some(localized);
     }
     let versions = message
         .strip_prefix("Next configuration overlay needs a supported version URI (")?
@@ -7535,8 +7695,7 @@ pub fn health_check_message_text(
     if let Some(localized) = local_date_added_health_message(language, title, displayed_message) {
         return localized;
     }
-    if let Some(localized) = next_overlay_schema_health_message(language, title, displayed_message)
-    {
+    if let Some(localized) = next_runtime_health_message(language, title, displayed_message) {
         return localized;
     }
     if let Some(localized) =
@@ -8940,6 +9099,69 @@ mod tests {
     }
 
     #[test]
+    fn next_encoder_health_is_localized_for_every_language() {
+        let english = UiLanguage::English;
+        for definition in crate::admin::languages::LANGUAGES {
+            let language = UiLanguage::from_config(definition.code);
+            for key in NEXT_ENCODER_KEYS {
+                let raw = format!("{} (12.3, cuda, hevc, 10 bit)", text(english, key));
+                assert_eq!(
+                    health_check_message_text(language, "Next Runtime Availability", &raw, ""),
+                    format!("{} (12.3, cuda, hevc, 10 bit)", text(language, key))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn channel_programming_health_is_localized_for_every_language() {
+        let title = "Channel programming";
+        for definition in crate::admin::languages::LANGUAGES {
+            let language = UiLanguage::from_config(definition.code);
+            assert_eq!(
+                health_check_title_text(language, title),
+                text(language, TextKey::ChannelProgramming)
+            );
+            for key in [
+                TextKey::ChannelProgrammingPending,
+                TextKey::ChannelProgrammingFeed,
+                TextKey::ChannelProgrammingUnresolved,
+                TextKey::ChannelProgrammingPublication,
+            ] {
+                let english = text(UiLanguage::English, key);
+                for message in [english, ""] {
+                    assert_eq!(
+                        health_check_message_text(language, title, message, english),
+                        text(language, key)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn channel_package_health_is_localized_for_every_language() {
+        let title = "Channel Packages";
+        let message = "A channel package logo or graphic is missing. Check the linked channel artwork and graphics.";
+        let brief = "Missing channel package artwork";
+        for definition in crate::admin::languages::LANGUAGES {
+            let language = UiLanguage::from_config(definition.code);
+            assert_eq!(
+                health_check_title_text(language, title),
+                text(language, TextKey::ChannelPackageHealth)
+            );
+            assert_eq!(
+                health_check_message_text(language, title, message, brief),
+                text(language, TextKey::ChannelPackageArtworkMissing)
+            );
+            assert_eq!(
+                health_check_message_text(language, title, "", brief),
+                text(language, TextKey::ChannelPackageArtworkMissingBrief)
+            );
+        }
+    }
+
+    #[test]
     fn next_overlay_health_is_localized_for_every_language() {
         for definition in crate::admin::languages::LANGUAGES {
             let language = UiLanguage::from_config(definition.code);
@@ -9211,6 +9433,20 @@ mod tests {
                 assert_eq!(
                     health_check_message_text(language, title, unknown, ""),
                     unknown
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn addon_option_schema_health_is_localized_for_every_language() {
+        let message = "The add-on options have changed. Review and republish the list or restore a compatible add-on version.";
+        for definition in crate::admin::languages::LANGUAGES {
+            let language = UiLanguage::from_config(definition.code);
+            for (full, brief) in [(message, ""), ("", message)] {
+                assert_eq!(
+                    health_check_message_text(language, "Add-on media lists", full, brief),
+                    text(language, TextKey::AddonOptionSchemaChanged)
                 );
             }
         }

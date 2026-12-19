@@ -12,4 +12,5 @@ YAML/native preview, programme context, JPEG XL repeat/phase/alpha, Motion
 placement and final YAML/alpha/timing/independent real-font typography.
 Native HLS retains Script programme time across encoder restarts.
 ADR 0153 exposes local NFO trees and XML to templates and Lua, plus scanned MediaItem_Kijkwijzer.
+Four concurrent NFO reads are allowed. See PR 315.
 '''

@@ -8,6 +8,9 @@ fn fixture(roll: &str) -> (YamlPlayoutDefinition, SchedulingRequest) {
     let (definition, mut request) = request(&yaml);
     request.playout.schedule_kind = ersatzrs_domain::PlayoutScheduleKind::Sequential;
     request.finish = request.start + Duration::minutes(25);
+    for id in [1, 5] {
+        chapter_fixture(&mut request, id, 10);
+    }
     request.reference_data.media_by_key.insert(
         "main".into(),
         vec![
@@ -41,6 +44,11 @@ fn yaml_nested_filler_repeats_titles_and_advances_shared_content() {
             .unwrap();
         let expected = if roll == "pre_roll" {
             vec![3, 2, 4, 3, 1, 3, 6, 2, 3, 5, 3, 4, 6, 3, 1]
+        } else if roll == "mid_roll" {
+            vec![
+                1, 3, 2, 4, 3, 1, 3, 6, 2, 3, 1, 5, 3, 4, 6, 3, 5, 3, 2, 4, 3, 5, 1, 3, 6, 2, 3, 1,
+                3, 4, 6, 3, 1,
+            ]
         } else {
             vec![1, 3, 2, 4, 3, 5, 3, 6, 2, 3, 1, 3, 4, 6, 3]
         };
@@ -80,9 +88,10 @@ fn yaml_nested_filler_restart_continue_and_refresh_match_uninterrupted() {
         let first = YamlPlayoutEngine
             .schedule_definition(definition.clone(), short)
             .unwrap();
+        let unit = if roll == "mid_roll" { 11 } else { 5 };
         assert_eq!(
             first.added_items.len(),
-            5,
+            unit,
             "{roll}: complete programme and rolls"
         );
         let mut resumed = request.clone();
@@ -117,13 +126,45 @@ fn yaml_nested_filler_restart_continue_and_refresh_match_uninterrupted() {
         let result = YamlPlayoutEngine
             .schedule_definition(definition, refresh)
             .unwrap();
-        assert_eq!(result.retain_through, Some(oracle.added_items[4].finish));
+        assert_eq!(
+            result.retain_through,
+            Some(oracle.added_items[unit - 1].finish)
+        );
         assert_eq!(
             result.added_items,
-            oracle.added_items[5..],
+            oracle.added_items[unit..],
             "{roll}: Refresh keeps the programme unit"
         );
     }
+}
+
+#[test]
+fn yaml_pre_roll_refresh_retains_the_complete_split_programme() {
+    let (mut definition, mut input) = fixture("mid_roll");
+    definition.playout.insert(
+        0,
+        YamlInstruction {
+            pre_roll: Some(true),
+            sequence: Some("up-next".into()),
+            ..Default::default()
+        },
+    );
+    let oracle = YamlPlayoutEngine
+        .schedule_definition(definition.clone(), input.clone())
+        .unwrap();
+    assert_eq!(oracle.added_items[0].filler_kind, FillerKind::PreRoll);
+    assert_eq!(oracle.added_items[11].out_point, Duration::minutes(10));
+    input.mode = PlayoutBuildMode::Refresh;
+    input.start += Duration::seconds(1);
+    input.reference_data.preservation = crate::scheduling::PlayoutPreservation::KeepCurrent;
+    input.reference_data.existing_items = oracle.added_items.clone();
+    input.reference_data.existing_history = oracle.added_history;
+    input.reference_data.existing_yaml_checkpoints = oracle.yaml_checkpoints;
+    let result = YamlPlayoutEngine
+        .schedule_definition(definition, input)
+        .unwrap();
+    assert_eq!(result.retain_through, Some(oracle.added_items[11].finish));
+    assert_eq!(result.added_items, oracle.added_items[12..]);
 }
 
 #[test]

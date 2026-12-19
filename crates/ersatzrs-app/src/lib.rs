@@ -8,6 +8,7 @@
 
 pub mod addon_media_list_options;
 pub mod artwork_cleanup;
+pub mod channel_packages;
 pub mod commands;
 pub mod error;
 pub mod jukebox;
@@ -65,6 +66,7 @@ pub use ports::{
 pub struct ApplicationServices {
     ports: ApplicationPorts,
     operations: OperationCoordinator,
+    channel_reviews: channel_packages::Reviews,
 }
 
 impl ApplicationServices {
@@ -72,7 +74,11 @@ impl ApplicationServices {
     /// process-wide operation coordinator.
     #[must_use]
     pub fn new(ports: ApplicationPorts, operations: OperationCoordinator) -> Self {
-        Self { ports, operations }
+        Self {
+            ports,
+            operations,
+            channel_reviews: channel_packages::Reviews::default(),
+        }
     }
 
     /// Core repository ports used by application use cases.
@@ -180,7 +186,11 @@ impl ApplicationServices {
         &self,
         enabled: bool,
     ) -> std::result::Result<(), AddonRuntimeError> {
-        self.ports.addons().set_unverified_sources(enabled).await
+        self.ports.addons().set_unverified_sources(enabled).await?;
+        if !enabled {
+            self.channel_reviews.clear();
+        }
+        Ok(())
     }
 
     /// Select the add-on that should process one operator-supplied source URL.
@@ -5015,7 +5025,8 @@ impl std::fmt::Debug for ApplicationServices {
             .debug_struct("ApplicationServices")
             .field("ports", &self.ports)
             .field("operations", &self.operations)
-            .finish()
+            // Pending package reviews contain one-use tokens and private feed URLs.
+            .finish_non_exhaustive()
     }
 }
 

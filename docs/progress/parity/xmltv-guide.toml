@@ -50,4 +50,9 @@ bumper playback or watermarks. See ADR 0058 and the channel-watch regression.
 Jellyfin/Emby sync retains movie genres, tags, actors, directors and writers.
 Artwork serving requires an exact persisted Artwork.Path after one URL
 decode, including literal percent escapes. See the changelog security fix.
+
+PR 315 review verified 16 selected ratings, scanner, graphics and playback
+cases in Nextest 13a91fdc. Mixed US prefixes and other rating entries
+survive Dutch age deduplication. Optional NFO discovery keeps the reader
+slot until stalled I/O finishes, including after a caller timeout.
 '''

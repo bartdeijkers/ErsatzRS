@@ -29,6 +29,10 @@ const PAGE_SIZE: u32 = 10;
 #[component]
 pub fn ChannelsListPage() -> impl IntoView {
     let page_size = ROWS.initial(PAGE_SIZE, &STANDARD_SIZES);
+    #[cfg(feature = "ssr")]
+    let package = super::package::import_panel();
+    #[cfg(not(feature = "ssr"))]
+    let package = ();
     let content = Suspend::new(async move {
         let initial = async {
             let rows = list_channel_rows(false, 0, page_size).await?;
@@ -40,7 +44,34 @@ pub fn ChannelsListPage() -> impl IntoView {
             view! { <ChannelsListIsland initial_page_size=page_size initial_rows=rows initial_count=count/> }.into_any()
         })
     });
-    view! { {content} }
+    view! {
+        <div class=style::page>
+            <section class=style::content>
+                <PageHeader title=tr(TextKey::Channels)>
+                    <PageAction
+                        href="/channels/numbers"
+                        label=tr(TextKey::EditNumbers)
+                        kind=PageActionKind::Secondary
+                    />
+                    <PageAction
+                        href="/channels?package=manage#channel-package"
+                        label=tr(TextKey::ChannelPackageManage)
+                        kind=PageActionKind::Secondary
+                        marker="manage-packages"
+                    />
+                    <PageAction
+                        href="/channels?package=upload#channel-package"
+                        label=tr(TextKey::ChannelPackageImport)
+                        kind=PageActionKind::Secondary
+                        marker="import-package"
+                    />
+                    <PageAction href="/channels/add" label=tr(TextKey::AddChannel)/>
+                </PageHeader>
+                {package}
+                {content}
+            </section>
+        </div>
+    }
 }
 
 #[island]
@@ -202,7 +233,7 @@ fn ChannelsListIsland(
         }),
         Column::new(tr(TextKey::FfmpegProfile), |ch: &ChannelListRow| {
             let p = ch.ffmpeg_profile_name.clone();
-            view! { <span>{p}</span> }.into_any()
+            view! { <span class=style::profile_name>{p}</span> }.into_any()
         }),
     ];
 
@@ -300,43 +331,32 @@ fn ChannelsListIsland(
     });
 
     view! {
-        <div class=style::page>
-            <section class=style::content>
-                <PageHeader title=tr(TextKey::Channels)>
-                    <PageAction
-                        href="/channels/numbers"
-                        label=tr(TextKey::EditNumbers)
-                        kind=PageActionKind::Secondary
-                    />
-                    <PageAction href="/channels/add" label=tr(TextKey::AddChannel)/>
-                </PageHeader>
-
-                <div class=style::table_panel>
-                    <div class=style::table_toolbar>
-                        <label class=style::switch_label>
-                            <input
-                                type="checkbox"
-                                class=style::switch_input
-                                prop:checked=move || show_disabled.get()
-                                on:change=move |e| show_disabled.set(event_target_checked(&e))
-                            />
-                            <span class=style::switch_track>
-                                <span class=style::switch_thumb/>
-                            </span>
-                            <span>{tr(TextKey::ShowDisabled)}</span>
-                        </label>
-                    </div>
-
-                    <PagedTable
-                        preference=ROWS
-                        rows=rows
-                        total=total
-                        params=params
-                        columns=columns
-                        row_actions=Some(row_actions)
-                    />
+        <div>
+            <div class=style::table_panel>
+                <div class=style::table_toolbar>
+                    <label class=style::switch_label>
+                        <input
+                            type="checkbox"
+                            class=style::switch_input
+                            prop:checked=move || show_disabled.get()
+                            on:change=move |e| show_disabled.set(event_target_checked(&e))
+                        />
+                        <span class=style::switch_track>
+                            <span class=style::switch_thumb/>
+                        </span>
+                        <span>{tr(TextKey::ShowDisabled)}</span>
+                    </label>
                 </div>
-            </section>
+
+                <PagedTable
+                    preference=ROWS
+                    rows=rows
+                    total=total
+                    params=params
+                    columns=columns
+                    row_actions=Some(row_actions)
+                />
+            </div>
 
             // DeleteDialog is always rendered; visibility is controlled via `open`.
             // A stable DOM shape is required to avoid failed_to_cast_marker_node on hydration.

@@ -43438,3 +43438,562 @@ verified under QEMU with native execution deferred. Approved macOS, unavailable
 hardware and retained parity debt keep their original owners. The delivery
 receipt and individual review data are in row296-runtime-publication/ci/.
 """
+
+[[milestone]]
+id = 'reliability-parity-01'
+phase = 'Post-Phase 10 — Reliability and parity'
+title = 'Preserve playback choices and add-on settings, schedule chapter breaks and finish jukebox and custom page workflows'
+status = 'Complete'
+feature = 'upstream-baseline-catch-up'
+acceptance = '''
+Local component verification of the four requested outcomes before Channel Packages.
+1. Show safe, localized Next encoder diagnostics. Verify decoded graphics,
+alternate audio and subtitle preservation across programme changes.
+2. Persist compatible add-on option upgrades without reinterpreting earlier
+publications or dropping list and item overrides. Reject incompatible edits.
+3. Insert YAML mid-rolls at selected internal chapters. Preserve the programme,
+track choices and source offsets on Continue and Refresh.
+4. Verify jukebox defaults, upgrade and recurring messages on air. Carry uploaded
+custom-page navigation and supported enhancement data, render the editor preview
+and exercise upload, field binding and channel linking with and without JavaScript.
+The separate explicit legacy remote-provider handoff, broader platform acceptance,
+release qualification and enhanced teletext deferrals retain their existing owners.
+'''
+evidence = '''
+2026-12-18 Linux x64. Seven resolved entries in parity-debt-archive.toml.
+1. ucu18-next-probe-error-health and ucu18-next-canvas-codec. Nextest 2290477b
+passed 20 checks. Three real Next graphics tests passed with worker
+0.2.11-b4bb136f-ersatzrs.1 and FFmpeg 2.1.0. Loopback 44e51d64 passed all
+three legacy trials including eng/nld audio and page 888. Smoke and 93 TSDuck
+checks passed on 3b1df1530dcbea6c28fd9f374e6ead890de5246706ecea78cf55c5a2e6c79d41.
+VBR jitter remains informational. ffmpeg9-legacy-concat-remote-stream-eof
+stays open for supported provider media. ADR 0092 forbids the withdrawn source.
+2. retained-option-schema-evolution. Eight app and 68 infrastructure tests
+passed, including SQLite migration 202612180728, rejected stale writes, reopen
+and original revisions. A changed digest still requires republication or a
+compatible package. Health messages for both areas passed in nine languages.
+3. yaml-chapter-midroll-expressions. 90 YAML and one shared Classic test passed.
+Four SQLite cases passed again in fe889d52 after pinning the two test futures.
+They cover invalid expressions, restart, midnight and Refresh during a break.
+4. jukebox-the-box-ticker-and-alert-defaults and jukebox-ticker-recurring-messages.
+Direct playback on the same rebuilt host verified fresh 0.3.4 and upgrade from
+0.3.3, the 1/5/1/1 second request sequence, message changes and 21 uninterrupted
+titles after disabling messages. teletext-custom-pages-broadcast passed 27 app
+and 11 preparation tests, X/27 reload and 12 Chromium cases. The final matched
+bundle repeated both editor cases. PR317 run 50262977685 on 81da24145
+caught an unintended third suite for custom-page coverage. Moving the editor
+cases into teletext-restart-flow.spec.ts restored the existing ownership map
+(50/50 domain tests). Both Chromium and Firefox verified page 151 after an
+isolated server restart with JS enabled and disabled (4/4).
+PR160 E2 owns the independent guide and
+custom-page refresh decode. Level 2.5 remains experimental.
+Web parity 53f8e1cb passed 2111 tests with 249 skipped. Strict Clippy passed
+on the six affected crates. The version CLI regression verifies that --version
+and -V exit before profile selection, migration or worker startup.
+
+PR317 run 50263581657 on 8e59c5f22 passed domain selection, 4383 general
+Rust tests, 2573 plus 19 teletext tests and 544 Next tests with two smokes.
+General Chromium caught a stale pre-3ed6f850a expectation for HLS Segmenter.
+The corrected channel editor test distinguishes Segmenter from Direct and
+verifies both checkbox transitions. Four local Chromium/Firefox cases passed.
+This superseded CI run is not the final merge verdict. PR317 records the
+exact integration revision and its required checks.
+
+PR317 integrated 54513d9de in 374b9c3e1 with identical trees.
+Heavy checks 50275606653 passed 4383 general, 2592 teletext and 544 Next
+tests plus both Next smokes. Playwright passed 402 general and 68 Level 1.5
+on Chromium and 377 general and 63 Level 1.5 on Firefox. Standard main
+checks 50306730839 passed. No change to platform or remote-provider scope.
+'''
+
+[[milestone]]
+id = 'p11a'
+phase = 'Phase 11 — Channel Packages'
+title = 'Agree on a versioned channel package and feed contract'
+status = 'Complete'
+feature = 'channel-packages'
+plan = 'plans/channel-packages.md'
+depends_on = ['reliability-parity-01']
+acceptance = '''
+An accepted ADR settles the two feed forms, identity, presentation,
+ownership, provider failures, refresh, removal and trust before import.
+'''
+evidence = '''
+2026-12-18. The maintainer approved the v1 ZIP, JSON, PNG and NDJSON
+model with stable item IDs, bundled or HTTPS programming, prior admin
+confirmation, no package code, preserved edits, individual unresolved
+items and non-destructive manual or opt-in scheduled refresh. ADR 0152
+records these decisions and the distinction from executable add-ons.
+'''
+
+[[milestone]]
+id = 'p11b'
+phase = 'Phase 11 — Channel Packages'
+title = 'Check channel packages offline before distribution'
+status = 'Complete'
+feature = 'channel-packages'
+plan = 'plans/channel-packages.md'
+depends_on = ['p11a']
+acceptance = '''
+Publishers can validate v1 packages with either feed form and check a local
+copy of an HTTPS feed. Validate declared files, static images, strict fields,
+identities and resource bounds. Reject malformed, ambiguous or unsafe inputs
+with actionable redacted errors. Demonstrate both feed forms and failure
+paths through the command and focused tests without network or profile use.
+'''
+evidence = '''
+2026-12-18 Linux x64, working tree based on 374b9c3e1. The contract crate
+owns the v1 JSON and NDJSON parsers. Infrastructure checks the exact ZIP
+inventory in memory and decodes each distinct static PNG. Nextest ed87f2b8
+passed six contract cases including both forms, shared graphics, duplicate
+IDs, unsafe URLs and the 10000-item boundary. Nextest 0076308f passed nine
+archive and two PNG cases, including conflicting headers, link and path
+rejection, size limits, truncated data and redacted errors. The documented
+examples match tests/fixtures/channel-package. Cargo deny passed with png
+0.18.1. Nextest a67e8386 passed all three channel_package_cli cases on
+the compiled binary with an isolated unopened profile. Independent Python
+zipfile trials accepted the documented two-item bundle and an HTTPS-only
+manifest. The ZIP hash matched hashlib. The command distinguished unchecked
+remote contents from a two-item local copy, rejected a second feed and
+reported an invalid credential-bearing source on line 1 without leaking it.
+After sharing the portable PNG filename rule between the archive reader
+and manifest parser, nextest 2f2515b9 and 7b861e59 passed all 6 + 14
+selected cases. Strict all-targets Clippy passed for both changed crates,
+as did architecture-lint, formatting and the structured progress checks.
+No provider, DNS or channel creation claim follows from these offline checks.
+'''
+
+[[milestone]]
+id = 'p11c'
+phase = 'Phase 11 — Channel Packages'
+title = 'Review and import the channel identity and artwork under Channels'
+status = 'Complete'
+feature = 'channel-packages'
+plan = 'plans/channel-packages.md'
+depends_on = ['p11b']
+acceptance = '''
+An administrator reviews a bounded upload under /channels and confirms
+the exact revision with Unknown Sources enabled. Persist an editable,
+initially disabled channel, logo and scoped graphics without collisions.
+Show cancellation, duplicate import, stale confirmation, failure and
+restart safety, missing-asset Health and real browser proof. No source
+resolution or premature activation at this step.
+'''
+evidence = '''
+2026-12-18. Integration identified the ordinary editor's 50-character
+channel name limit in validate_channel_form. Aligned the unreleased v1
+validator with that limit so no imported identity needs truncation.
+Linux x64 nextest e0a81a54 passed the six contract and two review cases,
+including the Unicode boundary, one-use token, review expiry, capacity
+and separation of the preview link from confirmation. Migration
+202612181437_channel_package_identity.sql adds ChannelPackage,
+ChannelPackageGraphic and ChannelPackagePending. All 67 migration cases
+and four SQLite identity cases passed. Tests cover local edits and language
+choices, duplicate and concurrent imports, revoked permissions during
+staging, rollback and restart cleanup. The 28 selected channel repository
+and identity tests include these four cases. All 166 infrastructure
+Health tests passed, including missing images, replacement paths and
+deleted elements.
+
+Linux x64 working tree based on 374b9c3e1. The first Chromium attempt
+kept a stale server-rendered permission state after the policy changed
+in a second tab. Reloading the page instead of navigating to the same
+fragment exercised the intended server read. Both Chromium cases then
+passed. The matched Leptos build passed all four Chromium and Firefox
+cases in tests/e2e/channel-packages.spec.ts, exercising native forms with
+and without JavaScript, the Unknown Sources gate and its revocation,
+invalid input, a redacted HTTPS preview at 320 pixels, cancellation,
+foreign origin, wrong digest, replay, duplicate import and restart.
+The bundled case verifies one disabled channel, no playout or EPG
+entry, a working editor, logo bytes, graphic placement and the Health
+warning, channel link and recovery when the image returns.
+
+cargo xtask parity-check web passed, including progress validation,
+formatting, architecture and hydration lint, nextest f1c7b8c9 (2112
+passed, 249 skipped by the default selection) and strict web Clippy.
+Strict all-targets Clippy passed for app, infra and addon-contract after
+clarifying the 15-minute duration, excluding reviews from Debug and
+simplifying a test fixture. Nextest 106d726e then passed all 14 selected
+app and infrastructure package tests, including trust, expiry and Health.
+No external feed was fetched and no source was resolved. Channel
+programming and playback proof belong to p11d.
+'''
+
+[[milestone]]
+id = 'p11d'
+phase = 'Phase 11 — Channel Packages'
+title = 'Turn feed items into a playable ordered channel automatically'
+status = 'Complete'
+feature = 'channel-packages'
+plan = 'plans/channel-packages.md'
+depends_on = ['p11c']
+acceptance = '''
+Ingest both feed forms with bounded HTTPS and connection-time destination
+checks. Resolve each source via ADR 0072, isolate missing or ambiguous
+providers and enrich missing metadata through remote-stream.item.v2.
+Verify automatic projection, scan, ordered playout and decoded playback
+without manual entry. Preserve track choices and existing operator lists.
+Prove Health diagnostics and retention of a working lineup on failure.
+'''
+evidence = '''
+2026-12-18. Initial programming on the P11C working tree. New
+confirmations authorize an initial programming job. No job is backfilled
+for an earlier identity-only confirmation. Track feed order separately
+from provider identity and create dedicated managed lists. Linux x64
+nextest b3c66b92 passed 23 contract and infrastructure package cases,
+including five for bounded ingestion. The HTTPS client rejects mixed
+public and private DNS answers, pins validated addresses, disables
+proxies and redirects and rejects partial or oversized responses.
+Nextest 9a7bc116 passed five scanner cases with a local provider fixture.
+They covered missing, tied and incapable providers, single-item identity,
+separate provider admission for enumeration and enrichment, cooldown,
+publisher title and list year precedence and filling missing metadata
+via remote-stream.item.v2. The isolated TLS trial f00abf5e used an
+ephemeral CA and test resolver. The client retained the DNS name on
+a custom port, rejected an untrusted certificate and read the complete
+two-item snapshot with explicit fixture trust. Production rejects the
+loopback address used for this test. All 67 migration tests passed with
+202612181522 and 202612181524. Nextest a5bd0d5d passed six SQLite
+identity and programming tests including concurrent claims, lease
+expiry, restart, duplicate feed positions, operator list preservation
+and no activation on total failure. Nextest a1cdb17b passed three
+production Classic builder cases. The ordered rotation [31,14,31,29]
+and attached graphics repeated for two days. The checks preserved
+operator objects, nld/fra choices and IDs after restart, refused stale
+or edited work and protected an existing lineup after failure.
+The matched Leptos Linux x64 build on the 374b9c3e1 working tree had
+server SHA-256 b7d0510563d3c02a718d8fc003156d61f83d8151f6b6791c582931f6ab14bfe6.
+tests/e2e/channel-package-programming.spec.ts passed in Chromium and
+Firefox with a local POSIX provider and two generated 30-second clips.
+The fixture provisioned the provider and its storage, shortened provider
+delays and set a one-day build horizon. The upload produced
+the managed list, scanned media, ordered Classic playout, channel and EPG
+activation. Both browsers verified a missing middle provider, a linked
+Health warning without the private URL, saved nld/fra preferences,
+publisher title, enumeration year and enriched plots. FFmpeg decoded
+coloured video and audio from the served IPTV stream before and after
+restart with one playout. This proves preference retention and decoding.
+Audio track identity remains part of p11f. The TLS transport trial
+was separate from this bundled-feed end-to-end test. General smoke
+passed both MPEG-TS modes, HLS playlists and internal callback isolation.
+The same binary passed all 93 TSDuck checks across legacy and hybrid TS,
+segmenter and direct HLS (default informational PCR jitter policy).
+The first no-JS Chromium artwork check joined a startup Health run and
+saw its earlier Pass. A pre-removal refresh now establishes the baseline.
+All four Chromium and Firefox review cases then passed, with JavaScript
+on and off. Strict all-targets Clippy passed for addon-contract, infra
+and scanner after moving a nested helper and matching unit explicitly.
+Nextest 3bb47522 passed all 244 selected infrastructure and scanner tests
+for Health, channel packages and Remote Stream playlists. Web nextest
+dd45404e passed 2113 tests (249 skipped by the default selection),
+including the new Health localization check across all nine cultures.
+The full cargo xtask parity-check web selection passed, including strict
+web Clippy, formatting, architecture, hydration and progress validation.
+This closes initial programming on Linux x64. It does not qualify a live
+external provider, release builds or the P11E/P11F lifecycle.
+'''
+
+[[milestone]]
+id = 'p11e'
+phase = 'Phase 11 — Channel Packages'
+title = 'Refresh and detach packages without losing operator work'
+status = 'Complete'
+feature = 'channel-packages'
+plan = 'plans/channel-packages.md'
+depends_on = ['p11d']
+acceptance = '''
+Demonstrate confirmed replacement, manual HTTPS refresh and opt-in
+scheduled refresh. Exercise missing and returning items, concurrent edits,
+partial failure, interruption and restart. Keep media, local overrides and
+stable identities. Detach stops refresh and preserves channel and media.
+Exercise explicit channel removal separately. Surface failures in Health.
+'''
+evidence = '''
+2026-12-18. Linux x64 working tree based on 374b9c3e1. Migrations
+202612181615 and 202612181616 separate candidate and accepted archives,
+retain source bindings and suspended slots, and reconstruct P11D identity
+across gaps and repeated clips. Stable publisher IDs preserve playlist
+item IDs and operator track preferences. ZIP replacement retains local
+artwork, graphics and channel settings. Replacement resets the schedule
+only on success. A stale action or superseded worker cannot publish.
+
+App nextest c7f288e9 passed three review cases. Infra 650af804 passed
+102 package and migration tests after correcting an expired lease to
+return Stale. Coverage includes simultaneous confirmation, revoked trust,
+restart with a pending ZIP, single overdue claim, detach during refresh,
+and active item retention on failed downloads. Classic playout db23ce4e
+passed six tests including repeated media, local edits, track pin conflicts,
+rollback and recovery after restart. Accepted playlist and package state
+commit with a durable refresh intent. Timeline publication is separate.
+A missing Classic checkpoint leaves the prior window intact and a failed
+intent visible to Health. No automatic retry of that unsafe build.
+
+Nextest 0b6e122b ran the opt-in manual and scheduled TLS test with an
+ephemeral local CA and test-only loopback endpoint for example.org.
+Both admissions resulted in a verified HTTPS GET and two ordered
+records in the worker staging table. The test stops before provider
+publication. Production destination checks remain unchanged. Smoke and
+all 93 TSDuck checks passed on server SHA-256
+2ae1a7f2d49902b89308ef925d9f9b8f513e3996f7059d5773aba4754c9f7641.
+These are playback regressions, not international package qualification.
+
+The matched Leptos build passed all ten channel-packages.spec.ts and
+channel-package-programming.spec.ts cases in Chromium and Firefox.
+The native replacement form preserved channel number, edited name,
+artwork, schedule, media and Dutch audio and French subtitle preferences.
+The missing morning slot returned after restart with its original row ID
+and German audio override. Partial and total provider failures kept both
+working slots and the accepted SHA. Health reported a redacted warning.
+Cancel and confirm detach preserved the channel and media. Separate
+hydrated deletion removed only the channel and left the streams.
+The no-JavaScript management test classified an isolated terminal import
+as remote to check daily opt-in, stale POST rejection, opt-out and manual
+admission without contacting an external provider. See the separate TLS
+test above for HTTPS retrieval.
+
+Web nextest 9f995fb1 passed all 2,114 selected tests, including the SSR
+management panel. The first web build exposed an ownership error in the
+heading label. The matched browser build includes the fix. After deriving
+Copy on two small enums for Clippy, parity-check web --skip-tests passed
+progress, formatting, architecture, hydration and strict web Clippy.
+Strict all-targets Clippy also passed for app and infra. No public
+provider or release qualification is implied. P11F remains open.
+'''
+
+[[milestone]]
+id = 'p11f'
+phase = 'Phase 11 — Channel Packages'
+title = 'Manage imported channels and resolve individual feed problems'
+status = 'Complete'
+feature = 'channel-packages'
+plan = 'plans/channel-packages.md'
+depends_on = ['p11e']
+acceptance = '''
+Prove the localized Channels workflow end to end with and without
+JavaScript, including confirmation, state, three-way availability,
+per-item failures, recovery, refresh and detach. Record browser, web
+parity, Health and served playback evidence including international tracks
+before closing channel-package-feed-import. Keep release qualification separate.
+'''
+evidence = '''
+2026-12-18. Complete on Linux x64 in the codex/channel-packages working
+tree based on 374b9c3e1. The localized report shows the last attempt,
+provider availability and recovery actions without exposing URLs.
+
+The initial served probe decoded 64,000 bytes of silence despite a
+present audio PID. A managed producer can lack catalogue audio metadata.
+Test the first session probe against a two-language source, preserve
+explicit pins and scripts, and verify a separately prepared French
+subtitle. ADR 0100 still governs embedded text on single-use sources.
+
+Nextest 37aa59c6 passed all 11 channel identity cases. A single retry
+survives restart, rejects concurrent and stale submissions, and cannot
+publish discarded replacement rows. Other provider checkpoints remain
+intact, including existing media when a new publication fails. Nextest
+871b69ff passed 47 package tests across app, scanner and infra, including
+25-row pagination, availability classification and omission of private
+sources. The nine languages have all 13 new labels.
+
+Nextest 38b16084 passed 38 package and Next tests. Automatic selection
+uses the session-owned audio probe only after publication revalidation
+when catalogue tracks and a published choice are absent. Preserve pins,
+explicit silence, script and troubleshooting selections. Chromium and
+Firefox imported a local two-programme provider, then scanned English and
+French SRT sidecars through Libraries. The first expectation assumed
+fra storage. The scanner stores fre and the channel preference stays fra,
+so the final proof exercises alias matching. In both browsers FFmpeg
+decoded the served hybrid MPEG-TS audio at 870 Hz in the first half-second
+and 880 Hz in the other seven windows (Dutch alternate, English 440 Hz).
+The lower third contained the long French caption across 87 pixels in
+all eight sampled frames, distinguishing it from the short English cue.
+See channel-package-programming.spec.ts, decoded-track-selection.
+Matched Leptos server SHA-256
+7130733b427fb237854015bd33314c3cc641dea3c547d22eb1eb15f2ddf1463d
+also passed smoke and 93 TSDuck checks. The final audio assignment was
+then extracted into a helper for Clippy with the same selection logic.
+No live external provider, embedded text on one-shot producers,
+cross-platform or release qualification is implied.
+
+The two package Playwright specs passed 16 management cases across
+Chromium and Firefox, plus the two separate served track cases above.
+English hydrated and Dutch plain-form recovery both imported without a
+provider, followed Health to the report and added the fixture provider.
+Retrying one position left its neighbours unresolved. A stale POST was
+rejected. One available, one unknown and one unavailable entry were
+filtered with the keyboard at 320 CSS pixels. A second source recovered,
+and a corrected ZIP removed the blocked entry. Health changed from
+Warning to Pass. Detach left the channel enabled. Both browser modes
+also verified manual and opt-in daily refresh admission using P11E's
+offline fixture. Separate TLS evidence remains in p11e. Strict TypeScript
+and all-targets Clippy passed for core, app, scanner and infra.
+
+After documenting the read-only SQLite snapshot, cargo xtask parity-check
+web passed progress, formatting, architecture, hydration, strict web
+Clippy and 2,116 selected web tests (nextest 5ee2a1e3, 249 skipped).
+This closes channel-package-feed-import in the debt archive under
+addon-platform. All six Phase 11 milestones are complete in this scope.
+'''
+
+[[milestone]]
+id = 'p11g'
+phase = 'Phase 11 — Channel Packages'
+title = 'Refresh changed provider entries and recover package programming safely'
+status = 'Complete'
+feature = 'channel-packages'
+depends_on = ['p11f']
+acceptance = '''
+Exercise four review regressions. Use new provider URLs and metadata for
+a stable provider ID without losing local edits. Allow a corrected ZIP
+after a failed initial build while protecting manual changes. Preserve
+distinct track choices for repeated media or reject ambiguous edits.
+Keep accepted bundled retries available after a rejected replacement,
+without ever promoting the rejected input. Scope is the package workflow
+on Linux x64. Integration and release qualification are separate.
+'''
+evidence = '''
+2026-12-18. Review on codex/channel-packages based on 374b9c3e1 reproduced
+stale publication, stranded initial builds, swapped language choices and
+lost retry state with production SQL in synthetic SQLite fixtures.
+
+Nextest 53fabbac passed the retained bundle retry and all four initial
+build regressions. The first legacy slot test changed schema through
+separate pooled connections and reported a duplicate column. Replaying
+the previous shape and migration together in one transaction fixed that
+test. Nextest 356993a4 passed 15/15 channel_package_playout cases,
+including these controls and three provider revision tests.
+
+1. Reuse the package-owned list and stable media identity. Compare the
+   first playable occurrence's provider checkpoint. Publish changed
+   records through the existing managed draft and verification scan.
+   Restart resumes the revision. Rejected publication restores the
+   original provider fields where the prior checkpoint is available.
+   An operator's pending draft blocks automatic publication.
+2. Recover untouched disabled programming with a corrected lineup.
+   A fully expired first window uses Classic Refresh. Tests protect
+   operator changes and current or future programming against replacement.
+3. Preserve owned playlist row IDs across editor saves and compare the
+   order on refresh. Reversing a local swap permits refresh again.
+   Legacy repeated rows with different settings stay unbound when
+   ownership is ambiguous. Migration cannot infer their original order.
+4. Save accepted bundled checkpoints with gaps before admitting another
+   ZIP. Report the latest attempt and the accepted bundle separately.
+   Retry verifies the saved archive, position and revision. Rejected ZIPs
+   cannot supply sources. Rows lost before upgrade cannot be reconstructed
+   safely from failed candidates.
+
+Nextest 1e29f82a passed all 130 selected package, migration and collection
+tests in infra, app and scanner, including a Health warning for unbound
+legacy slots. SQLite query plans use the package programme, source and
+list item indexes. Migrations 202612182202 through 202612182204 are additive.
+Strict TypeScript passed for both package specs. Playback smoke passed on
+the matched Linux x64 build f1baa5861846c0ca306938ce74352bbf6219a2b279ebeca19b0599b73b57bc86.
+This build precedes the additional rejected-draft rollback guard.
+The two package Playwright specs passed all 18 cases on this build in
+Chromium and Firefox. The fixture changed the resolved URL and title
+while keeping provider and media IDs, playlist identities, local audio
+and channel edits. Both the managed list and scanned stream had the new
+URL after restart, at published revision 2. A rejected ZIP with a
+different position and URL left the accepted three-item report available.
+English hydrated and Dutch plain-form flows recovered the original
+source. Decoded Dutch audio and French subtitle evidence passed again.
+No live external provider or release qualification is implied.
+
+TSDuck under concurrent browser and build work reported two PTS leaps
+and one DTS leap on the legacy route. The three static clips passed all
+57 baseline checks. With browser playback finished, no timestamp leaps
+recurred but legacy delivery measured 87% against a 95% minimum.
+The matched Leptos rebuild includes draft rollback and legacy slot
+Health reporting. Server SHA-256
+8173599389536ee378a64bc7ea42f1ca0c795faa6a2d96866d41e07b47225279
+passed smoke. With no concurrent builds or browser trials, local
+FFmpeg n9.0-20260805 passed 92/93 transport checks. The remaining
+legacy delivery ratio was 91% (18.3 s in 20 s). No threshold changed.
+An explicit nested savepoint on the fenced writer subsequently used
+the repository's qualified Acquire call to satisfy architecture lint.
+All-target Clippy passed for infra, app, core and web. The same server
+with the managed n9.1-ErsatzRS-2.1.0 runtime (FFmpeg SHA-256
+80fe17e33f530192b5a1d3244181c901a5d2a96104f67003be0138c3fdc7f5e9)
+passed smoke and all 93 default TSDuck checks including both HLS modes.
+Legacy delivery measured 107%, hybrid 130%, with zero timestamp leaps.
+These results qualify the managed configuration for this regression
+trial. They do not establish the cause of the earlier timing failures.
+Web nextest 4dca779d passed all 2,117 selected tests (249 excluded by
+the existing profile), including the separate retained-report SSR case.
+Formatting, progress, architecture and hydration checks passed. The
+web-only Clippy pass completed cargo xtask parity-check web successfully.
+
+[PR 318](https://github.com/bartdeijkers/ErsatzRS/pull/318) tracks
+integration into main. Push run 50405430991 rejected the commit scope
+and body length on 268c5d6f9. The corrected checkpoint supersedes PR
+run 50405497089 with the same product code and tests. The required
+CI ok check and the heavy verification results belong to the final head.
+
+2026-12-19 — Push 50405702524 passed on 00924c3e5. PR run 50405709955
+passed commit lint, Clippy, 4,453 general and 2,592 teletext tests,
+546 Next tests and both Next smokes. Chromium job 155537507061 failed
+the 1440 px Channels table check with a long FFmpeg profile from the
+prepared playback fixture. A longer name reproduced an off-screen delete
+button in isolation. Supersede this failed candidate to wrap the profile
+text in ChannelsListIsland on /channels. ChannelsListPage still seeds
+PagedTable through list_channel_rows and count_channels. The SSR forms,
+shared table, API, action slots and hydration boundary are unchanged.
+The regression in admin-row-actions.spec.ts supplies a long profile
+independently of suite order. With the prepared playback spec and a
+matched Leptos build, all eight layout checks passed in Chromium and
+Firefox at 1440 and 390 px. Prepared playback passed in Chromium, with
+the duplicate Firefox case skipped by design. Strict TypeScript, web
+formatting and hydration lint passed.
+
+2026-12-19 — Push 50416641359 passed on 5eb70fa69. PR run 50416646396
+lost its Clippy runner during shutdown. Next and teletext 1.5 passed
+after restart. Of 4,453 general tests, 4,449 passed. Three validator
+tests and the web version test failed at process launch with file
+not found (job 155698665724). The tests used Cargo's original build
+paths even when Nextest unpacked the executables elsewhere. Browser
+verification was skipped and CI ok failed. The correction selects
+the runtime Nextest paths and retains Cargo's paths for direct execution.
+No assertions, test selection or workflow settings changed.
+Nextest 0.9.140 run bd7c9970 passed all four CLI tests from a relocated
+archive with the ci profile. An execve trace verified that the validator
+and web version checks both invoked the extracted executables.
+
+Push 50465417228 passed on 4a7c62528. Clippy job 155714595536 in PR
+run 50465419777 rejected direct environment access in the validator
+test. This was distinct from the runner disconnect. The two test-only
+lookups now document the Nextest input with statement-level lint
+expectations. Both integration targets passed local Clippy with warnings
+denied and formatting passed. The executable selection is unchanged.
+
+2026-12-19 — Push 50466077433 passed on a457fa43c. PR run 50466080664
+passed Clippy, all 4,453 general tests including the four relocated CLI
+checks, 2,592 teletext tests, 546 Next tests, both Next smokes and 411
+Chromium cases. Firefox job 155740854900 had four failures. Two slot
+checks compared horizontal offsets differing by 0.000061 CSS pixels.
+Compare those offsets at 0.001 CSS pixel precision. The vertical offsets
+and widths remain exact. The two package playback checks reached HTTP
+503 at 60 seconds with fewer than three initial HLS segments. Next
+reported its first FFmpeg diagnostics about 49 and 47 seconds into the
+requests. The existing one-day fixture creates 2,880 thirty-second slots.
+Supersede the run for these demonstrated failures.
+
+Next prepares up to four consecutive remote slots concurrently and
+finishes each batch before publishing captions, graphics and individual
+callbacks in timeline order. Local media breaks the batch. Each slot
+still resolves its own source, audio, subtitles and identity. The
+fixture, startup deadline and decoding assertions are unchanged.
+Nextest 2585563b passed 22 selected publication and remote projection
+checks, including six repeated slots with non-sequential IDs across
+batches. Infra Clippy with tests and strict TypeScript passed.
+An intermediate isolated server missed its 15-second startup window
+during hardware probing. All four Firefox cases passed together on the
+final matched Linux x64 Leptos server SHA-256
+fc9bb74652b9226a7cae9f597894d576dfe6eaab21fbab80a2a1e6ad6c6c40c4.
+Local Playwright test bodies for ordered playback across restart and
+Dutch audio with French subtitles took 81.5 s and 51.4 s, respectively,
+versus 133.5 s and 75.0 s on a457fa43c. These are individual shared-host
+observations, not a latency guarantee.
+The same server with managed FFmpeg 2.1.0 passed default and Next
+smoke, 93 default and 86 Next copy TSDuck checks. Legacy and hybrid
+delivery were 105% and 130% in the default gate. Formatting, architecture
+lint and progress validation passed.
+'''

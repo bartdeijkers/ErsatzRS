@@ -15,6 +15,12 @@ release section when tagging a release.
 
 ### Added
 
+- **Channels** can [import a channel package](docs/how-to/import-channel-package.md) after review. The server uses enabled providers to programme bundled or HTTPS feeds in order, then enables the channel after a successful playout build. Health reports missing artwork and programming problems. Publishers can validate packages offline with `ersatzrs-channel-validator`.
+- **Manage packages** lets you replace programming after review, refresh HTTPS feeds manually or daily, and detach a package while keeping the channel and media. Returning programmes retain their local track preferences.
+- **Channel programming** shows which programmes a provider can play, which it cannot play and which still need checking. Review a problem in your admin language and [retry one programme](docs/how-to/import-channel-package.md#find-and-retry-a-programme) after fixing the provider.
+- Health checks the encoder selected by each enabled Next channel. It reports when a device, format or bit depth calls for software encoding, and flags incomplete checks without exposing worker logs.
+- Custom teletext pages inherit uploaded colour and index links on each subpage. Channel overrides and disabled keys take precedence. The editor uses the broadcast engine to preview base rows when available. T42 and HTT uploads keep X/26 and X/28 packets, and EP1 uploads keep X/26. Stored enhancement packets do not enable enhanced broadcasting.
+
 - Graphics templates and Lua scripts can read local NFO files directly in
   preview and playback. `Nfo`, `SeasonNfo` and `ShowNfo` expose nested fields,
   repeated tags, attributes and the complete XML without a rescan or generated
@@ -31,6 +37,15 @@ release section when tagging a release.
 - Search results show when only primary versions are included and offer a link to include alternate versions and extras without changing saved queries.
 
 ### Fixed
+
+- Next prepares consecutive remote programmes in small batches to reduce startup delays on channels with many short clips. Each slot keeps its own timing and track selection.
+- Long FFmpeg profile names wrap in the Channels list so that row actions stay visible.
+- Channel packages refresh changed provider URLs and metadata for existing items. A corrected ZIP can recover an untouched failed first build. Playlist edits preserve track choices for repeated clips, and a rejected replacement keeps individual retries available for the accepted bundled feed.
+
+- Next could send silent audio when a remote add-on first supplied its audio tracks during playback. Automatic selection now uses the session probe and the preferred language and title.
+- Running `ersatzrs-web --version` or `-V` prints the package version and exits before opening a profile, migrating the database or starting background work.
+- Add-on lists can adopt compatible option updates when saved or prepared. Existing list and item overrides survive, published revisions retain their original definitions, and Health flags incompatible changes.
+- Sequential YAML Count and All instructions can insert mid-roll sequences at selected chapter boundaries. The programme resumes at the source offset with its audio and subtitle choices intact.
 
 - HLS Segmenter now includes published DVB teletext in viewer MPEG-TS
   segments on native and Next channels. Guide updates preserve the teletext
@@ -100,6 +115,10 @@ release section when tagging a release.
   (`+igndts` removed), as ErsatzTV does. Unchanged copies of the previous
   built-in scripts are updated at startup.
 ### Changed
+
+- Updated Rust dependencies for scheduling, process management and validation,
+  along with the GitHub Actions for auditing Next and creating releases.
+  Schedule validation now uses the matching jsonschema 0.66.1 packages.
 
 - **Allow B-Frames** is now on by default for new FFmpeg profiles, and the
   upgrade turns it on for existing profiles, as ErsatzTV does. The Native

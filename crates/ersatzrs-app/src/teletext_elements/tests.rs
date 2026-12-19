@@ -147,6 +147,64 @@ fn t42_and_htt_import_level_one_rows_header_and_national_option() {
 }
 
 #[test]
+fn t42_preserves_enhancements_and_rejects_double_bit_damage() {
+    // Independent vbi_ham24p fixtures for 0x12345 and 0x3ffff.
+    for flipped in 0..24 {
+        let mut bytes = t42_header(1, 0x23, 0);
+        for row in [26, 28] {
+            bytes.extend(mrag(1, row));
+            bytes.push(HAMMING[0]);
+            let mut first = [47, 180, 36];
+            first[flipped / 8] ^= 1 << (flipped % 8);
+            bytes.extend(first);
+            bytes.extend([116, 127, 255].repeat(12));
+        }
+        let imported = import_teletext_element_file("page.t42", &bytes).unwrap();
+        assert!(imported.warnings.is_empty());
+        let packets = &imported.page.subpages[0].packets;
+        assert_eq!(packets.len(), 2);
+        assert_eq!((packets[0].row, packets[1].row), (26, 28));
+        assert_eq!(packets[0].words[0], 0x12345);
+        assert_eq!(packets[1].words[1..], [0x3ffff; 12]);
+        let stored = imported.page.to_tti().unwrap();
+        assert_eq!(
+            ElementPage::from_canonical_tti(&stored).unwrap().subpages[0].packets,
+            *packets
+        );
+        bytes[42 + 3 + (flipped / 8)] ^= 1 << ((flipped + 1) % 8);
+        let damaged = import_teletext_element_file("page.t42", &bytes).unwrap();
+        assert!(damaged
+            .warnings
+            .contains(&ElementImportWarning::EnhancementsNotImported));
+        assert_eq!(damaged.page.subpages[0].packets.len(), 1);
+    }
+}
+
+#[test]
+fn ep1_preserves_x26_words_without_moving_base_rows() {
+    let mut bytes = vec![
+        0xfe, 1, 9, 0xca, 44, 0, 0xc2, 0, 40, 0, 0, 5, 13, 36, 0x7f, 31, 127,
+    ];
+    bytes.resize(50, 0);
+    bytes.resize(50 + 24 * 40, b' ');
+    bytes[90] = b'A';
+    let imported = import_teletext_element_file("page.ep1", &bytes).unwrap();
+    assert!(imported.warnings.is_empty());
+    let subpage = &imported.page.subpages[0];
+    assert_eq!(subpage.rows[1][0], b'A');
+    let packet = &subpage.packets[0];
+    assert_eq!((packet.row, packet.designation), (26, 0));
+    assert_eq!(packet.words[0], 0x12345);
+    assert_eq!(packet.words[1..], [0x3ffff; 12]);
+    bytes[12] = 32;
+    let damaged = import_teletext_element_file("page.ep1", &bytes).unwrap();
+    assert!(damaged
+        .warnings
+        .contains(&ElementImportWarning::EnhancementsNotImported));
+    assert!(damaged.page.subpages[0].packets.is_empty());
+}
+
+#[test]
 fn ep1_import_reads_rows_and_language() {
     let mut file = vec![0xfe, 0x01, 0x0d, 0x00, 0x00, 0x00];
     for row in 0..24_u8 {

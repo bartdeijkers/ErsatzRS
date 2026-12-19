@@ -34,6 +34,7 @@ use tracing::{debug, warn};
 
 use local_teletext::LocalScanProbe;
 
+pub mod channel_packages;
 #[cfg(test)]
 mod date_added_tests;
 mod folder_etag;

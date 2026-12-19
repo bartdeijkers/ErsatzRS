@@ -3,6 +3,7 @@ pub mod addon_media_lists;
 pub mod addons;
 pub mod artwork;
 pub mod blocks;
+pub(crate) mod channel_packages;
 pub mod channels;
 pub mod collections;
 pub mod decos;

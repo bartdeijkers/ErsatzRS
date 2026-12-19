@@ -91,6 +91,50 @@ pub(super) fn packet_rows(
 }
 
 #[tokio::test]
+async fn uploaded_fastlinks_survive_check_reopen_and_x27_encoding() {
+    use ersatzrs_app::teletext_elements::import::import_teletext_element_file;
+    let fixture = fixture().await;
+    let app = &fixture.state.application;
+    let mut tti = element_tti("test");
+    tti.extend_from_slice(b"FL,150,150,150,150,8FF,150\r\n");
+    let upload = app
+        .upload_teletext_element("links.tti", &tti)
+        .await
+        .unwrap();
+    app.save_channel_teletext_element(CHANNEL, upload.id, None, true)
+        .await
+        .unwrap();
+    let saved =
+        prepare_static_teletext_design(app, request(observe(&fixture).await), designs::deadline())
+            .await
+            .unwrap();
+    drop(saved.preview);
+    let historical = reload_original_teletext_design_revision(
+        app,
+        saved.identity.design_id,
+        saved.identity.revision,
+        designs::budget(),
+        channel_documents::policy(),
+        designs::deadline(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let mut packets = Vec::new();
+    for unit in designs::units(historical.encoded().unwrap())
+        .into_iter()
+        .flatten()
+    {
+        packets.extend(unit[4..].iter().map(|b| b.reverse_bits()));
+    }
+    let decoded = import_teletext_element_file("output.t42", &packets).unwrap();
+    let links = decoded.page.subpages[0].fast_links.unwrap();
+    assert_eq!(links[..4], [0x150; 4]);
+    assert_eq!(links[4] & 0xff, 0xff);
+    assert_eq!(links[5], 0x150);
+}
+
+#[tokio::test]
 async fn linked_element_reaches_check_storage_and_encoder_as_exact_rows() {
     let fixture = fixture().await;
     let element = link(&fixture, "%KANAAL%%%%%%%", None).await;

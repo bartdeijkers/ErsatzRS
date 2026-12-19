@@ -10,6 +10,7 @@ use ersatzrs_time::Datelike;
 use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 
+pub mod channel_package;
 mod media_list_operations;
 pub use media_list_operations::*;
 mod media_list_subtitles;
@@ -2328,6 +2329,36 @@ pub struct AddonCapability {
 }
 
 impl AddonCapability {
+    /// Whether a draft can adopt this declaration while preserving the meaning
+    /// of every explicit value and inherited default in its prior declaration.
+    #[must_use]
+    pub fn preserves_list_options(&self, prior: &Self) -> bool {
+        self.id == CAPABILITY_MEDIA_LIST_OPTIONS_V1
+            && self.id == prior.id
+            && self.validate_options(ADDON_MANIFEST_VERSION).is_ok()
+            && prior.validate_options(ADDON_MANIFEST_VERSION).is_ok()
+            && prior.options.iter().all(|old| {
+                self.options.iter().any(|new| {
+                    new.key == old.key
+                        && new.kind == old.kind
+                        && new.scope == old.scope
+                        && new.applicability == old.applicability
+                        && new.default == old.default
+                        && new.requires_preparation == old.requires_preparation
+                        && new.operation_targets.len() == old.operation_targets.len()
+                        && old
+                            .operation_targets
+                            .iter()
+                            .all(|op| new.operation_targets.contains(op))
+                        && old.choices.iter().all(|choice| {
+                            new.choices
+                                .iter()
+                                .any(|candidate| candidate.value == choice.value)
+                        })
+                })
+            })
+    }
+
     fn validate_options(&self, manifest_version: u32) -> Result<(), ContractError> {
         if self.options.is_empty() {
             if self.id == CAPABILITY_MEDIA_LIST_OPTIONS_V1 {
