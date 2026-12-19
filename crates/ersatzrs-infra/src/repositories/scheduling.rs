@@ -24,10 +24,10 @@ use ersatzrs_core::scheduling::{
     legacy_program_schedule_cooldown_config_key, program_schedule_item_smart_shuffle_config_key,
     BlockDefinition, BlockPreviewRepository, BlockTemplate, BlockTemplateItem,
     BlockTemplateSchedule, EffectiveBlock, EffectiveBlockItem, EffectiveBreakContent,
-    EffectiveDeco, EffectiveDecoSelection, EffectiveDecoTemplateItem, SchedulingCollectionKey,
-    SchedulingContentRepository, SchedulingContentSource, SchedulingFallbackPreset,
-    SchedulingFillerPreset, SchedulingMediaItem, SchedulingPlaylistItem, SchedulingReferenceData,
-    SchedulingSmartShufflePolicy, SchedulingSmartShuffleRuleKind,
+    EffectiveDeco, EffectiveDecoSelection, EffectiveDecoTemplateItem, SchedulingChapterKey,
+    SchedulingCollectionKey, SchedulingContentRepository, SchedulingContentSource,
+    SchedulingFallbackPreset, SchedulingFillerPreset, SchedulingMediaItem, SchedulingPlaylistItem,
+    SchedulingReferenceData, SchedulingSmartShufflePolicy, SchedulingSmartShuffleRuleKind,
 };
 use ersatzrs_core::search::{
     search_page_map, SearchDocument, SearchExpression, SearchField, SearchPageMap,
@@ -842,6 +842,7 @@ impl SqliteSchedulingContentRepository {
                 media_by_key,
                 playlist_items_by_key,
                 effective_blocks,
+                block_template_schedules: schedules,
                 existing_items: self.playout_items(playout_id).await?,
                 existing_history: self.playout_history(playout_id).await?,
                 max_playout_offset,
@@ -939,10 +940,28 @@ impl SqliteSchedulingContentRepository {
             }
         }
 
+        let classic_chapters_by_media_id =
+            if Self::yaml_instructions(&definition).any(|item| item.mid_roll == Some(true)) {
+                let keys = media_by_key
+                    .values()
+                    .flatten()
+                    .chain(
+                        playlist_items_by_key
+                            .values()
+                            .flatten()
+                            .flat_map(|child| &child.media_items),
+                    )
+                    .map(|media| media.chapter_key(None))
+                    .collect();
+                self.schedule_chapters(keys).await?
+            } else {
+                BTreeMap::new()
+            };
         let reference_data = self
             .with_configured_playout_options(SchedulingReferenceData {
                 media_by_key,
                 playlist_items_by_key,
+                classic_chapters_by_media_id,
                 graphics_ids_by_path,
                 existing_yaml_checkpoints: self.yaml_checkpoints(playout_id).await?,
                 existing_items: self.playout_items(playout_id).await?,
@@ -976,12 +995,10 @@ impl SqliteSchedulingContentRepository {
             .await
     }
 
-    async fn yaml_graphics_ids(
-        &self,
+    fn yaml_instructions(
         definition: &ersatzrs_core::scheduling::YamlPlayoutDefinition,
-    ) -> Result<BTreeMap<String, EntityId>> {
-        let mut graphics_ids_by_path = BTreeMap::new();
-        let graphics_paths = definition
+    ) -> impl Iterator<Item = &ersatzrs_core::scheduling::YamlInstruction> {
+        definition
             .reset
             .iter()
             .chain(&definition.playout)
@@ -997,6 +1014,14 @@ impl SqliteSchedulingContentRepository {
                     .iter()
                     .flat_map(|schedule| &schedule.playout),
             )
+    }
+
+    async fn yaml_graphics_ids(
+        &self,
+        definition: &ersatzrs_core::scheduling::YamlPlayoutDefinition,
+    ) -> Result<BTreeMap<String, EntityId>> {
+        let mut graphics_ids_by_path = BTreeMap::new();
+        let graphics_paths = Self::yaml_instructions(definition)
             .flat_map(|instruction| {
                 [
                     instruction.graphics_on.as_deref(),
@@ -1355,12 +1380,7 @@ impl SqliteSchedulingContentRepository {
         &self,
         schedule_items: &[ersatzrs_domain::ProgramScheduleItem],
         media_by_key: &BTreeMap<String, Vec<SchedulingMediaItem>>,
-    ) -> Result<
-        BTreeMap<
-            ersatzrs_core::scheduling::SchedulingChapterKey,
-            Vec<ersatzrs_domain::MediaChapter>,
-        >,
-    > {
+    ) -> Result<BTreeMap<SchedulingChapterKey, Vec<ersatzrs_domain::MediaChapter>>> {
         let ids: BTreeSet<_> = schedule_items
             .iter()
             .filter(|item| item.mid_roll_filler_id.is_some())
@@ -1372,29 +1392,45 @@ impl SqliteSchedulingContentRepository {
                     .map(move |media| media.chapter_key(schedule.pinned_stream_selection))
             })
             .collect();
-        let mut result = BTreeMap::new();
-        for (id, version) in ids {
-            result.insert(
-                (id, version),
-                self.classic_media_chapters(id, version).await?,
-            );
-        }
-        Ok(result)
+        self.schedule_chapters(ids).await
     }
 
-    async fn classic_media_chapters(
+    // Each distinct (media, pin) resolves once. The ordered head matches
+    // load_media_item, and a missing pin never borrows another version's cuts.
+    async fn schedule_chapters(
         &self,
-        media_id: EntityId,
-        version_id: Option<EntityId>,
-    ) -> Result<Vec<ersatzrs_domain::MediaChapter>> {
-        let rows = sqlx::query(r#"SELECT * FROM "MediaChapter" WHERE "MediaVersionId" = (
-            SELECT "Id" FROM "MediaVersion" WHERE ? IN (
-                "MovieId", "EpisodeId", "MusicVideoId", "OtherVideoId", "SongId", "ImageId", "RemoteStreamId"
-            ) AND (? IS NULL OR "Id" = ?) ORDER BY "Id" LIMIT 1
-        ) ORDER BY "StartTime", "ChapterId""#).bind(media_id).bind(version_id).bind(version_id).fetch_all(&self.0).await.repository()?;
-        rows.iter()
-            .map(|row| {
-                Ok(ersatzrs_domain::MediaChapter {
+        keys: BTreeSet<SchedulingChapterKey>,
+    ) -> Result<BTreeMap<SchedulingChapterKey, Vec<ersatzrs_domain::MediaChapter>>> {
+        if keys.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let rows = sqlx::query(r#"WITH requested AS (
+            SELECT json_extract(value, '$[0]') AS media, json_extract(value, '$[1]') AS pin
+            FROM json_each(?)
+        )
+        SELECT r.media, r.pin, c.* FROM requested r
+        JOIN "MediaChapter" c ON c."MediaVersionId" = (
+            SELECT "Id" FROM "MediaVersion" WHERE
+                ("MovieId" = r.media OR "EpisodeId" = r.media OR "MusicVideoId" = r.media OR
+                 "OtherVideoId" = r.media OR "SongId" = r.media OR "ImageId" = r.media OR "RemoteStreamId" = r.media)
+                AND (r.pin IS NULL OR "Id" = r.pin)
+            ORDER BY "Id" LIMIT 1
+        ) ORDER BY c."StartTime", c."ChapterId", c."Id""#)
+            .bind(serde_json::json!(keys).to_string())
+            .fetch_all(&self.0).await.repository()?;
+        let mut result = keys
+            .into_iter()
+            .map(|key| (key, Vec::new()))
+            .collect::<BTreeMap<_, _>>();
+        for row in rows {
+            let key = (
+                row.try_get("media").repository()?,
+                row.try_get("pin").repository()?,
+            );
+            result
+                .entry(key)
+                .or_default()
+                .push(ersatzrs_domain::MediaChapter {
                     id: row.try_get("Id").repository()?,
                     media_version_id: row.try_get("MediaVersionId").repository()?,
                     chapter_id: row.try_get("ChapterId").repository()?,
@@ -1408,9 +1444,9 @@ impl SqliteSchedulingContentRepository {
                     end_time: decode_duration_text(
                         &row.try_get::<String, _>("EndTime").repository()?,
                     ),
-                })
-            })
-            .collect()
+                });
+        }
+        Ok(result)
     }
 
     async fn filler_chapter_items(
@@ -3548,7 +3584,7 @@ impl SqliteSchedulingContentRepository {
         media_by_key: &mut BTreeMap<String, Vec<SchedulingMediaItem>>,
     ) -> Result<Option<EffectiveDeco>> {
         let row = sqlx::query(
-            r#"SELECT "BreakContentMode", "DefaultFillerCollectionType", "DefaultFillerCollectionId",
+            r#"SELECT "DefaultFillerCollectionType", "DefaultFillerCollectionId",
                     "DefaultFillerMediaItemId", "DefaultFillerMultiCollectionId",
                     "DefaultFillerSmartCollectionId", "DefaultFillerTrimToFit"
              FROM "Deco"
@@ -3556,12 +3592,13 @@ impl SqliteSchedulingContentRepository {
         )
         .bind(deco_id)
         .fetch_one(&self.0)
-        .await.repository()?;
-        let mode: DecoMode = decode_enum_column("deco mode", &row, "BreakContentMode")?;
-        if mode == DecoMode::Disable {
-            return Ok(None);
-        }
+        .await
+        .repository()?;
 
+        // Upstream BlockPlayoutFillerBuilder (ab48118a) applies each deco mode
+        // only to its own purpose; the editor clears break content and default
+        // filler fields whose mode is not Override, so a disabled break-content
+        // mode must not also suppress this deco's default filler.
         let rows = sqlx::query(
             r#"SELECT *
              FROM "DecoBreakContent"
@@ -3608,7 +3645,8 @@ impl SqliteSchedulingContentRepository {
         media_by_key: &mut BTreeMap<String, Vec<SchedulingMediaItem>>,
     ) -> Result<Vec<EffectiveDecoTemplateItem>> {
         let rows = sqlx::query(
-            r#"SELECT "dti"."StartTime", "dti"."EndTime", "dti"."DecoId", "d"."BreakContentMode"
+            r#"SELECT "dti"."StartTime", "dti"."EndTime", "dti"."DecoId", "d"."BreakContentMode",
+                    "d"."DefaultFillerMode"
              FROM "DecoTemplateItem" AS "dti"
              JOIN "Deco" AS "d" ON "d"."Id" = "dti"."DecoId"
              WHERE "dti"."DecoTemplateId" = ?
@@ -3622,20 +3660,32 @@ impl SqliteSchedulingContentRepository {
         let mut result = Vec::with_capacity(rows.len());
         for row in rows {
             let deco_id = row.try_get::<EntityId, _>("DecoId").repository()?;
-            let mode: DecoMode = decode_enum_column(
+            let break_content_mode: DecoMode = decode_enum_column(
                 "deco template item BreakContentMode",
                 &row,
                 "BreakContentMode",
             )?;
-            let selection = match mode {
+            let default_filler_mode: DecoMode = decode_enum_column(
+                "deco template item DefaultFillerMode",
+                &row,
+                "DefaultFillerMode",
+            )?;
+            let item_deco = if break_content_mode == DecoMode::Override
+                || default_filler_mode == DecoMode::Override
+            {
+                self.effective_deco(deco_id, media_by_key)
+                    .await?
+                    .map(Box::new)
+            } else {
+                None
+            };
+            let selection = |mode: DecoMode| match mode {
                 DecoMode::Inherit => EffectiveDecoSelection::Inherit,
-                DecoMode::Override => EffectiveDecoSelection::Override(
-                    self.effective_deco(deco_id, media_by_key)
-                        .await?
-                        .map(Box::new),
-                ),
+                DecoMode::Override => EffectiveDecoSelection::Override(item_deco.clone()),
                 DecoMode::Disable | DecoMode::Merge => EffectiveDecoSelection::Disable,
             };
+            let break_content = selection(break_content_mode);
+            let default_filler = selection(default_filler_mode);
             result.push(EffectiveDecoTemplateItem {
                 start_time: decode_time_of_day_text(
                     "deco template item StartTime",
@@ -3645,7 +3695,8 @@ impl SqliteSchedulingContentRepository {
                     "deco template item EndTime",
                     &row.try_get::<String, _>("EndTime").repository()?,
                 )?,
-                selection,
+                break_content,
+                default_filler,
             });
         }
 

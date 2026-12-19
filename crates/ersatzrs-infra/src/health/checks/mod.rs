@@ -5,6 +5,8 @@ mod addon_media_list;
 mod addon_platform;
 mod artwork_cardinality;
 mod artwork_orphans;
+mod channel_package;
+pub(super) use channel_package::{ChannelPackageHealthCheck, ProgrammingCheck};
 mod classic_playout_state;
 mod dirty_migration;
 mod dolby_vision;

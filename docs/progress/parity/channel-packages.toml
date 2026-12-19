@@ -1,0 +1,68 @@
+feature    = 'Channel Packages'
+etv_source = 'ErsatzRS product extension. ErsatzTV has no channel package equivalent.'
+rs_target  = 'crates/ersatzrs-addon-contract/src/channel_package.rs, crates/ersatzrs-app/src/channel_packages.rs, crates/ersatzrs-infra/src/channel_package and crates/ersatzrs-web/src/admin/pages/channels/package.rs'
+status     = 'Ported'
+adr        = ['0072', '0073', '0081', '0100', '0152']
+
+summary = '''
+The approved package v1 carries a channel identity, PNG artwork, optional
+graphics and exactly one bundled or HTTPS NDJSON feed. P11A through P11G
+are complete. The standalone ersatzrs-channel-validator checks bounded
+archives, static images, ordered programme IDs and source URLs offline.
+It can check a local copy of remote programming. A URL alone carries
+no assertion about remote content. See milestones p11a through p11g for
+acceptance and evidence. The resolved channel-package-feed-import entry
+retains its original addon-platform identity in the debt archive.
+P11C adds native forms on /channels. With Unknown Sources enabled, a
+one-use confirmation creates a disabled channel with registered artwork
+and graphics. The original ZIP is retained for ingestion. Chromium and
+Firefox passed with JavaScript enabled and disabled, including restart,
+duplicate protection and missing-asset Health recovery.
+
+P11D is complete on Linux x64. Both feed paths, HTTPS response limits and
+ADR 0072 provider selection have focused Linux x64 evidence in p11d.
+Enumeration and detail calls have separate durable checkpoints. Missing
+or ambiguous providers produce per-item issues. A package owns one new
+managed list per provider and keeps feed order separately. The scanner
+uses the local publication snapshot on rescan. Older confirmations do
+not authorize a network fetch.
+Chromium and Firefox verified two programmes separated by a missing
+provider. The channel enabled after a managed scan and playability checks.
+Real IPTV decoding passed before and after restart. Separate transport
+coverage includes a local TLS trial and 93 TSDuck checks. See p11d.
+
+P11E separates the accepted archive and lineup from in-flight work.
+Replacement requires a different ZIP with the same ID and explicit
+confirmation for the reviewed channel revision. Manual and opt-in
+24-hour refresh use the same durable worker. Imported media remain bound
+to their own library. Only new provider identities need new lists.
+Suspended slots keep local language and track choices. A partial failure
+cannot displace working slots. Detach drops the package and worker, leaving
+channel, rotation, assets and media. Explicit channel removal stays separate.
+The ten Chromium and Firefox cases passed including restart, redacted
+Health diagnostics and explicit deletion. Manual and scheduled HTTPS
+staging passed separately against a local TLS fixture. See p11e for the
+Classic publication boundary and evidence.
+
+P11F distinguishes available, unavailable and unknown sources in a
+localized SSR report. Health links directly to the affected report.
+Retries use saved positions and revision checks. The Chromium and Firefox
+workflows passed with JavaScript enabled and disabled. A served audio
+fixture exposed unintended silence on unprobed producers. After the fix,
+both browsers verified the Dutch alternate audio and French sidecar
+through decoded IPTV output. Web parity passed. See p11f for the Linux
+x64 evidence, local provider scope and ADR 0100 limits. Release
+qualification is separate.
+
+P11G corrected four regressions. Changed provider entries are published
+with stable media IDs. Untouched failed first builds can recover. Slot
+identity protects track preferences. Retained bundles still allow retry
+after rejection. Next reads up to four consecutive remote slots together
+and publishes them in schedule order. See p11g for the dense schedule
+regression, upgrade limits and managed runtime evidence.
+PR 318 merged P11A–G into main as f4a17ff45. Full PR and post-merge
+CI passed. See p11g for the verified tree, run links and scope.
+P11H verified 18 browser cases on the Linux x64 archive with each of
+two FFmpeg versions and both Windows import cases. The corrected package
+checks merged in PR 320. See p11h and p11i for the 1.6.0 gates.
+'''

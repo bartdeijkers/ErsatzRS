@@ -34,6 +34,7 @@ use tracing::{debug, warn};
 
 use local_teletext::LocalScanProbe;
 
+pub mod channel_packages;
 #[cfg(test)]
 mod date_added_tests;
 mod folder_etag;
@@ -4685,6 +4686,30 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn kijkwijzer_reads_only_nfo_ratings_and_tags() {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("Feature.mkv");
+        std::fs::write(video.with_extension("kijkwijzer"), "18 geweld").unwrap();
+        assert!(load_movie_nfo(&video).is_none());
+        std::fs::write(
+            dir.path().join("movie.nfo"),
+            "<movie><mpaa>NL-16</mpaa><tag>Drama</tag><tag>Kijkwijzer:angst</tag></movie>",
+        )
+        .unwrap();
+        let parsed = load_movie_nfo(&video).unwrap();
+        assert_eq!(parsed.content_ratings, ["NL-16"]);
+        assert_eq!(parsed.tags, ["Drama", "Kijkwijzer:angst"]);
+        std::fs::write(
+            video.with_extension("nfo"),
+            "<movie><mpaa>NL:12</mpaa></movie>",
+        )
+        .unwrap();
+        let parsed = load_movie_nfo(&video).unwrap();
+        assert_eq!(parsed.content_ratings, ["NL:12"]);
+        assert!(parsed.tags.is_empty());
     }
 
     #[test]

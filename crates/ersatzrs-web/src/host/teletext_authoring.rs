@@ -872,6 +872,49 @@ impl Operation {
     }
 }
 
+/// Render a single library sheet with the channel compiler. This preview has no
+/// channel selection, invokes no add-on and never creates a revision or receipt.
+pub(crate) async fn preview_element_body(
+    application: &ApplicationServices,
+    page: ersatzrs_domain::TeletextCustomPageWire,
+) -> Option<String> {
+    use ersatzrs_app::teletext_profile_documents::TeletextProfileDocument;
+    use ersatzrs_domain::{
+        TeletextCustomPagesDocument, TeletextCustomPagesWire, TELETEXT_CUSTOM_PAGES_SCHEMA,
+    };
+    let deadline = Instant::now() + std::time::Duration::from_secs(5);
+    let operation = Operation::begin(application, deadline).await.ok()?;
+    let deadline = operation.deadline;
+    let policy = operation.policy.reload_encoding_policy();
+    let budget = operation.policy.preview;
+    let image = teletext_work::spawn_blocking(operation.guard.hold_work(), move || {
+        let document = TeletextCustomPagesDocument::from_wire(
+            TeletextCustomPagesWire {
+                schema: TELETEXT_CUSTOM_PAGES_SCHEMA.into(),
+                generation: "preview".into(),
+                pages: vec![page],
+            },
+            "preview",
+        )
+        .ok()?;
+        let owner = document.draft().pages.first()?.address;
+        let compiled = super::teletext_channel_documents::encode_original_producer_documents(
+            Some(0),
+            vec![TeletextProfileDocument::CustomPages(Box::new(document))],
+            Vec::new(),
+            deadline,
+            Some(policy.v1_region),
+            policy,
+        )
+        .ok()?;
+        let (raster, ..) = render_service(compiled.encoded.as_ref()?, owner, budget).ok()?;
+        crate::admin::server_fns::teletext_drafts::raster_image(&raster).ok()
+    })
+    .await
+    .ok()??;
+    (Instant::now() < deadline).then_some(image)
+}
+
 /// Render one opaque full-enabled-membership fence without producer invocation.
 /// Raw unresolved settings are framed into the digest, never returned to HTML.
 /// # Errors

@@ -13,10 +13,23 @@ release section when tagging a release.
 
 ## [Unreleased]
 
-## [1.6.0] - 2026-12-13
+## [1.6.0] - 2026-12-20
 
 ### Added
 
+- **Channels** can [import a channel package](docs/how-to/import-channel-package.md) after review. The server uses enabled providers to programme bundled or HTTPS feeds in order, then enables the channel after a successful playout build. Health reports missing artwork and programming problems. Publishers can build `ersatzrs-channel-validator` from source to validate packages offline.
+- **Manage packages** lets you replace programming after review, refresh HTTPS feeds manually or daily, and detach a package while keeping the channel and media. Returning programmes retain their local track preferences.
+- **Channel programming** shows which programmes a provider can play, which it cannot play and which still need checking. Review a problem in your admin language and [retry one programme](docs/how-to/import-channel-package.md#find-and-retry-a-programme) after fixing the provider.
+- Health checks the encoder selected by each enabled Next channel. It reports when a device, format or bit depth calls for software encoding, and flags incomplete checks without exposing worker logs.
+- Custom teletext pages inherit uploaded colour and index links on each subpage. Channel overrides and disabled keys take precedence. The editor uses the broadcast engine to preview base rows when available. T42 and HTT uploads keep X/26 and X/28 packets, and EP1 uploads keep X/26. Stored enhancement packets do not enable enhanced broadcasting.
+
+- Graphics templates and Lua scripts can read local NFO files directly in
+  preview and playback. `Nfo`, `SeasonNfo` and `ShowNfo` expose nested fields,
+  repeated tags, attributes and the complete XML without a rescan or generated
+  catalogue. `MediaItem_Kijkwijzer` summarises scanned NFO or Jellyfin metadata. Use
+  `<mpaa>NL-16</mpaa>` or `<mpaa>NL:16</mpaa>` and individual tags such as
+  `<tag>Kijkwijzer:angst</tag>`. XMLTV recognises both age formats and
+  emits each Dutch age once.
 - The optional **Setting up ErsatzRS** wizard on Home lets you choose a language, add and scan multiple local libraries, or connect Emby, Jellyfin and Plex. You can pause and resume setup or start it manually. It also guides you through reconnecting media sources, importing compatible ErsatzTV graphics and restoring backups offline.
 - Choose a local profile folder during setup, including a portable path next to the server executable. Reuse an existing profile or confirm replacement with a new one. Switching and replacement take effect at restart, with a backup retained on replacement. Explicit startup settings keep the profile location fixed.
 - Manage jukebox clips in a searchable, paginated list. Select rows and drag them together, insert at a three-digit code or swap only the destination clips. Review changes, undo them or save the whole edit at once. Spreadsheet moves and native forms remain available. Separate views show publication changes, repeat intervals, channel settings and viewer requests.
@@ -26,6 +39,18 @@ release section when tagging a release.
 - Search results show when only primary versions are included and offer a link to include alternate versions and extras without changing saved queries.
 
 ### Fixed
+
+- Block playouts select break content when the block starts and default filler when a gap starts. Each follows its own deco setting, so disabling breaks keeps default filler available.
+- Next prepares consecutive remote programmes in small batches to reduce startup delays on channels with many short clips. Each slot keeps its own timing and track selection.
+- Long FFmpeg profile names wrap in the Channels list so that row actions stay visible.
+- Channel packages refresh changed provider URLs and metadata for existing items. A corrected ZIP can recover an untouched failed first build. Playlist edits preserve track choices for repeated clips, and a rejected replacement keeps individual retries available for the accepted bundled feed.
+
+- ARM package checks run extracted archives on Ubuntu 24.04 under QEMU. The production images retain their separate Debian Bookworm checks.
+- Windows package qualification now delivers Ctrl+C to the test server when Git Bash ignores it, so the workflow can verify a clean shutdown.
+- Next could send silent audio when a remote add-on first supplied its audio tracks during playback. Automatic selection now uses the session probe and the preferred language and title.
+- Running `ersatzrs-web --version` or `-V` prints the package version and exits before opening a profile, migrating the database or starting background work.
+- Add-on lists can adopt compatible option updates when saved or prepared. Existing list and item overrides survive, published revisions retain their original definitions, and Health flags incompatible changes.
+- Sequential YAML Count and All instructions can insert mid-roll sequences at selected chapter boundaries. The programme resumes at the source offset with its audio and subtitle choices intact.
 
 - HLS Segmenter now includes published DVB teletext in viewer MPEG-TS
   segments on native and Next channels. Guide updates preserve the teletext
@@ -94,6 +119,7 @@ release section when tagging a release.
   MPEG-TS wrapper and the built-in MPEG-TS scripts keep segment timestamps
   (`+igndts` removed), as ErsatzTV does. Unchanged copies of the previous
   built-in scripts are updated at startup.
+
 ### Changed
 
 - Updated Rust dependencies for scheduling, process management and validation,
@@ -139,10 +165,6 @@ release section when tagging a release.
 
 - Ready pull requests that require heavy checks build and test their revision in one workflow, including affected Next candidate packages.
 
-- The managed Next runtime is now `0.2.10-082ecb35-ersatzrs.2`: the same
-  ErsatzTV Next 0.2.10 source and corrections, rebuilt with Rust 1.100.1 and with
-  serde 1.0.230 and serde_json 1.0.157 (the earlier serde was yanked;
-  RUSTSEC-2026-0649, RUSTSEC-2026-0650).
 - The required Rust toolchain is now 1.100.1. `rust-toolchain.toml`, the
   workspace minimum Rust version, Clippy's MSRV, CI and release workflows and
   the Docker builders all use it, and so do the ErsatzTV Next source builds. Code was updated for the new Clippy

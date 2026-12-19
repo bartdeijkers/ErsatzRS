@@ -2,7 +2,7 @@ feature    = 'Add-on metadata management'
 etv_source = 'ErsatzRS product extension; ErsatzTV has no repository-installed add-on draft equivalent'
 rs_target  = '`ersatzrs-addon-contract`, add-on list application/repository boundaries, the shared admin metadata editor, scanner publication, health, and the official add-ons repository'
 status     = 'In progress'
-adr        = ['0052', '0068', '0073', '0075', '0078', '0079', '0085', '0086', '0087', '0088', '0091', '0092', '0093', '0094']
+adr        = ['0052', '0068', '0073', '0075', '0078', '0079', '0085', '0086', '0087', '0088', '0091', '0092', '0093', '0094', '0151']
 
 summary = '''
 ADR 0094 replaces mandatory review with automatic publication. AMM-P-01 owns
@@ -56,12 +56,7 @@ preserves settings and enablement. AMM-N-03 records the accepted v1.0.37-beta
 Windows archive and public ZIP, playback, web and numbering evidence.
 Unstarted item operations recheck an occupied host after at most five seconds
 when its real cooldown permits. The provider lease and Retry-After still apply.
+ADR 0151 retains option schemas by digest. Saving or preparing a draft can
+adopt compatible extensions without losing overrides. Health flags changed
+bindings. See archived retained-option-schema-evolution.
 '''
-
-[[debt]]
-id          = 'retained-option-schema-evolution'
-description = 'P2: an add-on update changing its options declaration conflicts with the immutable schema registered for the same capability; options saves and preparation cannot adopt the changed schema.'
-discovered  = '2026-09-12'
-resolved    = false
-adr         = '0085'
-evidence    = 'Cross-review traced register_option_schema_in_tx and the unique AddonId/CapabilityId constraint. A01 preserves existing list creation on this mismatch without replacing retained defaults. Schema evolution is outside A01-A05; do not silently reinterpret published options.'

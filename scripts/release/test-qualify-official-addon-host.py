@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fast fixture and isolation checks for the packaged-host gate (no host or network required)."""
 
+import argparse
 import contextlib
 import hashlib
 import os
@@ -9,13 +10,48 @@ import runpy
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 q = runpy.run_path(str(Path(__file__).with_name("qualify-official-addon-host.py")))
 
 
 class QualificationFixtures(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "Windows console control events")
+    def test_windows_host_receives_ctrl_c_when_shell_ignores_it(self):
+        import ctypes
+
+        handler = ctypes.windll.kernel32.SetConsoleCtrlHandler
+        probe = """
+import signal, sys, time
+from pathlib import Path
+signal.signal(signal.SIGINT, signal.default_int_handler)
+try:
+    Path(sys.argv[1]).touch()
+    time.sleep(20)
+except KeyboardInterrupt:
+    sys.exit(0)
+sys.exit(1)
+"""
+        with tempfile.TemporaryDirectory() as temp:
+            ready = Path(temp, "ready")
+            self.assertTrue(handler(None, True))
+            try:
+                child = subprocess.Popen([sys.executable, "-c", probe, str(ready)],
+                                         **q["windows_host_options"]())
+            finally:
+                handler(None, False)
+            with child:
+                try:
+                    q["wait"](ready.exists, 10, "private console")
+                    q["graceful_windows"](child.pid)
+                    self.assertEqual(child.wait(timeout=10), 0)
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+
     @unittest.skipUnless(os.name == "nt", "Windows inherited NTFS permissions")
     def test_read_only_windows_package_runs_without_allowing_mutation(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -37,6 +73,31 @@ class QualificationFixtures(unittest.TestCase):
                     data.unlink()
             data.write_bytes(b"writable again")
             data.unlink()
+
+    def test_failure_diagnostics_expose_only_known_markers_from_the_tail(self):
+        with tempfile.TemporaryDirectory() as temp:
+            host = q["Host"](argparse.Namespace(image=None, runtime_image=None), None, Path(temp), False)
+            host.log = Path(temp, "host.log")
+            host.log.write_bytes(b"received Ctrl+C\n" + 79 * b"line\n" +
+                                 b"Next runtime ready private-path https://private.invalid/?key=secret\n")
+            error = RuntimeError("failed")
+            host.note_failure(error)
+            self.assertEqual(error.__notes__, ["Packaged host markers in last 80 lines: Next runtime ready"])
+            host.container = "probe"
+            with patch("subprocess.run", return_value=subprocess.CompletedProcess(
+                    [], 0, b"private-path: version GLIBC_2.39 not found\n::error::secret")) as logs:
+                host.note_failure(error)
+                self.assertEqual(logs.call_args.args[0], ["docker", "logs", "--tail", "80", "probe"])
+                self.assertEqual(error.__notes__[-1], "Packaged host markers in last 80 lines: GLIBC_2.39")
+
+    def test_missing_docker_logs_cannot_prevent_cleanup(self):
+        host = q["Host"](argparse.Namespace(image="image"), None, None, False)
+        host.container = "probe"
+        with patch("subprocess.run", side_effect=[None, OSError("stop failed"),
+                                                 subprocess.TimeoutExpired("docker", 10), None]) as run:
+            with self.assertRaisesRegex(OSError, "stop failed"):
+                host.stop()
+            self.assertEqual(run.call_args.args[0], ["docker", "rm", "-f", "-v", "probe"])
 
     def test_historical_database_is_migratable_and_never_implicitly_adopts(self):
         with tempfile.TemporaryDirectory() as temp:

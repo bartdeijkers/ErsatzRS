@@ -1,6 +1,15 @@
 const TOKIO_WORKER_STACK_SIZE: usize = 16 * 1024 * 1024;
 
 fn main() {
+    // Version inspection must never open a profile or run startup migrations.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--version" || arg == "-V")
+    {
+        println!("ersatzrs-web {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+
     // Resolve the executable-relative selection before acquiring the profile
     // lock or starting any worker threads. Child processes inherit the paths.
     let profile = ersatzrs_web::host::setup_profile::prepare(std::env::args_os().nth(1).is_none())

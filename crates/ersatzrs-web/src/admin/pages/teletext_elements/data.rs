@@ -67,6 +67,7 @@ pub struct EditorData {
     pub preview_channel: Option<i64>,
     pub usage: Vec<UsageRow>,
     pub screen: ScreenView,
+    pub engine_image: Option<String>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -136,6 +137,23 @@ mod native {
             })
     }
 
+    async fn preview_channels(state: &AppState) -> Result<Vec<ChannelOption>, ()> {
+        let rows = state
+            .application
+            .ports()
+            .channels()
+            .list_number_rows()
+            .await
+            .map_err(|_| ())?;
+        Ok(rows
+            .into_iter()
+            .map(|row| ChannelOption {
+                id: row.id,
+                label: format!("{} · {}", row.number, row.name),
+            })
+            .collect())
+    }
+
     /// Editor data; `None` when the element does not exist.
     pub(crate) fn load_editor(
         id: i64,
@@ -152,21 +170,7 @@ mod native {
             else {
                 return Ok(None);
             };
-            let channels: Vec<ChannelOption> = state
-                .application
-                .ports()
-                .channels()
-                .list_number_rows()
-                .await
-                .map(|rows| {
-                    rows.into_iter()
-                        .map(|row| ChannelOption {
-                            id: row.id,
-                            label: format!("{} · {}", row.number, row.name),
-                        })
-                        .collect()
-                })
-                .map_err(|_| ())?;
+            let channels = preview_channels(&state).await?;
             let preview_channel =
                 preview_channel.filter(|channel| channels.iter().any(|c| c.id == *channel));
             let preview = state
@@ -181,6 +185,19 @@ mod native {
             let subpage = subpage.min(count - 1);
             let shown = preview.page.subpages.get(usize::from(subpage)).ok_or(())?;
             let screen = screen_view(shown, element.page_number, subpage, &element.bindings);
+            let engine_image =
+                match ersatzrs_app::teletext_elements::broadcast::element_preview_page(
+                    &element, shown,
+                ) {
+                    Some(body) => {
+                        crate::host::teletext_authoring::preview_element_body(
+                            &state.application,
+                            body,
+                        )
+                        .await
+                    }
+                    None => None,
+                };
             let usage = state
                 .application
                 .teletext_element_usage(id)
@@ -232,6 +249,7 @@ mod native {
                 preview_channel,
                 usage,
                 screen,
+                engine_image,
             }))
         })
     }

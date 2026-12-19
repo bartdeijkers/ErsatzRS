@@ -425,6 +425,8 @@ pub struct SchedulingReferenceData {
     pub watermark_ids_by_name: BTreeMap<String, EntityId>,
     pub graphics_ids_by_path: BTreeMap<String, EntityId>,
     pub effective_blocks: Vec<EffectiveBlock>,
+    /// A filler gap may start under a different deco template item than its block.
+    pub block_template_schedules: Vec<BlockTemplateSchedule>,
     pub classic_schedule_id: Option<EntityId>,
     pub classic_schedule_name: Option<String>,
     pub classic_schedule_items: Vec<ProgramScheduleItem>,
@@ -444,7 +446,7 @@ pub struct SchedulingReferenceData {
     pub global_watermark_id: Option<EntityId>,
     pub global_fallback: Option<SchedulingFallbackPreset>,
     pub classic_filler_presets: BTreeMap<EntityId, SchedulingFillerPreset>,
-    /// Source chapter boundaries for Classic mid-roll placement.
+    /// Ordered source chapter boundaries for Classic and YAML mid-roll placement.
     pub classic_chapters_by_media_id:
         BTreeMap<SchedulingChapterKey, Vec<ersatzrs_domain::MediaChapter>>,
 }

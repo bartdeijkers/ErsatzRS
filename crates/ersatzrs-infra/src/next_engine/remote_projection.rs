@@ -29,6 +29,7 @@ use crate::{
 /// Owned values only. Never publish the concrete projection or log this owner:
 /// callback publication must replace its sources with the authenticated Dynamic URI.
 pub(crate) struct Snapshot {
+    pub(super) automatic_audio: Option<super::producer_host::AutomaticAudio>,
     pub media: ScheduledMedia,
     pub projection: selection::DeferredProjection,
     pub identity: Identity,
@@ -495,6 +496,11 @@ pub(super) async fn project_for_origin(
         None
     };
     Ok(Snapshot {
+        automatic_audio: if matches!(origin, Origin::Troubleshooting(_)) || script.is_some() {
+            None
+        } else {
+            super::producer_host::AutomaticAudio::new(channel, &media.item, &preferences)
+        },
         media: ScheduledMedia {
             item: media.item.clone(),
             media_version_id: media.media_version_id,

@@ -528,6 +528,7 @@ impl YamlPlayoutEngine {
             ..PlayoutAnchor::default()
         });
         result.added_items = context.added_items;
+        result.warnings.extend(context.warnings);
         result.added_history = context.added_history;
         result.added_gaps = context.gaps;
         result
@@ -787,6 +788,7 @@ struct YamlContext {
     filler_stack: Vec<FillerKind>,
     pending_shuffles: Vec<String>,
     added_items: Vec<ersatzrs_domain::PlayoutItem>,
+    warnings: BTreeSet<String>,
     added_history: Vec<ersatzrs_domain::PlayoutHistory>,
     gaps: Vec<ersatzrs_domain::PlayoutGap>,
     enumerators: BTreeMap<String, MediaEnumerator>,
@@ -923,6 +925,7 @@ impl YamlContext {
             filler_stack: Vec::new(),
             pending_shuffles: Vec::new(),
             added_items: Vec::new(),
+            warnings: BTreeSet::new(),
             added_history: Vec::new(),
             gaps: Vec::new(),
             enumerators: BTreeMap::new(),

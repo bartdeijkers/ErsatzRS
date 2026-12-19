@@ -18,6 +18,7 @@ use crate::{
 use ersatzrs_core::{path_replacement::PathReplacement, repositories::Result};
 use ersatzrs_domain::Channel;
 use ersatzrs_time::{DateTime, Utc};
+use futures_util::future::try_join_all;
 use std::{collections::BTreeMap, ops::Range, sync::Arc, time::Instant};
 use tokio::sync::Mutex;
 
@@ -253,12 +254,32 @@ impl NextHost {
             .await?
             .ok_or_else(|| super::unavailable("profile unavailable"))?;
         let mut items = Vec::with_capacity(media.len());
-        for media in media {
+        let mut slots = media.into_iter().peekable();
+        while let Some(media) = slots.next() {
             if media.remote_stream_id.is_some() {
-                items.push(
-                    self.project_remote_item(&channel, &media, &profile.resolution)
-                        .await?,
-                );
+                // A day of short clips can require thousands of reads before Next
+                // starts. Drain each small batch before publishing or processing
+                // local media so pending reads cannot hold the pool across either.
+                let mut batch = vec![media];
+                while batch.len() < 4 {
+                    let Some(next) = slots.next_if(|slot| slot.remote_stream_id.is_some()) else {
+                        break;
+                    };
+                    batch.push(next);
+                }
+                let snapshots = try_join_all(batch.iter().map(|slot| {
+                    super::super::remote_projection::project_publishable(
+                        &self.pool,
+                        &channel,
+                        slot,
+                        &profile.resolution,
+                        selection::AudioDirective::Select,
+                    )
+                }))
+                .await?;
+                for (slot, snapshot) in batch.iter().zip(snapshots) {
+                    items.push(self.publish_remote_item(&channel, slot, snapshot).await?);
+                }
                 continue;
             }
             let source =
@@ -330,20 +351,12 @@ impl NextHost {
         Ok(ProjectedSchedule { items, gaps })
     }
 
-    async fn project_remote_item(
+    async fn publish_remote_item(
         &self,
         channel: &Channel,
         media: &ScheduledMedia,
-        resolution: &ersatzrs_domain::Resolution,
+        mut snapshot: super::super::dynamic_projection::Snapshot,
     ) -> Result<protocol::PlayoutItem> {
-        let mut snapshot = super::super::remote_projection::project_publishable(
-            &self.pool,
-            channel,
-            media,
-            resolution,
-            selection::AudioDirective::Select,
-        )
-        .await?;
         let descriptor = self
             .publish_prepared_caption(channel, media, &snapshot, None)
             .await?

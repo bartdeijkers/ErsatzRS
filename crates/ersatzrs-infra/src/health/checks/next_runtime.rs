@@ -8,6 +8,8 @@ use std::{
 };
 use tokio::io::AsyncReadExt as _;
 
+mod encoder;
+
 // Inspection budgets only: exceeding either limit leaves validation incomplete,
 // without imposing a new limit on what the Next engine may load.
 const MAX_OVERLAY_BYTES: u64 = 1024 * 1024;
@@ -15,14 +17,16 @@ const OVERLAY_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub(crate) struct NextRuntimeHealthCheck {
     pool: Pool<Db>,
+    ffmpeg: String,
     resolve: fn() -> io::Result<PathBuf>,
     overlays: PathBuf,
 }
 
 impl NextRuntimeHealthCheck {
-    pub(crate) fn new(pool: Pool<Db>) -> Self {
+    pub(crate) fn new(pool: Pool<Db>, ffmpeg: String) -> Self {
         Self {
             pool,
+            ffmpeg,
             resolve: crate::next_engine::host::channel_binary,
             overlays: crate::file_system_layout::next_channel_config_overlays_folder(),
         }
@@ -35,11 +39,11 @@ impl HealthCheck for NextRuntimeHealthCheck {
         "Next Runtime Availability"
     }
     async fn check(&self) -> Result<HealthCheckResult> {
-        if (self.resolve)().is_err() {
+        let Ok(binary) = (self.resolve)() else {
             return Ok(HealthCheckResult::new(self.title(), HealthCheckStatus::Fail,
                 "ErsatzRS requires the accepted bundled or managed Next runtime, or a valid ETV_NEXT_FOLDER override",
                 "Next executable is unavailable").with_link("/channels"));
-        }
+        };
         if crate::next_engine::manager::validate_published()
             .await
             .is_err()
@@ -65,12 +69,23 @@ impl HealthCheck for NextRuntimeHealthCheck {
                     "Next runtime session controls are unavailable").with_link("/channels"));
         };
         let mut invalid = 0;
-        for (channel, _) in &channels {
+        let mut targets = Vec::new();
+        for (channel, number) in &channels {
             let profile =
                 crate::playback::load_channel_playback_profile(&self.pool, *channel).await;
-            let supported = matches!(profile, Ok(Some(ref profile)) if crate::next_engine::config::channel_config(profile, ersatzrs_domain::NextEngineTextSubtitleMode::Burn,
-                Path::new("next-playouts"), Path::new("ffmpeg"), Path::new("ffprobe")).is_ok());
-            if !supported {
+            let config = profile.ok().flatten().and_then(|profile| {
+                crate::next_engine::config::channel_config(
+                    &profile,
+                    ersatzrs_domain::NextEngineTextSubtitleMode::Burn,
+                    Path::new("next-playouts"),
+                    Path::new(&self.ffmpeg),
+                    Path::new("ffprobe"),
+                )
+                .ok()
+            });
+            if let Some(config) = config {
+                targets.push((number.as_str(), config.normalization.video));
+            } else {
                 invalid += 1;
             }
         }
@@ -85,7 +100,9 @@ impl HealthCheck for NextRuntimeHealthCheck {
         )
         .await;
         let (status, message) = match checked {
-            Ok(Ok(())) => return Ok(HealthCheckResult::pass(self.title())),
+            Ok(Ok(overrides)) => {
+                return Ok(encoder::check(self.title(), &binary, &self.ffmpeg, targets, &overrides).await);
+            }
             Ok(Err(OverlayCheckError::Invalid)) => (
                 HealthCheckStatus::Fail,
                 "Next configuration overlay is unavailable or invalid".to_owned(),
@@ -125,8 +142,9 @@ async fn overlays_available(
     folder: &Path,
     channels: &[(i64, String)],
     compatible: u32,
-) -> std::result::Result<(), OverlayCheckError> {
-    check_overlay(&folder.join("default.json"), compatible).await?;
+) -> std::result::Result<Vec<bool>, OverlayCheckError> {
+    let default = check_overlay(&folder.join("default.json"), compatible).await?;
+    let mut overrides = Vec::with_capacity(channels.len());
     for (_, number) in channels {
         if number.is_empty()
             || number.matches('.').count() > 1
@@ -136,15 +154,19 @@ async fn overlays_available(
         {
             return Err(OverlayCheckError::Invalid);
         }
-        check_overlay(&folder.join(format!("{number}.json")), compatible).await?;
+        let local = check_overlay(&folder.join(format!("{number}.json")), compatible).await?;
+        overrides.push(default || local);
     }
-    Ok(())
+    Ok(overrides)
 }
 
-async fn check_overlay(path: &Path, compatible: u32) -> std::result::Result<(), OverlayCheckError> {
+async fn check_overlay(
+    path: &Path,
+    compatible: u32,
+) -> std::result::Result<bool, OverlayCheckError> {
     let metadata = match tokio::fs::metadata(path).await {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error.into()),
     };
     if !metadata.is_file() {
@@ -183,7 +205,21 @@ async fn check_overlay(path: &Path, compatible: u32) -> std::result::Result<(), 
     if !version.is_some_and(|(breaking, revision)| breaking == 1 && revision <= compatible) {
         return Err(OverlayCheckError::Schema);
     }
-    Ok(())
+    // A profile-only probe cannot attest settings replaced by worker overlays.
+    let video = &value["normalization"]["video"];
+    Ok(value.get("ffmpeg").is_some()
+        || [
+            "format",
+            "bit_depth",
+            "accel",
+            "amf_device",
+            "vaapi_device",
+            "vaapi_driver",
+            "vulkan_device",
+            "mode",
+        ]
+        .iter()
+        .any(|field| video.get(*field).is_some()))
 }
 
 #[cfg(test)]
@@ -194,6 +230,7 @@ mod tests {
         let (pool, _, _, _) = crate::next_engine::schedule::tests::fixture().await;
         let overlays = tempfile::tempdir().unwrap();
         let mut check = NextRuntimeHealthCheck {
+            ffmpeg: "ffmpeg".into(),
             pool: pool.clone(),
             resolve: || Err(io::Error::from(io::ErrorKind::NotFound)),
             overlays: overlays.path().to_owned(),
@@ -251,6 +288,41 @@ mod tests {
             HealthCheckStatus::Pass,
             "copy profiles retain supported transcode fallback settings"
         );
+    }
+
+    #[tokio::test]
+    async fn missing_probe_warns_only_for_enabled_next_transcodes() {
+        let (pool, _, _, _) = crate::next_engine::schedule::tests::fixture().await;
+        let overlays = tempfile::tempdir().unwrap();
+        let check = NextRuntimeHealthCheck {
+            ffmpeg: "missing-private-ffmpeg".into(),
+            pool: pool.clone(),
+            resolve: || Ok(PathBuf::from("synthetic-engine")),
+            overlays: overlays.path().to_owned(),
+        };
+        sqlx::query(r#"UPDATE "FFmpegProfile" SET "VideoFormat"=1, "AudioFormat"=1, "HardwareAcceleration"=2"#)
+            .execute(&pool).await.unwrap();
+        for (engine, enabled, expected) in [
+            (0, true, HealthCheckStatus::Pass),
+            (1, false, HealthCheckStatus::Pass),
+            (1, true, HealthCheckStatus::Warning),
+        ] {
+            sqlx::query(r#"UPDATE "Channel" SET "StreamingEngine"=?, "IsEnabled"=?"#)
+                .bind(engine)
+                .bind(enabled)
+                .execute(&pool)
+                .await
+                .unwrap();
+            let result = check.check().await.unwrap();
+            assert_eq!(result.status, expected);
+            if expected == HealthCheckStatus::Warning {
+                assert!(result
+                    .message
+                    .contains("Next encoder verification incomplete"));
+                assert!(result.message.contains("cuda, h264"));
+                assert!(!result.message.contains("private"));
+            }
+        }
     }
 
     #[tokio::test]
@@ -353,6 +425,7 @@ mod tests {
         )
         .unwrap();
         let check = NextRuntimeHealthCheck {
+            ffmpeg: "ffmpeg".into(),
             pool,
             resolve: || Ok(PathBuf::from("synthetic-engine")),
             overlays: folder.path().to_owned(),

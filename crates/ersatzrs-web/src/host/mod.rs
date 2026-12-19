@@ -3,6 +3,8 @@ pub(crate) mod api_security;
 pub mod artwork_cleanup;
 pub mod assets;
 pub mod bootstrap;
+pub(crate) mod channel_packages;
+mod channel_programming;
 pub mod channels;
 pub mod config;
 mod form_origin;

@@ -4117,10 +4117,10 @@ fn decode_required_datetime(
 /// Register and bind defaults as part of creating a list or changing its provider.
 /// Existing unbound drafts are adopted only by explicit application preparation.
 impl SqliteAddonMediaListRepository {
-    pub(crate) async fn initialize_option_defaults_in_tx(
+    async fn installed_option_schema_in_tx(
         tx: &mut sqlx::Transaction<'_, crate::db::Db>,
         list_id: EntityId,
-    ) -> Result<()> {
+    ) -> Result<Option<AddonMediaListOptionSchema>> {
         // Only the schema declaration is needed; schema-less legacy installations
         // need no binding and retain their existing preparation contract.
         #[derive(serde::Deserialize)]
@@ -4129,15 +4129,6 @@ impl SqliteAddonMediaListRepository {
             capabilities: Vec<AddonCapability>,
         }
 
-        let mut draft = load_draft_options_in_tx(tx, list_id, None).await?.ok_or(
-            RepositoryError::NotFound {
-                kind: "add-on media list",
-                id: list_id,
-            },
-        )?;
-        if draft.schema.is_some() {
-            return Ok(());
-        }
         let installed = sqlx::query(
             r#"SELECT "addon"."AddonId", "addon"."ManifestJson"
                FROM "AddonInstallation" AS "addon"
@@ -4149,7 +4140,7 @@ impl SqliteAddonMediaListRepository {
         .await
         .repository()?;
         let Some(installed) = installed else {
-            return Ok(());
+            return Ok(None);
         };
         let declaration: Declaration = serde_json::from_str(
             &installed
@@ -4160,13 +4151,8 @@ impl SqliteAddonMediaListRepository {
         let Some(definition) = declaration.capabilities.into_iter().find(|capability| {
             capability.id == ersatzrs_addon_contract::CAPABILITY_MEDIA_LIST_OPTIONS_V1
         }) else {
-            return Ok(());
+            return Ok(None);
         };
-        if !draft.list_values.is_empty() || !draft.item_values.is_empty() {
-            return Err(RepositoryError::Conflict(
-                "unbound draft options cannot be adopted as defaults".into(),
-            ));
-        }
         let definition_json = serde_json::to_string(&definition).map_err(|_| {
             RepositoryError::Conflict("invalid installed option declaration".into())
         })?;
@@ -4179,15 +4165,31 @@ impl SqliteAddonMediaListRepository {
             definition_json,
             created_at: ersatzrs_time::Utc::now(),
         };
-        match register_option_schema_in_tx(tx, &schema).await {
-            // Keep imports usable after an incompatible package schema update.
-            // Never replace a retained schema or bind the new draft to old defaults;
-            // explicit option saving/preparation reports the existing conflict.
-            Err(RepositoryError::Conflict(reason)) if reason == OPTION_SCHEMA_MISMATCH => {
-                return Ok(());
-            }
-            result => result?,
+        Ok(Some(schema))
+    }
+
+    pub(crate) async fn initialize_option_defaults_in_tx(
+        tx: &mut sqlx::Transaction<'_, crate::db::Db>,
+        list_id: EntityId,
+    ) -> Result<()> {
+        let mut draft = load_draft_options_in_tx(tx, list_id, None).await?.ok_or(
+            RepositoryError::NotFound {
+                kind: "add-on media list",
+                id: list_id,
+            },
+        )?;
+        if draft.schema.is_some() {
+            return Ok(());
         }
+        let Some(schema) = Self::installed_option_schema_in_tx(tx, list_id).await? else {
+            return Ok(());
+        };
+        if !draft.list_values.is_empty() || !draft.item_values.is_empty() {
+            return Err(RepositoryError::Conflict(
+                "unbound draft options cannot be adopted as defaults".into(),
+            ));
+        }
+        register_option_schema_in_tx(tx, &schema).await?;
         draft.schema = Some(schema.schema);
         // Creation/provider-change owns the revision increment in this transaction.
         save_draft_options_tx(tx, &draft, false).await
@@ -4211,19 +4213,18 @@ async fn register_option_schema_in_tx(
             "option schemas can only be registered for an installed add-on".into(),
         ));
     }
-    let existing = sqlx::query(
-        r#"SELECT "SchemaDigest", "DefinitionJson" FROM "AddonMediaListOptionSchema"
-           WHERE "AddonId" = ? AND "CapabilityId" = ?"#,
+    let existing: Option<String> = sqlx::query_scalar(
+        r#"SELECT "DefinitionJson" FROM "AddonMediaListOptionSchema"
+           WHERE "AddonId" = ? AND "CapabilityId" = ? AND "SchemaDigest" = ?"#,
     )
     .bind(&schema.schema.addon_id)
     .bind(&schema.schema.capability_id)
+    .bind(&schema.schema.schema_digest)
     .fetch_optional(&mut **tx)
     .await
     .repository()?;
-    if let Some(existing) = existing {
-        let digest: String = existing.try_get("SchemaDigest").repository()?;
-        let definition: String = existing.try_get("DefinitionJson").repository()?;
-        if digest == schema.schema.schema_digest && definition == schema.definition_json {
+    if let Some(definition) = existing {
+        if definition == schema.definition_json {
             return Ok(());
         }
         return Err(RepositoryError::Conflict(OPTION_SCHEMA_MISMATCH.into()));
@@ -4409,6 +4410,9 @@ async fn resolve_schema(
     let row = row.ok_or_else(|| RepositoryError::Conflict(OPTION_SCHEMA_MISMATCH.into()))?;
     let id = row.try_get("Id").repository()?;
     let definition_json: String = row.try_get("DefinitionJson").repository()?;
+    if sha256_hex(definition_json.as_bytes()) != schema.schema_digest {
+        return Err(RepositoryError::Conflict(OPTION_SCHEMA_MISMATCH.into()));
+    }
     let capability = decode_capability(&definition_json, &schema.capability_id)?;
     Ok(Some((id, capability)))
 }
@@ -4611,6 +4615,46 @@ fn decode_u64(kind: &'static str, value: i64) -> Result<u64> {
     })
 }
 
+// Both the standalone option save and the combined editor reach this point.
+// A package may change again after the application has prepared the edit.
+async fn check_schema_upgrade(
+    tx: &mut sqlx::Transaction<'_, crate::db::Db>,
+    list_id: EntityId,
+    new_id: EntityId,
+    requested: &AddonMediaListOptionSchemaRef,
+    new_definition: &AddonCapability,
+) -> Result<()> {
+    let old = sqlx::query(
+        r#"SELECT "schema"."AddonId", "schema"."CapabilityId", "schema"."SchemaDigest",
+                  "schema"."DefinitionJson"
+           FROM "AddonMediaList" AS "list"
+           JOIN "AddonMediaListOptionSchema" AS "schema" ON "schema"."Id" = "list"."DraftOptionSchemaId"
+           WHERE "list"."Id" = ? AND "schema"."Id" != ?"#,
+    )
+    .bind(list_id)
+    .bind(new_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .repository()?;
+    let Some(old) = old else {
+        return Ok(());
+    };
+    let conflict = || RepositoryError::Conflict(OPTION_SCHEMA_MISMATCH.into());
+    let saved = decode_schema_ref(&old)?.ok_or_else(conflict)?;
+    let bytes: String = old.try_get("DefinitionJson").repository()?;
+    let installed = SqliteAddonMediaListRepository::installed_option_schema_in_tx(tx, list_id)
+        .await?
+        .ok_or_else(conflict)?;
+    if installed.schema.addon_id != saved.addon_id
+        || sha256_hex(bytes.as_bytes()) != saved.schema_digest
+        || &installed.schema != requested
+        || !new_definition.preserves_list_options(&decode_capability(&bytes, &saved.capability_id)?)
+    {
+        return Err(conflict());
+    }
+    Ok(())
+}
+
 /// Share option validation and writes with a coherent editor transaction.
 pub(super) async fn save_draft_options_tx(
     tx: &mut sqlx::Transaction<'_, crate::db::Db>,
@@ -4620,6 +4664,9 @@ pub(super) async fn save_draft_options_tx(
     let list_json = encode_option_values(&options.list_values)?;
     crate::addon_media_list_sync::ensure_not_publishing_tx(tx, options.list_id).await?;
     let schema_binding = resolve_schema(tx, options.list_id, options.schema.as_ref()).await?;
+    if let (Some((id, definition)), Some(requested)) = (&schema_binding, &options.schema) {
+        check_schema_upgrade(tx, options.list_id, *id, requested, definition).await?;
+    }
     validate_stored_values(schema_binding.as_ref(), &options.list_values, true)?;
     for item in &options.item_values {
         validate_stored_values(schema_binding.as_ref(), &item.values, false)?;
@@ -4946,13 +4993,15 @@ mod default_binding_tests {
             .await
             .unwrap();
         tx.commit().await.unwrap();
-        assert!(repository
-            .draft_options(2, None)
-            .await
-            .unwrap()
-            .unwrap()
-            .schema
-            .is_none());
+        let new_list = repository.draft_options(2, None).await.unwrap().unwrap();
+        assert!(new_list.schema.is_some());
+        assert_ne!(new_list.schema, retained.schema);
+        let mut incompatible = retained.clone();
+        incompatible.schema = new_list.schema;
+        assert!(matches!(
+            repository.save_draft_options(&incompatible).await,
+            Err(RepositoryError::Conflict(_))
+        ));
         assert_eq!(
             repository.draft_options(1, None).await.unwrap().unwrap(),
             retained

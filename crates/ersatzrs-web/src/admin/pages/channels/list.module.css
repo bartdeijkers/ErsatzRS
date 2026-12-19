@@ -80,6 +80,11 @@
     object-fit: contain;
 }
 
+.profile-name {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
 .cell-disabled {
     color: var(--color-muted);
 }

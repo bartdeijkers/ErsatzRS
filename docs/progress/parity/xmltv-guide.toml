@@ -2,7 +2,7 @@ feature    = 'XMLTV guide'
 etv_source = '`$ERSATZTV_SRC/ErsatzTV/Controllers/IptvController.cs` (xmltv branch), `$ERSATZTV_SRC/ErsatzTV.Application/Channels/Commands/RefreshChannelDataHandler.cs`, `$ERSATZTV_SRC/ErsatzTV/Resources/Templates/_*.sbntxt`'
 rs_target  = '`crates/ersatzrs-core/src/xmltv.rs`, `crates/ersatzrs-infra/src/xmltv.rs`, `crates/ersatzrs-infra/src/xmltv_metadata.rs`, `crates/ersatzrs-infra/src/xmltv_templates.rs`, `crates/ersatzrs-web/src/transport/iptv/guide.rs`'
 status     = 'In progress'
-adr        = ['0058']
+adr        = ['0058', '0153']
 summary    = '''
 Row 302 retires streaming JWTs. A configured legacy signing key disables IPTV and HDHomeRun until removed. Generated stream and guide URLs omit access tokens.
 
@@ -12,8 +12,10 @@ seven customizable `minijinja` templates (movie/episode/musicVideo/song/
 otherVideo/remoteStream/channel), matching ErsatzTV's per-kind field set —
 title/sub-title, plot, year, genre categories, artwork icon, episode-num
 (`onscreen` + `xmltv_ns` systems), `/`-delimited multi-value content rating
-mapped to `MPAA`/`VCHIP` per `us:` prefix, and `previously-shown`. Episode
-genre/rating come from the show (no per-episode column/data), matching
+mapped to `MPAA`/`VCHIP` per `us:` prefix, and `previously-shown`.
+Dutch ages with `NL-` and `NL:` prefixes produce one Kijkwijzer rating per
+distinct age under ADR 0153. Other rating entries keep their order and
+case-sensitive movie prefixes. Episode guide genres and ratings come from the show, matching
 ErsatzTV's own template convention. Channel elements emit the three-way
 `<display-name>` and reuse the M3U playlist's channel-logo fallback chain
 and checksummed `ChannelIdentifier.FromNumber` id, so `<channel id>`/
@@ -48,4 +50,9 @@ bumper playback or watermarks. See ADR 0058 and the channel-watch regression.
 Jellyfin/Emby sync retains movie genres, tags, actors, directors and writers.
 Artwork serving requires an exact persisted Artwork.Path after one URL
 decode, including literal percent escapes. See the changelog security fix.
+
+PR 315 review verified 16 selected ratings, scanner, graphics and playback
+cases in Nextest 13a91fdc. Mixed US prefixes and other rating entries
+survive Dutch age deduplication. Optional NFO discovery keeps the reader
+slot until stalled I/O finishes, including after a caller timeout.
 '''

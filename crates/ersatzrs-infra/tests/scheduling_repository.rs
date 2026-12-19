@@ -1285,9 +1285,17 @@ async fn scheduling_repository_expands_nested_smart_collection_queries_and_break
     assert!(cycle.is_empty());
 }
 
-fn assert_block_playlist_children(
+fn assert_block_deco_templates_and_playlists(
     reference_data: &ersatzrs_core::scheduling::SchedulingReferenceData,
 ) {
+    // Retain the alternate schedules so filler can resolve the deco at the gap.
+    assert_eq!(reference_data.block_template_schedules.len(), 2);
+    assert_eq!(
+        reference_data.block_template_schedules[0]
+            .deco_template_items
+            .len(),
+        1
+    );
     let children = &reference_data.playlist_items_by_key["deco-break-content:751"];
     assert_eq!(children.len(), 2);
     assert_eq!(
@@ -1363,12 +1371,17 @@ async fn scheduling_repository_loads_block_reference_data_from_sql() {
         vec![12, 13, 20]
     );
 
+    // Deco template item 771 (morning deco 760) inherits break content but
+    // overrides default filler: each purpose follows its own deco mode
+    // (upstream ab48118a), so break content stays with the playout deco 750
+    // while default filler (and its history deco id) comes from 760.
     let deco = block.deco.as_ref().unwrap();
-    assert_eq!(deco.id, 750);
+    assert_eq!(deco.id, 760);
     assert_eq!(
         deco.default_filler_content.as_deref(),
-        Some("deco-default-filler:750")
+        Some("deco-default-filler:760")
     );
+    assert!(deco.default_filler_trim_to_fit);
     assert_eq!(
         deco.default_filler_collection_key
             .as_ref()
@@ -1377,7 +1390,7 @@ async fn scheduling_repository_loads_block_reference_data_from_sql() {
     );
     assert_eq!(deco.break_content.len(), 1);
     assert_eq!(deco.break_content[0].content, "deco-break-content:751");
-    assert_block_playlist_children(&reference_data);
+    assert_block_deco_templates_and_playlists(&reference_data);
     assert_eq!(
         reference_data
             .media_by_key

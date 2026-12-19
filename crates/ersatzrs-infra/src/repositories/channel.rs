@@ -242,60 +242,13 @@ impl ChannelRepository for SqliteChannelRepository {
             ]));
         }
 
-        let group = normalized.group.trim();
-        let show_in_epg = normalized.is_enabled && normalized.show_in_epg;
-        let sort_number = normalized.number.parse::<f64>().unwrap_or(0.0);
-        let playout_offset = normalized.playout_offset.map(encode_signed_duration);
-
         let id = if normalized.id == 0 {
-            let result = sqlx::query(
-                r#"INSERT INTO "Channel" (
-                    "UniqueId", "Number", "SortNumber", "Name", "Group", "Categories",
-                    "FFmpegProfileId", "SlugSeconds", "WatermarkId", "FallbackFillerId",
-                    "StreamingEngine", "NextEngineTextSubtitleMode", "StreamingMode", "StreamSelectorMode", "StreamSelector",
-                    "PreferredAudioLanguageCode", "PreferredAudioTitle",
-                    "PreferredSubtitleLanguageCode", "SubtitleMode",
-                    "MusicVideoCreditsMode", "MusicVideoCreditsTemplate",
-                    "SongVideoMode", "PlayoutSource", "PlayoutMode", "MirrorSourceChannelId",
-                    "PlayoutOffset", "TranscodeMode", "IdleBehavior", "IsEnabled", "ShowInEpg", "TeletextEnabled", "XmltvBlockNames"
-                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
-            )
-            .bind(uuid.to_string())
-            .bind(&normalized.number)
-            .bind(sort_number)
-            .bind(&normalized.name)
-            .bind(group)
-            .bind(&normalized.categories)
-            .bind(normalized.ffmpeg_profile_id)
-            .bind(normalized.slug_seconds)
-            .bind(normalized.watermark_id)
-            .bind(normalized.fallback_filler_id)
-            .bind(normalized.streaming_engine)
-            .bind(normalized.next_engine_text_subtitle_mode)
-            .bind(normalized.streaming_mode)
-            .bind(normalized.stream_selector_mode)
-            .bind(&normalized.stream_selector)
-            .bind(&normalized.preferred_audio_language_code)
-            .bind(&normalized.preferred_audio_title)
-            .bind(&normalized.preferred_subtitle_language_code)
-            .bind(normalized.subtitle_mode)
-            .bind(normalized.music_video_credits_mode)
-            .bind(&normalized.music_video_credits_template)
-            .bind(normalized.song_video_mode)
-            .bind(normalized.playout_source)
-            .bind(normalized.playout_mode)
-            .bind(normalized.mirror_source_channel_id)
-            .bind(playout_offset)
-            .bind(normalized.transcode_mode)
-            .bind(normalized.idle_behavior)
-            .bind(normalized.is_enabled)
-            .bind(show_in_epg)
-            .bind(normalized.teletext_enabled.unwrap_or(false))
-            .bind(normalized.xmltv_block_names.unwrap_or(false))
-            .execute(&mut *tx)
-            .await.repository()?;
-            crate::db::last_insert_id(result)
+            insert_new_channel(&mut tx, &normalized, uuid).await?
         } else {
+            let group = normalized.group.trim();
+            let show_in_epg = normalized.is_enabled && normalized.show_in_epg;
+            let sort_number = normalized.number.parse::<f64>().unwrap_or(0.0);
+            let playout_offset = normalized.playout_offset.map(encode_signed_duration);
             sqlx::query(
                 r#"UPDATE "Channel" SET
                     "Number" = ?, "SortNumber" = ?, "Name" = ?, "Group" = ?,
@@ -1233,7 +1186,7 @@ async fn load_editor_options(pool: &Pool<crate::db::Db>) -> Result<ChannelEditor
         language_codes: load_language_codes(pool).await?,
         stream_selectors: crate::file_system_layout::list_channel_stream_selectors().await,
         music_video_credit_templates: list_music_video_credit_template_names().await?,
-        default_ffmpeg_profile_id: load_default_ffmpeg_profile_id(pool).await?,
+        default_ffmpeg_profile_id: load_default_ffmpeg_profile_id(&mut *pool.acquire().await.repository()?).await?,
     })
 }
 
@@ -1340,11 +1293,11 @@ async fn load_language_codes(pool: &Pool<crate::db::Db>) -> Result<Vec<ChannelSe
     Ok(options)
 }
 
-async fn load_default_ffmpeg_profile_id(pool: &Pool<crate::db::Db>) -> Result<EntityId> {
+async fn load_default_ffmpeg_profile_id(conn: &mut sqlx::SqliteConnection) -> Result<EntityId> {
     let configured = sqlx::query_scalar::<_, Option<String>>(
         r#"SELECT "Value" FROM "ConfigElement" WHERE "Key" = 'ffmpeg.default_profile_id'"#,
     )
-    .fetch_optional(pool)
+    .fetch_optional(&mut *conn)
     .await
     .repository()?
     .flatten()
@@ -1358,14 +1311,16 @@ async fn load_default_ffmpeg_profile_id(pool: &Pool<crate::db::Db>) -> Result<En
     Ok(sqlx::query_scalar::<_, Option<EntityId>>(
         r#"SELECT "Id" FROM "FFmpegProfile" ORDER BY "Id" LIMIT 1"#,
     )
-    .fetch_optional(pool)
+    .fetch_optional(&mut *conn)
     .await
     .repository()?
     .flatten()
     .unwrap_or_default())
 }
 
-async fn next_channel_number(pool: &Pool<crate::db::Db>) -> Result<String> {
+async fn next_channel_number<'e>(
+    pool: impl sqlx::Executor<'e, Database = crate::db::Db>,
+) -> Result<String> {
     let rows = sqlx::query(r#"SELECT "Number" FROM "Channel""#)
         .fetch_all(pool)
         .await
@@ -1383,7 +1338,7 @@ async fn next_channel_number(pool: &Pool<crate::db::Db>) -> Result<String> {
         })
         .max()
         .unwrap_or_default();
-    Ok((max_number + 1).to_string())
+    Ok((i128::from(max_number) + 1).to_string())
 }
 
 fn validate_editor_streaming_engine(
@@ -1593,6 +1548,87 @@ async fn count_id(pool: &Pool<crate::db::Db>, table: &str, id: EntityId) -> Resu
         .fetch_one(pool)
         .await
         .repository()
+}
+
+/// Allocate from the same editor defaults under the caller's SQLite write lock.
+/// The reviewed package supplies only the name and a host-generated logo.
+pub(crate) async fn insert_package_channel(
+    tx: &mut sqlx::Transaction<'_, crate::db::Db>,
+    name: &str,
+    logo_file: &str,
+    now: &str,
+) -> Result<EntityId> {
+    let profile = load_default_ffmpeg_profile_id(tx).await?;
+    let number = next_channel_number(&mut **tx).await?;
+    let mut form = ChannelEditorForm::new_defaults(profile, number);
+    form.name = name.to_owned();
+    form.logo = ChannelLogoForm {
+        path: Some(logo_file.to_owned()),
+        content_type: Some("image/png".to_owned()),
+    };
+    form.is_enabled = false;
+    let normalized = normalize_editor_form(form, tx).await?;
+    let id = insert_new_channel(tx, &normalized, Uuid::new_v4()).await?;
+    replace_logo_artwork(tx, id, &normalized, now).await?;
+    Ok(id)
+}
+
+async fn insert_new_channel(
+    tx: &mut sqlx::Transaction<'_, crate::db::Db>,
+    normalized: &ChannelEditorForm,
+    uuid: Uuid,
+) -> Result<EntityId> {
+    let group = normalized.group.trim();
+    let show_in_epg = normalized.is_enabled && normalized.show_in_epg;
+    let sort_number = normalized.number.parse::<f64>().unwrap_or(0.0);
+    let playout_offset = normalized.playout_offset.map(encode_signed_duration);
+    let result = sqlx::query(
+        r#"INSERT INTO "Channel" (
+            "UniqueId", "Number", "SortNumber", "Name", "Group", "Categories",
+            "FFmpegProfileId", "SlugSeconds", "WatermarkId", "FallbackFillerId",
+            "StreamingEngine", "NextEngineTextSubtitleMode", "StreamingMode", "StreamSelectorMode", "StreamSelector",
+            "PreferredAudioLanguageCode", "PreferredAudioTitle",
+            "PreferredSubtitleLanguageCode", "SubtitleMode",
+            "MusicVideoCreditsMode", "MusicVideoCreditsTemplate",
+            "SongVideoMode", "PlayoutSource", "PlayoutMode", "MirrorSourceChannelId",
+            "PlayoutOffset", "TranscodeMode", "IdleBehavior", "IsEnabled", "ShowInEpg", "TeletextEnabled", "XmltvBlockNames"
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+    )
+    .bind(uuid.to_string())
+    .bind(&normalized.number)
+    .bind(sort_number)
+    .bind(&normalized.name)
+    .bind(group)
+    .bind(&normalized.categories)
+    .bind(normalized.ffmpeg_profile_id)
+    .bind(normalized.slug_seconds)
+    .bind(normalized.watermark_id)
+    .bind(normalized.fallback_filler_id)
+    .bind(normalized.streaming_engine)
+    .bind(normalized.next_engine_text_subtitle_mode)
+    .bind(normalized.streaming_mode)
+    .bind(normalized.stream_selector_mode)
+    .bind(&normalized.stream_selector)
+    .bind(&normalized.preferred_audio_language_code)
+    .bind(&normalized.preferred_audio_title)
+    .bind(&normalized.preferred_subtitle_language_code)
+    .bind(normalized.subtitle_mode)
+    .bind(normalized.music_video_credits_mode)
+    .bind(&normalized.music_video_credits_template)
+    .bind(normalized.song_video_mode)
+    .bind(normalized.playout_source)
+    .bind(normalized.playout_mode)
+    .bind(normalized.mirror_source_channel_id)
+    .bind(playout_offset)
+    .bind(normalized.transcode_mode)
+    .bind(normalized.idle_behavior)
+    .bind(normalized.is_enabled)
+    .bind(show_in_epg)
+    .bind(normalized.teletext_enabled.unwrap_or(false))
+    .bind(normalized.xmltv_block_names.unwrap_or(false))
+    .execute(&mut **tx)
+    .await.repository()?;
+    Ok(crate::db::last_insert_id(result))
 }
 
 async fn normalize_editor_form(

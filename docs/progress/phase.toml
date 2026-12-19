@@ -1,10 +1,69 @@
 # Current program-level state. Feature/debt details live in parity/*.toml and
 # fine-grained execution state lives in milestones.toml.
 
-current_phase = 'Post-Phase 10 — Official add-on distribution and Sources UX'
-current_focus = 'OAD closed at OAD-03. OAD-04 was withdrawn by the maintainer on 2026-12-02.'
+current_phase = 'Phase 11 — Channel Packages'
+current_focus = 'P11H — Qualify the integrated 1.6.0 release candidate before publication.'
 
 summary = '''
+2026-12-19 — PRs 320, 319 and 315 merged after successful required
+checks. PR 321 closed as a duplicate. PR 302 prepares 1.6.0 with
+Channel Packages, block scheduling fixes and NFO graphics. See p11h
+for qualification and p11i for the authorized stable release.
+
+2026-12-19 — P11H superseded f4a17ff45 for two qualification defects.
+The Linux x64 archive passed all 18 browser cases on both v2.0.10
+and 2.1.0. The Windows ZIP passed both native Chrome import cases.
+Windows qualification failed at shutdown under Git Bash. The local
+correction passed all five shutdowns on the same archive. Linux x64
+and the ARM64 image passed. The ARM64 archive required a separate
+Ubuntu 24.04 environment under QEMU and passed there locally. See p11h.
+
+2026-12-19 — PR 318 merged Channel Packages as f4a17ff45. Full PR
+run 50482464207 passed on c2efa4eb0 with 7,592 selected Rust tests,
+both Next smokes and 928 browser cases across Chromium and Firefox.
+The merge matched the tested tree. Main CI 50506580619 passed. See
+p11g for the dense schedule fix, test corrections and evidence.
+
+2026-12-18 — P11G closed all four pre-integration findings. Stable
+provider IDs accept changed URLs and metadata. Corrected ZIPs can recover
+failed first builds. Repeated clips retain separate track choices and
+rejected replacements keep approved bundled retries available. See p11g
+for 130 focused tests, 18 browser cases, 2,117 web tests and all 93
+transport checks with managed ErsatzRS-ffmpeg 2.1.0. The independent
+local n9.0-20260805 build missed the legacy delivery threshold.
+
+2026-12-18 — Phase 11 is an ErsatzRS extension. ADR 0152 records the
+approved v1 contract, including bundled and HTTPS feeds, explicit import
+confirmation, non-destructive refresh and separate unresolved items.
+P11A through P11G are complete on Linux x64. The publisher validator and
+confirmed import support bundled and HTTPS feeds. After confirmation,
+enabled providers supply ordered programming through managed scans.
+Chromium and Firefox verified served IPTV decoding before and after restart
+with a local provider, including a skipped source and linked Health warning.
+HTTPS transport was verified separately. P11E adds reviewed programming
+replacement, manual or daily HTTPS refresh, retained missing slots and
+confirmed detach. Chromium and Firefox verified restart, failure recovery
+and independent deletion. Daily refresh is off by default. Classic
+timeline publication follows the atomic playlist and package update.
+P11F closed channel-package-feed-import. Channels shows three availability
+groups, individual problems and revision-checked retry. Both browser
+modes passed, including Health recovery. Served hybrid MPEG-TS verified
+Dutch alternate audio and external French subtitles with a local provider.
+Web parity passed all 2,116 selected tests. See p11f for proof boundaries.
+
+PR 317 integrated reliability-parity-01 as 374b9c3e1. Heavy PR run
+50275606653 passed on 54513d9de with 4383 general, 2592 teletext and
+544 Next tests, both Next smokes and 910 browser cases. The merge tree
+matched the tested tree. Main CI 50306730839 passed.
+
+2026-12-18 — reliability-parity-01 records the Linux x64 evidence for
+Next diagnostics and international tracks, add-on configuration upgrades,
+YAML chapter breaks, jukebox graphics and custom teletext pages. The seven
+resolved IDs are in parity-debt-archive.toml. At this checkpoint the count
+of unresolved parity entries fell from 29 to 22, including deferred work.
+The supported-provider test
+remains open. OAD closed at OAD-03 and OAD-04 remains withdrawn.
+
 The five original Phase 10 milestones are Complete under ADR 0141. The native and Next
 public playback trials verified one reservation and one completed request after
 restart. Milestone p10b-02 owns phase closeout and p10a-03 owns qualification
@@ -102,6 +161,24 @@ backup, rollback, quarantine and expanded administration, not defers them.
 '''
 
 next_steps = '''
+Merge PR 302 after passing checks. Complete the local gates, full CI
+and package qualification on the final main SHA. Tag and publish 1.6.0
+through the draft and archive verification procedure in p11i.
+Preserve the ADR 0100 limits on embedded text subtitles.
+Keep the independent CI milestone, platform deferrals and experimental
+Level 2.5 boundary. ADR 0151 is proposed. For the remaining explicit legacy
+TS handoff, use only a supported provider with two bounded items. ADR 0092
+withdraws the original service. See mpeg-ts-channel-streaming for the gap.
+'''
+
+# Preserved historical handoffs; excluded from progress next.
+handoff_history = '''
+Channel Packages is the next user-facing expansion. Its scope is separate
+from the completed Linux x64 reliability work in reliability-parity-01.
+
+Earlier handoffs and the historical November debt inventory follow.
+Use the active feature records for current debt.
+
 P10B-05 is complete on Linux x64. Direct MPEG-TS, native HLS and qualified
 Next HLS verified the first eligible change and a protected intervening clip
 for two viewers, including pruned history, restart, refresh and receipt timing.
@@ -563,10 +640,7 @@ their recorded capability/new applicable maintainer task. Do not start Phase10 o
 invent substitute work. NativeARM is assumed from build/package/QEMU, not verified
 hardware operation. Keep2.5 experimental/optionalCI and QTM optional/upstream wait.
 No DVBViewer/new client hunt. Reopen only for a concrete evidenced regression.
-'''
 
-# Preserved historical handoffs; excluded from progress next.
-handoff_history = '''
 F5 retained provider input component now joins dedicated configurable20/8/2GiB
 shared storage, full authenticated source acquisition, exact native/track/audio
 qualification and occurrence-bound seekable AV from the same caption bytes.
