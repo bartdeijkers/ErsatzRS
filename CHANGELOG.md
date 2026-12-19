@@ -28,6 +28,7 @@ release section when tagging a release.
 
 ### Fixed
 
+- Block playouts no longer apply a deco template item before its start time, and break content now follows the deco's break content mode instead of its default filler mode. A disabled break content mode no longer suppresses that deco's default filler.
 - Running `ersatzrs-web --version` or `-V` prints the package version and exits before opening a profile, migrating the database or starting background work.
 - Add-on lists can adopt compatible option updates when saved or prepared. Existing list and item overrides survive, published revisions retain their original definitions, and Health flags incompatible changes.
 - Sequential YAML Count and All instructions can insert mid-roll sequences at selected chapter boundaries. The programme resumes at the source offset with its audio and subtitle choices intact.

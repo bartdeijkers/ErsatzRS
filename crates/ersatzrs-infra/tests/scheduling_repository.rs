@@ -1363,12 +1363,17 @@ async fn scheduling_repository_loads_block_reference_data_from_sql() {
         vec![12, 13, 20]
     );
 
+    // Deco template item 771 (morning deco 760) inherits break content but
+    // overrides default filler: each purpose follows its own deco mode
+    // (upstream ab48118a), so break content stays with the playout deco 750
+    // while default filler (and its history deco id) comes from 760.
     let deco = block.deco.as_ref().unwrap();
-    assert_eq!(deco.id, 750);
+    assert_eq!(deco.id, 760);
     assert_eq!(
         deco.default_filler_content.as_deref(),
-        Some("deco-default-filler:750")
+        Some("deco-default-filler:760")
     );
+    assert!(deco.default_filler_trim_to_fit);
     assert_eq!(
         deco.default_filler_collection_key
             .as_ref()

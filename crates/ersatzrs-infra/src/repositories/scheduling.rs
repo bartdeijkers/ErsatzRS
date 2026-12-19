@@ -3583,7 +3583,7 @@ impl SqliteSchedulingContentRepository {
         media_by_key: &mut BTreeMap<String, Vec<SchedulingMediaItem>>,
     ) -> Result<Option<EffectiveDeco>> {
         let row = sqlx::query(
-            r#"SELECT "BreakContentMode", "DefaultFillerCollectionType", "DefaultFillerCollectionId",
+            r#"SELECT "DefaultFillerCollectionType", "DefaultFillerCollectionId",
                     "DefaultFillerMediaItemId", "DefaultFillerMultiCollectionId",
                     "DefaultFillerSmartCollectionId", "DefaultFillerTrimToFit"
              FROM "Deco"
@@ -3591,12 +3591,13 @@ impl SqliteSchedulingContentRepository {
         )
         .bind(deco_id)
         .fetch_one(&self.0)
-        .await.repository()?;
-        let mode: DecoMode = decode_enum_column("deco mode", &row, "BreakContentMode")?;
-        if mode == DecoMode::Disable {
-            return Ok(None);
-        }
+        .await
+        .repository()?;
 
+        // Upstream BlockPlayoutFillerBuilder (ab48118a) applies each deco mode
+        // only to its own purpose; the editor clears break content and default
+        // filler fields whose mode is not Override, so a disabled break-content
+        // mode must not also suppress this deco's default filler.
         let rows = sqlx::query(
             r#"SELECT *
              FROM "DecoBreakContent"
@@ -3643,7 +3644,8 @@ impl SqliteSchedulingContentRepository {
         media_by_key: &mut BTreeMap<String, Vec<SchedulingMediaItem>>,
     ) -> Result<Vec<EffectiveDecoTemplateItem>> {
         let rows = sqlx::query(
-            r#"SELECT "dti"."StartTime", "dti"."EndTime", "dti"."DecoId", "d"."BreakContentMode"
+            r#"SELECT "dti"."StartTime", "dti"."EndTime", "dti"."DecoId", "d"."BreakContentMode",
+                    "d"."DefaultFillerMode"
              FROM "DecoTemplateItem" AS "dti"
              JOIN "Deco" AS "d" ON "d"."Id" = "dti"."DecoId"
              WHERE "dti"."DecoTemplateId" = ?
@@ -3657,20 +3659,32 @@ impl SqliteSchedulingContentRepository {
         let mut result = Vec::with_capacity(rows.len());
         for row in rows {
             let deco_id = row.try_get::<EntityId, _>("DecoId").repository()?;
-            let mode: DecoMode = decode_enum_column(
+            let break_content_mode: DecoMode = decode_enum_column(
                 "deco template item BreakContentMode",
                 &row,
                 "BreakContentMode",
             )?;
-            let selection = match mode {
+            let default_filler_mode: DecoMode = decode_enum_column(
+                "deco template item DefaultFillerMode",
+                &row,
+                "DefaultFillerMode",
+            )?;
+            let item_deco = if break_content_mode == DecoMode::Override
+                || default_filler_mode == DecoMode::Override
+            {
+                self.effective_deco(deco_id, media_by_key)
+                    .await?
+                    .map(Box::new)
+            } else {
+                None
+            };
+            let selection = |mode: DecoMode| match mode {
                 DecoMode::Inherit => EffectiveDecoSelection::Inherit,
-                DecoMode::Override => EffectiveDecoSelection::Override(
-                    self.effective_deco(deco_id, media_by_key)
-                        .await?
-                        .map(Box::new),
-                ),
+                DecoMode::Override => EffectiveDecoSelection::Override(item_deco.clone()),
                 DecoMode::Disable | DecoMode::Merge => EffectiveDecoSelection::Disable,
             };
+            let break_content = selection(break_content_mode);
+            let default_filler = selection(default_filler_mode);
             result.push(EffectiveDecoTemplateItem {
                 start_time: decode_time_of_day_text(
                     "deco template item StartTime",
@@ -3680,7 +3694,8 @@ impl SqliteSchedulingContentRepository {
                     "deco template item EndTime",
                     &row.try_get::<String, _>("EndTime").repository()?,
                 )?,
-                selection,
+                break_content,
+                default_filler,
             });
         }
 
