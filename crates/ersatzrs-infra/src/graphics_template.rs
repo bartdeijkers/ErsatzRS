@@ -10,6 +10,8 @@ use crate::repositories::SqlxResultExt as _;
 
 #[path = "graphics_template_external.rs"]
 mod external;
+#[path = "graphics_nfo.rs"]
+mod nfo;
 pub(crate) use external::media as external_media;
 
 use std::collections::BTreeMap;
@@ -87,6 +89,9 @@ pub async fn graphics_template_variables(
     programme_variables(pool, context, &mut root).await?;
     if let Some(overrides) = parse_variable_overrides(per_item_variables)? {
         merge_object(&mut root, overrides);
+    }
+    if let GraphicsMedia::Persisted(id) = context.media {
+        root.extend(nfo::load(pool, id, &context.media_path).await?);
     }
     if let Some(base) = root.get("JukeboxPublicBaseUrl").and_then(Value::as_str) {
         let url = crate::jukebox_viewer::public_request_url(base, context.channel_id);
@@ -339,6 +344,12 @@ async fn load_media_item_template_data(
                   COALESCE(mm."Plot", em."Plot", mvm."Plot", ovm."Plot") AS "Plot",
                   COALESCE(mm."ReleaseDate", em."ReleaseDate", mvm."ReleaseDate", ovm."ReleaseDate") AS "ReleaseDate",
                   mm."ContentRating" AS "ContentRating",
+                  em."ContentRating" AS "EpisodeContentRating",
+                  (SELECT json_group_array(t."Name") FROM "Tag" t
+                   WHERE (t."MovieMetadataId" = mm."Id"
+                       OR t."EpisodeMetadataId" = em."Id"
+                       OR t."ShowMetadataId" = smd."Id")
+                     AND t."Name" LIKE 'Kijkwijzer:%') AS "KijkwijzerTags",
                   smd."Title" AS "ShowTitle",
                   smd."Year" AS "ShowYear",
                   smd."ContentRating" AS "ShowContentRating",
@@ -385,8 +396,52 @@ async fn load_media_item_template_data(
     Ok(Some(media_item_template_data_from_row(&row)?))
 }
 
+fn kijkwijzer_classification(row: &DbRow) -> Result<String> {
+    let mut age = None;
+    for column in ["ContentRating", "EpisodeContentRating", "ShowContentRating"] {
+        if let Some(rating) = row.try_get::<Option<&str>, _>(column).repository()? {
+            age = rating
+                .split('/')
+                .find_map(ersatzrs_core::metadata_facets::kijkwijzer_age);
+            if age.is_some() {
+                break;
+            }
+        }
+    }
+    let Some(age) = age else {
+        return Ok(String::new());
+    };
+    let tags: Vec<String> = serde_json::from_str(row.try_get("KijkwijzerTags").repository()?)
+        .map_err(|error| RepositoryError::Decode {
+            kind: "Kijkwijzer tags",
+            value: error.to_string(),
+        })?;
+    let mut words = vec![age];
+    for name in [
+        "geweld",
+        "angst",
+        "seks",
+        "grof",
+        "discriminatie",
+        "drugs",
+        "gevaarlijk",
+    ] {
+        if tags.iter().any(|tag| {
+            tag.split_once(':')
+                .is_some_and(|(_, value)| value.trim().eq_ignore_ascii_case(name))
+        }) {
+            words.push(name);
+        }
+    }
+    Ok(words.join(" "))
+}
+
 fn media_item_template_data_from_row(row: &DbRow) -> Result<Map<String, Value>> {
     let mut result = Map::new();
+    result.insert(
+        "MediaItem_Kijkwijzer".into(),
+        Value::String(kijkwijzer_classification(row)?),
+    );
     insert_optional_string(
         &mut result,
         "MediaItem_Title",

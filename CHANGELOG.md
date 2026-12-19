@@ -21,6 +21,13 @@ release section when tagging a release.
 - Health checks the encoder selected by each enabled Next channel. It reports when a device, format or bit depth calls for software encoding, and flags incomplete checks without exposing worker logs.
 - Custom teletext pages inherit uploaded colour and index links on each subpage. Channel overrides and disabled keys take precedence. The editor uses the broadcast engine to preview base rows when available. T42 and HTT uploads keep X/26 and X/28 packets, and EP1 uploads keep X/26. Stored enhancement packets do not enable enhanced broadcasting.
 
+- Graphics templates and Lua scripts can read local NFO files directly in
+  preview and playback. `Nfo`, `SeasonNfo` and `ShowNfo` expose nested fields,
+  repeated tags, attributes and the complete XML without a rescan or generated
+  catalogue. `MediaItem_Kijkwijzer` summarises scanned NFO or Jellyfin metadata. Use
+  `<mpaa>NL-16</mpaa>` or `<mpaa>NL:16</mpaa>` and individual tags such as
+  `<tag>Kijkwijzer:angst</tag>`. XMLTV recognises both age formats and
+  emits each Dutch age once.
 - The optional **Setting up ErsatzRS** wizard on Home lets you choose a language, add and scan multiple local libraries, or connect Emby, Jellyfin and Plex. You can pause and resume setup or start it manually. It also guides you through reconnecting media sources, importing compatible ErsatzTV graphics and restoring backups offline.
 - Choose a local profile folder during setup, including a portable path next to the server executable. Reuse an existing profile or confirm replacement with a new one. Switching and replacement take effect at restart, with a backup retained on replacement. Explicit startup settings keep the profile location fixed.
 - Manage jukebox clips in a searchable, paginated list. Select rows and drag them together, insert at a three-digit code or swap only the destination clips. Review changes, undo them or save the whole edit at once. Spreadsheet moves and native forms remain available. Separate views show publication changes, repeat intervals, channel settings and viewer requests.

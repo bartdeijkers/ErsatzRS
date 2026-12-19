@@ -15,6 +15,58 @@ schedule YAML/scripted graphics joins. VGS templates are rendered without XML
 escaping because drawvg expects script tokens. ASS templates are also rendered
 raw so libass override tags and dialogue text remain intact.
 
+## Read local NFO files
+
+Preview and playback read the selected local media file's NFO when preparing
+graphics. Edit the file and start a new preview or graphics session to pick
+up changes. A library rescan is unnecessary. The same-basename file takes
+precedence over a movie folder's `movie.nfo`. Episodes can also access
+`SeasonNfo` (adjacent `season.nfo`) and `ShowNfo` (nearest `tvshow.nfo`
+within the registered library).
+
+| Value | Template | Lua |
+|---|---|---|
+| Title | `{{ Nfo.fields.title[0].text }}` | `variables.Nfo.fields.title[1].text` |
+| Second tag | `{{ Nfo.fields.tag[1].text }}` | `variables.Nfo.fields.tag[2].text` |
+| First actor | `{{ Nfo.fields.actor[0].fields.name[0].text }}` | `variables.Nfo.fields.actor[1].fields.name[1].text` |
+| Rating source | `{{ Nfo.fields.rating[0].attributes.name }}` | `variables.Nfo.fields.rating[1].attributes.name` |
+
+Each node has a case-sensitive `name`, direct `text`, `attributes` and
+`fields`. Each field is a list, even for one occurrence. Custom elements
+work the same way. Use `Nfo.xml` for the complete decoded XML including
+comments and mixed content in source order. For multi-episode files,
+`Nfo` selects the matching episode and `Nfo.additional` holds the other roots.
+
+Use `{{ Nfo.fields.title[0].text | default("", true) }}` for optional data.
+Lua receives data through `variables` or templated arguments. Keep NFO
+placeholders out of the executable script and its path. For example, collect
+every Kijkwijzer tag in a script with
+
+```lua
+local fields = variables.Nfo and variables.Nfo.fields or {}
+local warnings = {}
+for _, tag in ipairs(fields.tag or {}) do
+    local warning = tag.text:match("^Kijkwijzer:(.+)$")
+    if warning then warnings[#warnings + 1] = warning end
+end
+```
+
+Documents are optional. Missing, inaccessible or invalid files and DTDs
+are skipped. Each file is limited to 512 KiB, 24 levels and 4,096 elements
+and attributes combined. Discovery waits up to two seconds. If all four
+readers are busy the render proceeds without sidecar data. Scripts retain
+their sandbox and cannot request arbitrary paths.
+
+## Scanned metadata
+
+Use `{{ MediaItem_Kijkwijzer }}` in templates or
+`variables.MediaItem_Kijkwijzer` in Lua. After a library scan, a movie with
+`<mpaa>NL-16</mpaa>` and the tags `Kijkwijzer:angst` and `Kijkwijzer:grof`
+returns `16 angst grof`. The spelling `NL:16` works too. Episodes inherit
+the series age when they lack a Dutch rating. An empty value means there
+is no recognised Dutch age. See [ADR 0153](../../docs/adr/0153-kijkwijzer-nfo-graphics.md)
+for the supported pictograms and their order.
+
 `MediaItem_SeekSeconds` is the numeric source position at rendering or preview
 join, including the item's InPoint. `MediaItem_StreamSeek.TotalSeconds` retains the duration-shaped
 version of the same value. A troubleshooting media seek also moves
