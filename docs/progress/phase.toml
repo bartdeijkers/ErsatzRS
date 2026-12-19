@@ -2,9 +2,14 @@
 # fine-grained execution state lives in milestones.toml.
 
 current_phase = 'Phase 11 — Channel Packages'
-current_focus = 'P11H — Integrate the release fixes and features, then qualify 1.6.0 on the final main commit.'
+current_focus = 'P11H — Qualify the integrated 1.6.0 release candidate before publication.'
 
 summary = '''
+2026-12-19 — PRs 320, 319 and 315 merged after successful required
+checks. PR 321 closed as a duplicate. PR 302 prepares 1.6.0 with
+Channel Packages, block scheduling fixes and NFO graphics. See p11h
+for qualification and p11i for the authorized stable release.
+
 2026-12-19 — P11H superseded f4a17ff45 for two qualification defects.
 The Linux x64 archive passed all 18 browser cases on both v2.0.10
 and 2.1.0. The Windows ZIP passed both native Chrome import cases.
@@ -156,10 +161,9 @@ backup, rollback, quarantine and expanded administration, not defers them.
 '''
 
 next_steps = '''
-Consolidate PR 321 into 320. Integrate 320, 319 and 315 with passing
-checks, then refresh 302 for 1.6.0. Run the required local gates, full CI
+Merge PR 302 after passing checks. Complete the local gates, full CI
 and package qualification on the final main SHA. Tag and publish 1.6.0
-only after the applicable gates pass. P11A–G remain integrated.
+through the draft and archive verification procedure in p11i.
 Preserve the ADR 0100 limits on embedded text subtitles.
 Keep the independent CI milestone, platform deferrals and experimental
 Level 2.5 boundary. ADR 0151 is proposed. For the remaining explicit legacy

@@ -63,6 +63,6 @@ regression, upgrade limits and managed runtime evidence.
 PR 318 merged P11A–G into main as f4a17ff45. Full PR and post-merge
 CI passed. See p11g for the verified tree, run links and scope.
 P11H verified 18 browser cases on the Linux x64 archive with each of
-two FFmpeg versions and both Windows import cases. The candidate needs
-new release evidence after correcting the qualification tools.
+two FFmpeg versions and both Windows import cases. The corrected package
+checks merged in PR 320. See p11h and p11i for the 1.6.0 gates.
 '''

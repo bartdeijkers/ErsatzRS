@@ -13,9 +13,11 @@ release section when tagging a release.
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-20
+
 ### Added
 
-- **Channels** can [import a channel package](docs/how-to/import-channel-package.md) after review. The server uses enabled providers to programme bundled or HTTPS feeds in order, then enables the channel after a successful playout build. Health reports missing artwork and programming problems. Publishers can validate packages offline with `ersatzrs-channel-validator`.
+- **Channels** can [import a channel package](docs/how-to/import-channel-package.md) after review. The server uses enabled providers to programme bundled or HTTPS feeds in order, then enables the channel after a successful playout build. Health reports missing artwork and programming problems. Publishers can build `ersatzrs-channel-validator` from source to validate packages offline.
 - **Manage packages** lets you replace programming after review, refresh HTTPS feeds manually or daily, and detach a package while keeping the channel and media. Returning programmes retain their local track preferences.
 - **Channel programming** shows which programmes a provider can play, which it cannot play and which still need checking. Review a problem in your admin language and [retry one programme](docs/how-to/import-channel-package.md#find-and-retry-a-programme) after fixing the provider.
 - Health checks the encoder selected by each enabled Next channel. It reports when a device, format or bit depth calls for software encoding, and flags incomplete checks without exposing worker logs.
@@ -117,6 +119,7 @@ release section when tagging a release.
   MPEG-TS wrapper and the built-in MPEG-TS scripts keep segment timestamps
   (`+igndts` removed), as ErsatzTV does. Unchanged copies of the previous
   built-in scripts are updated at startup.
+
 ### Changed
 
 - Updated Rust dependencies for scheduling, process management and validation,
@@ -162,10 +165,6 @@ release section when tagging a release.
 
 - Ready pull requests that require heavy checks build and test their revision in one workflow, including affected Next candidate packages.
 
-- The managed Next runtime is now `0.2.10-082ecb35-ersatzrs.2`: the same
-  ErsatzTV Next 0.2.10 source and corrections, rebuilt with Rust 1.100.1 and with
-  serde 1.0.230 and serde_json 1.0.157 (the earlier serde was yanked;
-  RUSTSEC-2026-0649, RUSTSEC-2026-0650).
 - The required Rust toolchain is now 1.100.1. `rust-toolchain.toml`, the
   workspace minimum Rust version, Clippy's MSRV, CI and release workflows and
   the Docker builders all use it, and so do the ErsatzTV Next source builds. Code was updated for the new Clippy
@@ -6939,7 +6938,8 @@ separate changelog section.
 - Web startup tracing, listen address handling, UTF-8 FFmpeg output validation,
   and FFmpeg version test coverage were tightened.
 
-[Unreleased]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.2.0...v1.3.0

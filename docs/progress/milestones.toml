@@ -44116,9 +44116,58 @@ Docker log cannot replace the original error or prevent cleanup. Eight
 Windows and six applicable Linux fixture tests passed. See PR 321 for
 the independent Windows and ARM64 trials on the same archives.
 
-The maintainer requested a single final qualification after integration
-of 320, 319, 315 and the updated 1.6.0 preparation in 302. A separate
-release is authorized after qualification. Remaining evidence for P11H:
-green PR integration, local closeout and full CI plus all four archives
-and three Linux images on the same final main commit.
+2026-12-19 — The maintainer selected a single final qualification
+after the scheduling, NFO and release preparation changes. Closed
+PR 321 as a duplicate after its useful diagnostic behavior was covered
+in PR 320. Each integration passed CI ok on its reviewed head.
+- PR 320 d744ae2a9, run 50533982249, merged as f525d722f.
+  Main run 50540907397 passed. The two package probe corrections and
+  bounded diagnostics leave application and production images unchanged.
+- PR 319 f23582620, run 50534607999, merged as ea8c5e635.
+  Main run 50545572398 passed. The original conflict with main had
+  already been resolved. Review corrected default filler selection at
+  the gap after a break or midnight. See block-scheduling.
+- PR 315 5939194c7, run 50536090498, merged as cf8dac6dc.
+  Changelog entries and both session histories survived the merge.
+  ADR 0153 avoids reusing 0151. Reader admission survives timeouts
+  and Dutch age normalization retains other XMLTV rating entries.
+  See drawvg-graphics-engine and xmltv-guide.
+
+ARMv7 archive 17328413678 from the superseded run had SHA-256
+71a1d1b300cc3fb6601cec1fa63893daf635318f35b055eb7941eb45447c5c20.
+The run stopped after archive retention, before the obsolete image
+check. A local probe on clean f4a17ff45 passed five clean shutdowns
+under Ubuntu 24.04 QEMU, including upgrade from 119 migrations, with
+v2.0.10. This verifies the replacement probe on the original archive.
+
+PR 302 incorporates all three integrations and Channel Packages in the
+1.6.0 changelog. Locked metadata confirms 14 workspace version changes
+and unchanged external dependencies. The add-on contract stays at 0.4.0.
+All six packaged manifests in the pinned official repository v0.15.0
+passed validation. The distribution keeps Next 0.2.11-b4bb136f-ersatzrs.1.
+Remaining evidence: green PR 302 integration, local closeout, full CI
+and all four archives plus three Linux images on the same final main SHA.
+'''
+
+[[milestone]]
+id = 'p11i'
+phase = 'Phase 11 — Channel Packages'
+title = 'Publish ErsatzRS 1.6.0 from the qualified commit'
+status = 'Not started'
+feature = 'channel-packages'
+depends_on = ['p11h']
+acceptance = '''
+After P11H passes, create the annotated v1.6.0 tag on the qualified
+commit. Follow RELEASING.md and docs/how-to/publish-release.md. Verify
+the release jobs, platform manifests for the versioned and latest images,
+the four exact draft archives, web bundle consistency and the packaged
+runtime and Channel Packages behavior. Check the draft hashes again
+before publication and compare published downloads with the accepted
+bytes. Verify the stable release and changelog notes. Preserve the ARM
+emulation boundary, macOS deferral and experimental Level 2.5 status.
+'''
+evidence = '''
+2026-12-19 — The maintainer authorized a stable 1.6.0 rollout after
+successful qualification. The tag starts image publication. Publish
+the GitHub draft only after accepting the release archives.
 '''
