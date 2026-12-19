@@ -53,7 +53,8 @@ end
 
 Documents are optional. Missing, inaccessible or invalid files and DTDs
 are skipped. Each file is limited to 512 KiB, 24 levels and 4,096 elements
-and attributes combined. Discovery has a two-second timeout. Scripts retain
+and attributes combined. Discovery waits up to two seconds. If all four
+readers are busy the render proceeds without sidecar data. Scripts retain
 their sandbox and cannot request arbitrary paths.
 
 ## Scanned metadata
@@ -63,7 +64,7 @@ Use `{{ MediaItem_Kijkwijzer }}` in templates or
 `<mpaa>NL-16</mpaa>` and the tags `Kijkwijzer:angst` and `Kijkwijzer:grof`
 returns `16 angst grof`. The spelling `NL:16` works too. Episodes inherit
 the series age when they lack a Dutch rating. An empty value means there
-is no recognised Dutch age. See [ADR 0151](../../docs/adr/0151-kijkwijzer-nfo-graphics.md)
+is no recognised Dutch age. See [ADR 0153](../../docs/adr/0153-kijkwijzer-nfo-graphics.md)
 for the supported pictograms and their order.
 
 `MediaItem_SeekSeconds` is the numeric source position at rendering or preview

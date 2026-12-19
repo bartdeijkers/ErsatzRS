@@ -2,10 +2,12 @@
 use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use quick_xml::{events::Event, Reader, XmlVersion};
 use serde::Serialize;
 use serde_json::{Map, Value};
+use tokio::sync::Semaphore;
 
 use crate::{db::DbPool, repositories::SqlxResultExt as _};
 use ersatzrs_core::repositories::Result;
@@ -14,6 +16,8 @@ use ersatzrs_core::repositories::Result;
 const MAX_BYTES: u64 = 512 * 1024;
 const MAX_NODES: usize = 4096;
 const MAX_DEPTH: usize = 24;
+const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(2);
+static READERS: Semaphore = Semaphore::const_new(4);
 
 #[derive(Default, Serialize)]
 struct Node {
@@ -215,16 +219,31 @@ pub(super) async fn load(pool: &DbPool, item: i64, media: &str) -> Result<Map<St
         return Ok(Map::new());
     };
     let path = PathBuf::from(media);
-    let task =
-        tokio::task::spawn_blocking(move || discover(Path::new(&root), &path, &kind, episode));
-    Ok(
-        tokio::time::timeout(std::time::Duration::from_secs(2), task)
-            .await
-            .ok()
-            .and_then(std::result::Result::ok)
-            .flatten()
-            .unwrap_or_default(),
-    )
+    Ok(discover_bounded(&READERS, move || {
+        discover(Path::new(&root), &path, &kind, episode)
+    })
+    .await)
+}
+
+async fn discover_bounded(
+    readers: &'static Semaphore,
+    read: impl FnOnce() -> Option<Map<String, Value>> + Send + 'static,
+) -> Map<String, Value> {
+    // A stalled filesystem call can outlive the caller's timeout or cancellation.
+    // Keep its slot until the blocking work ends and skip optional reads when full.
+    let Ok(permit) = readers.try_acquire() else {
+        return Map::new();
+    };
+    let task = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        read()
+    });
+    tokio::time::timeout(DISCOVERY_TIMEOUT, task)
+        .await
+        .ok()
+        .and_then(std::result::Result::ok)
+        .flatten()
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -325,6 +344,31 @@ mod tests {
         assert_eq!(data["SeasonNfo"]["name"], "season");
         let data = discover(&folder, &media, "episodedetails", Some(2)).unwrap();
         assert!(!data.contains_key("ShowNfo"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn graphics_nfo_timeout_keeps_the_reader_slot_until_io_finishes() {
+        static SLOT: Semaphore = Semaphore::const_new(1);
+        let sample = || Some(Map::from_iter([("Nfo".to_owned(), Value::Null)]));
+        let (started, ready) = tokio::sync::oneshot::channel();
+        let (release, stalled) = std::sync::mpsc::channel();
+        let first = tokio::spawn(discover_bounded(&SLOT, move || {
+            started.send(()).unwrap();
+            stalled.recv_timeout(Duration::from_secs(10)).unwrap();
+            sample()
+        }));
+
+        ready.await.unwrap();
+        tokio::time::advance(DISCOVERY_TIMEOUT + Duration::from_millis(1)).await;
+        assert!(first.await.unwrap().is_empty());
+        assert_eq!(SLOT.available_permits(), 0);
+        assert!(discover_bounded(&SLOT, sample).await.is_empty());
+
+        release.send(()).unwrap();
+        let _available = tokio::time::timeout(Duration::from_secs(1), SLOT.acquire())
+            .await
+            .unwrap()
+            .unwrap();
     }
 
     #[tokio::test]

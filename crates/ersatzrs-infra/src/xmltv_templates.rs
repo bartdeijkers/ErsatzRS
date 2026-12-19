@@ -194,9 +194,23 @@ pub fn split_ratings(
     let Some(raw) = raw else {
         return Vec::new();
     };
-    ersatzrs_core::metadata_facets::normalize_content_ratings([raw])
-        .into_iter()
-        .map(|segment| {
+    // Only collapse Dutch age aliases. In movie templates US:R and us:R
+    // have different meanings, so generic facet normalization would lose data.
+    let mut ages = Vec::new();
+    raw.split('/')
+        .map(str::trim)
+        .filter(|segment| !segment.is_empty())
+        .filter_map(|segment| {
+            if let Some(age) = ersatzrs_core::metadata_facets::kijkwijzer_age(segment) {
+                if ages.contains(&age) {
+                    return None;
+                }
+                ages.push(age);
+                return Some(RatingEntry {
+                    system: Some("Kijkwijzer".to_owned()),
+                    value: age.to_owned(),
+                });
+            }
             let is_us = if case_insensitive {
                 segment
                     .get(..3)
@@ -204,15 +218,10 @@ pub fn split_ratings(
             } else {
                 segment.starts_with("us:")
             };
-            if is_us {
+            Some(if is_us {
                 RatingEntry {
                     system: Some(system_name.to_owned()),
                     value: segment[3..].to_owned(),
-                }
-            } else if let Some(age) = ersatzrs_core::metadata_facets::kijkwijzer_age(&segment) {
-                RatingEntry {
-                    system: Some("Kijkwijzer".to_owned()),
-                    value: age.to_owned(),
                 }
             } else if segment
                 .get(..3)
@@ -225,9 +234,9 @@ pub fn split_ratings(
             } else {
                 RatingEntry {
                     system: None,
-                    value: segment,
+                    value: segment.to_owned(),
                 }
-            }
+            })
         })
         .collect()
 }
@@ -759,6 +768,24 @@ mod tests {
         assert_eq!(entries[0].value, "16");
         assert_eq!(entries[1].system.as_deref(), Some("MPAA"));
         assert_eq!(entries[2].value, "AL");
+    }
+
+    #[test]
+    fn split_ratings_preserves_non_dutch_entries_when_collapsing_kijkwijzer_ages() {
+        let entries = split_ratings(Some("US:R/NL-16/us:R/nl:16/de:12/de:12"), "MPAA", false);
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| (entry.system.as_deref(), entry.value.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (None, "US:R"),
+                (Some("Kijkwijzer"), "16"),
+                (Some("MPAA"), "R"),
+                (None, "de:12"),
+                (None, "de:12"),
+            ]
+        );
     }
 
     #[test]

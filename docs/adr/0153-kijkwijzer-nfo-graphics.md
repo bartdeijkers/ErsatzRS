@@ -1,4 +1,4 @@
-# ADR 0151: Read Kijkwijzer graphics from standard metadata
+# ADR 0153: Read Kijkwijzer graphics from standard metadata
 
 ## Status
 
@@ -22,7 +22,9 @@ confine discovery to the library, bound file size, depth, node count and
 waiting time, and reject DTDs. Expose `Nfo`, `SeasonNfo` and `ShowNfo` as
 data with repeated child lists, attributes, text and the decoded XML.
 Scripts keep their existing sandbox. See the [graphics examples](../../assets/graphics/README.md)
-for the lookup rules and limits.
+for the lookup rules and limits. Four optional discovery jobs can run
+at once. A timed-out job holds its slot until the filesystem call finishes,
+so a stalled library cannot exhaust the shared blocking pool.
 
 For scanned metadata use the existing local NFO scan and Jellyfin provider fields. Keep local
 precedence for the first valid movie NFO (same basename before `movie.nfo`)

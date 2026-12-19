@@ -2,7 +2,7 @@ feature    = 'XMLTV guide'
 etv_source = '`$ERSATZTV_SRC/ErsatzTV/Controllers/IptvController.cs` (xmltv branch), `$ERSATZTV_SRC/ErsatzTV.Application/Channels/Commands/RefreshChannelDataHandler.cs`, `$ERSATZTV_SRC/ErsatzTV/Resources/Templates/_*.sbntxt`'
 rs_target  = '`crates/ersatzrs-core/src/xmltv.rs`, `crates/ersatzrs-infra/src/xmltv.rs`, `crates/ersatzrs-infra/src/xmltv_metadata.rs`, `crates/ersatzrs-infra/src/xmltv_templates.rs`, `crates/ersatzrs-web/src/transport/iptv/guide.rs`'
 status     = 'In progress'
-adr        = ['0058', '0151']
+adr        = ['0058', '0153']
 summary    = '''
 Row 302 retires streaming JWTs. A configured legacy signing key disables IPTV and HDHomeRun until removed. Generated stream and guide URLs omit access tokens.
 
@@ -14,7 +14,8 @@ title/sub-title, plot, year, genre categories, artwork icon, episode-num
 (`onscreen` + `xmltv_ns` systems), `/`-delimited multi-value content rating
 mapped to `MPAA`/`VCHIP` per `us:` prefix, and `previously-shown`.
 Dutch ages with `NL-` and `NL:` prefixes produce one Kijkwijzer rating per
-distinct age under ADR 0151. Episode guide genres and ratings come from the show, matching
+distinct age under ADR 0153. Other rating entries keep their order and
+case-sensitive movie prefixes. Episode guide genres and ratings come from the show, matching
 ErsatzTV's own template convention. Channel elements emit the three-way
 `<display-name>` and reuse the M3U playlist's channel-logo fallback chain
 and checksummed `ChannelIdentifier.FromNumber` id, so `<channel id>`/
