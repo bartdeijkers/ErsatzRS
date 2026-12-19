@@ -43963,4 +43963,37 @@ test. This was distinct from the runner disconnect. The two test-only
 lookups now document the Nextest input with statement-level lint
 expectations. Both integration targets passed local Clippy with warnings
 denied and formatting passed. The executable selection is unchanged.
+
+2026-12-19 — Push 50466077433 passed on a457fa43c. PR run 50466080664
+passed Clippy, all 4,453 general tests including the four relocated CLI
+checks, 2,592 teletext tests, 546 Next tests, both Next smokes and 411
+Chromium cases. Firefox job 155740854900 had four failures. Two slot
+checks compared horizontal offsets differing by 0.000061 CSS pixels.
+Compare those offsets at 0.001 CSS pixel precision. The vertical offsets
+and widths remain exact. The two package playback checks reached HTTP
+503 at 60 seconds with fewer than three initial HLS segments. Next
+reported its first FFmpeg diagnostics about 49 and 47 seconds into the
+requests. The existing one-day fixture creates 2,880 thirty-second slots.
+Supersede the run for these demonstrated failures.
+
+Next prepares up to four consecutive remote slots concurrently and
+finishes each batch before publishing captions, graphics and individual
+callbacks in timeline order. Local media breaks the batch. Each slot
+still resolves its own source, audio, subtitles and identity. The
+fixture, startup deadline and decoding assertions are unchanged.
+Nextest 2585563b passed 22 selected publication and remote projection
+checks, including six repeated slots with non-sequential IDs across
+batches. Infra Clippy with tests and strict TypeScript passed.
+An intermediate isolated server missed its 15-second startup window
+during hardware probing. All four Firefox cases passed together on the
+final matched Linux x64 Leptos server SHA-256
+fc9bb74652b9226a7cae9f597894d576dfe6eaab21fbab80a2a1e6ad6c6c40c4.
+Local Playwright test bodies for ordered playback across restart and
+Dutch audio with French subtitles took 81.5 s and 51.4 s, respectively,
+versus 133.5 s and 75.0 s on a457fa43c. These are individual shared-host
+observations, not a latency guarantee.
+The same server with managed FFmpeg 2.1.0 passed default and Next
+smoke, 93 default and 86 Next copy TSDuck checks. Legacy and hybrid
+delivery were 105% and 130% in the default gate. Formatting, architecture
+lint and progress validation passed.
 '''

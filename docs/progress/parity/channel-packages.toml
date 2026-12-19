@@ -57,5 +57,7 @@ qualification is separate.
 P11G corrected four regressions. Changed provider entries are published
 with stable media IDs. Untouched failed first builds can recover. Slot
 identity protects track preferences. Retained bundles still allow retry
-after rejection. See p11g for upgrade limits and managed runtime evidence.
+after rejection. Next reads up to four consecutive remote slots together
+and publishes them in schedule order. See p11g for the dense schedule
+regression, upgrade limits and managed runtime evidence.
 '''
