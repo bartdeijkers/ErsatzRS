@@ -5,7 +5,7 @@ fn version_cli_leaves_the_profile_untouched() {
     let temp = tempfile::tempdir().unwrap();
     let profile = temp.path().join("unopened");
     for flag in ["--version", "-V"] {
-        let output = std::process::Command::new(env!("CARGO_BIN_EXE_ersatzrs-web"))
+        let output = std::process::Command::new(server_binary())
             .arg(flag)
             .current_dir(temp.path())
             .env("ERSATZRS_APP_STATE_DIR", &profile)
@@ -20,4 +20,12 @@ fn version_cli_leaves_the_profile_untouched() {
         );
         assert!(!profile.exists());
     }
+}
+
+/// `CARGO_BIN_EXE_*` is the absolute build path baked in at compile time, which
+/// does not exist when CI runs the nextest archive on another runner. Nextest
+/// sets `NEXTEST_BIN_EXE_*` to the remapped location at run time.
+fn server_binary() -> std::path::PathBuf {
+    std::env::var_os("NEXTEST_BIN_EXE_ersatzrs-web")
+        .map_or_else(|| env!("CARGO_BIN_EXE_ersatzrs-web").into(), Into::into)
 }
