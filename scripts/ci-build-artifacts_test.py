@@ -2198,7 +2198,11 @@ exit "$OUTCOME"
         self.assertEqual({entry["platform"] for entry in rid_targets.values()},
                          {'""', "linux/amd64", "linux/arm64", "linux/arm/v7"})
         self.assertIn('--archive "$ARCHIVE_PATH"', self.candidate)
-        self.assertIn('--runtime-image "$LOCAL_IMAGE"', self.candidate)
+        # ARM archives declare glibc 2.39 and run in their own runtime, not in
+        # the Bookworm production image, which keeps its own --image step.
+        self.assertIn('--runtime-image "$ARCHIVE_RUNTIME_IMAGE"', self.candidate)
+        self.assertIn("docker/archive-runtime.Dockerfile", self.candidate)
+        self.assertTrue((self.root / "docker/archive-runtime.Dockerfile").is_file())
         self.assertIn('--image "$LOCAL_IMAGE"', self.candidate)
         self.assertIn('ersatzrs-release.output=type=docker', self.candidate)
         for action in ("release-web-assets", "release-host-build", "release-host-archive", "release-docker-inputs"):
