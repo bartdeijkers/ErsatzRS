@@ -4,6 +4,7 @@
 import argparse
 import contextlib
 import csv
+import ctypes
 import hashlib
 from html.parser import HTMLParser
 import json
@@ -279,6 +280,7 @@ class Host:
         self.child = None
         self.proxy = None
         self.log = None
+        self.output = None
         self.receipt = {}
 
     def __enter__(self):
@@ -290,10 +292,27 @@ class Host:
                 self.stop()
             except Exception as stop_error:
                 error.add_note(f"Host cleanup: {stop_error}")
+            self.attach_output(error)
             raise
 
     def __exit__(self, *exc):
-        self.stop()
+        try:
+            self.stop()
+        except BaseException as error:
+            self.attach_output(error)
+            raise
+
+    def attach_output(self, error):
+        # A failed start or stop is otherwise undiagnosable once the disposable
+        # profile or container is removed. Show the host's own last output.
+        if self.output is None and self.log is not None and self.log.closed:
+            try:
+                self.output = (self.profile / "host.log").read_bytes()
+            except OSError:
+                pass
+        if self.output:
+            lines = self.output.decode("utf-8", "replace").splitlines()[-80:]
+            error.add_note("Last packaged host output:\n" + "\n".join(lines))
 
     def start(self):
         for folder in ("state", "data", "tmp"):
@@ -347,6 +366,11 @@ class Host:
             binary = self.package / ("ersatzrs-web.exe" if os.name == "nt" else "ersatzrs-web")
             kwargs = {"start_new_session": os.name != "nt"}
             if os.name == "nt":
+                # Git Bash (MSYS) starts Windows programs with Ctrl+C ignored, and
+                # that attribute is inherited: the host would never see the
+                # launcher's Ctrl+C. Restore normal processing for the child.
+                if not ctypes.windll.kernel32.SetConsoleCtrlHandler(None, False):
+                    raise ctypes.WinError()
                 info = subprocess.STARTUPINFO()
                 info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
                 kwargs.update(startupinfo=info, creationflags=subprocess.CREATE_NEW_CONSOLE)
@@ -410,6 +434,9 @@ class Host:
                     code = command(["docker", "inspect", "-f", "{{.State.ExitCode}}", self.container]).strip()
                     require(code == b"0", "container did not shut down cleanly")
                 finally:
+                    logs = subprocess.run(["docker", "logs", "--tail", "80", self.container],
+                                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
+                    self.output = logs.stdout
                     subprocess.run(["docker", "rm", "-f", "-v", self.container], capture_output=True, timeout=30)
             elif self.child:
                 try:

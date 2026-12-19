@@ -49,6 +49,7 @@ jobs:
       RID: ${{ matrix.rid }}
       PLATFORM: ${{ matrix.platform }}
       LOCAL_IMAGE: ersatzrs-candidate:${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.rid }}
+      ARCHIVE_RUNTIME_IMAGE: ersatzrs-archive-runtime:${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.rid }}
     strategy:
       fail-fast: false
       matrix:
@@ -136,8 +137,18 @@ jobs:
             --set "ersatzrs-release.labels.org.opencontainers.image.revision=$GITHUB_SHA" \
             --set "ersatzrs-release.output=type=docker"
           test "$(docker image inspect "$LOCAL_IMAGE" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')" = "$GITHUB_SHA"
+      # The ARM archives declare glibc 2.39, newer than the Bookworm production
+      # image, so the extracted archive runs in a separate glibc 2.39 runtime.
+      - name: Load the emulated runtime for the extracted ARM archive
+        id: archive-runtime
+        if: ${{ !cancelled() && matrix.cross }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker buildx build --platform "$PLATFORM" --load --tag "$ARCHIVE_RUNTIME_IMAGE" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" - < docker/archive-runtime.Dockerfile
       - name: Exercise the extracted host archive
-        if: ${{ !cancelled() && steps.archive.outcome == 'success' && (!matrix.cross || steps.image.outcome == 'success') }}
+        if: ${{ !cancelled() && steps.archive.outcome == 'success' && (!matrix.cross || steps.archive-runtime.outcome == 'success') }}
         shell: bash
         run: |
           set -euo pipefail
@@ -145,7 +156,7 @@ jobs:
           probe=(python scripts/release/qualify-official-addon-host.py --rid "$RID" --sha "$GITHUB_SHA")
           runtime=()
           case "$RID" in
-            linux-arm|linux-arm64) runtime+=(--runtime-image "$LOCAL_IMAGE") ;;
+            linux-arm|linux-arm64) runtime+=(--runtime-image "$ARCHIVE_RUNTIME_IMAGE") ;;
           esac
           "${probe[@]}" --archive "$ARCHIVE_PATH" "${runtime[@]}" --evidence "evidence/$RID-archive.json"
       - name: Exercise this platform's production runtime
@@ -167,6 +178,8 @@ jobs:
         if: always() && matrix.platform != ''
         shell: bash
         run: |
-          if docker image inspect "$LOCAL_IMAGE" >/dev/null 2>&1; then
-            docker image rm "$LOCAL_IMAGE"
-          fi
+          for image in "$LOCAL_IMAGE" "$ARCHIVE_RUNTIME_IMAGE"; do
+            if docker image inspect "$image" >/dev/null 2>&1; then
+              docker image rm "$image"
+            fi
+          done
