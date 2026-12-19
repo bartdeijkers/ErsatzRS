@@ -2,7 +2,7 @@
 # fine-grained execution state lives in milestones.toml.
 
 current_phase = 'Phase 11 — Channel Packages'
-current_focus = 'P11H — Correct Windows and ARM package checks, then qualify the new main commit.'
+current_focus = 'P11H — Integrate the release fixes and features, then qualify 1.6.0 on the final main commit.'
 
 summary = '''
 2026-12-19 — P11H superseded f4a17ff45 for two qualification defects.
@@ -156,9 +156,10 @@ backup, rollback, quarantine and expanded administration, not defers them.
 '''
 
 next_steps = '''
-Integrate the Windows and ARM qualification fixes through a green PR.
-Run full CI and package verification on the resulting main SHA without
-publishing. P11A–G remain integrated.
+Consolidate PR 321 into 320. Integrate 320, 319 and 315 with passing
+checks, then refresh 302 for 1.6.0. Run the required local gates, full CI
+and package qualification on the final main SHA. Tag and publish 1.6.0
+only after the applicable gates pass. P11A–G remain integrated.
 Preserve the ADR 0100 limits on embedded text subtitles.
 Keep the independent CI milestone, platform deferrals and experimental
 Level 2.5 boundary. ADR 0151 is proposed. For the remaining explicit legacy

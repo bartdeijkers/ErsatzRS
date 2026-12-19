@@ -298,6 +298,7 @@ class Host:
             self.start()
             return self
         except BaseException as error:
+            self.note_failure(error)
             try:
                 self.stop()
             except Exception as stop_error:
@@ -306,6 +307,30 @@ class Host:
 
     def __exit__(self, *exc):
         self.stop()
+
+    def note_failure(self, error):
+        # Paths, publisher URLs and control sequences must never reach CI logs.
+        # Report known milestones from the tail, never arbitrary log text.
+        try:
+            if self.container:
+                tail = subprocess.run(["docker", "logs", "--tail", "80", self.container],
+                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                      timeout=10, check=True).stdout
+            elif self.log:
+                with (self.profile / "host.log").open("rb") as log:
+                    log.seek(max(0, log.seek(0, os.SEEK_END) - 65536))
+                    tail = log.read()
+            else:
+                return
+        except (OSError, subprocess.SubprocessError):
+            return
+        lines = tail.decode("utf-8", "replace").splitlines()[-80:]
+        markers = ("GLIBC_2.39", "FFmpeg runtime acquisition failed", "Access is denied",
+                   "FFmpeg 9 runtime detected", "Next runtime ready", "local programme timezone is unavailable",
+                   "ersatzrs-web listening", "received Ctrl+C", "received SIGTERM",
+                   "timed out draining background tasks", "shutdown complete")
+        observed = [marker for marker in markers if any(marker in line for line in lines)]
+        error.add_note("Packaged host markers in last 80 lines: " + (", ".join(observed) or "none"))
 
     def start(self):
         for folder in ("state", "data", "tmp"):
@@ -419,6 +444,9 @@ class Host:
                     command(["docker", "stop", "-t", "45", self.container])
                     code = command(["docker", "inspect", "-f", "{{.State.ExitCode}}", self.container]).strip()
                     require(code == b"0", "container did not shut down cleanly")
+                except BaseException as error:
+                    self.note_failure(error)
+                    raise
                 finally:
                     subprocess.run(["docker", "rm", "-f", "-v", self.container], capture_output=True, timeout=30)
             elif self.child:
@@ -429,6 +457,9 @@ class Host:
                     else:
                         self.child.send_signal(signal.SIGTERM)
                     require(self.child.wait(timeout=45) == 0, "host did not shut down cleanly")
+                except BaseException as error:
+                    self.note_failure(error)
+                    raise
                 finally:
                     if self.child.poll() is None:
                         if os.name == "nt":

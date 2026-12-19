@@ -44105,6 +44105,20 @@ The two reproduced probe failures supersede f4a17ff45 as a release
 candidate. The maintainer authorized a corrective PR, green merge and
 qualification on the resulting main commit. The runner now executes
 the Windows fixture tests as well as the actual archive lifecycle.
-Remaining evidence: ARMv7 archive and image, local closeout, corrected
-PR checks and both complete workflow verdicts on the new main SHA.
+2026-12-19 — Stopped superseded full run 50511368368 after the two
+package failures. PR 320 consolidates the corrections from PR 321
+(1fc8a0ec0). The duplicate PR run 50531656153 was stopped. Both
+branches independently restored Windows Ctrl+C and separated Ubuntu
+archive emulation from the Bookworm image. Retain the PR 321 diagnostic
+intent by reporting only known markers from the last 80 host log lines.
+Raw paths, URLs and arbitrary output stay out of Actions logs. A missing
+Docker log cannot replace the original error or prevent cleanup. Eight
+Windows and six applicable Linux fixture tests passed. See PR 321 for
+the independent Windows and ARM64 trials on the same archives.
+
+The maintainer requested a single final qualification after integration
+of 320, 319, 315 and the updated 1.6.0 preparation in 302. A separate
+release is authorized after qualification. Remaining evidence for P11H:
+green PR integration, local closeout and full CI plus all four archives
+and three Linux images on the same final main commit.
 '''
