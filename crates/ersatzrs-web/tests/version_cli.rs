@@ -4,8 +4,11 @@
 fn version_cli_leaves_the_profile_untouched() {
     let temp = tempfile::tempdir().unwrap();
     let profile = temp.path().join("unopened");
+    // Nextest may unpack the binary on a different runner from the build.
+    let binary = std::env::var_os("NEXTEST_BIN_EXE_ersatzrs-web")
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_ersatzrs-web").into());
     for flag in ["--version", "-V"] {
-        let output = std::process::Command::new(env!("CARGO_BIN_EXE_ersatzrs-web"))
+        let output = std::process::Command::new(&binary)
             .arg(flag)
             .current_dir(temp.path())
             .env("ERSATZRS_APP_STATE_DIR", &profile)

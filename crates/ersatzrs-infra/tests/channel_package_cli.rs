@@ -30,7 +30,10 @@ fn package(dir: &Path, remote: bool) {
 
 fn invoke(dir: &Path, args: &[&str]) -> Output {
     let profile = dir.join("unopened");
-    let result = Command::new(env!("CARGO_BIN_EXE_ersatzrs-channel-validator"))
+    // Nextest may unpack the binary on a different runner from the build.
+    let binary = std::env::var_os("NEXTEST_BIN_EXE_ersatzrs-channel-validator")
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_ersatzrs-channel-validator").into());
+    let result = Command::new(binary)
         .current_dir(dir)
         .env("ERSATZRS_APP_STATE_DIR", &profile)
         .env("ERSATZRS_APP_DATA_DIR", &profile)

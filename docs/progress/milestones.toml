@@ -43943,4 +43943,17 @@ matched Leptos build, all eight layout checks passed in Chromium and
 Firefox at 1440 and 390 px. Prepared playback passed in Chromium, with
 the duplicate Firefox case skipped by design. Strict TypeScript, web
 formatting and hydration lint passed.
+
+2026-12-19 — Push 50416641359 passed on 5eb70fa69. PR run 50416646396
+lost its Clippy runner during shutdown. Next and teletext 1.5 passed
+after restart. Of 4,453 general tests, 4,449 passed. Three validator
+tests and the web version test failed at process launch with file
+not found (job 155698665724). The tests used Cargo's original build
+paths even when Nextest unpacked the executables elsewhere. Browser
+verification was skipped and CI ok failed. The correction selects
+the runtime Nextest paths and retains Cargo's paths for direct execution.
+No assertions, test selection or workflow settings changed.
+Nextest 0.9.140 run bd7c9970 passed all four CLI tests from a relocated
+archive with the ci profile. An execve trace verified that the validator
+and web version checks both invoked the extracted executables.
 '''
