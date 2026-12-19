@@ -978,9 +978,15 @@ pub async fn stage_playlist_files(
     // local materialization boundary: neither media-list.list nor the legacy
     // remote-stream enumeration is invoked again just because the operator
     // changed metadata, inclusion, or the projected library type.
-    let staged_selection = published_selection
-        .as_ref()
-        .filter(|selection| selection.is_publishing);
+    // A package can mix unrelated sources. Its managed manifest identifies
+    // the local snapshot, never a provider listing to enumerate on rescan.
+    let staged_selection = published_selection.as_ref().filter(|selection| {
+        selection.is_publishing
+            || manifest
+                .manifest
+                .url
+                .starts_with("https://channel-package.invalid/")
+    });
     let (selected, truncated, enumerated) = if let Some(selection) = staged_selection {
         (
             load_staged_playlist_entries(pool, selection.list_id, content_kind_override).await?,
@@ -2506,6 +2512,34 @@ fn effective_chapter_input<'a>(
         .or_else(|| provider.filter(|value| !value.trim().is_empty()))
 }
 
+/// Shared bounded item request. Callers apply different merge policies for
+/// interactive lists and package snapshots.
+pub(super) async fn request_item_metadata(
+    pool: &DbPool,
+    addon_id: &str,
+    capability: &str,
+    runtime: &AddonRuntimeContext,
+    requested: &[String],
+) -> std::result::Result<Vec<u8>, ersatzrs_infra::addons::AddonError> {
+    let environment = BTreeMap::from([(
+        "ERSATZRS_REMOTE_STREAM_ITEM_IDS".to_owned(),
+        requested.join("\n"),
+    )]);
+    invoke_enabled_addon(
+        pool,
+        addon_id,
+        AddonInvocation {
+            capability,
+            operation: "item",
+            runtime,
+            extra_environment: &environment,
+            timeout: ENUMERATION_TIMEOUT,
+            max_output_bytes: MAX_REMOTE_STREAM_LIST_OUTPUT_BYTES,
+        },
+    )
+    .await
+}
+
 /// Ask the add-on to describe the entries this synchronization kept.
 ///
 /// Enrichment is strictly additive and never fatal. An add-on without the
@@ -2547,24 +2581,7 @@ async fn enrich_selected_entries(
     if requested.is_empty() {
         return;
     }
-    let environment = BTreeMap::from([(
-        "ERSATZRS_REMOTE_STREAM_ITEM_IDS".to_owned(),
-        requested.join("\n"),
-    )]);
-
-    let stdout = match invoke_enabled_addon(
-        pool,
-        addon_id,
-        AddonInvocation {
-            capability,
-            operation: "item",
-            runtime,
-            extra_environment: &environment,
-            timeout: ENUMERATION_TIMEOUT,
-            max_output_bytes: MAX_REMOTE_STREAM_LIST_OUTPUT_BYTES,
-        },
-    )
-    .await
+    let stdout = match request_item_metadata(pool, addon_id, capability, runtime, &requested).await
     {
         Ok(stdout) => stdout,
         Err(error) => {

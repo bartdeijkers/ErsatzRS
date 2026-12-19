@@ -45,6 +45,8 @@ package requirements and the separately installed tools each add-on needs.
 
 ## Build and watch channels
 
+- [Import a channel package](how-to/import-channel-package.md)
+- [Channel package v1 format and offline validator](reference/channel-packages.md)
 - [Build a manual collection from media results](how-to/build-a-manual-collection.md)
 - [Keep channel content updated with a smart collection](how-to/keep-channel-content-updated-with-a-smart-collection.md)
 - [Build a channel from a collection](how-to/build-a-channel-from-a-collection.md)

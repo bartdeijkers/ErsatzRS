@@ -36,7 +36,9 @@ function slotPositions(actions: Locator) {
     const origin = row.getBoundingClientRect();
     return Array.from(row.children, slot => {
       const { x, y, width } = slot.getBoundingClientRect();
-      return [x - origin.x, y - origin.y, width];
+      // Firefox can lose a fraction of a thousandth of a CSS pixel when
+      // subtracting viewport coordinates across a different column width.
+      return [Number((x - origin.x).toFixed(3)), y - origin.y, width];
     });
   });
 }
@@ -56,7 +58,7 @@ test.describe('channel streaming engine', () => {
         await page.goto('/channels/add');
         const teletext = page.locator('input[name="teletext_enabled"]');
         const fieldOrder = await page.locator('input').evaluateAll(inputs =>
-          inputs.map(input => input.name).filter(name =>
+          inputs.map(input => input.getAttribute('name') ?? '').filter(name =>
             ['number', 'is_enabled', 'teletext_enabled', 'show_in_epg', 'name'].includes(name)));
         expect(fieldOrder).toEqual(['number', 'is_enabled', 'teletext_enabled', 'show_in_epg', 'name']);
         await expect(teletext).not.toBeChecked();

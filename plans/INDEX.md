@@ -28,7 +28,6 @@ These plans include proposals and deferred work, not blanket implementation appr
 - [Channel teletext Page atlas](teletext-redesign/atlas.html) is the locked design for the channel editor. Verify the reference from its directory with `sha256sum -c DESIGN-LOCK.sha256`.
 - [Video jukebox](application-layer-and-video-jukebox.md) — Phase 10 complete. Milestones p10a-01 through p10b-04 retain the acceptance evidence, including configurable request cooldowns.
 - [Official add-on distribution and Sources design](official-addon-distribution.md) — OAD-01 through OAD-03 completed catalog distribution, refresh and Sources administration. The maintainer withdrew OAD-04.
-- [Channel packages](channel-packages.md) — Phase 11 draft; product/feed ADR first.
 - [Upstream catch-up](upstream-catch-up.md) — UCU-13–15 through fixed v26.12.0, ordered pending ledger and explicit Native-engine preservation; original triage remains in [the seed plan](ErsatzRS_catchup.md).
 - [Hardware residue](phase-8-hardware-residue.md) — deferred hardware-dependent proof and Vulkan decision.
 - [Prebuilt Docker images](docker-prebuilt-binary-images.md) — assemble release images from native artifacts.
@@ -37,6 +36,9 @@ These plans include proposals and deferred work, not blanket implementation appr
 - [Web server/WASM split](web-server-wasm-crate-split.md) — separate native server and hydration build roles.
 
 ## Navigation
+
+The [Channel Packages source map](channel-packages.md) accompanies the
+completed Phase 11 milestones under [ADR 0152](../docs/adr/0152-channel-packages.md).
 
 Reusable design material lives in the
 [UI reference](../docs/reference/ui/README.md), not in this directory.

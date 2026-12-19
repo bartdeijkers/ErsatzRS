@@ -6175,3 +6175,31 @@ The shared Classic scheduling_repository_loads_imported_classic_item_filler_from
 test passes (5c9c4b80), including absent and pinned versions. SQLite EXPLAIN uses
 the chapter and seven media-version owner indexes.
 '''
+
+[[debt]]
+feature     = 'addon-platform'
+id          = 'channel-package-feed-import'
+description = 'Accept an uploaded channel package (.zip with artwork, graphics elements, channel name, and a feed URL) under /channels, route its feed items through the ADR 0072 source resolver, import them into libraries without operator input, and fill metadata gaps through the existing `remote-stream.item.v2` enrichment contract.'
+discovered  = '2026-08-19'
+adr         = '0152'
+resolved    = true
+evidence    = '''
+ADR 0072 provided source routing but originally left the feed format,
+upload and Channels administration open. Resolved 2026-12-18 under
+ADR 0152. See milestones p11a through p11f for the agreed contract,
+offline validation, confirmed ZIP import, bundled or HTTPS ingestion,
+provider resolution and metadata enrichment, ordered playout, safe
+replacement and refresh, detach, availability groups and individual
+recovery. P11F verified Health and localized browser workflows with
+and without JavaScript, international served playback and web parity
+on Linux x64. Release qualification remains separate.
+'''
+
+[[debt]]
+feature = 'channel-packages'
+id = 'channel-package-review-recovery'
+description = 'Correct stale provider projections, blocked initial rebuilds, ambiguous repeated slots and lost accepted retry state. See p11g.'
+discovered = '2026-12-18'
+adr = '0152'
+resolved = true
+evidence = 'Resolved 2026-12-18. See p11g for the four SQLite review failures, regression tests, Chromium and Firefox recovery, runtime boundaries and migration limits.'

@@ -162,6 +162,17 @@ pub async fn run() {
         .expect("finish profile setup");
     init_logging(&startup.pool).await;
     if startup.schema_status.is_ready() {
+        // A locked file from an unpublished import must not block other channels.
+        // Recovery retains the reservation on failure and retries at the next start.
+        if ersatzrs_infra::channel_package::identity::recover_channel_package_imports(
+            &startup.pool,
+            &file_system_layout::data_folder(),
+        )
+        .await
+        .is_err()
+        {
+            tracing::warn!("Incomplete channel package cleanup will be retried on restart");
+        }
         let repositories = ersatzrs_infra::repositories::make_repositories(startup.pool.clone());
         ersatzrs_app::jukebox::recover(
             &repositories.jukebox,

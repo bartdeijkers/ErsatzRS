@@ -68,7 +68,7 @@ const HW_ACCEL_VULKAN: i32 = 8;
 const VAAPI_DRIVER_AUTO: i32 = 0;
 
 #[cfg(test)]
-const REGISTERED_HEALTH_CHECK_TITLES: [&str; 54] = [
+const REGISTERED_HEALTH_CHECK_TITLES: [&str; 56] = [
     "ErsatzTV Downgrade",
     "Database Migration",
     "Database Migration Checksum",
@@ -116,6 +116,8 @@ const REGISTERED_HEALTH_CHECK_TITLES: [&str; 54] = [
     "Scan Refresh State",
     "Video-jukebox requests",
     "Mirror Channels",
+    "Channel Packages",
+    "Channel programming",
     "Output Dynamic Range",
     "Dolby Vision",
     "Source Orientation",
@@ -324,6 +326,8 @@ fn registered_health_checks(
             crate::repositories::SqliteJukeboxRepository(pool.clone()),
         )),
         Box::new(MirrorChannelHealthCheck::new(pool.clone())),
+        Box::new(checks::ChannelPackageHealthCheck::new(pool.clone())),
+        Box::new(checks::ProgrammingCheck(pool.clone())),
         Box::new(OutputDynamicRangeHealthCheck::new(pool.clone())),
         Box::new(DolbyVisionHealthCheck::new(
             pool.clone(),

@@ -401,6 +401,30 @@ pub fn build_app(app_state: AppState) -> Router {
                 )),
             )
             .route(
+                "/admin-api/channels/packages/manage",
+                post(api::channel_packages::manage)
+                    .layer(DefaultBodyLimit::max(1024))
+                    .layer(middleware::from_fn(super::form_origin::same_origin)),
+            )
+            .route(
+                "/admin-api/channels/packages/preview",
+                post(api::channel_packages::preview)
+                    .layer(DefaultBodyLimit::max(api::channel_packages::BODY_LIMIT))
+                    .layer(middleware::from_fn(super::form_origin::same_origin)),
+            )
+            .route(
+                "/admin-api/channels/packages/confirm",
+                post(api::channel_packages::confirm)
+                    .layer(DefaultBodyLimit::max(1024))
+                    .layer(middleware::from_fn(super::form_origin::same_origin)),
+            )
+            .route(
+                "/admin-api/channels/packages/cancel",
+                post(api::channel_packages::cancel)
+                    .layer(DefaultBodyLimit::max(1024))
+                    .layer(middleware::from_fn(super::form_origin::same_origin)),
+            )
+            .route(
                 "/admin-api/channels/save",
                 post(api::channels::save_channel_form),
             )

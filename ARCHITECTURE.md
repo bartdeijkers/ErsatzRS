@@ -8,7 +8,7 @@ boundaries explicit.
 ```text
 crates/
   ersatzrs-time/      Jiff-backed time values and compatibility codecs
-  ersatzrs-addon-contract/ versioned package, runtime, and NDJSON wire DTOs
+  ersatzrs-addon-contract/ versioned add-on and channel package documents, runtime and NDJSON wire DTOs
   ersatzrs-domain/    entities, enums, value objects
   ersatzrs-core/      business logic, playout scheduling engines, repository traits
   ersatzrs-hwprobe/   native OS/GPU capability probes behind a safe API
@@ -53,7 +53,9 @@ Rules:
   without application, storage or add-on dependencies (ADR 0138).
 - `ersatzrs-domain` depends only on the shared time values.
 - `ersatzrs-addon-contract` is dependency-light and owns only versioned public
-  add-on data contracts. It does not load packages or depend on application,
+  add-on and channel package data contracts. The offline channel validator
+  in `ersatzrs-infra` owns archive and image decoding (ADR 0152).
+  The contract crate does not load packages or depend on application,
   storage, web, scanner, or FFmpeg crates.
 - `ersatzrs-core` owns traits and business rules, not sqlx or HTTP clients.
 - `ersatzrs-hwprobe` is the only non-launcher crate allowed to use small,

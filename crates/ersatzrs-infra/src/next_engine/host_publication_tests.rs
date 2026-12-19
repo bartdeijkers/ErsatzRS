@@ -396,3 +396,47 @@ fn assert_published_candidates(root: &std::path::Path, committed: &[ersatzrs_dom
         }
     }
 }
+
+#[tokio::test]
+async fn repeated_remote_slots_keep_their_own_order_and_callback_across_batches() {
+    let root = tempfile::tempdir().unwrap();
+    let (pool, locker, channel, start) =
+        crate::next_engine::remote_projection::tests::fixture().await;
+    let host = NextHost::new(pool, locker, root.path().to_owned());
+    host.media
+        .configure("127.0.0.1:8409".parse().unwrap())
+        .unwrap();
+    let mut media = Vec::new();
+    let ids = [1, 8, 2, 5, 7, 3];
+    let repository = SqlitePlayoutRepository(host.pool.clone());
+    let span = ersatzrs_time::Duration::seconds(30);
+    let mut cursor = start;
+    for id in ids {
+        let item = ersatzrs_domain::PlayoutItem {
+            id,
+            playout_id: 1,
+            media_item_id: 10,
+            start: cursor,
+            finish: cursor + span,
+            out_point: span,
+            ..Default::default()
+        };
+        repository.upsert_item(&item).await.unwrap();
+        media.push(schedule::bind_media(&host.pool, item).await.unwrap());
+        cursor += span;
+    }
+    let projected = Box::pin(host.project_schedule(channel, media, &[], start))
+        .await
+        .unwrap();
+    assert_eq!(projected.items.len(), ids.len());
+    cursor = start;
+    for (slot, id) in projected.items.iter().zip(ids) {
+        assert_eq!(slot.start, cursor);
+        assert_eq!(slot.finish, cursor + span);
+        assert!(
+            matches!(&slot.source, Some(protocol::Source::Dynamic { uri, .. })
+            if uri.contains(&format!("/next-item/1/{id}/")))
+        );
+        cursor += span;
+    }
+}

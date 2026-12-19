@@ -447,7 +447,8 @@ pub(crate) struct InstalledMediaListImportContext {
     pub(crate) data_dir: PathBuf,
 }
 
-fn managed_runtime_context() -> AddonRuntimeContext {
+#[must_use]
+pub fn managed_runtime_context() -> AddonRuntimeContext {
     AddonRuntimeContext {
         ffmpeg_path: Some(ersatzrs_ffmpeg::ffmpeg_path()),
         ffprobe_path: Some(ersatzrs_ffmpeg::ffprobe_path()),
@@ -1025,7 +1026,9 @@ const fn domain_availability_reason(
     }
 }
 
-const fn domain_content_kind(kind: WireContentKind) -> ersatzrs_domain::AddonMediaListContentKind {
+pub(crate) const fn domain_content_kind(
+    kind: WireContentKind,
+) -> ersatzrs_domain::AddonMediaListContentKind {
     match kind {
         WireContentKind::Auto => ersatzrs_domain::AddonMediaListContentKind::Auto,
         WireContentKind::TelevisionEpisode => {

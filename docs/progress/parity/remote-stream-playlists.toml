@@ -2,10 +2,12 @@ feature    = 'Remote Stream playlists'
 etv_source = '`$ERSATZTV_SRC/ErsatzTV.Core/Streaming/YamlRemoteStreamDefinition.cs` has no playlist-ingestion equivalent; this is an ErsatzRS extension'
 rs_target  = '`crates/ersatzrs-addon-contract`, `crates/ersatzrs-infra/src/{addons,remote_stream}.rs`, `crates/ersatzrs-scanner`, `crates/ersatzrs-web`, and the separate official add-ons repository'
 status     = 'In progress'
-adr        = ['0065', '0066', '0068', '0070', '0071', '0078', '0081', '0092']
+adr        = ['0065', '0066', '0068', '0070', '0071', '0078', '0081', '0092', '0152']
 
 summary = '''
-Completed in Phase 8D/8E through milestones P8D-01 through P8E-03. ADR 0065
+P11D–G keep unknowns and reuse package media IDs.
+
+Completed in P8D-01 through P8E-03. ADR 0065
 owns playlist identity, bounded enumeration, atomic sidecars, managed-file
 ownership, playout invalidation, health, localized administration, and optional
 sync-owned ordered playlists. ADR 0066 now owns execution: manifests select an
