@@ -425,6 +425,8 @@ pub struct SchedulingReferenceData {
     pub watermark_ids_by_name: BTreeMap<String, EntityId>,
     pub graphics_ids_by_path: BTreeMap<String, EntityId>,
     pub effective_blocks: Vec<EffectiveBlock>,
+    /// A filler gap may start under a different deco template item than its block.
+    pub block_template_schedules: Vec<BlockTemplateSchedule>,
     pub classic_schedule_id: Option<EntityId>,
     pub classic_schedule_name: Option<String>,
     pub classic_schedule_items: Vec<ProgramScheduleItem>,

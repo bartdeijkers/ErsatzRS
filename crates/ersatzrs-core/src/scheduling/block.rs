@@ -51,11 +51,7 @@ impl EffectiveBlock {
 
         let mut effective_blocks = Vec::new();
         while day < finish {
-            if let Some(schedule) = schedules
-                .iter()
-                .filter(|schedule| schedule.applies_to(day))
-                .min_by_key(|schedule| schedule.index)
-            {
+            if let Some(schedule) = BlockTemplateSchedule::for_date(schedules, day) {
                 for item in &schedule.template.items {
                     if let Some(block) = schedule.blocks.get(&item.block_id) {
                         let start_time = item.start_time.unwrap_or_else(|| {
@@ -166,11 +162,11 @@ pub enum EffectiveDecoSelection {
 }
 
 impl EffectiveDecoSelection {
-    fn resolve(&self, channel_deco: Option<&EffectiveDeco>) -> Option<EffectiveDeco> {
+    fn resolve<'a>(&'a self, channel_deco: Option<&'a EffectiveDeco>) -> Option<&'a EffectiveDeco> {
         match self {
-            Self::Inherit => channel_deco.cloned(),
+            Self::Inherit => channel_deco,
             Self::Disable => None,
-            Self::Override(deco) => deco.as_deref().cloned(),
+            Self::Override(deco) => deco.as_deref(),
         }
     }
 }
@@ -199,6 +195,13 @@ pub struct BlockTemplateSchedule {
 }
 
 impl BlockTemplateSchedule {
+    fn for_date(schedules: &[Self], day: DateTime<Utc>) -> Option<&Self> {
+        schedules
+            .iter()
+            .filter(|schedule| schedule.applies_to(day))
+            .min_by_key(|schedule| schedule.index)
+    }
+
     fn applies_to(&self, day: DateTime<Utc>) -> bool {
         if !(self.start.is_none_or(|start| day >= start)
             && self.finish.is_none_or(|finish| day < finish))
@@ -222,24 +225,44 @@ impl BlockTemplateSchedule {
             )
     }
 
-    /// Mirrors upstream `BlockPlayoutFillerBuilder.GetDecoFor` (ab48118a): the
-    /// first deco template item covering `block_start` decides, and break
-    /// content and default filler each follow their own deco mode. The result
-    /// combines both purposes: break content from the break-content selection,
-    /// default filler (and the deco id used by its history key) from the
-    /// default-filler selection.
-    fn deco_for(&self, block_start: DateTime<Utc>) -> Option<EffectiveDeco> {
-        let time_of_day = block_start.time();
-        let Some(item) = self.deco_template_items.iter().find(|item| {
+    fn deco_item_at(&self, time_of_day: NaiveTime) -> Option<&EffectiveDecoTemplateItem> {
+        self.deco_template_items.iter().find(|item| {
             item.start_time <= time_of_day
                 && (item.end_time == NaiveTime::MIN || item.end_time > time_of_day)
-        }) else {
+        })
+    }
+
+    /// `BlockPlayoutFillerBuilder.AddDefaultFiller` selects at the previous
+    /// item's actual finish, after block-start breaks have moved the items.
+    fn gap_filler<'a>(
+        schedules: &'a [Self],
+        block: &'a EffectiveBlock,
+        start: DateTime<Utc>,
+    ) -> Option<&'a EffectiveDeco> {
+        let Some(first) = schedules.first() else {
+            // Callers with precomputed blocks and no templates supply the deco directly.
+            return block.deco.as_ref();
+        };
+        let Some(schedule) = Self::for_date(schedules, start) else {
+            // All schedules share the playout deco, including on days without a template.
+            return first.deco.as_ref();
+        };
+        let channel = schedule.deco.as_ref();
+        match schedule.deco_item_at(start.time()) {
+            Some(item) => item.default_filler.resolve(channel),
+            None => channel,
+        }
+    }
+
+    /// Resolve the effective block at its start. Gaps are resolved separately.
+    fn deco_for(&self, block_start: DateTime<Utc>) -> Option<EffectiveDeco> {
+        let Some(item) = self.deco_item_at(block_start.time()) else {
             return self.deco.clone();
         };
 
         combine_deco_purposes(
-            item.break_content.resolve(self.deco.as_ref()),
-            item.default_filler.resolve(self.deco.as_ref()),
+            item.break_content.resolve(self.deco.as_ref()).cloned(),
+            item.default_filler.resolve(self.deco.as_ref()).cloned(),
         )
     }
 }
@@ -1262,7 +1285,11 @@ fn apply_block_deco_filler(
         }) else {
             continue;
         };
-        let Some(deco) = &block.deco else {
+        let Some(deco) = BlockTemplateSchedule::gap_filler(
+            &reference_data.block_template_schedules,
+            block,
+            one.finish,
+        ) else {
             continue;
         };
         add_default_filler(
@@ -2835,6 +2862,71 @@ mod tests {
                 .any(|entry| entry.when >= filler[0].finish
                     && entry.when < start + Duration::minutes(25)));
         }
+    }
+
+    #[test]
+    fn block_deco_filler_uses_the_gap_start_after_break_content() {
+        let start = utc("2026-04-15T08:49:00Z");
+        let mut reference = filler_reference_data(start);
+        let morning = EffectiveDeco {
+            default_filler_trim_to_fit: true,
+            ..test_deco(81, "morning")
+        };
+        let (breaks, filler) = override_both(&morning);
+        let template = deco_schedule(
+            test_deco(80, "filler"),
+            vec![deco_item(9, 10, breaks, filler)],
+        );
+        reference.effective_blocks[0].duration = Duration::minutes(25);
+        reference.effective_blocks[0].deco = template.deco_for(start);
+        reference.block_template_schedules = vec![template];
+        for (content, id, minutes) in [("filler-break", 91, 2), ("morning", 92, 15)] {
+            reference.media_by_key.insert(
+                content.to_owned(),
+                vec![SchedulingMediaItem::new(id, Duration::minutes(minutes))],
+            );
+        }
+
+        // The channel's two-minute break moves the film's finish from 08:59
+        // to 09:01. Only the gap then uses the morning override.
+        let result = schedule(reference, start, Duration::hours(1), 100, 0);
+        let gap = utc("2026-04-15T09:01:00Z");
+        assert!(result
+            .added_items
+            .iter()
+            .any(|item| item.start == start && item.media_item_id == 91));
+        assert!(result.added_items.iter().any(|item| item.start == gap
+            && item.finish == utc("2026-04-15T09:14:00Z")
+            && item.media_item_id == 92));
+        assert!(result.added_history.iter().any(
+            |entry| entry.when == gap && entry.key == history_key_for_default_filler(&morning)
+        ));
+    }
+
+    #[test]
+    fn block_deco_filler_respects_disabled_filler_on_the_next_day() {
+        let start = utc("2026-04-15T23:50:00Z");
+        let mut reference = filler_reference_data(start);
+        let mut tomorrow = deco_schedule(
+            test_deco(80, "filler"),
+            vec![deco_item(
+                0,
+                1,
+                EffectiveDecoSelection::Inherit,
+                EffectiveDecoSelection::Disable,
+            )],
+        );
+        tomorrow.days_of_week = vec![4]; // Thursday
+        let mut ordinary = deco_schedule(test_deco(80, "filler"), Vec::new());
+        ordinary.index = tomorrow.index + 1;
+        reference.block_template_schedules = vec![ordinary, tomorrow];
+
+        let result = schedule(reference, start, Duration::hours(1), 100, 0);
+        assert_eq!(result.added_items.len(), 2);
+        assert!(result
+            .added_items
+            .iter()
+            .all(|item| item.filler_kind == FillerKind::None));
     }
 
     #[test]

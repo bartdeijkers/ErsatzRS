@@ -1285,9 +1285,17 @@ async fn scheduling_repository_expands_nested_smart_collection_queries_and_break
     assert!(cycle.is_empty());
 }
 
-fn assert_block_playlist_children(
+fn assert_block_deco_templates_and_playlists(
     reference_data: &ersatzrs_core::scheduling::SchedulingReferenceData,
 ) {
+    // Retain the alternate schedules so filler can resolve the deco at the gap.
+    assert_eq!(reference_data.block_template_schedules.len(), 2);
+    assert_eq!(
+        reference_data.block_template_schedules[0]
+            .deco_template_items
+            .len(),
+        1
+    );
     let children = &reference_data.playlist_items_by_key["deco-break-content:751"];
     assert_eq!(children.len(), 2);
     assert_eq!(
@@ -1382,7 +1390,7 @@ async fn scheduling_repository_loads_block_reference_data_from_sql() {
     );
     assert_eq!(deco.break_content.len(), 1);
     assert_eq!(deco.break_content[0].content, "deco-break-content:751");
-    assert_block_playlist_children(&reference_data);
+    assert_block_deco_templates_and_playlists(&reference_data);
     assert_eq!(
         reference_data
             .media_by_key

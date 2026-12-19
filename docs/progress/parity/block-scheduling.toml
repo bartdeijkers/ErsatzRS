@@ -4,5 +4,10 @@ rs_target  = '`crates/ersatzrs-core`, `crates/ersatzrs-infra`'
 status     = 'Ported'
 adr        = ['0110']
 summary    = '''
-Implemented: shared `PlayoutSchedulingEngine` trait, effective-template derivation, alternate template and deco-template selection, SQL-backed template/block/deco loading, change-detection (removal/update), persisted collection-etag comparison, deco block-start/default filler windows, and ErsatzTV-fixture-based regression coverage. End-to-end build wired through `PlayoutBuilder`. UCU-05 row 79 fixes nonpositive default-filler loops and expired-row gap detection; Reset replaces filler/history at the UTC boundary and repositions retained primary content safely. Scheduler shutdown cancels Block filler generation without persisting partial output. UCU-19 row 340 (upstream ab48118a): deco template items apply only from their start time, and break content and default filler each follow their own deco mode.
+Implemented: shared `PlayoutSchedulingEngine` trait, effective-template derivation, alternate template and deco-template selection, SQL-backed template/block/deco loading, change-detection (removal/update), persisted collection-etag comparison, deco block-start/default filler windows, and ErsatzTV-fixture-based regression coverage. End-to-end build wired through `PlayoutBuilder`. UCU-05 row 79 fixes nonpositive default-filler loops and expired-row gap detection; Reset replaces filler/history at the UTC boundary and repositions retained primary content safely. Scheduler shutdown cancels Block filler generation without persisting partial output. UCU-19 row 340 maps upstream BlockPlayoutFillerBuilder.GetDecoFor (ab48118a) to block scheduling. SQL-loaded template items apply from their start time until their exclusive end or midnight. Block-start breaks follow BreakContentMode. Default filler follows DefaultFillerMode at the start of each gap, with the selected deco ID in filler history.
+
+PR 319 review covered gaps moved by break content and an alternate
+schedule disabling filler after midnight. Nextest 57e75959 passed 43
+block tests and 8c48f576 passed the SQL reference loader test. Focused
+Clippy passed with warnings denied.
 '''

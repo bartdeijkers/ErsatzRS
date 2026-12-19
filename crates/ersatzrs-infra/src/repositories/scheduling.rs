@@ -842,6 +842,7 @@ impl SqliteSchedulingContentRepository {
                 media_by_key,
                 playlist_items_by_key,
                 effective_blocks,
+                block_template_schedules: schedules,
                 existing_items: self.playout_items(playout_id).await?,
                 existing_history: self.playout_history(playout_id).await?,
                 max_playout_offset,
