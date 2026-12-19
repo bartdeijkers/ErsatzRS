@@ -9,6 +9,7 @@ import runpy
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -16,6 +17,39 @@ q = runpy.run_path(str(Path(__file__).with_name("qualify-official-addon-host.py"
 
 
 class QualificationFixtures(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "Windows console control events")
+    def test_windows_host_receives_ctrl_c_when_shell_ignores_it(self):
+        import ctypes
+
+        handler = ctypes.windll.kernel32.SetConsoleCtrlHandler
+        probe = """
+import signal, sys, time
+from pathlib import Path
+signal.signal(signal.SIGINT, signal.default_int_handler)
+try:
+    Path(sys.argv[1]).touch()
+    time.sleep(20)
+except KeyboardInterrupt:
+    sys.exit(0)
+sys.exit(1)
+"""
+        with tempfile.TemporaryDirectory() as temp:
+            ready = Path(temp, "ready")
+            self.assertTrue(handler(None, True))
+            try:
+                child = subprocess.Popen([sys.executable, "-c", probe, str(ready)],
+                                         **q["windows_host_options"]())
+            finally:
+                handler(None, False)
+            with child:
+                try:
+                    q["wait"](ready.exists, 10, "private console")
+                    q["graceful_windows"](child.pid)
+                    self.assertEqual(child.wait(timeout=10), 0)
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+
     @unittest.skipUnless(os.name == "nt", "Windows inherited NTFS permissions")
     def test_read_only_windows_package_runs_without_allowing_mutation(self):
         with tempfile.TemporaryDirectory() as temp:

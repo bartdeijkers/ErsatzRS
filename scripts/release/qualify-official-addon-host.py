@@ -256,6 +256,18 @@ def clean_environment():
     return {key: value for key, value in os.environ.items() if key in allow}
 
 
+def windows_host_options():
+    import ctypes
+
+    # Git Bash can pass an ignored Ctrl+C flag to Python. A private console
+    # isolates the signal, but the host still inherits that flag at launch.
+    if not ctypes.windll.kernel32.SetConsoleCtrlHandler(None, False):
+        raise ctypes.WinError()
+    info = subprocess.STARTUPINFO()
+    info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    return {"startupinfo": info, "creationflags": subprocess.CREATE_NEW_CONSOLE}
+
+
 def graceful_windows(pid):
     # The packaged Windows launcher uses exactly this Ctrl+C/console contract.
     helper = """
@@ -347,9 +359,7 @@ class Host:
             binary = self.package / ("ersatzrs-web.exe" if os.name == "nt" else "ersatzrs-web")
             kwargs = {"start_new_session": os.name != "nt"}
             if os.name == "nt":
-                info = subprocess.STARTUPINFO()
-                info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-                kwargs.update(startupinfo=info, creationflags=subprocess.CREATE_NEW_CONSOLE)
+                kwargs.update(windows_host_options())
             self.log = (self.profile / "host.log").open("ab")
             self.child = subprocess.Popen([binary], cwd=self.profile, env=clean_environment() | env,
                                           stdout=self.log, stderr=subprocess.STDOUT, **kwargs)

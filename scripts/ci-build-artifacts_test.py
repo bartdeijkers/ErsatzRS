@@ -2198,13 +2198,44 @@ exit "$OUTCOME"
         self.assertEqual({entry["platform"] for entry in rid_targets.values()},
                          {'""', "linux/amd64", "linux/arm64", "linux/arm/v7"})
         self.assertIn('--archive "$ARCHIVE_PATH"', self.candidate)
-        self.assertIn('--runtime-image "$LOCAL_IMAGE"', self.candidate)
+        self.assertIn('--runtime-image "$ARCHIVE_RUNTIME"', self.candidate)
         self.assertIn('--image "$LOCAL_IMAGE"', self.candidate)
         self.assertIn('ersatzrs-release.output=type=docker', self.candidate)
         for action in ("release-web-assets", "release-host-build", "release-host-archive", "release-docker-inputs"):
             call = f"uses: ./.github/actions/{action}"
             self.assertIn(call, self.candidate)
             self.assertIn(call, self.release)
+
+    def test_only_arm_archives_use_the_glibc_239_probe(self):
+        step = self.candidate.split("      - name: Exercise the extracted host archive\n", 1)[1]
+        script = textwrap.dedent(step.split("        run: |\n", 1)[1].split("      - name:", 1)[0])
+        stubs = """
+docker() {
+    grep -Eq '^FROM ubuntu:24[.]04@sha256:[0-9a-f]{64}$'
+    echo "$@"
+}
+python() { echo "$@"; }
+"""
+        recipe = Path("scripts/release/Dockerfile.archive-probe")
+        self.assertIn("tzdata", (self.root / recipe).read_text())
+        for rid, platform in (("linux-arm", "linux/arm/v7"), ("linux-arm64", "linux/arm64"),
+                              ("linux-x64", "linux/amd64"), ("win-x64", "")):
+            with self.subTest(rid=rid):
+                env = dict(os.environ, RID=rid, PLATFORM=platform, GITHUB_SHA=SHA,
+                           ARCHIVE_PATH="package", ARCHIVE_RUNTIME="probe", LOCAL_IMAGE="production")
+                with tempfile.TemporaryDirectory() as temp:
+                    (Path(temp) / recipe).parent.mkdir(parents=True)
+                    (Path(temp) / recipe).write_bytes((self.root / recipe).read_bytes())
+                    result = subprocess.run(["bash", "-c", stubs + script], cwd=temp, env=env,
+                                            text=True, capture_output=True, check=True)
+                probe = f"scripts/release/qualify-official-addon-host.py --rid {rid} --sha {SHA} --archive package"
+                expected = []
+                if platform.startswith("linux/arm"):
+                    expected.append(f"buildx build --platform {platform} --load --tag probe "
+                                    f"--label org.opencontainers.image.revision={SHA} -")
+                    probe += " --runtime-image probe"
+                expected.append(f"{probe} --evidence evidence/{rid}-archive.json")
+                self.assertEqual(result.stdout.splitlines(), expected)
 
     def test_publication_remains_in_tag_workflow(self):
         recipes = [path.read_text() for path in (self.root / ".github/actions").glob("release-*/action.yml")]
