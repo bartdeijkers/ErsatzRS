@@ -25,6 +25,7 @@ fn version_cli_leaves_the_profile_untouched() {
 /// `CARGO_BIN_EXE_*` is the absolute build path baked in at compile time, which
 /// does not exist when CI runs the nextest archive on another runner. Nextest
 /// sets `NEXTEST_BIN_EXE_*` to the remapped location at run time.
+#[allow(clippy::disallowed_methods)] // Test-runner location, not host configuration.
 fn server_binary() -> std::path::PathBuf {
     std::env::var_os("NEXTEST_BIN_EXE_ersatzrs-web")
         .map_or_else(|| env!("CARGO_BIN_EXE_ersatzrs-web").into(), Into::into)
