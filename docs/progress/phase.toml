@@ -2,9 +2,23 @@
 # fine-grained execution state lives in milestones.toml.
 
 current_phase = 'Phase 11 — Channel Packages'
-current_focus = 'P11G complete on Linux x64. PR 318 tracks Channel Packages integration.'
+current_focus = 'P11H — Integrate the release fixes and features, then qualify 1.6.0 on the final main commit.'
 
 summary = '''
+2026-12-19 — P11H superseded f4a17ff45 for two qualification defects.
+The Linux x64 archive passed all 18 browser cases on both v2.0.10
+and 2.1.0. The Windows ZIP passed both native Chrome import cases.
+Windows qualification failed at shutdown under Git Bash. The local
+correction passed all five shutdowns on the same archive. Linux x64
+and the ARM64 image passed. The ARM64 archive required a separate
+Ubuntu 24.04 environment under QEMU and passed there locally. See p11h.
+
+2026-12-19 — PR 318 merged Channel Packages as f4a17ff45. Full PR
+run 50482464207 passed on c2efa4eb0 with 7,592 selected Rust tests,
+both Next smokes and 928 browser cases across Chromium and Firefox.
+The merge matched the tested tree. Main CI 50506580619 passed. See
+p11g for the dense schedule fix, test corrections and evidence.
+
 2026-12-18 — P11G closed all four pre-integration findings. Stable
 provider IDs accept changed URLs and metadata. Corrected ZIPs can recover
 failed first builds. Repeated clips retain separate track choices and
@@ -142,9 +156,10 @@ backup, rollback, quarantine and expanded administration, not defers them.
 '''
 
 next_steps = '''
-No Phase 11 implementation items remain. See PR 318 and p11g for CI evidence,
-including Channels layout, relocated CLI tests and Next startup on dense
-schedules. Release qualification is separate from the Linux x64 evidence.
+Consolidate PR 321 into 320. Integrate 320, 319 and 315 with passing
+checks, then refresh 302 for 1.6.0. Run the required local gates, full CI
+and package qualification on the final main SHA. Tag and publish 1.6.0
+only after the applicable gates pass. P11A–G remain integrated.
 Preserve the ADR 0100 limits on embedded text subtitles.
 Keep the independent CI milestone, platform deferrals and experimental
 Level 2.5 boundary. ADR 0151 is proposed. For the remaining explicit legacy

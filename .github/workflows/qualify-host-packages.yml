@@ -48,6 +48,7 @@ jobs:
       CARGO_PROFILE_RELEASE_LTO: "false"
       RID: ${{ matrix.rid }}
       PLATFORM: ${{ matrix.platform }}
+      ARCHIVE_RUNTIME: ersatzrs-archive-probe:${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.rid }}
       LOCAL_IMAGE: ersatzrs-candidate:${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.rid }}
     strategy:
       fail-fast: false
@@ -136,8 +137,12 @@ jobs:
             --set "ersatzrs-release.labels.org.opencontainers.image.revision=$GITHUB_SHA" \
             --set "ersatzrs-release.output=type=docker"
           test "$(docker image inspect "$LOCAL_IMAGE" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')" = "$GITHUB_SHA"
+      - name: Check Windows console delivery and package isolation
+        if: matrix.rid == 'win-x64'
+        shell: bash
+        run: python scripts/release/test-qualify-official-addon-host.py
       - name: Exercise the extracted host archive
-        if: ${{ !cancelled() && steps.archive.outcome == 'success' && (!matrix.cross || steps.image.outcome == 'success') }}
+        if: ${{ !cancelled() && steps.archive.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -145,7 +150,12 @@ jobs:
           probe=(python scripts/release/qualify-official-addon-host.py --rid "$RID" --sha "$GITHUB_SHA")
           runtime=()
           case "$RID" in
-            linux-arm|linux-arm64) runtime+=(--runtime-image "$LOCAL_IMAGE") ;;
+            linux-arm|linux-arm64)
+              docker buildx build --platform "$PLATFORM" --load --tag "$ARCHIVE_RUNTIME" \
+                --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+                - < scripts/release/Dockerfile.archive-probe
+              runtime+=(--runtime-image "$ARCHIVE_RUNTIME")
+              ;;
           esac
           "${probe[@]}" --archive "$ARCHIVE_PATH" "${runtime[@]}" --evidence "evidence/$RID-archive.json"
       - name: Exercise this platform's production runtime
@@ -163,10 +173,12 @@ jobs:
           name: host-evidence-${{ github.sha }}-${{ matrix.rid }}
           path: evidence/
           if-no-files-found: warn
-      - name: Remove this job's local candidate image
+      - name: Remove this job's local images
         if: always() && matrix.platform != ''
         shell: bash
         run: |
-          if docker image inspect "$LOCAL_IMAGE" >/dev/null 2>&1; then
-            docker image rm "$LOCAL_IMAGE"
-          fi
+          for image in "$LOCAL_IMAGE" "$ARCHIVE_RUNTIME"; do
+            if docker image inspect "$image" >/dev/null 2>&1; then
+              docker image rm "$image"
+            fi
+          done

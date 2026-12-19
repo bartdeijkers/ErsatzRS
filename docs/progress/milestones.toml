@@ -43996,4 +43996,129 @@ The same server with managed FFmpeg 2.1.0 passed default and Next
 smoke, 93 default and 86 Next copy TSDuck checks. Legacy and hybrid
 delivery were 105% and 130% in the default gate. Formatting, architecture
 lint and progress validation passed.
+
+2026-12-19 — [PR 318](https://github.com/bartdeijkers/ErsatzRS/pull/318)
+merged P11A–G into main as f4a17ff45b2871a6423cca0cc8180a987d0eb100.
+Candidate c2efa4eb09f7a095516821b914e49353aba1e7be passed
+[push CI](https://github.com/bartdeijkers/ErsatzRS/actions/runs/50482459161)
+and [full PR verification](https://github.com/bartdeijkers/ErsatzRS/actions/runs/50482464207),
+including required CI ok. The 7,592 selected Rust tests comprised 4,453
+general, 2,592 teletext and 547 Next cases. Both Next smokes passed.
+The four browser jobs passed 928 cases. General Chromium and Firefox
+passed 411 and 386, respectively. Teletext 1.5 passed 68 and 63.
+The suites skipped 4, 29, 20 and 25 cases respectively. All four prior
+Firefox failures ran and passed. Git verified the candidate and merge
+shared tree 9d559b9d27146aa6e6d4888bac1ed4b7e3a8e3d9.
+[Main CI](https://github.com/bartdeijkers/ErsatzRS/actions/runs/50506580619)
+passed the small post-merge checks including CI ok. This closes PR
+integration. Release qualification and platform deferrals are unchanged.
+'''
+
+[[milestone]]
+id = 'p11h'
+phase = 'Phase 11 — Channel Packages'
+title = 'Qualify the integrated Channel Packages release candidate'
+status = 'In progress'
+feature = 'channel-packages'
+depends_on = ['p11g']
+acceptance = '''
+Verify full release-candidate CI for the exact pushed commit, including
+the mandatory jobs in BUILD.md. Verify the four complete host packages
+and the three Linux production images using the non-publishing qualification
+workflow. Check source identity, archive digests, matched web assets and
+the online, offline, restart and upgrade evidence. Distinguish application
+package verification from Channel Packages feature coverage. Retain the
+applicable local closeout, browser and playback checks. ARM runtime evidence
+is QEMU only. No macOS, experimental Level 2.5 qualification, tag, release
+publication or registry push is in scope.
+'''
+evidence = '''
+2026-12-19 — Candidate f4a17ff45b2871a6423cca0cc8180a987d0eb100
+on main, tree 9d559b9d27146aa6e6d4888bac1ed4b7e3a8e3d9. P11G records
+the integrated feature, matched Leptos build, default and Next smokes
+and 93 + 86 TSDuck checks on the identical tree. PR 318 and the light
+main run establish integration only. The standalone publisher validator
+is a source-built tool per docs/reference/channel-packages.md.
+Dispatched [candidate CI](https://github.com/bartdeijkers/ErsatzRS/actions/runs/50511368368)
+and [package qualification](https://github.com/bartdeijkers/ErsatzRS/actions/runs/50511374064)
+on the exact candidate using self-hosted runners.
+
+2026-12-19 — Verified the Actions ZIP digest and extracted distribution
+for linux-x64 (artifact 17322806512). Ran channel-packages.spec.ts and
+channel-package-programming.spec.ts against that release executable and
+its own site, using isolated databases and managed FFmpeg 2.1.0.
+Chromium and Firefox passed 9 cases each without skips or retries.
+All 28 host starts verified the bundled Next pin. The cases exercised
+import with and without JavaScript, feed order, restart, replacement,
+recovery, refresh, detach and decoded IPTV. Both browsers measured
+870 Hz followed by seven 880 Hz samples and eight 87-pixel subtitle
+widths for the Dutch audio and French subtitle fixture. This covers a
+local provider and retains the embedded subtitle limits in ADR 0100.
+
+Repeated the same 18 cases on the same extracted package using the
+release default v2.0.10. The isolated host acquired FFmpeg and ffprobe
+with hashes matching both ci.yml pins. No skips or retries, 28 verified
+bundled Next starts. Chromium measured 868–880 Hz and Firefox 878–880 Hz.
+Both recorded eight subtitle widths of 87 pixels.
+
+2026-12-19 — Windows archive 17323912359 has SHA-256
+aa019b07b2f8660b1590550edcb5de84c81dfd319604dc7a64481fe5dbcc0193.
+Job 155860013552 reached healthy online startup, then timed out at
+the first 45-second shutdown (negative receipt 17324161663). With
+the same binary and unmodified probe, PowerShell passed all five
+starts and stops, including denied-network startup, restart and
+upgrade from 119 migrations. Git Bash reproduced the timeout without
+a Ctrl+C log entry. A private console inherits the shell's ignored
+Ctrl+C flag. The Windows probe now clears this flag before launching
+its child. The isolated regression timed out before the correction
+and passed afterwards. All six fixture tests passed on Windows and
+all four applicable tests passed on Linux. No exit check, timeout or
+server behavior changed. The corrected probe under Git Bash passed
+five clean shutdowns with the same archive and managed FFmpeg v2.0.10.
+That local receipt records a modified checkout. A separate native
+Windows Chrome run passed both channel-packages.spec.ts import cases
+with JavaScript enabled and disabled on the extracted ZIP and v2.0.10.
+All four starts verified bundled Next. The POSIX provider playback
+fixture runs on Linux. Only the lifecycle probe verifies graceful
+Windows exit. The original Windows workflow result remains failed. A new pushed revision needs its own full
+CI and package workflow results before tagging.
+
+2026-12-19 — The Linux x64 archive SHA-256 is
+28d48fd36d8f1bd79ed50c634c4285fc97df24373005d0df9b0449765c3c1057.
+Receipt 17324624364 passed for both native archive and production
+image. Both verified managed FFmpeg v2.0.10, online and denied-network
+profiles, restart, upgrade from 119 migrations, and five clean exits.
+
+ARM64 archive 17321524070 has SHA-256
+402de95c35145b3964fbe73adf35b2d7c8544776ca9b8540aa78500ed813537c.
+Job 155860013503 and receipt 17324429405 passed the production image
+under QEMU. The archive failed before readiness in that Bookworm image.
+The actual Bookworm loader rejected GLIBC_2.39 for ersatzrs-web.
+The corrected workflow uses the separate Ubuntu 24.04 archive baseline
+under QEMU, keeping independent production-image checks. The first
+minimal environment lacked timezone data for the indexed playout clock.
+Adding tzdata allowed the original archive to pass all five lifecycle
+checks locally. Its v2.0.10 hashes matched the production receipt.
+The local receipt records a modified checkout. All 123 CI script tests
+and actionlint with the self-hosted runner label passed.
+The two reproduced probe failures supersede f4a17ff45 as a release
+candidate. The maintainer authorized a corrective PR, green merge and
+qualification on the resulting main commit. The runner now executes
+the Windows fixture tests as well as the actual archive lifecycle.
+2026-12-19 — Stopped superseded full run 50511368368 after the two
+package failures. PR 320 consolidates the corrections from PR 321
+(1fc8a0ec0). The duplicate PR run 50531656153 was stopped. Both
+branches independently restored Windows Ctrl+C and separated Ubuntu
+archive emulation from the Bookworm image. Retain the PR 321 diagnostic
+intent by reporting only known markers from the last 80 host log lines.
+Raw paths, URLs and arbitrary output stay out of Actions logs. A missing
+Docker log cannot replace the original error or prevent cleanup. Eight
+Windows and six applicable Linux fixture tests passed. See PR 321 for
+the independent Windows and ARM64 trials on the same archives.
+
+The maintainer requested a single final qualification after integration
+of 320, 319, 315 and the updated 1.6.0 preparation in 302. A separate
+release is authorized after qualification. Remaining evidence for P11H:
+green PR integration, local closeout and full CI plus all four archives
+and three Linux images on the same final main commit.
 '''
