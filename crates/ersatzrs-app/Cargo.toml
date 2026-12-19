@@ -9,8 +9,8 @@ license.workspace = true
 async-trait = "0.1"
 ersatzrs-time.workspace = true
 ersatzrs-addon-contract = { path = "../ersatzrs-addon-contract", version = "0.4.0" }
-ersatzrs-core = { path = "../ersatzrs-core", version = "1.5.0" }
-ersatzrs-domain = { path = "../ersatzrs-domain", version = "1.5.0" }
+ersatzrs-core = { path = "../ersatzrs-core", version = "1.6.0" }
+ersatzrs-domain = { path = "../ersatzrs-domain", version = "1.6.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

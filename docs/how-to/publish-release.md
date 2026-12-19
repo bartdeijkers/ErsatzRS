@@ -42,6 +42,11 @@ stay backward compatible within a major version
 Official add-ons accept `<2.0.0`, so a minor or patch release needs no add-on
 repository release first once the installed packages use this range.
 
+For v1.6.0, keep the bundled official repository v0.15.0: its packages accept
+`<2.0.0`, so no add-on release is needed. The release adopts the Next 0.2.11
+worker (`next-0.2.11-b4bb136f-ersatzrs.1`) and the ErsatzTV v26.16.0 parity
+baseline.
+
 For v1.5.0, bundle the published official repository v0.14.4, the first
 catalog in which every package accepts the new host. Operators with an
 installed package capped at `<1.5.0` must refresh the catalog and update that
