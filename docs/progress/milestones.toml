@@ -43956,4 +43956,11 @@ No assertions, test selection or workflow settings changed.
 Nextest 0.9.140 run bd7c9970 passed all four CLI tests from a relocated
 archive with the ci profile. An execve trace verified that the validator
 and web version checks both invoked the extracted executables.
+
+Push 50465417228 passed on 4a7c62528. Clippy job 155714595536 in PR
+run 50465419777 rejected direct environment access in the validator
+test. This was distinct from the runner disconnect. The two test-only
+lookups now document the Nextest input with statement-level lint
+expectations. Both integration targets passed local Clippy with warnings
+denied and formatting passed. The executable selection is unchanged.
 '''

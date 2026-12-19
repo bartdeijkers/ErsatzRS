@@ -30,7 +30,10 @@ fn package(dir: &Path, remote: bool) {
 
 fn invoke(dir: &Path, args: &[&str]) -> Output {
     let profile = dir.join("unopened");
-    // Nextest may unpack the binary on a different runner from the build.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Nextest supplies the relocated test executable independently of app configuration"
+    )]
     let binary = std::env::var_os("NEXTEST_BIN_EXE_ersatzrs-channel-validator")
         .unwrap_or_else(|| env!("CARGO_BIN_EXE_ersatzrs-channel-validator").into());
     let result = Command::new(binary)
