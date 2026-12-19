@@ -31,6 +31,7 @@ release section when tagging a release.
 
 ### Fixed
 
+- Block playouts no longer apply a deco template item before its start time, and break content now follows the deco's break content mode instead of its default filler mode. A disabled break content mode no longer suppresses that deco's default filler.
 - Next prepares consecutive remote programmes in small batches to reduce startup delays on channels with many short clips. Each slot keeps its own timing and track selection.
 - Long FFmpeg profile names wrap in the Channels list so that row actions stay visible.
 - Channel packages refresh changed provider URLs and metadata for existing items. A corrected ZIP can recover an untouched failed first build. Playlist edits preserve track choices for repeated clips, and a rejected replacement keeps individual retries available for the accepted bundled feed.
