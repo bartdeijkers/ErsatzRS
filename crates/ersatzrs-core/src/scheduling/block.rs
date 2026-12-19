@@ -51,11 +51,7 @@ impl EffectiveBlock {
 
         let mut effective_blocks = Vec::new();
         while day < finish {
-            if let Some(schedule) = schedules
-                .iter()
-                .filter(|schedule| schedule.applies_to(day))
-                .min_by_key(|schedule| schedule.index)
-            {
+            if let Some(schedule) = BlockTemplateSchedule::for_date(schedules, day) {
                 for item in &schedule.template.items {
                     if let Some(block) = schedule.blocks.get(&item.block_id) {
                         let start_time = item.start_time.unwrap_or_else(|| {
@@ -152,7 +148,10 @@ pub struct EffectiveBreakContent {
 pub struct EffectiveDecoTemplateItem {
     pub start_time: NaiveTime,
     pub end_time: NaiveTime,
-    pub selection: EffectiveDecoSelection,
+    /// Selection from the item deco's `BreakContentMode`.
+    pub break_content: EffectiveDecoSelection,
+    /// Selection from the item deco's `DefaultFillerMode`.
+    pub default_filler: EffectiveDecoSelection,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -163,11 +162,11 @@ pub enum EffectiveDecoSelection {
 }
 
 impl EffectiveDecoSelection {
-    fn resolve(&self, channel_deco: Option<&EffectiveDeco>) -> Option<EffectiveDeco> {
+    fn resolve<'a>(&'a self, channel_deco: Option<&'a EffectiveDeco>) -> Option<&'a EffectiveDeco> {
         match self {
-            Self::Inherit => channel_deco.cloned(),
+            Self::Inherit => channel_deco,
             Self::Disable => None,
-            Self::Override(deco) => deco.as_deref().cloned(),
+            Self::Override(deco) => deco.as_deref(),
         }
     }
 }
@@ -196,6 +195,13 @@ pub struct BlockTemplateSchedule {
 }
 
 impl BlockTemplateSchedule {
+    fn for_date(schedules: &[Self], day: DateTime<Utc>) -> Option<&Self> {
+        schedules
+            .iter()
+            .filter(|schedule| schedule.applies_to(day))
+            .min_by_key(|schedule| schedule.index)
+    }
+
     fn applies_to(&self, day: DateTime<Utc>) -> bool {
         if !(self.start.is_none_or(|start| day >= start)
             && self.finish.is_none_or(|finish| day < finish))
@@ -219,17 +225,68 @@ impl BlockTemplateSchedule {
             )
     }
 
-    fn deco_for(&self, block_start: DateTime<Utc>) -> Option<EffectiveDeco> {
-        let time_of_day = block_start.time();
-        for item in &self.deco_template_items {
-            if (item.start_time <= time_of_day && item.end_time == NaiveTime::MIN)
-                || item.end_time > time_of_day
-            {
-                return item.selection.resolve(self.deco.as_ref());
-            }
-        }
+    fn deco_item_at(&self, time_of_day: NaiveTime) -> Option<&EffectiveDecoTemplateItem> {
+        self.deco_template_items.iter().find(|item| {
+            item.start_time <= time_of_day
+                && (item.end_time == NaiveTime::MIN || item.end_time > time_of_day)
+        })
+    }
 
-        self.deco.clone()
+    /// `BlockPlayoutFillerBuilder.AddDefaultFiller` selects at the previous
+    /// item's actual finish, after block-start breaks have moved the items.
+    fn gap_filler<'a>(
+        schedules: &'a [Self],
+        block: &'a EffectiveBlock,
+        start: DateTime<Utc>,
+    ) -> Option<&'a EffectiveDeco> {
+        let Some(first) = schedules.first() else {
+            // Callers with precomputed blocks and no templates supply the deco directly.
+            return block.deco.as_ref();
+        };
+        let Some(schedule) = Self::for_date(schedules, start) else {
+            // All schedules share the playout deco, including on days without a template.
+            return first.deco.as_ref();
+        };
+        let channel = schedule.deco.as_ref();
+        match schedule.deco_item_at(start.time()) {
+            Some(item) => item.default_filler.resolve(channel),
+            None => channel,
+        }
+    }
+
+    /// Resolve the effective block at its start. Gaps are resolved separately.
+    fn deco_for(&self, block_start: DateTime<Utc>) -> Option<EffectiveDeco> {
+        let Some(item) = self.deco_item_at(block_start.time()) else {
+            return self.deco.clone();
+        };
+
+        combine_deco_purposes(
+            item.break_content.resolve(self.deco.as_ref()).cloned(),
+            item.default_filler.resolve(self.deco.as_ref()).cloned(),
+        )
+    }
+}
+
+fn combine_deco_purposes(
+    break_content: Option<EffectiveDeco>,
+    default_filler: Option<EffectiveDeco>,
+) -> Option<EffectiveDeco> {
+    match (break_content, default_filler) {
+        (None, None) => None,
+        (Some(break_deco), None) => Some(EffectiveDeco {
+            default_filler_content: None,
+            default_filler_collection_key: None,
+            default_filler_trim_to_fit: false,
+            ..break_deco
+        }),
+        (None, Some(filler_deco)) => Some(EffectiveDeco {
+            break_content: Vec::new(),
+            ..filler_deco
+        }),
+        (Some(break_deco), Some(filler_deco)) => Some(EffectiveDeco {
+            break_content: break_deco.break_content,
+            ..filler_deco
+        }),
     }
 }
 
@@ -1228,7 +1285,11 @@ fn apply_block_deco_filler(
         }) else {
             continue;
         };
-        let Some(deco) = &block.deco else {
+        let Some(deco) = BlockTemplateSchedule::gap_filler(
+            &reference_data.block_template_schedules,
+            block,
+            one.finish,
+        ) else {
             continue;
         };
         add_default_filler(
@@ -2804,6 +2865,71 @@ mod tests {
     }
 
     #[test]
+    fn block_deco_filler_uses_the_gap_start_after_break_content() {
+        let start = utc("2026-04-15T08:49:00Z");
+        let mut reference = filler_reference_data(start);
+        let morning = EffectiveDeco {
+            default_filler_trim_to_fit: true,
+            ..test_deco(81, "morning")
+        };
+        let (breaks, filler) = override_both(&morning);
+        let template = deco_schedule(
+            test_deco(80, "filler"),
+            vec![deco_item(9, 10, breaks, filler)],
+        );
+        reference.effective_blocks[0].duration = Duration::minutes(25);
+        reference.effective_blocks[0].deco = template.deco_for(start);
+        reference.block_template_schedules = vec![template];
+        for (content, id, minutes) in [("filler-break", 91, 2), ("morning", 92, 15)] {
+            reference.media_by_key.insert(
+                content.to_owned(),
+                vec![SchedulingMediaItem::new(id, Duration::minutes(minutes))],
+            );
+        }
+
+        // The channel's two-minute break moves the film's finish from 08:59
+        // to 09:01. Only the gap then uses the morning override.
+        let result = schedule(reference, start, Duration::hours(1), 100, 0);
+        let gap = utc("2026-04-15T09:01:00Z");
+        assert!(result
+            .added_items
+            .iter()
+            .any(|item| item.start == start && item.media_item_id == 91));
+        assert!(result.added_items.iter().any(|item| item.start == gap
+            && item.finish == utc("2026-04-15T09:14:00Z")
+            && item.media_item_id == 92));
+        assert!(result.added_history.iter().any(
+            |entry| entry.when == gap && entry.key == history_key_for_default_filler(&morning)
+        ));
+    }
+
+    #[test]
+    fn block_deco_filler_respects_disabled_filler_on_the_next_day() {
+        let start = utc("2026-04-15T23:50:00Z");
+        let mut reference = filler_reference_data(start);
+        let mut tomorrow = deco_schedule(
+            test_deco(80, "filler"),
+            vec![deco_item(
+                0,
+                1,
+                EffectiveDecoSelection::Inherit,
+                EffectiveDecoSelection::Disable,
+            )],
+        );
+        tomorrow.days_of_week = vec![4]; // Thursday
+        let mut ordinary = deco_schedule(test_deco(80, "filler"), Vec::new());
+        ordinary.index = tomorrow.index + 1;
+        reference.block_template_schedules = vec![ordinary, tomorrow];
+
+        let result = schedule(reference, start, Duration::hours(1), 100, 0);
+        assert_eq!(result.added_items.len(), 2);
+        assert!(result
+            .added_items
+            .iter()
+            .all(|item| item.filler_kind == FillerKind::None));
+    }
+
+    #[test]
     fn block_filler_uses_persistence_retention_boundary() {
         let start = utc("2026-04-15T08:00:00Z");
         for (offset, remove_before, removed, expected_count) in [
@@ -3113,23 +3239,47 @@ mod tests {
         );
     }
 
-    #[test]
-    fn deco_template_items_can_override_or_disable_channel_deco() {
-        let channel_deco = EffectiveDeco {
-            id: 10,
-            default_filler_content: Some("channel-filler".to_owned()),
-            default_filler_collection_key: Some(collection_key(CollectionType::Collection, 10)),
-            default_filler_trim_to_fit: true,
-            break_content: Vec::new(),
-        };
-        let override_deco = EffectiveDeco {
-            id: 11,
-            default_filler_content: Some("override-filler".to_owned()),
-            default_filler_collection_key: Some(collection_key(CollectionType::Collection, 11)),
+    fn test_deco(id: EntityId, filler: &str) -> EffectiveDeco {
+        EffectiveDeco {
+            id,
+            default_filler_content: Some(filler.to_owned()),
+            default_filler_collection_key: Some(collection_key(CollectionType::Collection, id)),
             default_filler_trim_to_fit: false,
-            break_content: Vec::new(),
-        };
-        let schedule = BlockTemplateSchedule {
+            break_content: vec![EffectiveBreakContent {
+                id: id * 10,
+                placement: DecoBreakPlacement::BlockStart,
+                content: format!("{filler}-break"),
+                collection_key: collection_key(CollectionType::Collection, id * 10),
+            }],
+        }
+    }
+
+    fn deco_item(
+        start_hour: u32,
+        end_hour: u32,
+        break_content: EffectiveDecoSelection,
+        default_filler: EffectiveDecoSelection,
+    ) -> EffectiveDecoTemplateItem {
+        EffectiveDecoTemplateItem {
+            start_time: NaiveTime::from_hms_opt(start_hour, 0, 0).expect("valid time"),
+            end_time: NaiveTime::from_hms_opt(end_hour, 0, 0).expect("valid time"),
+            break_content,
+            default_filler,
+        }
+    }
+
+    fn override_both(deco: &EffectiveDeco) -> (EffectiveDecoSelection, EffectiveDecoSelection) {
+        (
+            EffectiveDecoSelection::Override(Some(Box::new(deco.clone()))),
+            EffectiveDecoSelection::Override(Some(Box::new(deco.clone()))),
+        )
+    }
+
+    fn deco_schedule(
+        channel_deco: EffectiveDeco,
+        deco_template_items: Vec<EffectiveDecoTemplateItem>,
+    ) -> BlockTemplateSchedule {
+        BlockTemplateSchedule {
             id: 1,
             updated_ticks: 1,
             start: None,
@@ -3151,31 +3301,147 @@ mod tests {
                 items: Vec::new(),
             },
             blocks: BTreeMap::new(),
-            deco: Some(channel_deco.clone()),
-            deco_template_items: vec![
-                EffectiveDecoTemplateItem {
-                    start_time: NaiveTime::from_hms_opt(6, 0, 0).expect("valid time"),
-                    end_time: NaiveTime::from_hms_opt(12, 0, 0).expect("valid time"),
-                    selection: EffectiveDecoSelection::Override(Some(Box::new(
-                        override_deco.clone(),
-                    ))),
-                },
-                EffectiveDecoTemplateItem {
-                    start_time: NaiveTime::from_hms_opt(12, 0, 0).expect("valid time"),
-                    end_time: NaiveTime::MIN,
-                    selection: EffectiveDecoSelection::Disable,
-                },
+            deco: Some(channel_deco),
+            deco_template_items,
+        }
+    }
+
+    #[test]
+    fn deco_template_items_can_override_or_disable_channel_deco() {
+        let channel_deco = test_deco(10, "channel-filler");
+        let override_deco = test_deco(11, "override-filler");
+        let (break_content, default_filler) = override_both(&override_deco);
+        let schedule = deco_schedule(
+            channel_deco,
+            vec![
+                deco_item(6, 12, break_content, default_filler),
+                deco_item(
+                    12,
+                    0,
+                    EffectiveDecoSelection::Disable,
+                    EffectiveDecoSelection::Disable,
+                ),
             ],
-        };
+        );
 
         assert_eq!(
-            schedule
-                .deco_for(utc("2026-04-15T08:00:00Z"))
-                .as_ref()
-                .map(|deco| deco.id),
-            Some(11)
+            schedule.deco_for(utc("2026-04-15T08:00:00Z")),
+            Some(override_deco)
         );
         assert_eq!(schedule.deco_for(utc("2026-04-15T14:00:00Z")), None);
+    }
+
+    // Upstream ab48118a GetDecoFor_Should_Not_Select_Item_Before_Start_Time.
+    #[test]
+    fn deco_template_item_is_not_selected_before_its_start_time() {
+        let channel_deco = test_deco(10, "channel-filler");
+        let (break_content, default_filler) = override_both(&test_deco(11, "morning"));
+        let schedule = deco_schedule(
+            channel_deco.clone(),
+            vec![deco_item(6, 12, break_content, default_filler)],
+        );
+
+        assert_eq!(
+            schedule.deco_for(utc("2026-04-15T03:00:00Z")),
+            Some(channel_deco)
+        );
+    }
+
+    // Upstream ab48118a GetDecoFor_Should_Skip_Later_Item_Listed_First.
+    #[test]
+    fn deco_template_item_listed_first_but_starting_later_is_skipped() {
+        let morning = test_deco(12, "morning");
+        let (afternoon_break, afternoon_filler) = override_both(&test_deco(11, "afternoon"));
+        let (morning_break, morning_filler) = override_both(&morning);
+        let schedule = deco_schedule(
+            test_deco(10, "channel-filler"),
+            vec![
+                deco_item(12, 18, afternoon_break, afternoon_filler),
+                deco_item(6, 12, morning_break, morning_filler),
+            ],
+        );
+
+        assert_eq!(
+            schedule.deco_for(utc("2026-04-15T09:00:00Z")),
+            Some(morning)
+        );
+    }
+
+    // Upstream ab48118a GetDecoFor_Should_Select_Item_Ending_At_Midnight.
+    #[test]
+    fn deco_template_item_ending_at_midnight_is_selected() {
+        let evening = test_deco(11, "evening");
+        let (break_content, default_filler) = override_both(&evening);
+        let schedule = deco_schedule(
+            test_deco(10, "channel-filler"),
+            vec![deco_item(18, 0, break_content, default_filler)],
+        );
+
+        assert_eq!(
+            schedule.deco_for(utc("2026-04-15T21:00:00Z")),
+            Some(evening)
+        );
+    }
+
+    // Upstream ab48118a GetDecoFor_Should_Use_Requested_Mode: break content
+    // follows BreakContentMode and default filler follows DefaultFillerMode.
+    #[test]
+    fn deco_template_item_resolves_break_content_and_default_filler_separately() {
+        let channel_deco = test_deco(10, "channel-filler");
+        let item_deco = test_deco(11, "item");
+        let schedule = deco_schedule(
+            channel_deco.clone(),
+            vec![deco_item(
+                6,
+                12,
+                EffectiveDecoSelection::Override(Some(Box::new(item_deco.clone()))),
+                EffectiveDecoSelection::Inherit,
+            )],
+        );
+
+        assert_eq!(
+            schedule.deco_for(utc("2026-04-15T09:00:00Z")),
+            Some(EffectiveDeco {
+                break_content: item_deco.break_content.clone(),
+                ..channel_deco.clone()
+            })
+        );
+
+        let disabled_breaks = deco_schedule(
+            channel_deco.clone(),
+            vec![deco_item(
+                6,
+                12,
+                EffectiveDecoSelection::Disable,
+                EffectiveDecoSelection::Override(Some(Box::new(item_deco.clone()))),
+            )],
+        );
+        assert_eq!(
+            disabled_breaks.deco_for(utc("2026-04-15T09:00:00Z")),
+            Some(EffectiveDeco {
+                break_content: Vec::new(),
+                ..item_deco.clone()
+            })
+        );
+
+        let disabled_filler = deco_schedule(
+            channel_deco,
+            vec![deco_item(
+                6,
+                12,
+                EffectiveDecoSelection::Override(Some(Box::new(item_deco.clone()))),
+                EffectiveDecoSelection::Disable,
+            )],
+        );
+        assert_eq!(
+            disabled_filler.deco_for(utc("2026-04-15T09:00:00Z")),
+            Some(EffectiveDeco {
+                default_filler_content: None,
+                default_filler_collection_key: None,
+                default_filler_trim_to_fit: false,
+                ..item_deco
+            })
+        );
     }
 
     pub(super) fn schedule(
