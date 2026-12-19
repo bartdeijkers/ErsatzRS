@@ -55,6 +55,64 @@ pub trait TeletextOutputObserver: Send + Sync {
 /// Runtime-neutral channel session and subtitle side effects.
 #[async_trait]
 pub trait ChannelRuntime: Send + Sync {
+    /// Read the latest package attempt or retained bundle without exposing provider payloads.
+    async fn package_report(
+        &self,
+        _channel_id: EntityId,
+        _filter: Option<crate::channel_packages::Availability>,
+        _page: i64,
+        _retained: bool,
+    ) -> Result<crate::channel_packages::Report, crate::channel_packages::ReviewError> {
+        Err(crate::channel_packages::ReviewError::Unavailable)
+    }
+
+    /// List package attachments without private feed credentials or source URLs.
+    async fn packages(
+        &self,
+    ) -> Result<Vec<crate::channel_packages::PackageState>, crate::channel_packages::ReviewError>
+    {
+        Err(crate::channel_packages::ReviewError::Unavailable)
+    }
+
+    /// Queue a reviewed replacement only if the channel binding is still current.
+    async fn replace_package(
+        &self,
+        _channel_id: EntityId,
+        _revision: i64,
+        _bytes: Vec<u8>,
+        _sha256: &str,
+    ) -> Result<EntityId, crate::channel_packages::ReviewError> {
+        Err(crate::channel_packages::ReviewError::Unavailable)
+    }
+
+    /// Apply one current attachment action without importing a new archive.
+    async fn manage_package(
+        &self,
+        _channel_id: EntityId,
+        _revision: i64,
+        _action: crate::channel_packages::Action,
+    ) -> Result<(), crate::channel_packages::ReviewError> {
+        Err(crate::channel_packages::ReviewError::Unavailable)
+    }
+
+    /// Validate the complete archive offline, returning its exact bytes and safe summary.
+    async fn inspect_package(
+        &self,
+        _bytes: Vec<u8>,
+    ) -> Result<(Vec<u8>, crate::channel_packages::Summary), crate::channel_packages::ReviewError>
+    {
+        Err(crate::channel_packages::ReviewError::Unavailable)
+    }
+
+    /// Revalidate the confirmed revision and trust setting before creating a disabled channel.
+    async fn import_package(
+        &self,
+        _bytes: Vec<u8>,
+        _sha256: &str,
+    ) -> Result<i64, crate::channel_packages::ReviewError> {
+        Err(crate::channel_packages::ReviewError::Unavailable)
+    }
+
     /// Register diagnostics for one actual output, never a pending publication.
     fn observe_teletext_output(
         &self,

@@ -1,8 +1,8 @@
 feature    = 'Local add-on repository platform'
 etv_source = 'ErsatzRS product extension; ErsatzTV has no repository-backed extension equivalent'
 rs_target  = '`crates/ersatzrs-addon-contract`, `crates/ersatzrs-app`, `crates/ersatzrs-infra/src/addons.rs`, `crates/ersatzrs-infra/src/health/checks/addon_platform.rs`, `crates/ersatzrs-web/src/admin/pages/addons.rs`, and the separate official add-ons repository'
-status     = 'In progress'
-adr        = ['0051', '0066', '0067', '0072', '0074', '0079', '0081', '0092']
+status     = 'Ported'
+adr        = ['0051', '0066', '0067', '0072', '0074', '0079', '0081', '0092', '0152']
 
 summary = '''
 ADR 0081 supersedes the active HTTPS catalog and signing model from ADR 0066.
@@ -59,19 +59,9 @@ bounded, persists validated checkpoints and worker leases, and recovers jobs
 after transient failure or restart. The older one-shot capabilities remain a
 frozen compatibility path.
 
-Historical Sources-view rebuild (transferred from its finished plan on
-2026-09-19): the repository table exposed catalog freshness and offer counts,
-localized file selection, named edit/delete dialogs and explained disabled
-actions; the default Remote Stream processor moved to Installed. The changelog
-records delivery. ADR 0081 subsequently replaced public catalog acquisition with
-local checkout/offline bundles, so the old signed-catalog layout is history,
-not a current interface or an outstanding requirement.
+The 2026-09-19 Sources rebuild added freshness, offer counts, localized
+selection and edit/delete dialogs. The default Remote Stream processor
+moved to Installed. ADR 0081 superseded the signed public catalog.
+P11F closed the remaining channel-package-feed-import debt. See ADR 0152,
+the channel-packages feature and p11a through p11g for acceptance.
 '''
-
-[[debt]]
-id          = 'channel-package-feed-import'
-description = 'Accept an uploaded channel package (.zip with artwork, graphics elements, channel name, and a feed URL) under /channels, route its feed items through the ADR 0072 source resolver, import them into libraries without operator input, and fill metadata gaps through the existing `remote-stream.item.v2` enrichment contract.'
-discovered  = '2026-08-19'
-evidence    = 'ADR 0072 records the resolver as the enabling step and the channel package as deliberate future work. `ersatzrs_infra::addon_source_routing::resolve_source_addon` is provider-neutral and already callable from an importer; no feed format, upload surface, or /channels UI exists yet.'
-adr         = '0072'
-resolved    = false

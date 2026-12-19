@@ -1,0 +1,29 @@
+{
+  "manifest_version": 4,
+  "id": "org.ersatzrs.addon.package-fixture",
+  "version": "1.0.0",
+  "name": {"en-US": "Package fixture"},
+  "summary": {"en-US": "Offline channel package playback tests"},
+  "license": "Zlib",
+  "source_url": "https://media.example.org/provider",
+  "host_version": "*",
+  "default_source_hosts": ["media.example.org"],
+  "capabilities": [
+    {"id": "addon.check.v1"},
+    {"id": "media-list.list.v6"},
+    {"id": "remote-stream.list.v4"},
+    {"id": "remote-stream.item.v2"},
+    {"id": "remote-stream.play.v1"}
+  ],
+  "entrypoints": {"any": {"path": "provider.sh", "kind": "posix_shell"}},
+  "permissions": {"network_hosts": ["media.example.org"]},
+  "settings": [
+    {"key": "MEDIA_STORAGE_PATH", "label": {"en-US": "Media storage"}, "kind": "path", "required": false}
+  ],
+  "media_list_storage": {
+    "path_setting": "MEDIA_STORAGE_PATH",
+    "default_subdirectory": "package_fixture_media",
+    "source_name": "Package fixture"
+  },
+  "panels": []
+}

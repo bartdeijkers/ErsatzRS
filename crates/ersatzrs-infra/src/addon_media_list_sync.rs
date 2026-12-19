@@ -3187,7 +3187,7 @@ async fn system_playlist_group_id(pool: &Pool<Db>) -> Result<EntityId> {
     })
 }
 
-async fn insert_item(
+pub(crate) async fn insert_item(
     tx: &mut sqlx::Transaction<'_, Db>,
     list_id: EntityId,
     item: &EnumeratedAddonMediaListItem,
@@ -3244,7 +3244,7 @@ async fn insert_item(
     inserted_id(tx, result).await.repository()
 }
 
-async fn insert_item_guids(
+pub(crate) async fn insert_item_guids(
     tx: &mut sqlx::Transaction<'_, Db>,
     item_id: EntityId,
     guids: &[String],

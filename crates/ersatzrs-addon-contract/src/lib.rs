@@ -10,6 +10,7 @@ use ersatzrs_time::Datelike;
 use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 
+pub mod channel_package;
 mod media_list_operations;
 pub use media_list_operations::*;
 mod media_list_subtitles;

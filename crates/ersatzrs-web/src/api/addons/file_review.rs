@@ -68,13 +68,21 @@ fn invalid_multipart(error: &MultipartError) -> &'static str {
     }
 }
 
-async fn read_upload(mut multipart: Multipart, limit: usize) -> Result<Vec<u8>, &'static str> {
+async fn read_upload(multipart: Multipart, limit: usize) -> Result<Vec<u8>, &'static str> {
+    read_single_upload(multipart, "file", limit).await
+}
+
+pub(in crate::api) async fn read_single_upload(
+    mut multipart: Multipart,
+    field_name: &str,
+    limit: usize,
+) -> Result<Vec<u8>, &'static str> {
     let mut field = multipart
         .next_field()
         .await
         .map_err(|e| invalid_multipart(&e))?
         .ok_or("missing-file")?;
-    if field.name() != Some("file") || field.file_name().is_none_or(str::is_empty) {
+    if field.name() != Some(field_name) || field.file_name().is_none_or(str::is_empty) {
         return Err("missing-file");
     }
     let mut archive = Vec::new();

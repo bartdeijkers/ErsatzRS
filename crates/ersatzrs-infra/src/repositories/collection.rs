@@ -1278,6 +1278,19 @@ impl CollectionRepository for SqliteCollectionRepository {
                 id: form.id,
             });
         }
+        // Preserve the row identity a package uses to distinguish repeated
+        // media. Only reuse IDs owned by this playlist, at most once per save.
+        let mut package_slots: std::collections::BTreeSet<i64> = sqlx::query_scalar(
+            r#"SELECT i."Id" FROM "ChannelPackagePlayout" p
+               JOIN "PlaylistItem" i ON i."PlaylistId" = p."PlaylistId"
+               WHERE p."PlaylistId" = ?"#,
+        )
+        .bind(form.id)
+        .fetch_all(&mut *tx)
+        .await
+        .repository()?
+        .into_iter()
+        .collect();
         sqlx::query(r#"DELETE FROM "PlaylistItem" WHERE "PlaylistId" = ?"#)
             .bind(form.id)
             .execute(&mut *tx)
@@ -1286,15 +1299,16 @@ impl CollectionRepository for SqliteCollectionRepository {
         for item in &form.items {
             sqlx::query(
                 r#"INSERT INTO "PlaylistItem" (
-                       "Index", "PlaylistId", "CollectionType", "CollectionId",
+                       "Id", "Index", "PlaylistId", "CollectionType", "CollectionId",
                        "MediaItemId", "MultiCollectionId", "SmartCollectionId",
                        "PlaybackOrder", "Count", "PlayAll", "IncludeInProgramGuide",
                        "PreferredAudioLanguageCode", "PreferredAudioTitle",
                        "PreferredSubtitleLanguageCode", "SubtitleMode",
                        "MediaVersionId", "VideoStreamIndex", "AudioStreamIndex",
                        "SubtitleStreamIndex"
-                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
             )
+            .bind(package_slots.take(&item.id))
             .bind(item.index)
             .bind(form.id)
             .bind(item.collection_type)

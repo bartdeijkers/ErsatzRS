@@ -2516,6 +2516,60 @@ pub enum TextKey {
     Sync,
     WaitingForPlexAuthorization,
     AddChannel,
+    ChannelPackageImport,
+    ChannelPackageFile,
+    ChannelPackageHelp,
+    ChannelPackageReview,
+    ChannelPackageBundled,
+    ChannelPackageHost,
+    ChannelPackageScope,
+    ChannelPackageCreate,
+    ChannelPackageCreated,
+    ChannelPackageManage,
+    ChannelPackageNone,
+    ChannelPackageManageHelp,
+    ChannelPackageManageFailed,
+    ChannelPackageRefresh,
+    ChannelPackageRefreshQueued,
+    ChannelPackageDailyStart,
+    ChannelPackageDailyStop,
+    ChannelPackageDailyEnabled,
+    ChannelPackageDailyDisabled,
+    ChannelPackageDetach,
+    ChannelPackageDetachScope,
+    ChannelPackageDetached,
+    ChannelPackageReplace,
+    ChannelPackageReplaceScope,
+    ChannelPackageReplaced,
+    ChannelPackageImported,
+    ChannelPackageReady,
+    ChannelPackageRetained,
+    ChannelPackageActiveBundle,
+    ChannelPackageLastAttempt,
+    ChannelPackageRecovery,
+    ChannelPackageRetried,
+    ChannelPackageNoProvider,
+    ChannelPackageAmbiguous,
+    ChannelPackageUnsupported,
+    ChannelPackageProviderFailed,
+    ChannelPackageNotSingle,
+    ChannelPackageUnavailable,
+    ChannelPackageUnknown,
+    ChannelPackageInterrupted,
+    ChannelProgramming,
+    ChannelProgrammingPending,
+    ChannelProgrammingFeed,
+    ChannelProgrammingUnresolved,
+    ChannelProgrammingPublication,
+    ChannelPackageCancelled,
+    ChannelPackageInvalid,
+    ChannelPackageTooLarge,
+    ChannelPackageStale,
+    ChannelPackageConflict,
+    ChannelPackageFailed,
+    ChannelPackageHealth,
+    ChannelPackageArtworkMissing,
+    ChannelPackageArtworkMissingBrief,
     Any,
     BlockPlayoutTroubleshooting,
     BlockPlayoutHistory,
@@ -5554,6 +5608,60 @@ pub const ALL_TEXT_KEYS: &[TextKey] = &[
     TextKey::Sync,
     TextKey::WaitingForPlexAuthorization,
     TextKey::AddChannel,
+    TextKey::ChannelPackageImport,
+    TextKey::ChannelPackageFile,
+    TextKey::ChannelPackageHelp,
+    TextKey::ChannelPackageReview,
+    TextKey::ChannelPackageBundled,
+    TextKey::ChannelPackageHost,
+    TextKey::ChannelPackageScope,
+    TextKey::ChannelPackageCreate,
+    TextKey::ChannelPackageCreated,
+    TextKey::ChannelPackageManage,
+    TextKey::ChannelPackageNone,
+    TextKey::ChannelPackageManageHelp,
+    TextKey::ChannelPackageManageFailed,
+    TextKey::ChannelPackageRefresh,
+    TextKey::ChannelPackageRefreshQueued,
+    TextKey::ChannelPackageDailyStart,
+    TextKey::ChannelPackageDailyStop,
+    TextKey::ChannelPackageDailyEnabled,
+    TextKey::ChannelPackageDailyDisabled,
+    TextKey::ChannelPackageDetach,
+    TextKey::ChannelPackageDetachScope,
+    TextKey::ChannelPackageDetached,
+    TextKey::ChannelPackageReplace,
+    TextKey::ChannelPackageReplaceScope,
+    TextKey::ChannelPackageReplaced,
+    TextKey::ChannelPackageImported,
+    TextKey::ChannelPackageReady,
+    TextKey::ChannelPackageRetained,
+    TextKey::ChannelPackageActiveBundle,
+    TextKey::ChannelPackageLastAttempt,
+    TextKey::ChannelPackageRecovery,
+    TextKey::ChannelPackageRetried,
+    TextKey::ChannelPackageNoProvider,
+    TextKey::ChannelPackageAmbiguous,
+    TextKey::ChannelPackageUnsupported,
+    TextKey::ChannelPackageProviderFailed,
+    TextKey::ChannelPackageNotSingle,
+    TextKey::ChannelPackageUnavailable,
+    TextKey::ChannelPackageUnknown,
+    TextKey::ChannelPackageInterrupted,
+    TextKey::ChannelProgramming,
+    TextKey::ChannelProgrammingPending,
+    TextKey::ChannelProgrammingFeed,
+    TextKey::ChannelProgrammingUnresolved,
+    TextKey::ChannelProgrammingPublication,
+    TextKey::ChannelPackageCancelled,
+    TextKey::ChannelPackageInvalid,
+    TextKey::ChannelPackageTooLarge,
+    TextKey::ChannelPackageStale,
+    TextKey::ChannelPackageConflict,
+    TextKey::ChannelPackageFailed,
+    TextKey::ChannelPackageHealth,
+    TextKey::ChannelPackageArtworkMissing,
+    TextKey::ChannelPackageArtworkMissingBrief,
     TextKey::Any,
     TextKey::BlockPlayoutTroubleshooting,
     TextKey::BlockPlayoutHistory,
@@ -6792,6 +6900,8 @@ pub fn health_check_title_text(language: UiLanguage, title: &str) -> String {
         "Teletext output configuration" => TextKey::TeletextOutputTitle,
         "Teletext authoring configuration" => TextKey::TeletextAuthoringHealthTitle,
         "Next Runtime Availability" => TextKey::NextRuntimeAvailability,
+        "Channel Packages" => TextKey::ChannelPackageHealth,
+        "Channel programming" => TextKey::ChannelProgramming,
         "JavaScript Audio Selection" => TextKey::JavascriptAudioSelectionTitle,
         "Add-on list disk usage" => TextKey::AddonListDiskUsageTitle,
         "Database Migration" => TextKey::HealthDatabaseMigration,
@@ -7006,12 +7116,27 @@ fn static_health_message(
             TextKey::HealthSqliteDefaultsOk,
         ),
         ("Search Projection", TextKey::HealthSearchProjectionOk),
+        ("Channel programming", TextKey::ChannelProgrammingPending),
+        ("Channel programming", TextKey::ChannelProgrammingFeed),
+        ("Channel programming", TextKey::ChannelProgrammingUnresolved),
+        (
+            "Channel programming",
+            TextKey::ChannelProgrammingPublication,
+        ),
     ] {
         if title == check && message == text(UiLanguage::English, key) {
             return Some(text(language, key));
         }
     }
     let key = match (title, message, brief) {
+        (
+            "Channel Packages",
+            "A channel package logo or graphic is missing. Check the linked channel artwork and graphics.",
+            _,
+        ) => TextKey::ChannelPackageArtworkMissing,
+        ("Channel Packages", "Missing channel package artwork", _) => {
+            TextKey::ChannelPackageArtworkMissingBrief
+        }
         ("FFmpeg Capabilities", _, "AV1 output requires native HLS") => {
             TextKey::Av1OutputCompatibility
         }
@@ -8985,6 +9110,54 @@ mod tests {
                     format!("{} (12.3, cuda, hevc, 10 bit)", text(language, key))
                 );
             }
+        }
+    }
+
+    #[test]
+    fn channel_programming_health_is_localized_for_every_language() {
+        let title = "Channel programming";
+        for definition in crate::admin::languages::LANGUAGES {
+            let language = UiLanguage::from_config(definition.code);
+            assert_eq!(
+                health_check_title_text(language, title),
+                text(language, TextKey::ChannelProgramming)
+            );
+            for key in [
+                TextKey::ChannelProgrammingPending,
+                TextKey::ChannelProgrammingFeed,
+                TextKey::ChannelProgrammingUnresolved,
+                TextKey::ChannelProgrammingPublication,
+            ] {
+                let english = text(UiLanguage::English, key);
+                for message in [english, ""] {
+                    assert_eq!(
+                        health_check_message_text(language, title, message, english),
+                        text(language, key)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn channel_package_health_is_localized_for_every_language() {
+        let title = "Channel Packages";
+        let message = "A channel package logo or graphic is missing. Check the linked channel artwork and graphics.";
+        let brief = "Missing channel package artwork";
+        for definition in crate::admin::languages::LANGUAGES {
+            let language = UiLanguage::from_config(definition.code);
+            assert_eq!(
+                health_check_title_text(language, title),
+                text(language, TextKey::ChannelPackageHealth)
+            );
+            assert_eq!(
+                health_check_message_text(language, title, message, brief),
+                text(language, TextKey::ChannelPackageArtworkMissing)
+            );
+            assert_eq!(
+                health_check_message_text(language, title, "", brief),
+                text(language, TextKey::ChannelPackageArtworkMissingBrief)
+            );
         }
     }
 
