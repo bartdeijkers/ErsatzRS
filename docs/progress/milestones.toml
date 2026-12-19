@@ -43927,4 +43927,20 @@ integration into main. Push run 50405430991 rejected the commit scope
 and body length on 268c5d6f9. The corrected checkpoint supersedes PR
 run 50405497089 with the same product code and tests. The required
 CI ok check and the heavy verification results belong to the final head.
+
+2026-12-19 — Push 50405702524 passed on 00924c3e5. PR run 50405709955
+passed commit lint, Clippy, 4,453 general and 2,592 teletext tests,
+546 Next tests and both Next smokes. Chromium job 155537507061 failed
+the 1440 px Channels table check with a long FFmpeg profile from the
+prepared playback fixture. A longer name reproduced an off-screen delete
+button in isolation. Supersede this failed candidate to wrap the profile
+text in ChannelsListIsland on /channels. ChannelsListPage still seeds
+PagedTable through list_channel_rows and count_channels. The SSR forms,
+shared table, API, action slots and hydration boundary are unchanged.
+The regression in admin-row-actions.spec.ts supplies a long profile
+independently of suite order. With the prepared playback spec and a
+matched Leptos build, all eight layout checks passed in Chromium and
+Firefox at 1440 and 390 px. Prepared playback passed in Chromium, with
+the duplicate Firefox case skipped by design. Strict TypeScript, web
+formatting and hydration lint passed.
 '''

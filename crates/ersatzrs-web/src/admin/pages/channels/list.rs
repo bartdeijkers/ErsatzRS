@@ -233,7 +233,7 @@ fn ChannelsListIsland(
         }),
         Column::new(tr(TextKey::FfmpegProfile), |ch: &ChannelListRow| {
             let p = ch.ffmpeg_profile_name.clone();
-            view! { <span>{p}</span> }.into_any()
+            view! { <span class=style::profile_name>{p}</span> }.into_any()
         }),
     ];
 

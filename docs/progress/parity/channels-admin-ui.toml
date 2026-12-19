@@ -7,6 +7,7 @@ adr        = ['0053', '0054', '0055', '0095', '0122', '0149', '0152']
 summary    = '''
 P11C–G. Review, replace, detach or refresh packages. Retry individual
 items from the current bundle after a failed update. Preserve tracks.
+Long FFmpeg profile names wrap beside row actions.
 
 ADR 0149 keeps an empty lineup empty, even after deleting the last channel.
 Startup preserves all channels. Add Channel defaults to 1 and Next on first use.

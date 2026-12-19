@@ -31,6 +31,7 @@ release section when tagging a release.
 
 ### Fixed
 
+- Long FFmpeg profile names wrap in the Channels list so that row actions stay visible.
 - Channel packages refresh changed provider URLs and metadata for existing items. A corrected ZIP can recover an untouched failed first build. Playlist edits preserve track choices for repeated clips, and a rejected replacement keeps individual retries available for the accepted bundled feed.
 
 - Next could send silent audio when a remote add-on first supplied its audio tracks during playback. Automatic selection now uses the session probe and the preferred language and title.

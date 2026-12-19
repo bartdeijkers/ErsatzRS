@@ -142,10 +142,9 @@ backup, rollback, quarantine and expanded administration, not defers them.
 '''
 
 next_steps = '''
-No Phase 11 implementation items remain. See PR 318 for integration CI.
-Review and
-release qualification are separate from the Linux x64 working-tree
-evidence. Preserve the ADR 0100 limits on embedded text subtitles.
+No Phase 11 implementation items remain. See PR 318 for integration CI after the
+channel row layout fix. Release qualification is separate from the Linux
+x64 evidence. Preserve the ADR 0100 limits on embedded text subtitles.
 Keep the independent CI milestone, platform deferrals and experimental
 Level 2.5 boundary. ADR 0151 is proposed. For the remaining explicit legacy
 TS handoff, use only a supported provider with two bounded items. ADR 0092
