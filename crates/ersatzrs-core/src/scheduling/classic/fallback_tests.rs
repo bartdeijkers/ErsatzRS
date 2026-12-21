@@ -141,7 +141,7 @@ fn fallback_continue_round_trip_matches_uninterrupted_sequence() {
     let start = first.state.current_time;
     first.add_fallback(&item, start + Duration::minutes(5));
     let mut request = first.request.clone();
-    request.playout.anchor = Some(first.playout_anchor(first.state.current_time));
+    request.playout.anchor = Some(first.playout_anchor(first.state.current_time, true));
     // Exercise the serialized anchor boundary used by persistence/restart.
     let json = serde_json::to_string(&request.playout.anchor).unwrap();
     request.playout.anchor = serde_json::from_str(&json).unwrap();

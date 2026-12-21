@@ -6203,3 +6203,95 @@ discovered = '2026-12-18'
 adr = '0152'
 resolved = true
 evidence = 'Resolved 2026-12-18. See p11g for the four SQLite review failures, regression tests, Chromium and Firefox recovery, runtime boundaries and migration limits.'
+
+[[debt]]
+feature = 'classic-scheduling'
+id = 'classic-multipart-shuffle-flags'
+adr = '0010'
+description = 'Keep multipart episodes together during Classic Shuffle when requested and respect TreatCollectionsAsShows when forming groups.'
+discovered = '2026-07-27'
+evidence = '''
+The archived playback-order-shuffle-modes-aliased entry and ucu-05 row 77
+exclude this case. Unlike PlayoutBuilder.GetGroupedMediaItemsForShuffle
+and MultiPartEpisodeGrouper in ErsatzTV.Core/Scheduling, the Rust scheduling
+repository omits both saved flags from SchedulingReferenceData. A flat shuffle
+can separate parts. Verify both flags on and off across shows, including
+Continue after restart at an index beyond the number of groups.
+'''
+resolved = true
+resolution = '''
+Classic groups consecutive numbered parts before shuffling. The core
+classic_multipart tests cover title formats, gaps, both flags and chronological
+cross-show ordering. SQLite classic_multipart_flat_cursor_past_group_count
+resumes at position four inside a five-part unit across Continue and Refresh.
+classic_multipart_refresh_rebinds_changed_members_after_restart checks
+addition and removal at that seam. The core cooldown test keeps a partially
+consumed unit together after a Smart Shuffle move.
+'''
+
+[[debt]]
+feature = 'classic-scheduling'
+id = 'classic-multi-episode-shuffle-template'
+adr = '0010'
+description = 'Apply the show-specific MultiEpisodeShuffle template and fall back to ordinary Shuffle when the show or a usable template is absent.'
+discovered = '2026-07-27'
+evidence = '''
+The archived shuffle entry leaves part selection open. At upstream a56312d6
+PlayoutBuilder.cs selects a script by show GUID. The infrastructure
+MultiEpisodeShuffleCollectionEnumerator uses numParts and partNumberForEpisode.
+At 2fe400f42 core/src/scheduling/classic/mod.rs shares the ShuffleInOrder
+branch instead. Verify a matching template, ungrouped episodes, absent and
+invalid templates, non-show sources and seeded continuation.
+'''
+resolved = true
+resolution = '''
+Classic uses the show GUID to load a bounded script and shuffles each part
+bucket before combining the groups. SQLite classic_template_by_guid_and_fallback
+covers a matching script, loose items, missing and invalid scripts, non-show
+sources and deterministic continuation across three cycles.
+'''
+
+[[debt]]
+feature = 'classic-scheduling'
+id = 'classic-multi-collection-shuffle-groups'
+adr = '0010'
+description = 'Honor ScheduleAsGroup and member playback order when shuffling manual and smart collections inside a Classic multi-collection.'
+discovered = '2026-12-21'
+evidence = '''
+collection.rs saves these fields. In infra/src/repositories/scheduling.rs,
+items_for_multi_collection_id loads only child IDs and flattens unique items.
+ErsatzTV.Core/Scheduling/MultiCollectionGrouper.cs retains grouped members
+as units. Verify mixed grouped and ungrouped members, order and restart
+continuity against the upstream enumerator. Editor persistence is already covered.
+'''
+resolved = true
+resolution = '''
+The Classic loader preserves manual and smart group boundaries, custom
+manual order, member order and loose items. SQLite
+classic_multi_collection_members_and_restart checks both grouped member types,
+two loose items, per-cycle cardinality and the resumed timeline and anchor.
+classic_multi_collection_keeps_custom_order_and_distinct_track_overrides
+covers custom order and repeated media with distinct audio and subtitles.
+'''
+
+[[debt]]
+feature = 'classic-scheduling'
+id = 'classic-rerun-history'
+adr = '0010'
+description = 'Use persisted RerunHistory to distinguish first runs from repeats and apply their configured orders across Classic builds.'
+discovered = '2026-12-21'
+evidence = '''
+Row 85 separated source keys. items_for_rerun_collection_id in the scheduling
+repository still expands only the target. The playout repository deletes
+history on cleanup but the build path lacks the history read and delta writes
+in ErsatzTV.Infrastructure/Scheduling/RerunHelper.cs and BuildPlayoutHandler.cs.
+Verify imported history, first-run and repeat selection, committed additions
+and removals across restart, and isolation between playouts and collections.
+'''
+resolved = true
+resolution = '''
+Classic loads both orders and scoped first-run membership. SQLite
+classic_rerun_history_import_restart_and_atomic_scoped_reset checks imported
+history, stale members, first runs and repeats, committed deltas after reopen,
+rollback of a failed Reset and isolation across playouts and collections.
+'''

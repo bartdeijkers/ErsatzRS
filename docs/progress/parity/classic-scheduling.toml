@@ -1,10 +1,17 @@
 feature    = 'Classic scheduling'
 etv_source = '`$ERSATZTV_SRC/ErsatzTV.Core/Scheduling/`'
 rs_target  = '`crates/ersatzrs-core`, `crates/ersatzrs-infra`'
-status     = 'In progress'
+status     = 'Ported'
 adr        = ['0010', '0020', '0097', '0098']
 
 summary    = '''
+The 2026-12-21 follow-up closes all four Classic gaps. Shuffle keeps multipart
+episodes and grouped multi-collection members together. MultiEpisodeShuffle
+uses show GUID templates with ordinary Shuffle fallback. First runs and repeats
+use their own orders and shared persistent history per playout and collection.
+See ADR 0010 and the scheduling_repository::classic_shuffle SQLite tests for
+restart, Reset, transactional rollback and isolation evidence.
+
 Row294 accepts per-build smart collection reuse and batched artist membership.
 Milestone ucu-16-continuation owns the continuity proof.
 
@@ -13,13 +20,10 @@ anchors, fill groups and persisted context. Tests cover placement and whole-item
 advancement. UCU-16 rows286–289 cover discard, group resume, immutable chapters,
 persisted Random Count and ADR0098 fallback. Milestone ucu-16 owns that proof.
 
-Continue-build fix (2026-06-08): persist the post-build anchor and trim only
-before `request.start - 4h`, preserving future items without overlap.
-
-Continue-build seam fix (2026-06-14): clamp continuation to the last emitted
-finish, preserving the accepted overshoot item without repeating it on Continue.
-
-Shuffled collection fix (2026-06-14): Classic shuffled media collections now mirror `ShuffledMediaCollectionEnumerator.MoveNext` by remembering the previous cycle's tail item and advancing the reshuffle seed until the next cycle starts with a different media item. Runtime localization with a direct cyclic calibration playout showed HLS Segmenter and the modern MPEG-TS wrapper can advance a 1->2->3 persisted timeline correctly; a separate fresh-HOME Classic HLS startup replay was tracked and fixed under `hls-variant-playlists-segmenter`.
+Continue (2026-06): persist the post-build anchor, trim before start minus
+four hours and resume at the last emitted finish after an overshoot. Shuffle
+advances the cycle seed to avoid immediate repeats where possible. See
+hls-variant-playlists-segmenter for the separate startup investigation.
 
 Reopened 2026-06-27 from MTV channel dogfood: Classic can build and serve the channel, but the dogfood schedule exposed three remaining scheduling-quality gaps. Resolved 2026-06-28: Duration items with post-roll filler now advance through the full filler block, shuffled music-video output spreads repeated artist IDs when possible, and dynamic programming before a daily fixed block now starts before the fixed anchor.
 
@@ -44,7 +48,7 @@ fails preflight without clearing rows. UCU-05 owns acceptance evidence.
 
 Row 77: the flat enumerator accepts saved indices through the full item count.
 Continue retains inactive alternate anchors; the active-state audit permits
-them. Core and SQLite regressions pass. Grouping and rerun history remain open.
+them. Core and SQLite regressions pass.
 
 Cross-playout fix (2026-08-02): SQLite/MySQL assign new Classic state IDs, matching upstream EF. Strict inserts cannot replace another playout's state; duplicate sources share one enumerator. Startup Refreshes invalid playouts, Continue rechecks, health reports failures, and tests cover both backends.
 
@@ -56,62 +60,3 @@ Preflight refuses incomplete or legacy state before clearing, reports it in
 build/health status, and requires Reset. SQLite/MySQL replacement is atomic.
 Row 57 aligns the chapter oracle and NaN/signed-zero behavior with NCalcSync 6.2.0.
 '''
-
-[[debt]]
-id = 'classic-multipart-shuffle-flags'
-adr = '0010'
-description = 'Keep multipart episodes together during Classic Shuffle when requested and respect TreatCollectionsAsShows when forming groups.'
-discovered = '2026-07-27'
-evidence = '''
-The archived playback-order-shuffle-modes-aliased entry and ucu-05 row 77
-exclude this case. Unlike PlayoutBuilder.GetGroupedMediaItemsForShuffle
-and MultiPartEpisodeGrouper in ErsatzTV.Core/Scheduling, the Rust scheduling
-repository omits both saved flags from SchedulingReferenceData. A flat shuffle
-can separate parts. Verify both flags on and off across shows, including
-Continue after restart at an index beyond the number of groups.
-'''
-resolved = false
-
-[[debt]]
-id = 'classic-multi-episode-shuffle-template'
-adr = '0010'
-description = 'Apply the show-specific MultiEpisodeShuffle template and fall back to ordinary Shuffle when the show or a usable template is absent.'
-discovered = '2026-07-27'
-evidence = '''
-The archived shuffle entry leaves part selection open. At upstream a56312d6
-PlayoutBuilder.cs selects a script by show GUID. The infrastructure
-MultiEpisodeShuffleCollectionEnumerator uses numParts and partNumberForEpisode.
-At 2fe400f42 core/src/scheduling/classic/mod.rs shares the ShuffleInOrder
-branch instead. Verify a matching template, ungrouped episodes, absent and
-invalid templates, non-show sources and seeded continuation.
-'''
-resolved = false
-
-[[debt]]
-id = 'classic-multi-collection-shuffle-groups'
-adr = '0010'
-description = 'Honor ScheduleAsGroup and member playback order when shuffling manual and smart collections inside a Classic multi-collection.'
-discovered = '2026-12-21'
-evidence = '''
-collection.rs saves these fields. In infra/src/repositories/scheduling.rs,
-items_for_multi_collection_id loads only child IDs and flattens unique items.
-ErsatzTV.Core/Scheduling/MultiCollectionGrouper.cs retains grouped members
-as units. Verify mixed grouped and ungrouped members, order and restart
-continuity against the upstream enumerator. Editor persistence is already covered.
-'''
-resolved = false
-
-[[debt]]
-id = 'classic-rerun-history'
-adr = '0010'
-description = 'Use persisted RerunHistory to distinguish first runs from repeats and apply their configured orders across Classic builds.'
-discovered = '2026-12-21'
-evidence = '''
-Row 85 separated source keys. items_for_rerun_collection_id in the scheduling
-repository still expands only the target. The playout repository deletes
-history on cleanup but the build path lacks the history read and delta writes
-in ErsatzTV.Infrastructure/Scheduling/RerunHelper.cs and BuildPlayoutHandler.cs.
-Verify imported history, first-run and repeat selection, committed additions
-and removals across restart, and isolation between playouts and collections.
-'''
-resolved = false

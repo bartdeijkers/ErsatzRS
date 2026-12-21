@@ -10,6 +10,8 @@ mod classic_duration;
 mod classic_groups;
 #[path = "scheduling_repository/classic_random_count.rs"]
 mod classic_random_count;
+#[path = "scheduling_repository/classic_shuffle.rs"]
+mod classic_shuffle;
 mod common;
 #[path = "scheduling_repository/host_preparation.rs"]
 mod host_preparation;

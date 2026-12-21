@@ -170,8 +170,8 @@ Level 2.5 boundary. ADR 0151 is proposed. For the remaining explicit legacy
 TS handoff, use only a supported provider with two bounded items. ADR 0092
 withdraws the original service. See mpeg-ts-channel-streaming for the gap.
 
-The 2026-12-21 review recorded remaining Classic shuffle and rerun behavior
-in classic-scheduling, image folder duration and SQLite verification in
+The 2026-12-21 review's four Classic scheduling gaps are closed. Remaining
+items from the review include image folder duration and SQLite verification in
 initial-schema-database-backends, and IPTV pool dependencies in
 application-use-case-layer. Use progress gaps for the individual items.
 '''

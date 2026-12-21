@@ -6,11 +6,9 @@ Accepted
 
 ## Implementation
 
-Partial — delivered Classic scheduling remains available. UCU-16 reproduced
-previously missing duration-discard and actual fill-group selection behavior.
-The local corrections and their persistence proof are recorded in milestone
-`ucu-16`; filler-expression updates and window/platform/final acceptance remain
-open. The accepted scheduling and continuity decisions are unchanged.
+Implemented within the Classic scope. Milestones `ucu-16` and
+`ucu-16-continuation` record duration, filler and continuity evidence.
+The Classic parity record tracks the subsequent shuffle and rerun corrections.
 
 ## Context
 
@@ -46,11 +44,6 @@ Classic-specific persisted state remains part of the parity contract:
 `PlayoutProgramScheduleAnchor`, `PlayoutScheduleItemFillGroupIndex`,
 `FillGroupEnumeratorState`, and Classic scheduling context JSON must not drift
 from the ErsatzTV shape without a new ADR.
-
-The remaining Classic follow-up is narrow: schedule-item filler preset fields
-and generated fake group schedule items should be revisited only when the
-corresponding ErsatzTV behavior is needed by real imported databases or the
-final Slice 21 import verification.
 
 ### 2026-07-27 addendum: seed/anchor semantics fix and `RandomRotation`
 
@@ -158,3 +151,46 @@ active preset uses Random Count. Missing old state is refused observably before
 published rows are replaced; a verified checkpoint or explicit Reset establishes
 a complete sequence. No schema migration or automatic Reset is introduced.
 Milestone ucu-16 owns current implementation and acceptance evidence.
+
+### Classic source map, 2026-12-21
+
+The existing schedule, multi-collection and rerun editors persist their options
+through the corresponding repositories. No editor or validator changes are
+needed. The scheduling repository supplies the active schedule, member order,
+show GUIDs and rerun state. Compare these paths under `$ERSATZTV_SRC`:
+
+- `ErsatzTV.Core/Scheduling/PlayoutBuilder.cs`, `MultiPartEpisodeGrouper.cs`,
+  `MultiCollectionGrouper.cs`, `MultiCollectionGroup.cs` and
+  `ShuffledMediaCollectionEnumerator.cs` define group boundaries and flat indexes.
+- `ErsatzTV.Infrastructure/Scheduling/MultiEpisodeShuffleCollectionEnumerator.cs`
+  assigns episodes to part buckets. The host resolves GUID-named scripts under
+  `scripts/multi-episode-shuffle` using the existing bounded QuickJS runtime.
+- `RerunHelper.cs`, `RerunMediaCollectionEnumerator.cs` and the application
+  `BuildPlayoutHandler.cs` define first-run eligibility and history changes.
+
+Classic in core owns selection, group-aware cooldowns and continuation.
+Infrastructure publishes history in the same SQLite transaction as programme
+rows and checkpoints. ADRs 0019 and 0020 govern cooldowns and refresh safety.
+
+A grouped shuffle permutes complete units. The persisted cursor counts
+individual media, including positions inside a unit. The optional
+`grouped_sources` map in the version 2 Continue context uses the existing
+media identities so a Smart Shuffle move survives a restart. Dated Refresh
+checkpoints already store the ordered source. Older anchors retain their seed
+and flat cursor. Unit cooldowns cover the combined tags and duration.
+
+A show GUID such as `tvdb://123` selects `tvdb_123.js` in the application
+data directory under `scripts/multi-episode-shuffle`. The template declares
+`numParts` and `partNumberForEpisode(season, episode)`. Numeric parts start
+at one. A nonnumeric result leaves the episode loose. Only regular files
+up to 256 KiB are read. The engine limits script execution to four seconds,
+4 MB of heap and two concurrent workers. Missing or invalid templates,
+including unequal buckets that would otherwise lose episodes, use ordinary
+Shuffle. Groups use the existing deterministic Rust random sequence.
+
+First runs and repeats have separate cursors and playback orders. Both
+consult the same set of aired media IDs per playout and rerun collection.
+If its requested subset is empty, the source can play any current member.
+Only successfully placed first runs add history. Continue and Refresh keep
+it across ordinary guide pruning. Explicit Reset replaces the active
+collections' history atomically with the new timeline.

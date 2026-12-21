@@ -7,7 +7,11 @@ use ersatzrs_core::{
 };
 use ersatzrs_domain::FillWithGroupMode;
 
-async fn database(url: &str, order: PlaybackOrder, fill: FillWithGroupMode) -> SqlitePool {
+pub(super) async fn database(
+    url: &str,
+    order: PlaybackOrder,
+    fill: FillWithGroupMode,
+) -> SqlitePool {
     let pool = ersatzrs_infra::db::init(url).await.unwrap();
     pool.execute(r#"INSERT INTO "Resolution" ("Id", "Name", "Width", "Height") VALUES (1, 'test', 1920, 1080)"#).await.unwrap();
     seed_scheduling_fixture(&pool).await;
@@ -87,7 +91,7 @@ async fn database(url: &str, order: PlaybackOrder, fill: FillWithGroupMode) -> S
     pool
 }
 
-async fn reference(
+pub(super) async fn reference(
     pool: &SqlitePool,
     start: ersatzrs_time::DateTime<Utc>,
 ) -> SchedulingReferenceData {
@@ -98,7 +102,7 @@ async fn reference(
         .unwrap()
 }
 
-async fn build(
+pub(super) async fn build(
     pool: &SqlitePool,
     start: ersatzrs_time::DateTime<Utc>,
     finish: ersatzrs_time::DateTime<Utc>,
