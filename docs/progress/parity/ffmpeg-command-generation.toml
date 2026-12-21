@@ -1,7 +1,7 @@
 feature    = 'FFmpeg command generation'
 etv_source = '`$ERSATZTV_SRC/ErsatzTV.FFmpeg/CommandGenerator.cs`'
 rs_target  = '`crates/ersatzrs-ffmpeg`'
-status     = 'In progress'
+status     = 'Ported'
 adr        = ['0003', '0014', '0017', '0063']
 
 summary    = '''
@@ -41,18 +41,18 @@ snapshot.
 
 ADR 0017 supplies five fresh-database AC-3 6ch profiles, selects available
 hardware without rewriting saved profiles, and gates HLS multichannel AC-3
-max-delay. The resolved default-profile, bitrate, preset-retune and max-delay
-debt entries below preserve the exact seed evolution and focused evidence.
+max-delay. The archive preserves the profile, bitrate, preset and max-delay
+changes and their verification.
 
 The 2026-08-05 ADR 0063 slice upgrades command generation to the exact FFmpeg
 9.x contract. Frame-rate normalization emits `-fps_mode:v cfr`, NVENC presets
 and tunes are independent, legacy `llhp`/`llhq` values translate at the command
 boundary, and startup probes the required output and NVENC option domains.
-Existing FFmpeg 8.1 live-proof entries below remain historical evidence for
+Existing FFmpeg 8.1 live-proof entries in the archive remain historical evidence for
 their specific filter-gating behavior rather than the current runtime version.
 
 A 2026-08-07 differential review found the emitted command surface unaffected by
-the 8.1.2 to 9.0 upgrade; see `ffmpeg-9-differential-review` below.
+the 8.1.2 to 9.0 upgrade; see archived `ffmpeg-9-differential-review`.
 
 Resolved 2026-10-07: complete metadata confirms absent audio before the shared
 native lavfi/index0 fallback. Unknown Automatic, explicit Disabled/Exact,
@@ -62,7 +62,7 @@ Genuine video-only Linux/Windows HLS/direct decoding, silent PCM and Stop/cleanu
 pass. UCU-09 owns exact evidence; historical row194 failure/duration proof and
 approved platform/hardware debt remain.
 
-UCU15 raw source-format safety is locally verified; its retained platform/final
-integration obligation is recorded below without erasing earlier command proof.
-
+p8c-01 proves long-graph file transport with real FFmpeg 9 and cleanup.
+ucu-15 closed native source-format integration. Hardware and platform proof
+remain with ffmpeg-9-performance-and-support and upstream-baseline-catch-up.
 '''

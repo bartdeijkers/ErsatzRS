@@ -13,7 +13,13 @@ Scope:
 - The matrix intentionally does not include private paths, database filenames,
   media titles, or other local database values.
 
-Current summary:
+The counts and rows below record historical coverage through Slice 18.
+Later work has superseded individual entries. For example, the Resolution
+row predates the reads and writes in `ersatzrs-infra/src/admin_settings.rs`.
+Use [SQLite parity](parity/initial-schema-database-backends.toml) for current
+gaps and [Classic scheduling](parity/classic-scheduling.toml) for rerun history.
+
+Historical summary
 
 - 89 tables have both read and write coverage.
 - 19 tables have read-only coverage.

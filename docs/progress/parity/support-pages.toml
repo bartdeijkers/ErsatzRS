@@ -1,7 +1,7 @@
 feature    = 'Support pages (Health / Logs / Troubleshooting)'
 etv_source = '`ErsatzTV/Pages/Index.razor`, `ErsatzTV/Pages/Logs.razor`, `ErsatzTV/Pages/Troubleshooting/`, `ErsatzTV.Infrastructure/Data/DbInitializer.cs:122`'
 rs_target  = '`crates/ersatzrs-web/src/admin/pages/system/`, `crates/ersatzrs-web/src/admin/pages/home/onboarding.rs`, `crates/ersatzrs-web/src/admin/languages/`, `tests/e2e/support-pages.spec.ts`, `tests/e2e/server-setup.spec.ts`'
-status     = 'In progress'
+status     = 'Ported'
 adr        = ['0013', '0076', '0089', '0095', '0107', '0132', '0149', '0152']
 summary    = '''
 P11C–F. Health links missing artwork to the editor and programming
@@ -60,8 +60,7 @@ the link while scrolling. Health, Logs and Troubleshooting share Settings-style
 route tabs through `SystemRouteTabs` and `SystemPageLayout`.
 Findings 07/08 for v1.1.1 add shared persisted-mode decoding and owned transient
 preview states with POST Play/Stop, generation-fenced HLS output and explicit
-UTC/programme seek. Both corrections are accepted locally. The feature remains
-In progress until the integrated v1.1.1 web parity closeout; remaining channel
-setup findings and release acceptance are not implied by these focused proofs.
-
+UTC/programme seek. Both findings are complete. P11G records
+the later web parity gate. Full CI 50554203896 passed at 2fe400f42.
+The deferred Windows VLC repetition remains scoped to hls-live-01.
 '''
