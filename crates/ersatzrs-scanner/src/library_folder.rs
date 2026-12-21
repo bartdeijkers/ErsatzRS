@@ -132,7 +132,7 @@ async fn reconcile_folder_aliases(
 }
 
 async fn find_library_folder(
-    pool: &DbPool,
+    pool: &mut sqlx::SqliteConnection,
     library_path_id: i64,
     path: &str,
     case_insensitive: bool,
@@ -143,7 +143,7 @@ async fn find_library_folder(
     )
     .bind(library_path_id)
     .bind(path)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *pool)
     .await?;
     if exact.is_some() || !case_insensitive {
         return Ok(exact);
@@ -192,7 +192,7 @@ pub(crate) async fn get_parent_folder_id(
     let parent_text = parent.to_string_lossy();
 
     Ok(find_library_folder(
-        pool,
+        &mut *pool.acquire().await?,
         library_path_id,
         &parent_text,
         case_insensitive_paths(),
@@ -228,6 +228,57 @@ async fn get_or_add_library_folder_with_case_mode(
     folder: &Path,
     case_insensitive: bool,
 ) -> Result<LibraryFolderRow> {
+    ensure_folder(
+        &mut *pool.acquire().await?,
+        library_path_id,
+        parent_id,
+        folder,
+        case_insensitive,
+    )
+    .await
+}
+
+/// Resolve every ancestor, including directories with no files of their own.
+/// Keep links, metadata and override lookup in the same scan transaction.
+pub(crate) async fn ensure_image_folder(
+    conn: &mut sqlx::SqliteConnection,
+    library: &super::LocalLibraryPath,
+    path: &Path,
+) -> Result<i64> {
+    let root = Path::new(&library.path);
+    let invalid = || ersatzrs_core::repositories::RepositoryError::Validation {
+        field: "Path",
+        message: "Image must be inside its library path".into(),
+    };
+    let parent = path.parent().ok_or_else(invalid)?;
+    let relative = parent.strip_prefix(root).map_err(|_| invalid())?;
+    if relative
+        .components()
+        .any(|c| !matches!(c, std::path::Component::Normal(_)))
+    {
+        return Err(invalid().into());
+    }
+    let mut folder = root.to_path_buf();
+    let mode = case_insensitive_paths();
+    let mut id = ensure_folder(conn, library.id, None, &folder, mode)
+        .await?
+        .id;
+    for component in relative {
+        folder.push(component);
+        id = ensure_folder(conn, library.id, Some(id), &folder, mode)
+            .await?
+            .id;
+    }
+    Ok(id)
+}
+
+async fn ensure_folder(
+    pool: &mut sqlx::SqliteConnection,
+    library_path_id: i64,
+    parent_id: Option<i64>,
+    folder: &Path,
+    case_insensitive: bool,
+) -> Result<LibraryFolderRow> {
     let folder_text = folder.to_string_lossy().into_owned();
 
     let existing =
@@ -248,7 +299,7 @@ async fn get_or_add_library_folder_with_case_mode(
         .bind(library_path_id)
         .bind(parent_id)
         .bind(&folder_text)
-        .execute(pool)
+        .execute(&mut *pool)
         .await?;
         LibraryFolderRow {
             id: last_insert_id(result),
@@ -265,7 +316,7 @@ async fn get_or_add_library_folder_with_case_mode(
             sqlx::query(r#"UPDATE "LibraryFolder" SET "ParentId" = ? WHERE "Id" = ?"#)
                 .bind(parent)
                 .bind(row.id)
-                .execute(pool)
+                .execute(&mut *pool)
                 .await?;
             row.parent_id = Some(parent);
         }

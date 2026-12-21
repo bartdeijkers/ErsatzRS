@@ -43,6 +43,32 @@ impl HealthCheck for ZeroDurationHealthCheck {
             })
             .collect::<Vec<_>>();
 
+        // Static files can legitimately have no probed duration. Their folder
+        // override must still be usable by scheduling, including after import.
+        let overrides =
+            sqlx::query_scalar::<_, f64>(r#"SELECT "DurationSeconds" FROM "ImageFolderDuration""#)
+                .fetch_all(&self.pool)
+                .await
+                .map_err(sqlx_error)?;
+        let invalid = overrides
+            .into_iter()
+            .filter(|&value| {
+                value < 0.01
+                    || std::time::Duration::try_from_secs_f64(value)
+                        .ok()
+                        .and_then(|d| ersatzrs_time::Duration::from_std(d).ok())
+                        .is_none()
+            })
+            .count();
+        if invalid > 0 {
+            return Ok(HealthCheckResult::new(
+                self.title(),
+                HealthCheckStatus::Warning,
+                format!("{invalid} invalid image folder durations. Set or clear them in the image browser. {} files with zero duration.", warning_rows.len()),
+                format!("{invalid} invalid image folder durations, {} files with zero duration", warning_rows.len()),
+            ));
+        }
+
         if warning_rows.is_empty() {
             return Ok(HealthCheckResult::pass(self.title()));
         }

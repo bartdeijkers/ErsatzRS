@@ -139,8 +139,8 @@ pub use jellyfin::{
     JellyfinService, JellyfinShowItem, JellyfinShowPage,
 };
 pub use library::{
-    AdminExternalCollectionRow, AdminLibraryRow, LibraryRepository, LibraryScanTarget,
-    MediaStateRevision,
+    AdminExternalCollectionRow, AdminImageFolder, AdminLibraryRow, LibraryRepository,
+    LibraryScanTarget, MediaStateRevision,
 };
 pub use managed_library_operation::{
     AddonMediaListPublicationEnqueue, AddonMediaListPublicationEvent,

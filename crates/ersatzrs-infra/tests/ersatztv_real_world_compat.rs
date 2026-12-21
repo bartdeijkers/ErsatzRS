@@ -4,50 +4,122 @@ use ersatzrs_core::repositories::{
     BlockRepository, ChannelRepository, CollectionRepository, ConfigRepository, DecoRepository,
     FfmpegProfileRepository, FillerRepository, GraphicsRepository, LibraryRepository,
     MediaItemRepository, MediaSourceRepository, MetadataRepository, PlayoutRepository,
-    ProgramScheduleRepository, TemplateRepository,
+    ProgramScheduleRepository, TemplateRepository, WatermarkRepository,
 };
 use ersatzrs_core::scheduling::SchedulingContentSource;
 use ersatzrs_domain::MediaSourceKind;
 use ersatzrs_infra::repositories::{make_repositories, Repositories};
-use ersatzrs_time::{Duration, Utc};
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use ersatzrs_time::{TimeZone as _, Utc};
+use sqlx::sqlite::SqlitePoolOptions;
 use sqlx::{Row, SqlitePool};
 
-#[tokio::test]
-async fn real_world_ersatztv_sqlite_database_is_readable() {
-    let Some(db_path) = real_world_db_path() else {
-        eprintln!(
-            "skipping real-world ErsatzTV compatibility test; set ERSATZRS_REAL_WORLD_SQLITE"
-        );
-        return;
-    };
-    if !db_path.exists() {
-        eprintln!(
-            "skipping real-world ErsatzTV compatibility test; ERSATZRS_REAL_WORLD_SQLITE does not exist"
-        );
-        return;
-    }
-
-    let options = SqliteConnectOptions::new()
-        .filename(&db_path)
-        .read_only(true)
-        .create_if_missing(false)
-        .foreign_keys(true);
+/// Import only into an isolated copy. The initial schema defines the trusted
+/// identifiers and column order. Never run migrations on the source file.
+async fn imported_database() -> SqlitePool {
+    use ersatzrs_infra::db::assert_sql_safe;
+    let path = real_world_db_path().expect("set ERSATZRS_REAL_WORLD_SQLITE");
+    assert!(path.is_file(), "missing compatibility database");
+    let mut uri = url::Url::from_file_path(path.canonicalize().unwrap()).unwrap();
+    uri.set_query(Some("mode=ro"));
     let pool = SqlitePoolOptions::new()
         .max_connections(1)
-        .connect_with(options)
+        .connect("sqlite::memory:")
         .await
-        .expect("open real-world ErsatzTV sqlite database read-only");
+        .unwrap();
+    let migrations = sqlx::migrate!("../../migrations");
+    migrations.run_to(1, &pool).await.unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    sqlx::query("ATTACH DATABASE ? AS legacy")
+        .bind(uri.as_str())
+        .execute(&mut *conn)
+        .await
+        .expect("attach read-only source");
+    let mut tx = sqlx::Connection::begin(&mut *conn).await.unwrap();
+    sqlx::query("PRAGMA defer_foreign_keys = ON")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM main.sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*' AND name <> '_sqlx_migrations' ORDER BY name",
+    ).fetch_all(&mut *tx).await.unwrap();
+    assert_eq!(tables.len(), 138);
+    let source_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM legacy.sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*'",
+    ).fetch_one(&mut *tx).await.unwrap();
+    assert_eq!(source_count, 138);
+    let mut populated = 0;
+    for table in &tables {
+        let columns: Vec<String> =
+            sqlx::query_scalar("SELECT name FROM pragma_table_info(?, 'main') ORDER BY name")
+                .bind(table)
+                .fetch_all(&mut *tx)
+                .await
+                .unwrap();
+        let source_columns: Vec<String> =
+            sqlx::query_scalar("SELECT name FROM pragma_table_info(?, 'legacy') ORDER BY name")
+                .bind(table)
+                .fetch_all(&mut *tx)
+                .await
+                .unwrap();
+        assert!(
+            source_columns == columns,
+            "unexpected legacy columns in {table}"
+        );
+        let fields = columns
+            .iter()
+            .map(|name| format!(r#""{name}""#))
+            .collect::<Vec<_>>()
+            .join(",");
+        let sql = format!(
+            r#"INSERT INTO main."{table}" ({fields}) SELECT {fields} FROM legacy."{table}""#
+        );
+        let count = sqlx::query(assert_sql_safe(&sql))
+            .execute(&mut *tx)
+            .await
+            .unwrap_or_else(|_| panic!("copy {table} into migration 0001"))
+            .rows_affected();
+        if count > 0 {
+            populated += 1;
+            eprintln!("populated {table}");
+        }
+    }
+    tx.commit()
+        .await
+        .expect("all imported foreign keys resolve");
+    sqlx::query("DETACH DATABASE legacy")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    drop(conn);
+    migrations.run(&pool).await.expect("upgrade imported copy");
+    eprintln!("imported {} tables, {populated} populated", tables.len());
+    pool
+}
+
+#[tokio::test]
+#[ignore = "requires ERSATZRS_REAL_WORLD_SQLITE"]
+async fn real_world_ersatztv_sqlite_database_is_readable() {
+    let pool = imported_database().await;
     let repos = make_repositories(pool.clone());
+    let resolutions = repos
+        .ffmpeg_profile
+        .list_resolutions()
+        .await
+        .expect("decode resolutions");
+    assert_eq!(resolutions.len(), ids(&pool, "Resolution").await.len());
 
-    let table_count: i64 = sqlx::query_scalar(
-        r#"SELECT COUNT(*) FROM "sqlite_master" WHERE "type" = 'table' AND "name" NOT LIKE 'sqlite_%'"#,
-    )
-    .fetch_one(&pool)
-    .await
-    .expect("count tables");
-    assert_eq!(table_count, 138);
-
+    let watermarks = repos
+        .watermark
+        .list_admin()
+        .await
+        .expect("decode watermarks");
+    assert_eq!(watermarks.len(), ids(&pool, "ChannelWatermark").await.len());
+    let groups = repos
+        .template
+        .list_groups_admin()
+        .await
+        .expect("decode template groups");
+    assert_eq!(groups.len(), ids(&pool, "TemplateGroup").await.len());
     assert_profiles_decode(&pool, &repos).await;
     assert_channels_decode(&repos).await;
     assert_libraries_decode(&pool, &repos).await;
@@ -64,39 +136,18 @@ async fn real_world_ersatztv_sqlite_database_is_readable() {
 }
 
 #[tokio::test]
+#[ignore = "requires the specific Music Videos profile in ERSATZRS_REAL_WORLD_SQLITE"]
 async fn real_world_music_videos_smart_collection_search_matches_profile_pruned_count() {
-    let Some(db_path) = real_world_db_path() else {
-        eprintln!("skipping real-world Music Videos search proof; set ERSATZRS_REAL_WORLD_SQLITE");
-        return;
-    };
-    if !db_path.exists() {
-        eprintln!(
-            "skipping real-world Music Videos search proof; ERSATZRS_REAL_WORLD_SQLITE does not exist"
-        );
-        return;
-    }
-
-    let options = SqliteConnectOptions::new()
-        .filename(&db_path)
-        .read_only(true)
-        .create_if_missing(false)
-        .foreign_keys(true);
-    let pool = SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect_with(options)
-        .await
-        .expect("open real-world ErsatzTV sqlite database read-only");
+    let pool = imported_database().await;
     let repos = make_repositories(pool.clone());
 
-    let Some(query) = sqlx::query_scalar::<_, String>(
+    let query = sqlx::query_scalar::<_, String>(
         r#"SELECT "Query" FROM "SmartCollection" WHERE "Name" = 'Music Videos' LIMIT 1"#,
     )
     .fetch_optional(&pool)
     .await
-    .expect("load Music Videos smart collection query") else {
-        eprintln!("skipping real-world Music Videos search proof; smart collection is absent");
-        return;
-    };
+    .expect("load Music Videos smart collection query")
+    .expect("required smart collection is absent");
 
     let direct_count = direct_music_video_pruned_count(&pool).await;
     assert_eq!(direct_count, 377);
@@ -176,9 +227,11 @@ fn excluded_music_video_artists() -> BTreeSet<&'static str> {
 
 async fn assert_profiles_decode(pool: &SqlitePool, repos: &Repositories) {
     for id in ids(pool, "FFmpegProfile").await {
-        repos.ffmpeg_profile.get(id).await.unwrap_or_else(|error| {
-            panic!("FFmpegProfile {id} should decode from real ErsatzTV data: {error}")
-        });
+        repos
+            .ffmpeg_profile
+            .get(id)
+            .await
+            .unwrap_or_else(|_| panic!("decode FFmpegProfile"));
     }
 }
 
@@ -194,19 +247,12 @@ async fn assert_channels_decode(repos: &Repositories) {
             .channel
             .get_with_profile(channel.id)
             .await
-            .unwrap_or_else(|error| {
-                panic!("Channel {} should decode with profile: {error}", channel.id)
-            });
+            .unwrap_or_else(|_| panic!("decode Channel"));
         repos
             .channel
             .get_by_number(&channel.number)
             .await
-            .unwrap_or_else(|error| {
-                panic!(
-                    "Channel {} should decode by number: {error}",
-                    channel.number
-                )
-            });
+            .unwrap_or_else(|_| panic!("decode Channel"));
     }
 }
 
@@ -216,9 +262,7 @@ async fn assert_libraries_decode(pool: &SqlitePool, repos: &Repositories) {
             .library
             .get_with_paths(id)
             .await
-            .unwrap_or_else(|error| {
-                panic!("Library {id} should decode from real ErsatzTV data: {error}")
-            });
+            .unwrap_or_else(|_| panic!("decode Library"));
     }
 }
 
@@ -235,27 +279,21 @@ async fn assert_media_sources_decode(repos: &Repositories) {
                     .media_source
                     .get_plex(source.id)
                     .await
-                    .unwrap_or_else(|error| {
-                        panic!("PlexMediaSource {} should decode: {error}", source.id)
-                    });
+                    .unwrap_or_else(|_| panic!("decode PlexMediaSource"));
             }
             MediaSourceKind::Jellyfin => {
                 repos
                     .media_source
                     .get_jellyfin(source.id)
                     .await
-                    .unwrap_or_else(|error| {
-                        panic!("JellyfinMediaSource {} should decode: {error}", source.id)
-                    });
+                    .unwrap_or_else(|_| panic!("decode JellyfinMediaSource"));
             }
             MediaSourceKind::Emby => {
                 repos
                     .media_source
                     .get_emby(source.id)
                     .await
-                    .unwrap_or_else(|error| {
-                        panic!("EmbyMediaSource {} should decode: {error}", source.id)
-                    });
+                    .unwrap_or_else(|_| panic!("decode EmbyMediaSource"));
             }
             MediaSourceKind::Local => {}
         }
@@ -268,9 +306,7 @@ async fn assert_media_items_decode(pool: &SqlitePool, repos: &Repositories) {
             .media_item
             .get_with_version(id)
             .await
-            .unwrap_or_else(|error| {
-                panic!("MediaItem {id} should decode from real ErsatzTV data: {error}")
-            });
+            .unwrap_or_else(|_| panic!("decode MediaItem"));
     }
 }
 
@@ -284,7 +320,7 @@ async fn assert_metadata_decode(pool: &SqlitePool, repos: &Repositories) {
             .metadata
             .get_movie_metadata(id)
             .await
-            .unwrap_or_else(|error| panic!("MovieMetadata for Movie {id} should decode: {error}"));
+            .unwrap_or_else(|_| panic!("decode MovieMetadata"));
     }
 
     for id in foreign_ids(pool, "EpisodeMetadata", "EpisodeId")
@@ -296,9 +332,7 @@ async fn assert_metadata_decode(pool: &SqlitePool, repos: &Repositories) {
             .metadata
             .get_episode_metadata(id)
             .await
-            .unwrap_or_else(|error| {
-                panic!("EpisodeMetadata for Episode {id} should decode: {error}")
-            });
+            .unwrap_or_else(|_| panic!("decode EpisodeMetadata"));
     }
 
     for id in foreign_ids(pool, "MusicVideoMetadata", "MusicVideoId")
@@ -310,46 +344,61 @@ async fn assert_metadata_decode(pool: &SqlitePool, repos: &Repositories) {
             .metadata
             .get_music_video_metadata(id)
             .await
-            .unwrap_or_else(|error| {
-                panic!("MusicVideoMetadata for MusicVideo {id} should decode: {error}")
-            });
+            .unwrap_or_else(|_| panic!("decode MusicVideoMetadata"));
     }
 }
 
 async fn assert_collections_decode(pool: &SqlitePool, repos: &Repositories) {
-    for id in ids(pool, "Collection").await.into_iter().take(25) {
+    let groups = repos
+        .collection
+        .list_playlist_groups_admin()
+        .await
+        .expect("decode playlist groups");
+    assert_eq!(groups.len(), ids(pool, "PlaylistGroup").await.len());
+    for id in ids(pool, "MultiCollection").await {
+        repos
+            .collection
+            .get_multi_admin(id)
+            .await
+            .expect("decode multi collection")
+            .expect("multi collection exists");
+    }
+    for id in ids(pool, "Collection").await {
         repos
             .collection
             .get_with_items(id)
             .await
-            .unwrap_or_else(|error| panic!("Collection {id} should decode: {error}"));
+            .unwrap_or_else(|_| panic!("decode Collection"));
     }
-    for id in ids(pool, "SmartCollection").await.into_iter().take(25) {
+    for id in ids(pool, "SmartCollection").await {
         repos
             .collection
             .get_smart(id)
             .await
-            .unwrap_or_else(|error| panic!("SmartCollection {id} should decode: {error}"));
+            .unwrap_or_else(|_| panic!("decode SmartCollection"));
     }
-    for id in ids(pool, "Playlist").await.into_iter().take(25) {
+    for id in ids(pool, "Playlist").await {
         repos
             .collection
             .get_playlist_with_items(id)
             .await
-            .unwrap_or_else(|error| panic!("Playlist {id} should decode: {error}"));
+            .unwrap_or_else(|_| panic!("decode Playlist"));
     }
 }
 
 async fn assert_playouts_decode(pool: &SqlitePool, repos: &Repositories) {
-    let now = Utc::now();
+    // Historical snapshots have no reason to overlap the test runner's clock.
+    let start = Utc.with_ymd_and_hms(1, 1, 1, 0, 0, 0).single().unwrap();
+    let end = Utc
+        .with_ymd_and_hms(9999, 12, 31, 23, 59, 59)
+        .single()
+        .unwrap();
     for id in ids(pool, "Playout").await {
         let playout = repos
             .playout
             .get_with_anchor(id)
             .await
-            .unwrap_or_else(|error| {
-                panic!("Playout {id} should decode from real ErsatzTV data: {error}")
-            });
+            .unwrap_or_else(|_| panic!("decode Playout"));
 
         let gap_count = child_count(pool, "PlayoutGap", "PlayoutId", id).await;
         let history_count = child_count(pool, "PlayoutHistory", "PlayoutId", id).await;
@@ -370,23 +419,31 @@ async fn assert_playouts_decode(pool: &SqlitePool, repos: &Repositories) {
         assert_eq!(playout.templates.len(), template_count);
         assert_eq!(usize::from(playout.anchor.is_some()), anchor_count);
 
-        repos
+        let items = repos
             .playout
-            .items_in_range(id, now - Duration::days(7), now + Duration::days(7))
+            .items_in_range(id, start, end)
             .await
-            .unwrap_or_else(|error| {
-                panic!("PlayoutItem range for playout {id} should decode: {error}")
-            });
+            .expect("decode playout items");
+        assert_eq!(
+            items.len(),
+            child_count(pool, "PlayoutItem", "PlayoutId", id).await
+        );
     }
 }
 
 async fn assert_program_schedules_decode(pool: &SqlitePool, repos: &Repositories) {
     for id in ids(pool, "ProgramSchedule").await {
-        repos
+        let schedule = repos
             .program_schedule
             .get_with_items(id)
             .await
-            .unwrap_or_else(|error| panic!("ProgramSchedule {id} should decode: {error}"));
+            .expect("decode schedule");
+        let items = repos
+            .program_schedule
+            .list_items(id)
+            .await
+            .expect("decode schedule items");
+        assert_eq!(items.len(), schedule.item_ids.len());
     }
 }
 
@@ -396,21 +453,21 @@ async fn assert_block_scheduling_decode(pool: &SqlitePool, repos: &Repositories)
             .block
             .get_with_items(id)
             .await
-            .unwrap_or_else(|error| panic!("Block {id} should decode: {error}"));
+            .unwrap_or_else(|_| panic!("decode Block"));
     }
     for id in ids(pool, "Template").await {
         repos
             .template
             .get_with_items(id)
             .await
-            .unwrap_or_else(|error| panic!("Template {id} should decode: {error}"));
+            .unwrap_or_else(|_| panic!("decode Template"));
     }
     for id in ids(pool, "Deco").await {
         repos
             .deco
             .get_with_watermarks(id)
             .await
-            .unwrap_or_else(|error| panic!("Deco {id} should decode: {error}"));
+            .unwrap_or_else(|_| panic!("decode Deco"));
     }
 }
 
@@ -420,14 +477,14 @@ async fn assert_overlays_and_fillers_decode(pool: &SqlitePool, repos: &Repositor
             .filler
             .get(id)
             .await
-            .unwrap_or_else(|error| panic!("FillerPreset {id} should decode: {error}"));
+            .unwrap_or_else(|_| panic!("decode FillerPreset"));
     }
     for id in ids(pool, "GraphicsElement").await {
         repos
             .graphics
             .get_element(id)
             .await
-            .unwrap_or_else(|error| panic!("GraphicsElement {id} should decode: {error}"));
+            .unwrap_or_else(|_| panic!("decode GraphicsElement"));
     }
 }
 
@@ -437,7 +494,7 @@ async fn assert_config_decode(pool: &SqlitePool, repos: &Repositories) {
             .config
             .get(&key)
             .await
-            .unwrap_or_else(|error| panic!("ConfigElement {key} should decode: {error}"));
+            .unwrap_or_else(|_| panic!("decode ConfigElement"));
     }
 }
 
@@ -445,9 +502,9 @@ async fn assert_scheduling_sources_resolve(pool: &SqlitePool, repos: &Repositori
     for name in names(pool, "Collection").await.into_iter().take(10) {
         repos
             .scheduling
-            .media_items_for_source(&SchedulingContentSource::Collection(name.clone()))
+            .media_items_for_source(&SchedulingContentSource::Collection(name))
             .await
-            .unwrap_or_else(|error| panic!("Collection {name} should resolve: {error}"));
+            .unwrap_or_else(|_| panic!("resolve Collection"));
     }
 
     for row in sqlx::query(
@@ -485,7 +542,7 @@ async fn child_count(pool: &SqlitePool, table: &str, foreign_key: &str, id: i64)
         .bind(id)
         .fetch_one(pool)
         .await
-        .unwrap_or_else(|error| panic!("count rows in {table} for {foreign_key}={id}: {error}"));
+        .unwrap_or_else(|error| panic!("count rows in {table} for {foreign_key}: {error}"));
     usize::try_from(count).expect("row count should fit in usize")
 }
 

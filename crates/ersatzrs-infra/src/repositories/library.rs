@@ -2,8 +2,8 @@ use crate::db::DbRow;
 use crate::repositories::SqlxResultExt as _;
 use async_trait::async_trait;
 use ersatzrs_core::repositories::{
-    AdminExternalCollectionRow, AdminLibraryRow, LibraryRepository, LibraryScanTarget,
-    MediaStateRevision, RepositoryError, Result,
+    AdminExternalCollectionRow, AdminImageFolder, AdminLibraryRow, LibraryRepository,
+    LibraryScanTarget, MediaStateRevision, RepositoryError, Result,
 };
 use ersatzrs_domain::{EntityId, Library, MediaSourceKind};
 use sqlx::{Pool, Row};
@@ -251,6 +251,14 @@ impl LibraryRepository for SqliteLibraryRepository {
                 }
             })?,
         })
+    }
+
+    async fn list_image_folders(&self) -> Result<Vec<AdminImageFolder>> {
+        super::image_folders::list(&self.0).await
+    }
+
+    async fn set_image_folder_duration(&self, id: EntityId, seconds: Option<f64>) -> Result<()> {
+        super::image_folders::set(&self.0, id, seconds).await
     }
 
     async fn list_admin(&self) -> Result<Vec<AdminLibraryRow>> {

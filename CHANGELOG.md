@@ -15,6 +15,7 @@ release section when tagging a release.
 
 ### Fixed
 
+- **Image folders** now let you set or clear how long still images play. Existing images and new scans use the nearest folder setting, with a default of 15 seconds. Health flags invalid imported durations.
 - Classic Shuffle now keeps multipart episodes and grouped multi-collection members together and honors show-specific MultiEpisodeShuffle scripts. First runs and repeats use their configured orders and remember aired items across restarts. Reset clears that history for the selected playout and collections.
 
 ## [1.6.0] - 2026-12-20

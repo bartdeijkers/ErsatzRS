@@ -3036,7 +3036,18 @@ async fn upsert_local_file(
             enrich_song_metadata(&mut tx, item_id, library_path, path, &probed).await?;
         }
         LibraryMediaKind::Images => {
+            let folder = library_folder::ensure_image_folder(&mut tx, library_path, path).await?;
+            sqlx::query(r#"UPDATE "MediaFile" SET "LibraryFolderId" = ? WHERE "MediaVersionId" = ? AND "PathHash" = ?"#)
+                .bind(folder).bind(version_id).bind(&path_hash).execute(&mut *tx).await?;
             enrich_image_metadata(&mut tx, item_id, library_path, path, &probed).await?;
+            let duration =
+                ersatzrs_infra::repositories::image_folders::effective_duration(&mut tx, folder)
+                    .await?;
+            sqlx::query(r#"UPDATE "ImageMetadata" SET "DurationSeconds" = ? WHERE "ImageId" = ?"#)
+                .bind(duration)
+                .bind(item_id)
+                .execute(&mut *tx)
+                .await?;
         }
         LibraryMediaKind::Shows
         | LibraryMediaKind::MusicVideos
@@ -6798,6 +6809,86 @@ create_playlist: true
         };
         seed_local_library(pool, &library_path, "Movies", 1).await;
         library_path
+    }
+
+    #[tokio::test]
+    async fn image_folder_duration_survives_rescan_and_drives_scheduling() {
+        use ersatzrs_core::{
+            repositories::LibraryRepository as _, scheduling::SchedulingContentSource,
+        };
+        use ersatzrs_time::Duration;
+
+        let pool = test_db().await;
+        let temp = tempfile::tempdir().unwrap();
+        let library = super::LocalLibraryPath {
+            id: 1,
+            path: temp.path().display().to_string(),
+            media_kind: ersatzrs_domain::LibraryMediaKind::Images,
+        };
+        seed_local_library(&pool, &library, "Stills", 6).await;
+        let path = temp.path().join("child").join("leaf").join("photo.jpg");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"fixture").unwrap();
+        sqlx::query(
+            r#"INSERT INTO "LibraryFolder" ("Id", "LibraryPathId", "Path") VALUES (10, 1, ?)"#,
+        )
+        .bind(&library.path)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            r#"INSERT INTO "ImageFolderDuration" ("LibraryFolderId", "DurationSeconds") VALUES (10, 2.75)"#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        super::upsert_local_file(&pool, &library, &path, probed_version())
+            .await
+            .unwrap();
+        let repos = ersatzrs_infra::repositories::make_repositories(pool.clone());
+        let set_duration =
+            |folder, seconds| repos.library.set_image_folder_duration(folder, seconds);
+        let folders = repos.library.list_image_folders().await.unwrap();
+        assert_eq!(folders.len(), 3);
+        assert_eq!(folders[0].duration_seconds, Some(2.75));
+        assert_eq!(folders[1].duration_seconds, None);
+        let child = folders[1].id;
+        let source = SchedulingContentSource::MediaItem(media_item_id_for_path(&pool, &path).await);
+        let scheduled = || async {
+            let items = repos
+                .scheduling
+                .media_items_for_source(&source)
+                .await
+                .unwrap();
+            assert_eq!(items.len(), 1);
+            items[0].duration
+        };
+        assert_eq!(scheduled().await, Duration::milliseconds(2750));
+        set_duration(child, Some(4.5)).await.unwrap();
+        set_duration(10, Some(8.0)).await.unwrap();
+        assert_eq!(scheduled().await, Duration::milliseconds(4500));
+        super::upsert_local_file(&pool, &library, &path, probed_version())
+            .await
+            .unwrap();
+        assert_eq!(scheduled().await, Duration::milliseconds(4500));
+        set_duration(child, None).await.unwrap();
+        assert_eq!(scheduled().await, Duration::seconds(8));
+        set_duration(10, Some(0.0)).await.unwrap();
+        assert_eq!(scheduled().await, Duration::milliseconds(10));
+        assert!(set_duration(10, Some(f64::NAN)).await.is_err());
+        set_duration(10, None).await.unwrap();
+        assert_eq!(scheduled().await, Duration::seconds(15));
+        let cleared = repos.library.list_image_folders().await.unwrap();
+        assert_eq!(cleared.len(), 3);
+        assert!(cleared
+            .iter()
+            .all(|folder| folder.duration_seconds.is_none()));
+        sqlx::query(r#"UPDATE "Library" SET "MediaKind" = 1"#)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(repos.library.list_image_folders().await.unwrap().is_empty());
+        assert!(set_duration(child, Some(3.0)).await.is_err());
     }
 
     async fn seed_local_library(

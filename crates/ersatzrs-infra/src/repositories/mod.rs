@@ -18,6 +18,7 @@ mod ffmpeg_profile;
 mod filler;
 mod graphics;
 mod graphics_attachments;
+pub mod image_folders;
 pub(crate) mod jukebox;
 mod library;
 pub(crate) mod managed_library_operation;
