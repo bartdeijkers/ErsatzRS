@@ -44,7 +44,7 @@ fails preflight without clearing rows. UCU-05 owns acceptance evidence.
 
 Row 77: the flat enumerator accepts saved indices through the full item count.
 Continue retains inactive alternate anchors; the active-state audit permits
-them. Core and SQLite regressions pass. Multipart grouping remains open below.
+them. Core and SQLite regressions pass. Grouping and rerun history remain open.
 
 Cross-playout fix (2026-08-02): SQLite/MySQL assign new Classic state IDs, matching upstream EF. Strict inserts cannot replace another playout's state; duplicate sources share one enumerator. Startup Refreshes invalid playouts, Continue rechecks, health reports failures, and tests cover both backends.
 
@@ -56,3 +56,62 @@ Preflight refuses incomplete or legacy state before clearing, reports it in
 build/health status, and requires Reset. SQLite/MySQL replacement is atomic.
 Row 57 aligns the chapter oracle and NaN/signed-zero behavior with NCalcSync 6.2.0.
 '''
+
+[[debt]]
+id = 'classic-multipart-shuffle-flags'
+adr = '0010'
+description = 'Keep multipart episodes together during Classic Shuffle when requested and respect TreatCollectionsAsShows when forming groups.'
+discovered = '2026-07-27'
+evidence = '''
+The archived playback-order-shuffle-modes-aliased entry and ucu-05 row 77
+exclude this case. Unlike PlayoutBuilder.GetGroupedMediaItemsForShuffle
+and MultiPartEpisodeGrouper in ErsatzTV.Core/Scheduling, the Rust scheduling
+repository omits both saved flags from SchedulingReferenceData. A flat shuffle
+can separate parts. Verify both flags on and off across shows, including
+Continue after restart at an index beyond the number of groups.
+'''
+resolved = false
+
+[[debt]]
+id = 'classic-multi-episode-shuffle-template'
+adr = '0010'
+description = 'Apply the show-specific MultiEpisodeShuffle template and fall back to ordinary Shuffle when the show or a usable template is absent.'
+discovered = '2026-07-27'
+evidence = '''
+The archived shuffle entry leaves part selection open. At upstream a56312d6
+PlayoutBuilder.cs selects a script by show GUID. The infrastructure
+MultiEpisodeShuffleCollectionEnumerator uses numParts and partNumberForEpisode.
+At 2fe400f42 core/src/scheduling/classic/mod.rs shares the ShuffleInOrder
+branch instead. Verify a matching template, ungrouped episodes, absent and
+invalid templates, non-show sources and seeded continuation.
+'''
+resolved = false
+
+[[debt]]
+id = 'classic-multi-collection-shuffle-groups'
+adr = '0010'
+description = 'Honor ScheduleAsGroup and member playback order when shuffling manual and smart collections inside a Classic multi-collection.'
+discovered = '2026-12-21'
+evidence = '''
+collection.rs saves these fields. In infra/src/repositories/scheduling.rs,
+items_for_multi_collection_id loads only child IDs and flattens unique items.
+ErsatzTV.Core/Scheduling/MultiCollectionGrouper.cs retains grouped members
+as units. Verify mixed grouped and ungrouped members, order and restart
+continuity against the upstream enumerator. Editor persistence is already covered.
+'''
+resolved = false
+
+[[debt]]
+id = 'classic-rerun-history'
+adr = '0010'
+description = 'Use persisted RerunHistory to distinguish first runs from repeats and apply their configured orders across Classic builds.'
+discovered = '2026-12-21'
+evidence = '''
+Row 85 separated source keys. items_for_rerun_collection_id in the scheduling
+repository still expands only the target. The playout repository deletes
+history on cleanup but the build path lacks the history read and delta writes
+in ErsatzTV.Infrastructure/Scheduling/RerunHelper.cs and BuildPlayoutHandler.cs.
+Verify imported history, first-run and repeat selection, committed additions
+and removals across restart, and isolation between playouts and collections.
+'''
+resolved = false

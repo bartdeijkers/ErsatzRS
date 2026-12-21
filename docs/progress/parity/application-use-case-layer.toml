@@ -4,15 +4,15 @@ rs_target  = '`crates/ersatzrs-app`, `crates/ersatzrs-core`, `crates/ersatzrs-in
 status     = 'In progress'
 adr        = ['0051']
 summary    = '''
-Ported: Phase 7B provides documented command, query, application-error, port,
+Phase 7B provides documented command, query, application-error, port,
 and operation-coordination modules in `ersatzrs-app`. Core repository errors
 and ports are storage-neutral; infrastructure owns SQL, backend-specific
 query behavior, row decoding, and concrete providers; and the native web
 composition root injects those adapters into one `ApplicationServices`
 container. Playout-build and scan admission, operation state, real block
 preview, and every production admin/API query and mutation now enter through
-application commands or queries. Web retains only transport mapping and
-native adapter construction. Stable server-function names, serialized DTOs,
+application commands or queries. Admin and API handlers retain transport
+mapping. Stable server-function names, serialized DTOs,
 endpoint behavior, validation, transaction/side-effect order, scheduler and
 scanner semantics, and persisted contracts are preserved.
 
@@ -34,3 +34,19 @@ row decoding patterns and enforces exact pool-use counts per file. Existing
 pool references for runtime services remain visible in the baseline. This
 guard does not complete their migration.
 '''
+
+[[debt]]
+id = 'transport-runtime-pool-dependencies'
+adr = '0051'
+description = 'Move the remaining IPTV runtime database dependencies behind typed ports so transport handlers can serve guides, playlists and streams without a raw pool.'
+discovered = '2026-12-21'
+evidence = '''
+At 2fe400f42, .architecture-lint-baseline.toml allows 77 raw_transport_pool
+references across 13 files. For example, transport/iptv/guide.rs passes
+state.pool to programme and logo lookups and stream.rs uses it for profile
+and track selection. The admin/API extraction (p7b-05), active playout query
+and direct SQL lint are complete. Close when the transport allowance is empty,
+architecture-lint passes and affected guide, playlist, playback and track
+selection regressions pass. Scanner persistence has its own owner.
+'''
+resolved = false

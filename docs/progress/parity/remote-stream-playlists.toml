@@ -1,11 +1,11 @@
 feature    = 'Remote Stream playlists'
 etv_source = '`$ERSATZTV_SRC/ErsatzTV.Core/Streaming/YamlRemoteStreamDefinition.cs` has no playlist-ingestion equivalent; this is an ErsatzRS extension'
 rs_target  = '`crates/ersatzrs-addon-contract`, `crates/ersatzrs-infra/src/{addons,remote_stream}.rs`, `crates/ersatzrs-scanner`, `crates/ersatzrs-web`, and the separate official add-ons repository'
-status     = 'In progress'
+status     = 'Ported'
 adr        = ['0065', '0066', '0068', '0070', '0071', '0078', '0081', '0092', '0152']
 
 summary = '''
-P11D–G keep unknowns and reuse package media IDs.
+P11D–G preserve unknown liveness and reuse package media IDs.
 
 Completed in P8D-01 through P8E-03. ADR 0065
 owns playlist identity, bounded enumeration, atomic sidecars, managed-file
@@ -21,8 +21,7 @@ acquisition an operator-owned Git checkout or offline bundle with no host
 catalog request. A network-free scanner regression proves definitions, tag
 facets, and upstream order. The separate official repository packages POSIX
 and Windows entrypoints for the operator-supplied yt-dlp adapter. Beeld &
-Geluid is retired under ADR 0092. Its implementation and proof described below
-are historical; provider-neutral behavior remains active.
+Geluid was retired under ADR 0092. Its evidence below is historical.
 ADR 0068 keeps provider and language knowledge in add-ons while the host
 generically projects v2 metadata to managed NFO sidecars and supports exact
 Local replacements for explicitly unavailable list items. Historical Beeld &
@@ -39,8 +38,8 @@ ADR 0071 adds a reversible television-show presentation over the same scanned
 Remote Stream versions, disk-authoritative show/item NFO editing, dedicated
 per-item administration, and item-scoped chapter refresh. Projected episodes
 remain normal scheduling identities while add-on playback stays operational.
-Beeld & Geluid and yt-dlp media-list items can now carry Remote Stream URLs;
-the host materializes one managed playlist manifest and Local library per
+yt-dlp media-list items can carry Remote Stream URLs.
+The host materializes one managed playlist manifest and Local library per
 saved list below the add-on's profile-relative storage root, without requiring
 Python or permanently downloading the media. Provider classification keywords,
 localized package text, icons, and fixtures remain in the separate add-on
@@ -60,7 +59,7 @@ that provide a deterministic boundary.
 Milestone crf-02 closes the Windows scan-impact defect. Stable and effective
 metadata deltas resolve current dependencies; reorders stay playlist-scoped
 and durable intents survive restart. A marker spans generated-file mutation,
-database commit, and sidecar publication. SQLite and MySQL host-path proofs
+database commit, and sidecar publication. SQLite and historical MySQL proofs
 preserve shuffled Classic continuity and unrelated state; aggregate health
 reports stale or failed work.
 

@@ -13,6 +13,10 @@ release section when tagging a release.
 
 ## [Unreleased]
 
+### Changed
+
+- The [parity tracker](docs/progress/README.md) now distinguishes missing Classic shuffle and rerun behavior, image folder duration settings and remaining database verification from completed work.
+
 ## [1.6.0] - 2026-12-20
 
 ### Added
