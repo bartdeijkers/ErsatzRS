@@ -29,6 +29,7 @@ pub use block::{
     BlockTemplate, BlockTemplateItem, BlockTemplateSchedule, EffectiveBlock, EffectiveBlockItem,
     EffectiveBreakContent, EffectiveDeco, EffectiveDecoSelection, EffectiveDecoTemplateItem,
 };
+pub use classic::grouped::{order_classic_member, ClassicShuffleInputs};
 pub use classic::{
     audit_classic_refresh_checkpoint, audit_classic_runtime_state,
     classic_playlist_continuation_is_complete, classic_schedule_item_key,
@@ -432,6 +433,8 @@ pub struct SchedulingReferenceData {
     pub classic_schedule_items: Vec<ProgramScheduleItem>,
     /// Ordered Classic Fill With Groups descriptors, owned by the original schedule item.
     pub classic_fill_groups: BTreeMap<EntityId, Vec<SchedulingPlaylistItem>>,
+    /// Options and source membership for grouped Classic shuffle.
+    pub classic_shuffle: ClassicShuffleInputs,
     pub classic_shuffle_schedule_items: bool,
     pub classic_random_start_point: bool,
     pub classic_fixed_start_time_behavior: FixedStartTimeBehavior,
@@ -442,6 +445,8 @@ pub struct SchedulingReferenceData {
     pub existing_fill_group_indices: Vec<PlayoutScheduleItemFillGroupIndex>,
     pub existing_items: Vec<PlayoutItem>,
     pub existing_history: Vec<PlayoutHistory>,
+    /// First broadcasts for the active Classic rerun collections on this playout.
+    pub existing_rerun_history: Vec<ersatzrs_domain::RerunHistory>,
     pub max_playout_offset: Duration,
     pub global_watermark_id: Option<EntityId>,
     pub global_fallback: Option<SchedulingFallbackPreset>,
@@ -856,6 +861,10 @@ pub struct SchedulingResult {
     pub jukebox_replacements: BTreeMap<EntityId, EntityId>,
     pub added_gaps: Vec<PlayoutGap>,
     pub added_history: Vec<PlayoutHistory>,
+    /// First broadcasts committed with the timeline, independent of guide retention.
+    pub added_rerun_history: Vec<ersatzrs_domain::RerunHistory>,
+    /// Persisted row IDs cleared by an explicit Classic Reset.
+    pub rerun_history_to_remove: Vec<EntityId>,
     pub history_to_remove: Vec<EntityId>,
     pub items_to_remove: Vec<EntityId>,
     pub anchor: Option<PlayoutAnchor>,
@@ -997,6 +1006,8 @@ pub enum SchedulingError {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct MediaEnumerator {
+    #[serde(skip)]
+    groups: Option<Box<classic::grouped::Groups>>,
     items: Vec<SchedulingMediaItem>,
     index: usize,
     playback_order: PlaybackOrder,
@@ -1008,6 +1019,7 @@ impl MediaEnumerator {
     fn new(_key: impl Into<String>, items: Vec<SchedulingMediaItem>) -> Self {
         Self {
             items,
+            groups: None,
             index: 0,
             playback_order: PlaybackOrder::None,
             shuffle_seed: None,
@@ -1048,6 +1060,17 @@ impl MediaEnumerator {
         tags_by_media_id: &BTreeMap<EntityId, BTreeSet<String>>,
     ) {
         if !policy.is_active() || !is_randomized_playback_order(self.playback_order) {
+            return;
+        }
+        if let Some(groups) = &mut self.groups {
+            groups.select(
+                (&mut self.items, self.index),
+                policy,
+                state,
+                scope_key,
+                scheduled_at,
+                tags_by_media_id,
+            );
             return;
         }
         let empty = BTreeSet::new();

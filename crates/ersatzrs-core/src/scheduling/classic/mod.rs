@@ -4,10 +4,12 @@ mod duration_tests;
 mod fill_groups;
 #[cfg(test)]
 mod fixed_start_tests;
+pub(super) mod grouped;
 #[cfg(test)]
 mod preservation_tests;
 #[cfg(test)]
 mod random_count_tests;
+mod rerun;
 pub use clock::ClassicClock;
 
 use std::{
@@ -452,6 +454,8 @@ struct ClassicAnchorContext {
     random_count_state: Option<u64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     playlist_sources: BTreeMap<String, ClassicPlaylistCheckpoint>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    grouped_sources: BTreeMap<String, ClassicMediaCheckpoint>,
 }
 
 fn uses_random_count(reference: &SchedulingReferenceData) -> bool {
@@ -625,6 +629,7 @@ impl PlayoutSchedulingEngine for ClassicSchedulingEngine {
         if keep_current {
             context.result.retain_through = Some(context.request.start);
         }
+        context.load_rerun_history();
         context.apply_existing_collection_anchors();
         context.restore_checkpoint_sources();
         context.schedule();
@@ -774,6 +779,7 @@ impl ClassicSchedulingEngine {
 }
 
 struct ClassicContext {
+    aired: BTreeMap<EntityId, BTreeSet<EntityId>>,
     request: SchedulingRequest,
     schedule_items: Vec<ProgramScheduleItem>,
     source_items: Vec<ProgramScheduleItem>,
@@ -783,6 +789,7 @@ struct ClassicContext {
     media: BTreeMap<String, MediaEnumerator>,
     playlists: BTreeMap<String, PlaylistEnumerator>,
     retained_playlist_sources: BTreeMap<String, ClassicPlaylistCheckpoint>,
+    retained_groups: BTreeMap<String, ClassicMediaCheckpoint>,
     media_states: BTreeMap<String, CollectionEnumeratorState>,
     collection_anchors: Vec<PlayoutProgramScheduleAnchor>,
     filler_media: BTreeMap<EntityId, MediaEnumerator>,
@@ -986,6 +993,16 @@ impl ClassicContext {
                     .media_items_for_source(&super::SchedulingContentSource::direct(&key)),
             )
             .with_playback_order(item.playback_order);
+            enumerator.groups = if rerun::source(item).is_some() {
+                grouped::Groups::singletons(&enumerator.items, item.playback_order)
+            } else {
+                grouped::Groups::new(
+                    &request.reference_data.classic_shuffle,
+                    &key,
+                    &enumerator.items,
+                    item.playback_order,
+                )
+            };
             if started || restored_checkpoint.is_some() {
                 media_states.insert(
                     key.clone(),
@@ -1126,6 +1143,7 @@ impl ClassicContext {
             }
         }
         let mut context = Self {
+            aired: BTreeMap::new(),
             request,
             schedule_items,
             source_items,
@@ -1145,6 +1163,7 @@ impl ClassicContext {
             random_rotation_cycle_predecessors,
             restored_checkpoint,
             generated_dated_anchors: Vec::new(),
+            retained_groups: anchor_context.grouped_sources,
             generated_checkpoints: Vec::new(),
             error: None,
             result: SchedulingResult {
@@ -1212,6 +1231,12 @@ impl ClassicContext {
                         enumerator.set_index(index);
                     }
                 }
+                if self.request.mode == PlayoutBuildMode::Continue && enumerator.groups.is_some() {
+                    if let Some(saved) = self.retained_groups.get(&key) {
+                        restore_media_checkpoint(enumerator, saved);
+                        state.index = i32::try_from(enumerator.current_index()).unwrap_or_default();
+                    }
+                }
                 self.media_states.insert(key, state);
             } else if self.playlists.contains_key(&key) {
                 self.media_states.insert(key, anchor.enumerator_state);
@@ -1229,6 +1254,9 @@ impl ClassicContext {
             if let (Some(enumerator), Some(media_checkpoint)) =
                 (self.media.get_mut(&key), source.media.as_ref())
             {
+                if let Some(groups) = &mut enumerator.groups {
+                    groups.shuffle(&mut enumerator.items, seed_to_u64(state.seed));
+                }
                 let membership_changed = restore_media_checkpoint(enumerator, media_checkpoint);
                 if enumerator.playback_order == PlaybackOrder::Random {
                     let draw_index = usize::try_from(state.index).unwrap_or_default();
@@ -1763,6 +1791,7 @@ impl ClassicContext {
                 // Chapter slices are one selection unit, not repeated selections.
                 let mut unit = item.clone();
                 unit.finish = primary_finish.unwrap_or(item.finish);
+                self.record_first_run(schedule_item, &unit);
                 self.record_smart_shuffle_item(schedule_item, &unit);
                 recorded_primary = true;
             }
@@ -2463,7 +2492,7 @@ impl ClassicContext {
         if let Some(last_finish) = self.result.added_items.iter().map(|item| item.finish).max() {
             next_start = next_start.max(last_finish);
         }
-        self.result.anchor = Some(self.playout_anchor(next_start));
+        self.result.anchor = Some(self.playout_anchor(next_start, true));
         self.result.program_schedule_anchors = self.program_schedule_anchors();
         self.result.classic_checkpoints = self.classic_checkpoints();
         self.result.fill_group_indices = self.fill_group_indices();
@@ -2477,7 +2506,7 @@ impl ClassicContext {
         self.result
     }
 
-    fn playout_anchor(&self, next_start: DateTime<Utc>) -> PlayoutAnchor {
+    fn playout_anchor(&self, next_start: DateTime<Utc>, for_continue: bool) -> PlayoutAnchor {
         let next_start = truncate_to_persisted_precision(next_start);
         PlayoutAnchor {
             schedule_items_enumerator_state: self.state.schedule_state,
@@ -2493,6 +2522,8 @@ impl ClassicContext {
             next_guide_group: self.state.next_guide_group,
             context: (self.request.reference_data.has_active_smart_shuffle()
                 || !self.random_rotation_cycle_predecessors.is_empty()
+                || !self.retained_groups.is_empty()
+                || (for_continue && self.media.values().any(|e| e.groups.is_some()))
                 || !self.playlists.is_empty()
                 || !self.retained_playlist_sources.is_empty()
                 || !self.filler_media.is_empty()
@@ -2504,7 +2535,17 @@ impl ClassicContext {
                         .iter()
                         .map(|(key, playlist)| (key.clone(), playlist_checkpoint(playlist))),
                 );
+                let mut grouped_sources = self.retained_groups.clone();
+                for (key, media) in &self.media {
+                    // Dated checkpoints already include every active source.
+                    if for_continue && media.groups.is_some() {
+                        grouped_sources.insert(key.clone(), media_checkpoint(media));
+                    } else {
+                        grouped_sources.remove(key);
+                    }
+                }
                 serde_json::to_string(&ClassicAnchorContext {
+                    grouped_sources,
                     version: classic_anchor_context_version(),
                     playlist_sources,
                     random_count_state: self.random_count_state,
@@ -2571,7 +2612,7 @@ impl ClassicContext {
 
         let context = ClassicCheckpointContext {
             version: CLASSIC_CHECKPOINT_VERSION,
-            anchor: self.playout_anchor(checkpoint_date),
+            anchor: self.playout_anchor(checkpoint_date, false),
             schedule_order: self
                 .schedule_order
                 .iter()
@@ -2855,6 +2896,9 @@ impl ClassicContext {
         &mut self,
         schedule_item: &ProgramScheduleItem,
     ) -> Option<SchedulingMediaItem> {
+        if let Some((id, repeat)) = rerun::source(schedule_item) {
+            return self.rerun_media(schedule_item, id, repeat);
+        }
         let content_key = item_key(schedule_item);
         let policy_key = classic_schedule_item_policy_key(schedule_item);
         let policy = self
@@ -2931,6 +2975,26 @@ impl ClassicContext {
                 return;
             };
             unit
+        } else if let Some((enumerator, groups)) = self
+            .media
+            .get(&content_key)
+            .and_then(|e| e.groups.as_ref().map(|g| (e, g)))
+            .filter(|_| item.filler_kind == FillerKind::None)
+        {
+            let Ok(i) = groups.offsets.binary_search(&enumerator.index) else {
+                return;
+            };
+            SchedulingSmartShuffleUnit::grouped(
+                enumerator.items[enumerator.index..groups.offsets[i + 1]]
+                    .iter()
+                    .map(|child| {
+                        SchedulingSmartShuffleUnit::single(
+                            child.id,
+                            tags_by_media_id.get(&child.id).cloned().unwrap_or_default(),
+                            child.duration,
+                        )
+                    }),
+            )
         } else {
             SchedulingSmartShuffleUnit::single(
                 item.media_item_id,
@@ -3450,6 +3514,10 @@ pub(super) fn restore_media_checkpoint(
         return true;
     }
 
+    if let Some(groups) = &mut enumerator.groups {
+        enumerator.index = groups.reconcile(&mut enumerator.items, checkpoint);
+        return enumerator.index != checkpoint.current_index;
+    }
     let current_items = std::mem::take(&mut enumerator.items);
     let mut exact_available = current_items.iter().cloned().map(Some).collect::<Vec<_>>();
     let exact = checkpoint
@@ -3642,8 +3710,14 @@ fn prepare_enumerator_items(
                 .then(left.release_date.cmp(&right.release_date))
                 .then(left.id.cmp(&right.id))
         }),
-        PlaybackOrder::Shuffle => shuffle_with_seed(&mut enumerator.items, seed),
-        PlaybackOrder::ShuffleInOrder | PlaybackOrder::MultiEpisodeShuffle => {
+        PlaybackOrder::Shuffle | PlaybackOrder::MultiEpisodeShuffle => {
+            if let Some(groups) = &mut enumerator.groups {
+                groups.shuffle(&mut enumerator.items, seed);
+            } else {
+                shuffle_with_seed(&mut enumerator.items, seed);
+            }
+        }
+        PlaybackOrder::ShuffleInOrder => {
             shuffle_with_group_distance(&mut enumerator.items, seed);
         }
         PlaybackOrder::RandomRotation => {
@@ -3665,7 +3739,7 @@ pub(super) enum ShuffleGroupKey {
 
 /// Group items by show first (TV content), then artist (music videos), then
 /// fall back to a singleton group per item. Used by the grouped/balanced
-/// shuffle algorithms shared by `ShuffleInOrder`, `MultiEpisodeShuffle`, and
+/// shuffle algorithms shared by `ShuffleInOrder` and
 /// `RandomRotation` so TV collections get the same even-spacing benefit music
 /// videos already had from artist grouping.
 pub(super) fn shuffle_group_key(item: &SchedulingMediaItem) -> ShuffleGroupKey {
@@ -3892,6 +3966,13 @@ pub(super) fn prepare_next_cycle(
         return seed;
     }
 
+    if enumerator
+        .groups
+        .as_ref()
+        .is_some_and(|groups| !groups.can_change_first(&enumerator.items, tail_media_id))
+    {
+        return seed;
+    }
     while enumerator
         .current()
         .is_some_and(|item| Some(item.id) == tail_media_id)

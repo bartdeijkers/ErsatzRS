@@ -387,6 +387,24 @@ impl SqlitePlayoutRepository {
             .repository()?;
         }
 
+        // Rerun membership survives ordinary guide/history cleanup. Publish its
+        // Reset and first-run deltas atomically with the corresponding items.
+        for id in &result.rerun_history_to_remove {
+            sqlx::query(r#"DELETE FROM "RerunHistory" WHERE "Id"=? AND "PlayoutId"=?"#)
+                .bind(id)
+                .bind(playout.id)
+                .execute(&mut *tx)
+                .await
+                .repository()?;
+        }
+        for entry in &result.added_rerun_history {
+            sqlx::query(r#"INSERT INTO "RerunHistory" ("PlayoutId","RerunCollectionId","MediaItemId","When")
+               SELECT ?1,?2,?3,?4 WHERE NOT EXISTS (
+                 SELECT 1 FROM "RerunHistory" WHERE "PlayoutId"=?1 AND "RerunCollectionId"=?2 AND "MediaItemId"=?3)"#)
+                .bind(playout.id).bind(entry.rerun_collection_id).bind(entry.media_item_id)
+                .bind(encode_datetime(entry.date)).execute(&mut *tx).await.repository()?;
+        }
+
         // Persist `playout.seed` unconditionally. It only actually changes on a
         // Reset build (see `build_playout` in `maintenance.rs`, which mirrors
         // ErsatzTV's `ResetPlayout(): playout.Seed = new Random().Next()`), but

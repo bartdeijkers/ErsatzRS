@@ -13,6 +13,10 @@ release section when tagging a release.
 
 ## [Unreleased]
 
+### Fixed
+
+- Classic Shuffle now keeps multipart episodes and grouped multi-collection members together and honors show-specific MultiEpisodeShuffle scripts. First runs and repeats use their configured orders and remember aired items across restarts. Reset clears that history for the selected playout and collections.
+
 ## [1.6.0] - 2026-12-20
 
 ### Added

@@ -2,6 +2,8 @@
 mod artist_items;
 #[path = "scheduling/classic_groups.rs"]
 mod classic_groups;
+#[path = "scheduling/classic_shuffle.rs"]
+mod classic_shuffle;
 #[path = "scheduling/collection_cache.rs"]
 mod collection_cache;
 
@@ -646,15 +648,13 @@ impl SqliteSchedulingContentRepository {
             .active_classic_schedule_id(playout_id, default_schedule_id, start)
             .await?;
         let schedule = schedule_repo.get_with_items(schedule_id).await?;
-        let schedule_items = schedule_repo.list_items(schedule_id).await?;
+        let mut schedule_items = schedule_repo.list_items(schedule_id).await?;
+        let existing_rerun_history = self
+            .classic_rerun_inputs(playout_id, &mut schedule_items)
+            .await?;
 
-        let mut media_by_key = BTreeMap::new();
-        for item in &schedule_items {
-            media_by_key.insert(
-                classic_schedule_item_key(item),
-                self.items_for_program_schedule_item(item).await?,
-            );
-        }
+        let (media_by_key, classic_shuffle) =
+            self.classic_media(&schedule, &schedule_items).await?;
         let classic_fill_groups = self
             .classic_fill_groups(&schedule_items, &media_by_key)
             .await?;
@@ -686,6 +686,8 @@ impl SqliteSchedulingContentRepository {
                 classic_schedule_name: Some(schedule.name),
                 classic_schedule_items: schedule_items,
                 classic_fill_groups,
+                classic_shuffle,
+                existing_rerun_history,
                 classic_shuffle_schedule_items: schedule.shuffle_schedule_items,
                 classic_random_start_point: schedule.random_start_point,
                 classic_fixed_start_time_behavior: schedule.fixed_start_time_behavior,
@@ -1927,6 +1929,54 @@ impl SqliteSchedulingContentRepository {
             0,
         )
         .await
+    }
+
+    async fn classic_rerun_inputs(
+        &self,
+        playout_id: EntityId,
+        items: &mut [ProgramScheduleItem],
+    ) -> Result<Vec<ersatzrs_domain::RerunHistory>> {
+        use ersatzrs_domain::{PlaybackOrder, RerunHistory};
+        let mut orders = BTreeMap::new();
+        let mut history = Vec::new();
+        for item in items {
+            let column = match item.collection_type {
+                CollectionType::RerunFirstRun => "FirstRunPlaybackOrder",
+                CollectionType::RerunRerun => "RerunPlaybackOrder",
+                _ => continue,
+            };
+            let Some(id) = item.rerun_collection_id else {
+                continue;
+            };
+            if let std::collections::btree_map::Entry::Vacant(slot) = orders.entry(id) {
+                let row=sqlx::query(r#"SELECT "FirstRunPlaybackOrder","RerunPlaybackOrder" FROM "RerunCollection" WHERE "Id"=?"#)
+                   .bind(id).fetch_optional(&self.0).await.repository()?;
+                let Some(row) = row else { continue };
+                slot.insert(row);
+                let rows=sqlx::query(r#"SELECT "Id","MediaItemId","When" FROM "RerunHistory" WHERE "PlayoutId"=? AND "RerunCollectionId"=? ORDER BY "Id""#)
+                    .bind(playout_id).bind(id).fetch_all(&self.0).await.repository()?;
+                for row in rows {
+                    history.push(RerunHistory {
+                        id: row.try_get("Id").repository()?,
+                        rerun_collection_id: id,
+                        media_item_id: row.try_get("MediaItemId").repository()?,
+                        date: decode_datetime(
+                            "rerun When",
+                            &row.try_get::<String, _>("When").repository()?,
+                        )?,
+                    });
+                }
+            }
+            // Only override the build-local item. Editors retain the configured source order.
+            item.playback_order =
+                match decode_enum_column("rerun playback order", &orders[&id], column)? {
+                    order @ (PlaybackOrder::Chronological
+                    | PlaybackOrder::SeasonEpisode
+                    | PlaybackOrder::Shuffle) => order,
+                    _ => PlaybackOrder::Random,
+                };
+        }
+        Ok(history)
     }
 
     async fn items_for_rerun_collection_id(
