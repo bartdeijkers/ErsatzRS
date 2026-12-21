@@ -3,185 +3,220 @@
 This progress artifact tracks repository and real-world decode coverage for the
 138 ErsatzTV tables represented by `migrations/0001_initial.sql`.
 
-Scope:
+## Image folder settings
 
-- "Read" and "Write" mean explicit SQL access in `crates/ersatzrs-infra`.
-- "Real-world decode" means the env-gated
-  `ERSATZRS_REAL_WORLD_SQLITE` compatibility test reaches the table directly,
-  through a parent repository load, or through the scheduling read model when
-  the local database contains matching rows.
-- The matrix intentionally does not include private paths, database filenames,
-  media titles, or other local database values.
+ErsatzTV's `ImageBrowser.razor`, `GetImageFoldersHandler.cs` and
+`EditImageFolderDurationDialog.razor` map to the image browser's server-rendered
+folder section. Folder paths identify the hierarchy. A nullable seconds field
+and Save submit a native form. Closing the section or leaving without saving
+makes no write. The browser's existing selection island stays independent.
+`UpdateImageFolderDurationHandler.cs` maps to the library repository's
+transactional edit. `ImageFolderScanner.cs` maps to the local image upsert.
+Both use the nearest setting within the library path. Scheduling treats a
+missing value as 15 seconds.
 
-The counts and rows below record historical coverage through Slice 18.
-Later work has superseded individual entries. For example, the Resolution
-row predates the reads and writes in `ersatzrs-infra/src/admin_settings.rs`.
-Use [SQLite parity](parity/initial-schema-database-backends.toml) for current
-gaps and [Classic scheduling](parity/classic-scheduling.toml) for rerun history.
+## SQLite import verification
 
-Historical summary
+The 2026-12-21 check used a local ErsatzTV snapshot on Linux x64 and the
+changes following `a9c5f5d0c`. With `ERSATZRS_REAL_WORLD_SQLITE` set, run
+`./run.sh test -p ersatzrs-infra --test ersatztv_real_world_compat --run-ignored ignored-only real_world_ersatztv_sqlite_database_is_readable`.
+The test attaches the source read-only, copies rows by column name into an
+in-memory database at migration 0001, checks foreign keys on commit, detaches
+the source and runs the remaining migrations on the copy. Current repository
+queries require later columns, including FFmpeg profile HDR settings. This
+procedure tests imported data and does not authorize upgrading a live EF file
+in place.
 
-- 89 tables have both read and write coverage.
-- 19 tables have read-only coverage.
-- 30 tables have no infra read/write coverage yet.
+All 138 tables matched. 66 contained rows, including one EF bookkeeping table.
+72 were empty. The separate profile-specific Music Videos search test requires
+a smart collection absent from this snapshot and provides no evidence here.
+Neither private values nor paths are needed to reproduce the method.
 
-Phase 7 Slice 18 added write coverage for `EmbyPathInfo`, `JellyfinPathInfo`,
-`MusicVideo`, `MusicVideoMetadata`, `RemoteStream`, and `RemoteStreamMetadata`,
-and broadened existing write coverage for `EmbyLibrary`, `JellyfinLibrary`,
-`PlexLibrary` (full add/update/delete cascade) plus `MediaStream` (profile,
-color, pixel-format, bits-per-raw-sample, attached-pic, attachment file
-name/mime fields).
+## Admin write during a scan
 
-Recommended order:
+On 2026-12-21 the matched Leptos server and local scanner used the same
+temporary SQLite WAL database on Linux x64. A first scan linked the image
+folder. A subsequent scan added 240 generated PNG files to 241 existing
+images. After the row count reached 244, a POST to the image browser's
+rendered Save action set 7.25 seconds. The redirect returned HTTP 302 and
+the browser page returned HTTP 200 with a saved result. The scanner was
+still running and the count had reached 246. It exited successfully.
+A separate connection read back the override and all 481 metadata rows
+at 7.25 seconds. Neither log contained a database lock error. This checks
+an overlapping real scan and write. The deterministic writer contention
+tests remain in `ersatzrs-infra/tests/write_transaction.rs`.
 
-- `P0`: keep broadening env-gated real-world decode for already-covered
-  repositories.
-- `P1`: implement highest-risk media metadata/stream and scheduler state/item
-  subtype tables that affect playback, search, and playout parity.
-- `P2`: complete owner repository writes for existing read models and add small
-  repositories for group/lookup tables used by editors.
-- `P3`: provider-specific scanner persistence tables.
-- `P4`: Rerun collection tables and remaining playlist editor writes.
-- `P9`: preserve Entity Framework bookkeeping only for imported database
-  compatibility.
+The scanner regression `image_folder_duration_survives_rescan_and_drives_scheduling`
+covers an imported setting, a child override, clearing, rescanning and
+scheduled duration. The image folder cases in
+`tests/e2e/media-browser-actions.spec.ts` exercise save and clear in Chromium
+and Firefox with and without JavaScript. The form fit at 320, 390 and 1280
+CSS pixels in Chromium.
 
-| Table | Existing Rust domain/repository coverage | Read coverage | Write coverage | Real-world decode coverage | Highest backwards-compatibility risk | Recommended next order |
-| --- | --- | --- | --- | --- | --- | --- |
-| `Actor` | Scheduling read model | Yes: Scheduling read model | No | Partial, env-gated scheduling decode if data exists | Metadata search can miss imported cast fields. | P1 media metadata/search joins |
-| `Artist` | Domain model plus scheduling container expansion | Partial: scheduling container expansion | No | Partial, env-gated scheduling decode if data exists | Artist containers may not expand consistently for music-video scheduling. | P1 media metadata/search joins |
-| `ArtistMetadata` | Scheduling read model | Yes: Scheduling read model | No | Partial, env-gated scheduling decode if data exists | Artist search/container details are read-only. | P1 media metadata/search joins |
-| `Artwork` | Channel repository | Yes: Channel repository | Yes: Channel repository updates channel links | Yes, through channel decode | Channel icons can drift if artwork ownership is expanded beyond channel links. | P2 metadata/artwork owner repository |
-| `Block` | Block repository and scheduling read model | Yes: Block repository, scheduling read model | Yes: Block repository | Yes, env-gated direct decode | Covered scalar block shape; root upserts preserve existing child item rows while typed item writes cover target and overlay joins. | P1 done in Slice 14 |
-| `BlockGroup` | Domain model only | No | No | No | Block editor cannot round-trip imported groups. | P2 group repositories |
-| `BlockItem` | Block repository and scheduling read model | Yes: Block repository, scheduling read model | Yes: Block repository typed item upserts cover collection/media/multi/smart/search target fields and preserve parent reorder semantics | Yes, through block decode | Low/medium; `IncludeInProgramGuide` and `DisableWatermarks` still live outside the compact domain item shape. | P1 done in Slice 14 |
-| `BlockItemGraphicsElement` | Block repository and scheduling read model | Yes: Block repository, scheduling read model | Yes: Block repository typed item upserts replace join rows | Partial, env-gated scheduling decode if data exists | Low; overlay join rows now round-trip through typed block item writes. | P1 done in Slice 14 |
-| `BlockItemWatermark` | Block repository and scheduling read model | Yes: Block repository, scheduling read model | Yes: Block repository typed item upserts replace join rows | Partial, env-gated scheduling decode if data exists | Low; watermark join rows now round-trip through typed block item writes. | P1 done in Slice 14 |
-| `Channel` | Channel repository | Yes: Channel repository | Yes: Channel repository | Yes, env-gated direct decode | Low; continue edge-case decode for enum/time fields. | P0 broaden real-world cases |
-| `ChannelWatermark` | Scheduling/deco references only | Yes: Scheduling read model | No | Partial, env-gated scheduling decode if data exists | Watermark definitions cannot be round-tripped outside references. | P2 watermark repository |
-| `Collection` | Collection repository and scheduling read model | Yes: Collection repository, scheduling read model | Yes: Collection repository | Yes, env-gated direct decode | Covered basic collection rows; custom playback order semantics remain thin. | P2 collection editor parity |
-| `CollectionEnumeratorState` | Playout repository | Yes: Playout repository via `PlayoutProgramScheduleAnchor` | Yes: Playout repository via `replace_runtime_state` | Yes, through playout decode | Low/medium; covered through parent playout state writes and env-gated decode. | P1 done in playout state slice |
-| `CollectionItem` | Collection repository and scheduling read model | Yes: Collection repository, scheduling read model | Yes: Collection repository | Yes, through collection decode | Covered, but ordering semantics are limited by ErsatzTV schema shape. | P2 collection ordering behavior |
-| `ConfigElement` | Config repository | Yes: Config repository | Yes: Config repository | Yes, env-gated direct decode | Low. | P0 retain env-gated config decode |
-| `Deco` | Deco repository, graphics repository, scheduling read model | Yes: Deco repository, graphics repository, scheduling read model | Yes: Deco repository | Yes, env-gated direct decode | Deco fallback/dead-air fields are partly defaulted on write. | P1 deco full-field round-trip |
-| `DecoBreakContent` | Scheduling read model | Yes: Scheduling read model | No | Partial, env-gated scheduling decode if data exists | Break content placement can diverge from ErsatzTV. | P1 deco break content write/read |
-| `DecoGraphicsElement` | Deco and graphics repositories | Yes: Deco/graphics repositories | Yes: Deco repository | Yes, through deco/graphics decode | Low/medium; variables are not represented. | P2 deco overlay edit parity |
-| `DecoGroup` | Domain model only | No | No | No | Deco editor cannot round-trip imported groups. | P2 group repositories |
-| `DecoTemplate` | Domain model only, scheduling reference tests | No direct repository | No | Partial, env-gated scheduling decode if data exists | Deco template selection is not repository-backed. | P1 deco template repository |
-| `DecoTemplateGroup` | Domain model only | No | No | No | Deco template grouping cannot round-trip. | P2 group repositories |
-| `DecoTemplateItem` | Scheduling read model | Yes: Scheduling read model | No | Partial, env-gated scheduling decode if data exists | Deco-template item selection is read-only. | P1 deco template repository |
-| `DecoWatermark` | Deco repository | Yes: Deco repository | Yes: Deco repository | Yes, through deco decode | Low/medium. | P2 watermark edit parity |
-| `Director` | Scheduling search projection and Television repository episode-card read | Yes: Scheduling read model and Television repository | No | Partial, focused scheduling-search fixture | Director search parity is read-only and covered for movie metadata plus TV season episode cards; owner repository writes remain absent. | P1 media metadata/search joins |
-| `EmbyCollection` | Emby collection sync | Yes: Emby collection sync lookup by item id | Yes: Emby collection sync | No | Collection identity rows now persist during mock-covered sync; real-world decode should be added once sample data exists. | P3 broaden provider scanner tables |
-| `EmbyConnection` | Media source repository | Yes: Media source repository | Yes: Media source repository | Yes, env-gated direct decode | Low. | P0 broaden provider source decode |
-| `EmbyEpisode` | Emby show library sync | Yes: Emby sync lookup by item id | Yes: Emby show library sync | No | Episode provider identity rows now persist during mock-covered show sync. | P3 broaden provider scanner tables |
-| `EmbyLibrary` | Emby sync bootstrap, scanner dispatch, and full library set sync | Yes: scanner dispatch and Emby sync bootstrap | Yes: `sync_emby_libraries` adds/updates/deletes library subtype rows with `Library` cascade and respects `ShouldSyncItems` before changing `MediaKind` | No | Library subtype rows now round-trip through full add/update/delete; verify imported real-world libraries when sample data is available. | P3 broaden real-world decode |
-| `EmbyMediaSource` | Media source repository | Yes: Media source repository | Yes: Media source repository | Yes, env-gated direct decode | Low. | P0 broaden provider source decode |
-| `EmbyMovie` | Emby movie sync | Yes: Emby sync lookup by item id | Yes: Emby movie sync | No | Movie provider identity rows now persist during mock-covered sync. | P3 broaden provider scanner tables |
-| `EmbyPathInfo` | Emby library list sync | Yes: read by `sync_emby_libraries` to compute path-info diffs | Yes: `replace_emby_path_infos` and library list sync | No | Path mapping for SMB/NFS shares now round-trips from `LibraryOptions.PathInfos`; broaden real-world decode when sample data exists. | P3 broaden real-world decode |
-| `EmbyPathReplacement` | Media source repository | Yes: Media source repository | Yes: Media source repository | Yes, through Emby source decode | Low. | P0 broaden provider source decode |
-| `EmbySeason` | Emby show library sync | Yes: Emby sync lookup by item id | Yes: Emby show library sync | No | Season provider identity rows now persist during mock-covered show sync. | P3 broaden provider scanner tables |
-| `EmbyShow` | Emby show library sync | Yes: Emby sync lookup by item id | Yes: Emby show library sync | No | Show provider identity rows now persist during mock-covered show sync. | P3 broaden provider scanner tables |
-| `Episode` | Metadata repository join, scheduling read model, provider sync, and Television repository season-detail/media-info read | Yes: metadata/scheduling/Television read paths plus provider sync lookups | Yes: Jellyfin, Plex, and Emby show library sync | Partial, env-gated scheduling decode if data exists | Episode container rows can now be created by provider scans; non-provider owner repository parity remains incomplete. | P3 broaden provider scanner coverage |
-| `EpisodeMetadata` | Metadata repository, scheduling read model, and Television repository episode-card/media-info read | Yes: metadata/scheduling/Television read paths | Yes: Metadata repository | Yes, env-gated direct decode | Covered core fields and TV season detail projection; normalized owner writes remain incomplete. | P1 media metadata/search joins |
-| `FFmpegProfile` | FFmpeg profile repository | Yes: FFmpeg profile repository | Yes: FFmpeg profile repository | Yes, env-gated direct decode | Low; continue enum compatibility checks. | P0 broaden real-world enum cases |
-| `FillGroupEnumeratorState` | Playout repository | Yes: Playout repository via `PlayoutScheduleItemFillGroupIndex` | Yes: Playout repository via `replace_runtime_state` | Yes, through playout decode | Low/medium; covered through parent fill-group state writes and env-gated decode. | P1 done in playout state slice |
-| `FillerPreset` | Filler repository and admin editor | Yes: Filler repository and `/media/filler/presets` editor | Yes: repository and editor round-trip kind/mode/duration/count/pad, collection/media/multi/smart/playlist links, expression, watermarks, and chapter scheduling fields | Yes, env-gated direct decode | Low; playback-order remains a Rust-only scheduling default because ErsatzTV has no `FillerPreset.PlaybackOrder` column. | P2 retain editor parity |
-| `Genre` | Scheduling search projection | Partial: Scheduling read model | No | Partial, env-gated scheduling decode if data exists | Search/filter metadata is read-only and incomplete across media kinds. | P1 media metadata/search joins |
-| `GraphicsElement` | Graphics repository and scheduling read model | Yes: graphics/scheduling read paths | Yes: Graphics repository | Yes, env-gated direct decode | Low/medium; ErsatzRS-only fields are not stored in ErsatzTV schema. | P2 graphics editor parity |
-| `Image` | Scheduling read model plus local scanner | Partial: Scheduling read model | Yes: local scanner | Partial, env-gated scheduling decode if data exists | Image rows can be created by local scans; metadata decode and folder-duration parity remain absent. | P1 media polymorphic repository |
-| `ImageFolderDuration` | Domain model only | No | No | No | Still-image duration parity is absent. | P1 media item detail decode |
-| `ImageMetadata` | Scheduling search projection | Partial: Scheduling read model | No | Partial, env-gated scheduling decode if data exists | Image metadata can be projected into search documents, but no owner repository writes or rich display decode exist yet. | P1 media metadata/search joins |
-| `JellyfinCollection` | Jellyfin collection sync | Yes: Jellyfin collection sync lookup by item id | Yes: Jellyfin collection sync | No | Collection identity rows now persist during mock-covered sync; real-world decode should be added once sample data exists. | P3 broaden provider scanner tables |
-| `JellyfinConnection` | Media source repository | Yes: Media source repository | Yes: Media source repository | Yes, env-gated direct decode | Low. | P0 broaden provider source decode |
-| `JellyfinEpisode` | Jellyfin show library sync | Yes: Jellyfin sync lookup by item id | Yes: Jellyfin show library sync | No | Episode provider identity rows now persist during mock-covered show sync. | P3 broaden provider scanner tables |
-| `JellyfinLibrary` | Library repository subtype check, Jellyfin sync bootstrap, and full library set sync | Yes: Library repository subtype lookup and Jellyfin sync bootstrap | Yes: `sync_jellyfin_libraries` adds/updates/deletes library subtype rows with `Library` cascade and respects `ShouldSyncItems` before changing `MediaKind` | Yes, through library decode | Library subtype rows now round-trip through full add/update/delete. | P3 broaden real-world decode |
-| `JellyfinMediaSource` | Media source repository | Yes: Media source repository | Yes: Media source repository | Yes, env-gated direct decode | Low. | P0 broaden provider source decode |
-| `JellyfinMovie` | Jellyfin movie sync | Yes: Jellyfin sync lookup by item id | Yes: Jellyfin movie sync | No | Movie provider identity rows now persist during mock-covered sync; real-world decode should be added once sample data exists. | P3 broaden Jellyfin scanner tables |
-| `JellyfinPathInfo` | Jellyfin library list sync | Yes: read by `sync_jellyfin_libraries` to compute path-info diffs | Yes: `replace_jellyfin_path_infos` and library list sync | No | Path mapping for SMB/NFS shares now round-trips from `LibraryOptions.PathInfos`; broaden real-world decode when sample data exists. | P3 broaden real-world decode |
-| `JellyfinPathReplacement` | Media source repository | Yes: Media source repository | Yes: Media source repository | Yes, through Jellyfin source decode | Low. | P0 broaden provider source decode |
-| `JellyfinSeason` | Jellyfin show library sync | Yes: Jellyfin sync lookup by item id | Yes: Jellyfin show library sync | No | Season provider identity rows now persist during mock-covered show sync. | P3 broaden provider scanner tables |
-| `JellyfinShow` | Jellyfin show library sync | Yes: Jellyfin sync lookup by item id | Yes: Jellyfin show library sync | No | Show provider identity rows now persist during mock-covered show sync. | P3 broaden provider scanner tables |
-| `LanguageCode` | Domain model only | No | No | No | Audio/subtitle language parity is absent. | P1 stream/subtitle metadata |
-| `Library` | Library repository | Yes: Library repository | Yes: Library repository | Yes, env-gated direct decode | Low/medium; provider subtype writes are incomplete. | P2/P3 library subtype writes |
-| `LibraryFolder` | Library repository | Yes: Library repository | No | Yes, through library decode | Folder hierarchy cannot round-trip on write. | P2 library folder writes |
-| `LibraryPath` | Library repository | Yes: Library repository | Yes: Library repository | Yes, through library decode | Low/medium; path context for folders is incomplete. | P2 library folder writes |
-| `LocalLibrary` | Library repository and local scanner | Yes: Library repository | Yes: Library repository and local scanner preserves subtype rows while updating scan timestamps | Yes, through library decode | Low; local scanner now depends on this subtype for configured library paths. | P0 retain decode |
-| `LocalMediaSource` | Media source repository list only | Yes: Media source repository list | No | Yes, through source listing | Local source has no full get/upsert path. | P2 local media source repository |
-| `MediaChapter` | ffprobe extraction, local scanner, Jellyfin/Emby sync | Yes: scanner/sync tests assert persisted rows | Yes: local scanner and Jellyfin/Emby movie sync | No | Chapter rows are now populated for scanned media; owner repository update/delete parity is still narrow. | P3 broaden provider/local scanner coverage |
-| `MediaFile` | Media item repository path lookup plus scanner/sync writes | Yes: Media item repository and scanner/sync row lookup | Yes: local scanner and Jellyfin/Emby movie sync | Yes, through media item path/decode when present | File rows now persist for local and provider scans; path-hash compatibility should be compared against ErsatzTV samples. | P3 broaden provider/local scanner coverage |
-| `MediaItem` | Media item repository and scheduling read model | Yes: media item/scheduling read paths | Yes: Media item repository | Yes, env-gated direct decode | Covered scalar item state; polymorphic subtypes are incomplete. | P1 media polymorphic repository |
-| `MediaSource` | Media source repository | Yes: Media source repository | Yes: Media source repository | Yes, through provider source decode | Low. | P0 retain decode |
-| `MediaStream` | ffprobe extraction, local scanner, Plex/Jellyfin/Emby sync | Yes: scanner/sync tests assert persisted rows | Yes: local scanner and Plex/Jellyfin/Emby sync now write `Profile`, `PixelFormat`, `ColorRange`/`ColorSpace`/`ColorTransfer`/`ColorPrimaries`, `BitsPerRawSample`, `AttachedPic`, and attachment `FileName`/`MimeType` columns | No | Stream rows now cover the full ErsatzTV `MediaStream` field surface; broaden real-world decode when sample data exists. | P3 broaden real-world decode |
-| `MediaVersion` | Media item repository, scheduling read model, scanner/sync writes | Yes: media item/scheduling read paths plus scanner/sync row lookup | Yes: local scanner and Jellyfin/Emby movie sync | Yes, through media item/scheduling decode | Version rows now persist for local movies/other videos/songs/images and provider scans; unsupported local music-video/remote-stream owners remain. | P3 broaden provider/local scanner coverage |
-| `MetadataGuid` | Scheduling search/GUID lookup | Yes: Scheduling read model | No | Partial, env-gated scheduling decode if data exists | GUID resolution is read-only and not complete across owner repos. | P1 media metadata/search joins |
-| `Mood` | Domain model only | No | No | No | Music metadata/search facet parity is absent. | P1 media metadata/search joins |
-| `Movie` | Scheduling read model plus local/Jellyfin/Emby sync | Yes: scheduling read model and provider sync lookup | Yes: local scanner and Jellyfin/Emby movie sync | Partial, env-gated scheduling decode if data exists | Movie container rows can now be created by local and provider scans; full owner repository parity remains incomplete. | P3 broaden provider scanner coverage |
-| `MovieMetadata` | Metadata repository and scheduling read model | Yes: metadata/scheduling read paths | Yes: Metadata repository | Yes, env-gated direct decode | Covered core fields; normalized joins remain incomplete. | P1 media metadata/search joins |
-| `MultiCollection` | Scheduling read model | Yes: Scheduling read model | No | Partial, env-gated scheduling decode if data exists | Multi-collection editor persistence is absent. | P2 collection editor parity |
-| `MultiCollectionItem` | Scheduling read model | Yes: Scheduling read model | No | Partial, env-gated scheduling decode if data exists | Multi-collection contents are read-only. | P2 collection editor parity |
-| `MultiCollectionSmartItem` | Scheduling read model | Yes: Scheduling read model | No | Partial, env-gated scheduling decode if data exists | Multi-collection smart contents are read-only. | P2 collection editor parity |
-| `MusicVideo` | Scheduling read model and local scanner | Yes: Scheduling read model | Yes: local scanner walks per-artist subfolders and writes music-video rows linked to upserted `Artist`/`ArtistMetadata` | Partial, env-gated scheduling decode if data exists | Music-video rows now round-trip from local scans; provider syncs still skip music-video libraries. | P3 broaden provider music-video coverage |
-| `MusicVideoArtist` | Domain model only | No | No | No | Music-video artist joins are not decoded. | P1 media metadata/search joins |
-| `MusicVideoMetadata` | Metadata repository, scheduling read model, and local scanner | Yes: metadata/scheduling read paths | Yes: local scanner writes a fallback metadata row using the file stem as `Title` | Yes, env-gated direct decode | Title rows now write; artist joins remain empty until the metadata slice ports `MusicVideoArtist`. | P1 media metadata/search joins |
-| `OtherVideo` | Scheduling read model plus local scanner | Yes: scheduling read model and local scanner write test | Yes: local scanner | Partial, env-gated scheduling decode if data exists | Other-video rows can now be created by local scans; metadata owner fields remain absent. | P3 broaden local scanner coverage |
-| `OtherVideoMetadata` | Scheduling read model | Yes: Scheduling read model | No | Partial, env-gated scheduling decode if data exists | Other-video metadata has no owner repository. | P1 media metadata/search joins |
-| `Playlist` | Collection repository, scheduling read model, playlist admin route | Yes: collection/scheduling read paths | Yes: `/media/playlists` can create/delete user playlists and save names/items through hydrated actions and HTML POST fallbacks | Yes, env-gated direct decode | Low; preview now builds unsaved playlist reference data and dispatches through the canonical `PlayoutBuilder` path. | P2 retain route coverage |
-| `PlaylistGroup` | Collection repository, scheduling read model, playlist admin route | Yes: collection/scheduling read paths | Yes: `/media/playlists` can create/delete non-system groups through hydrated actions and HTML POST fallbacks | Yes, through playlist decode | Low; group add/delete is now covered by route smoke and shared validation. | P2 retain route coverage |
-| `PlaylistItem` | Collection repository, scheduling read model, playlist admin route | Yes: collection/scheduling read paths | Yes: `/media/playlists/:id` replaces item rows transactionally through the editor save path and HTML POST fallback | Yes, through playlist decode | Low; item order/count/play-all/EPG round-trip through the editor and preview path now reuses the Classic scheduler playlist enumerator. | P2 retain route coverage |
-| `Playout` | Playout repository plus channel/graphics/scheduling references | Yes: playout/channel/graphics/scheduling read paths | No | Yes, env-gated direct decode | Playout root rows are not writable yet; all child state, item, and history writes are now covered by `apply_build_result`. | P2 playout root create/update (child writes complete) |
-| `PlayoutAnchor` | Playout repository | Yes: Playout repository | Yes: Playout repository via `replace_runtime_state` | Yes, through playout decode | Low/medium; anchor round-trip now preserves schedule resume state. | P1 done in playout state slice |
-| `PlayoutBuildStatus` | Playout repository plus IPTV guide/stream reads | Yes: Playout repository | Yes: Playout repository | Yes, through playout decode | Low. | P0 retain decode |
-| `PlayoutGap` | Playout repository | Yes: Playout repository | Yes: Playout repository via `replace_runtime_state` and `apply_build_result` | Yes, through playout decode | Low; gap writes now covered by both runtime-state replace and full build result apply. | P0 retain coverage |
-| `PlayoutHistory` | Playout repository and scheduling read model | Yes: playout/scheduling read paths | Yes: Playout repository via `replace_runtime_state` and `apply_build_result` | Yes, through playout decode | Low/medium; history rows now written through both runtime-state replace and full build result apply; field-subset coverage is complete. | P2 residual field-usage follow-up |
-| `PlayoutItem` | Playout, graphics, scheduling repositories plus IPTV guide/stream range reads | Yes: playout/graphics/scheduling read paths; Phase 5 adds `active-now` and 48-hour guide window reads against `pi."Start"/"Finish"` joined through `Playout`/`Channel` | Yes: Playout repository via `upsert_item` and `apply_build_result` | Yes, env-gated range decode | Low/medium; item, gap, and history writes covered by `apply_build_result`; IPTV read paths now exercise the `Start <= now < Finish` and 48-hour range patterns; only root `Playout` row write missing. | P2 playout root write (item pipeline complete) |
-| `PlayoutItemGraphicsElement` | Playout, graphics, scheduling repositories | Yes: playout/graphics/scheduling read paths | Yes: Playout repository | Yes, through playout item decode | Low/medium. | P1 playout overlay parity |
-| `PlayoutItemWatermark` | Playout and scheduling repositories | Yes: playout/scheduling read paths | Yes: Playout repository | Yes, through playout item decode | Low/medium. | P1 playout overlay parity |
-| `PlayoutProgramScheduleAnchor` | Playout repository | Yes: Playout repository | Yes: Playout repository via `replace_runtime_state` | Yes, through playout decode | Low/medium; schedule-anchor resume rows now round-trip. | P1 done in playout state slice |
-| `PlayoutScheduleItemFillGroupIndex` | Playout repository | Yes: Playout repository | Yes: Playout repository via `replace_runtime_state` | Yes, through playout decode | Low/medium; fill-group index rows now round-trip. | P1 done in playout state slice |
-| `PlayoutTemplate` | Playout and scheduling repositories | Yes: playout/scheduling read paths | Yes: Playout repository via `replace_runtime_state` | Yes, through playout decode | Low/medium; template/deco-template selection now round-trips with date-window fields intact. | P1 done in playout state slice |
-| `PlexCollection` | Domain model only | No | No | No | Plex collection scanner data cannot round-trip. | P3 provider scanner tables |
-| `PlexConnection` | Media source repository | Yes: Media source repository | Yes: Media source repository | Yes, env-gated direct decode | Low. | P0 broaden provider source decode |
-| `PlexEpisode` | Plex show library sync | Yes: Plex sync lookup by key | Yes: Plex show library sync | No | Episode provider identity rows now persist during mock-covered show sync. | P3 broaden provider scanner tables |
-| `PlexLibrary` | Library repository subtype check, Plex sync bootstrap, and full library set sync | Yes: Library repository subtype lookup and scanner dispatch | Yes: `sync_plex_libraries` adds/updates/deletes library subtype rows with `Library` cascade and respects `ShouldSyncItems` before changing `MediaKind` | Yes, through library decode | Library subtype rows now round-trip through full add/update/delete. | P3 broaden real-world decode |
-| `PlexMediaFile` | Plex sync | Yes: Plex sync writes and tests project rows | Yes: Plex movie/show sync | No | Plex part identity rows now persist during mock-covered sync; real-world decode should be added once sample data exists. | P3 broaden Plex scanner tables |
-| `PlexMediaSource` | Media source repository | Yes: Media source repository | Yes: Media source repository | Yes, env-gated direct decode | Low. | P0 broaden provider source decode |
-| `PlexMovie` | Plex movie sync | Yes: Plex sync lookup by key | Yes: Plex movie sync | No | Movie provider identity rows now persist during mock-covered sync. | P3 broaden provider scanner tables |
-| `PlexOtherVideo` | Domain model only | No | No | No | Provider GUID/type rows cannot round-trip. | P3 provider scanner tables |
-| `PlexPathReplacement` | Media source repository | Yes: Media source repository | Yes: Media source repository | Yes, through Plex source decode | Low. | P0 broaden provider source decode |
-| `PlexSeason` | Plex show library sync | Yes: Plex sync lookup by key | Yes: Plex show library sync | No | Season provider identity rows now persist during mock-covered show sync. | P3 broaden provider scanner tables |
-| `PlexShow` | Plex show library sync | Yes: Plex sync lookup by key | Yes: Plex show library sync | No | Show provider identity rows now persist during mock-covered show sync. | P3 broaden provider scanner tables |
-| `ProgramSchedule` | Program schedule repository | Yes: Program schedule repository | Yes: Program schedule repository | Yes, env-gated direct decode | Covered root fields; root upserts preserve existing child item rows while typed item methods cover subtype and overlay writes. | P1 done in Slice 14 |
-| `ProgramScheduleAlternate` | Program schedule repository | Yes: Program schedule repository | Yes: Program schedule repository writes EF-compatible date-window rows and day/month converters | Yes, through program schedule decode | Low; alternate schedule selection is consumed by Classic playout scheduling. | P1 done in Slice 14 |
-| `ProgramScheduleDurationItem` | Program schedule repository | Yes: Program schedule repository typed item load | Yes: Program schedule repository typed item upsert | Yes, through focused SQLite repository tests | Low/medium; Classic scheduling behavior still lands in Slice 15. | P1 done in Slice 14 |
-| `ProgramScheduleFloodItem` | Program schedule repository | Yes: Program schedule repository typed item load | Yes: Program schedule repository typed item upsert | Partial, typed write path covered; real-world decode remains env-gated when data exists | Low/medium; Classic scheduling behavior still lands in Slice 15. | P1 done in Slice 14 |
-| `ProgramScheduleItem` | Program schedule repository | Yes: Program schedule repository | Yes: Program schedule repository typed item upserts cover target fields, language/subtitle fields, start-time behavior, and subtype dispatch | Yes, through program schedule decode | Low/medium; filler preset and `SearchTitle` fields are still outside the compact domain item shape. | P1 done in Slice 14 |
-| `ProgramScheduleItemGraphicsElement` | Program schedule repository | Yes: Program schedule repository typed item load | Yes: Program schedule repository typed item upsert replaces join rows | Yes, through focused SQLite repository tests | Low; schedule item overlay join rows now round-trip. | P1 done in Slice 14 |
-| `ProgramScheduleItemWatermark` | Program schedule repository | Yes: Program schedule repository typed item load | Yes: Program schedule repository typed item upsert replaces join rows | Yes, through focused SQLite repository tests | Low; schedule item watermark join rows now round-trip. | P1 done in Slice 14 |
-| `ProgramScheduleMultipleItem` | Program schedule repository | Yes: Program schedule repository typed item load | Yes: Program schedule repository typed item upsert | Yes, through focused SQLite repository tests | Low/medium; Classic scheduling behavior still lands in Slice 15. | P1 done in Slice 14 |
-| `ProgramScheduleOneItem` | Program schedule repository | Yes: Program schedule repository typed item load | Yes: Program schedule repository typed item upsert | Partial, typed write path covered; real-world decode remains env-gated when data exists | Low/medium; Classic scheduling behavior still lands in Slice 15. | P1 done in Slice 14 |
-| `RemoteStream` | Scheduling read model and local scanner | Partial: Scheduling read model | Yes: local scanner writes remote-stream rows for `.yml`/`.yaml` definition files under the library path | Partial, env-gated scheduling decode if data exists | Remote-stream rows now round-trip from local scans; YAML body fields (`Url`/`Script`/`Duration`/`IsLive`) still default and need a YAML-driven update. | P1 remote-stream YAML field parity |
-| `RemoteStreamMetadata` | Local scanner and scheduling search projection | Yes: Scheduling read model | Yes: local scanner writes a fallback metadata row using the file stem as `Title` | Partial, env-gated scheduling decode if data exists | Title/date rows now write and project into search; richer metadata (plot/release date) remains absent until the metadata slice covers remote-stream nfo files. | P1 media metadata/search joins |
-| `RerunCollection` | Rerun collection admin server fns and HTML form fallback | Yes: `/media/rerun-collections` list/editor and scheduler anchor refresh lookup | Yes: add/edit/delete admin paths persist target ids and first-run/rerun playback order | Yes, through focused web server-fn/API tests | Low/medium; scheduling consumption of rerun history remains separate from editor persistence. | P4 rerun collection editor parity |
-| `RerunHistory` | Domain model only | No | No | No | Rerun history parity is absent. | P4 rerun collections |
-| `Resolution` | Domain model only | No | No | No | Stream/dimension search and transcode decisions cannot use imported rows. | P1 media stream repository |
-| `ScheduleItemsEnumeratorState` | Playout repository | Yes: Playout repository | Yes: Playout repository via `replace_runtime_state` | Yes, through playout anchor decode | Low/medium; anchor enumerator state now round-trips. | P1 done in playout state slice |
-| `Season` | Metadata repository join, scheduling read model, provider sync, and Television repository season-detail read | Yes: metadata/scheduling/Television read paths plus provider sync lookups | Yes: Jellyfin, Plex, and Emby show library sync | Partial, env-gated scheduling decode if data exists | Season rows can now be created by provider scans; non-provider owner repository parity remains incomplete. | P3 broaden provider scanner coverage |
-| `SeasonMetadata` | Scheduling read model and Television repository season-detail read | Yes: Scheduling read model and Television repository | No | Partial, env-gated scheduling decode if data exists | Season metadata now has a TV details read path; owner writes remain scanner/provider-driven. | P1 media metadata/search joins |
-| `Show` | Scheduling read model plus provider sync | Yes: Scheduling read model plus provider sync lookups | Yes: Jellyfin, Plex, and Emby show library sync | Partial, env-gated scheduling decode if data exists | Show rows can now be created by provider scans; non-provider owner repository parity remains incomplete. | P3 broaden provider scanner coverage |
-| `ShowMetadata` | Scheduling read model | Yes: Scheduling read model | No | Partial, env-gated scheduling decode if data exists | Show metadata has no owner repository. | P1 media metadata/search joins |
-| `SmartCollection` | Collection repository and scheduling read model | Yes: collection/scheduling read paths | No | Yes, env-gated direct decode | Smart collection editor writes are absent. | P2 collection editor parity |
-| `Song` | Scheduling read model plus local scanner | Partial: Scheduling read model | Yes: local scanner | Partial, env-gated scheduling decode if data exists | Song rows can be created by local scans; song metadata and album/artist owner joins remain absent. | P1 media polymorphic repository |
-| `SongMetadata` | Scheduling read model | Yes: Scheduling read model | No | Partial, env-gated scheduling decode if data exists | Song metadata has no owner repository. | P1 media metadata/search joins |
-| `Studio` | Scheduling search projection | Partial: Scheduling read model | No | Partial, env-gated scheduling decode if data exists | Studio search/filter metadata is read-only. | P1 media metadata/search joins |
-| `Style` | Domain model only | No | No | No | Music metadata/search facet parity is absent. | P1 media metadata/search joins |
-| `Subtitle` | Metadata subtitle diffing, media-info reads, playback selector, local/Jellyfin/Emby/Plex scanner writes, FFmpeg settings, and embedded-subtitle extraction | Yes: media-info and MPEG-TS/HLS playback consume rows | Partial: local movies/episodes/music-videos/other-videos plus Jellyfin/Emby episodes/movies and Plex movies/episodes write rows; remote streams intentionally have no scanner row source because ErsatzTV's remote-stream subtitle update is commented and the YAML definition has no subtitle fields | Partial, focused SQLite regressions for row diffing, provider movie/episode writes, playback selection, settings coercion/extraction queueing, playout extraction filtering, and real-media embedded-subtitle extraction | Low/medium; active subtitle parity debt is closed for the ported row, playback, settings, and extraction surfaces. | P1 done for subtitle parity slice |
-| `Tag` | Scheduling search projection | Partial: Scheduling read model | No | Partial, env-gated scheduling decode if data exists | Tag search/filter metadata is read-only. | P1 media metadata/search joins |
-| `Template` | Template repository, scheduling read model, and `/templates` admin UI | Yes: template/scheduling read paths plus admin list/editor | Yes: Template repository and admin add/copy/delete/save paths | Yes, env-gated direct decode | Low/medium; admin UI now round-trips root template rows and item replacement, while the core repository remains narrow. | P1 done for admin template slice |
-| `TemplateGroup` | `/templates` admin UI | Yes: admin list selector/grouped table | Yes: admin add/delete paths | No | Low/medium; group CRUD is covered by the admin route, but no standalone core repository exists. | P2 group repositories |
-| `TemplateItem` | Template repository, scheduling read model, and `/templates/:id` admin editor | Yes: template/scheduling read paths plus admin editor | Yes: admin item replacement path | Yes, through template decode | Low/medium; template item replacement is covered by the admin editor, while direct repository writes remain narrow. | P1 done for admin template slice |
-| `AddonMediaList` | Add-on list synchronizer, admin UI, health, and scheduling search projection | Yes: generic list/editor/search/health reads | Yes: add/refresh/settings/delete and generated-playlist linkage | Yes, focused SQLite repository and destructive migration regressions | Provider-neutral row; legacy Trakt rows are deliberately not imported. | ADR 0067 implemented |
-| `AddonMediaListItem` | Add-on list synchronizer and generated playlist writer | Yes: match/rematch and playlist generation | Yes: refresh reconciles ranked provider items and updates `MediaItemId` | Yes, focused GUID/title matching and playlist lifecycle tests | Provider item identity is unique within one add-on list. | ADR 0067 implemented |
-| `AddonMediaListItemGuid` | Add-on list match resolver | Yes: GUID-first matching | Yes: refresh replaces item GUID rows | Yes, focused persistence and match lookup tests | GUID values remain provider-neutral URI strings. | ADR 0067 implemented |
-| `Writer` | Scheduling search projection and Television repository episode-card read | Yes: Scheduling read model and Television repository | No | Partial, focused scheduling-search fixture | Writer search parity is read-only and covered for movie metadata plus TV season episode cards; owner repository writes remain absent. | P1 media metadata/search joins |
-| `__EFMigrationsHistory` | Schema compatibility only | No | No | No | Low; required only so imported EF databases keep expected bookkeeping shape. | P9 preserve only |
-| `__EFMigrationsLock` | Schema compatibility only | No | No | No | Low; required only so imported EF databases keep expected bookkeeping shape. | P9 preserve only |
+## How to read the inventory
+
+Read and write columns name example production SQL modules under
+`crates/ersatzrs-infra/src` or its `repositories` directory. `scanner/` refers to
+`crates/ersatzrs-scanner/src`. These include parameterized table dispatch.
+A write can be an insert, update, replace or delete. A read may be a join or
+an ID lookup. Neither column implies full CRUD or a write to the snapshot.
+
+The final column records the strongest verified import evidence for this
+run. **Copied** means rows survived the initial copy and constraint check,
+with no separate typed decode claimed, even where an indirect read might
+occur. **Empty** cannot prove a decoder. Parent IDs and joined fields are
+distinguished from direct repository decodes. Samples use ascending IDs.
+The scheduling test also resolves up to ten named collections.
+
+- [Scanner](parity/scanner.toml) owns the write-only Emby and Jellyfin path
+  snapshots. Sync replaces these from provider library options. No persisted
+  path-info reader was identified. Path replacements have separate SQL.
+- [Search](parity/search-index.toml) reads the imported language lookup.
+  No runtime writer was identified for this reference table.
+- [Trakt lists](parity/trakt-lists.toml) were deliberately dropped.
+  Migration `202608131200_addon_media_lists.sql` removes the three tables.
+  EF history and lock tables are retained solely for schema compatibility.
+- [Classic scheduling](parity/classic-scheduling.toml) owns rerun history.
+  The Classic regressions exercise that state independently of this empty
+  source table. Image overrides are likewise covered by the scanner fixture.
+
+| Initial table | Read | Write | Snapshot evidence |
+| --- | --- | --- | --- |
+| `Actor` | `scheduling` | `plex` | Copied |
+| `Artist` | `scheduling` | `scanner/lib` | Copied |
+| `ArtistMetadata` | `scheduling` | `scanner/lib` | Copied |
+| `Artwork` | `metadata_query` | `metadata` | Copied |
+| `Block` | `block` | `block` | Empty |
+| `BlockGroup` | `block` | `block` | Empty |
+| `BlockItem` | `block` | `block` | Empty |
+| `BlockItemGraphicsElement` | `block` | `block` | Empty |
+| `BlockItemWatermark` | `block` | `block` | Empty |
+| `Channel` | `channel` | `channel` | Enabled channels by ID and number |
+| `ChannelWatermark` | `watermark` | `watermark` | Repository decode |
+| `Collection` | `collection` | `collection` | Repository decode |
+| `CollectionEnumeratorState` | `maintenance` | `playout` | Copied |
+| `CollectionItem` | `collection` | `collection` | Related IDs |
+| `ConfigElement` | `config` | `config` | Value by key |
+| `Deco` | `playback` | `addon_media_list_sync` | Empty |
+| `DecoBreakContent` | `scheduling` | `addon_media_list_sync` | Empty |
+| `DecoGraphicsElement` | `playback` | `deco` | Empty |
+| `DecoGroup` | `playout` | `addon_media_list_sync` | Empty |
+| `DecoTemplate` | `next_engine/dependents` | `deco` | Empty |
+| `DecoTemplateGroup` | `deco` | `deco` | Empty |
+| `DecoTemplateItem` | `playback` | `deco` | Empty |
+| `DecoWatermark` | `playback` | `deco` | Empty |
+| `Director` | `scheduling` | `plex` | Copied |
+| `EmbyCollection` | `provider_collection_refresh` | `provider_collections` | Empty |
+| `EmbyConnection` | `maintenance` | `media_source` | Empty |
+| `EmbyEpisode` | `playback` | `emby/persistence` | Empty |
+| `EmbyLibrary` | `admin_libraries` | `media_source` | Empty |
+| `EmbyMediaSource` | `admin_libraries` | `media_source` | Empty |
+| `EmbyMovie` | `playback` | `emby/persistence` | Empty |
+| `EmbyPathInfo` | — | `emby/persistence` | Empty |
+| `EmbyPathReplacement` | `subtitles` | `media_source` | Empty |
+| `EmbySeason` | `emby/persistence` | `emby/persistence` | Empty |
+| `EmbyShow` | `emby/persistence` | `emby/persistence` | Empty |
+| `Episode` | `scheduling` | `scanner/local_television` | Episode metadata join, first 25 |
+| `EpisodeMetadata` | `scheduling` | `scanner/local_television` | First 25 |
+| `FFmpegProfile` | `ffmpeg_profile` | `ffmpeg_profile` | Repository decode |
+| `FillGroupEnumeratorState` | `maintenance` | `playout` | Empty |
+| `FillerPreset` | `filler` | `filler` | Empty |
+| `Genre` | `scheduling` | `plex` | Copied |
+| `GraphicsElement` | `graphics` | `graphics` | Empty |
+| `Image` | `scheduling` | `scanner/lib` | Empty |
+| `ImageFolderDuration` | `image_folders` | `image_folders` | Empty |
+| `ImageMetadata` | `scheduling` | `image_folders` | Empty |
+| `JellyfinCollection` | `provider_collection_refresh` | `provider_collections` | Empty |
+| `JellyfinConnection` | `maintenance` | `media_source` | Empty |
+| `JellyfinEpisode` | `playback_stream_indexes` | `jellyfin/persistence` | Empty |
+| `JellyfinLibrary` | `playback_stream_indexes` | `media_source` | Empty |
+| `JellyfinMediaSource` | `admin_libraries` | `media_source` | Empty |
+| `JellyfinMovie` | `playback_stream_indexes` | `jellyfin/persistence` | Empty |
+| `JellyfinPathInfo` | — | `jellyfin/persistence` | Empty |
+| `JellyfinPathReplacement` | `subtitles` | `media_source` | Empty |
+| `JellyfinSeason` | `jellyfin/persistence` | `jellyfin/persistence` | Empty |
+| `JellyfinShow` | `jellyfin/persistence` | `jellyfin/persistence` | Empty |
+| `LanguageCode` | `scheduling` | — | Copied |
+| `Library` | `library` | `library` | Repository decode |
+| `LibraryFolder` | `library` | `scanner/library_folder` | Related IDs |
+| `LibraryPath` | `library` | `library` | Related IDs |
+| `LocalLibrary` | `media_source` | `media_source` | Subtype IDs |
+| `LocalMediaSource` | `media_source` | `media_source` | Subtype IDs |
+| `MediaChapter` | `scheduling` | `scanner/lib` | Copied |
+| `MediaFile` | `scheduling` | `scanner/lib` | Copied |
+| `MediaItem` | `scheduling` | `scanner/lib` | First 25 |
+| `MediaSource` | `media_source` | `media_source` | Copied |
+| `MediaStream` | `scheduling` | `scanner/lib` | Copied |
+| `MediaVersion` | `scheduling` | `scanner/lib` | Copied |
+| `MetadataGuid` | `audio_script` | `metadata` | Copied |
+| `Mood` | `scheduling` | `scanner/lib` | Empty |
+| `Movie` | `scheduling` | `scanner/lib` | Copied |
+| `MovieMetadata` | `scheduling` | `scanner/lib` | First 25 |
+| `MultiCollection` | `collection` | `collection` | Repository decode |
+| `MultiCollectionItem` | `collection` | `collection` | Multi-collection editor |
+| `MultiCollectionSmartItem` | `collection` | `collection` | Multi-collection editor |
+| `MusicVideo` | `scheduling` | `scanner/lib` | Copied |
+| `MusicVideoArtist` | `scheduling` | `scanner/lib` | Empty |
+| `MusicVideoMetadata` | `scheduling` | `scanner/lib` | First 25 |
+| `OtherVideo` | `scheduling` | `scanner/lib` | Copied |
+| `OtherVideoMetadata` | `scheduling` | `scanner/lib` | Copied |
+| `Playlist` | `collection` | `collection` | Empty |
+| `PlaylistGroup` | `collection` | `collection` | Repository decode |
+| `PlaylistItem` | `collection` | `collection` | Empty |
+| `Playout` | `playout` | `playout` | Repository decode |
+| `PlayoutAnchor` | `playout` | `playout` | Playout aggregate |
+| `PlayoutBuildStatus` | `playout` | `playout` | Playout aggregate |
+| `PlayoutGap` | `hls_worker` | `hls_worker` | Empty |
+| `PlayoutHistory` | `playout` | `playout` | Empty |
+| `PlayoutItem` | `playout` | `playout` | Full range, 1,766 rows |
+| `PlayoutItemGraphicsElement` | `playout` | `playout` | Empty |
+| `PlayoutItemWatermark` | `playout` | `playout` | Related IDs |
+| `PlayoutProgramScheduleAnchor` | `playout` | `playout` | Related IDs |
+| `PlayoutScheduleItemFillGroupIndex` | `playout` | `playout` | Empty |
+| `PlayoutTemplate` | `playback` | `playout` | Empty |
+| `PlexCollection` | `provider_collection_refresh` | `provider_collections` | Empty |
+| `PlexConnection` | `maintenance` | `plex` | Empty |
+| `PlexEpisode` | `plex` | `plex` | Empty |
+| `PlexLibrary` | `provider_subtitles_plex` | `plex` | Empty |
+| `PlexMediaFile` | `next_engine/source` | `plex` | Empty |
+| `PlexMediaSource` | `provider_subtitles_plex` | `plex` | Empty |
+| `PlexMovie` | `plex` | `plex` | Empty |
+| `PlexOtherVideo` | `plex` | `plex` | Empty |
+| `PlexPathReplacement` | `subtitles` | `media_source` | Empty |
+| `PlexSeason` | `plex` | `plex` | Empty |
+| `PlexShow` | `plex` | `plex` | Empty |
+| `ProgramSchedule` | `program_schedule` | `program_schedule` | Repository decode |
+| `ProgramScheduleAlternate` | `program_schedule` | `program_schedule` | Empty |
+| `ProgramScheduleDurationItem` | `program_schedule` | `program_schedule` | Empty |
+| `ProgramScheduleFloodItem` | `program_schedule` | `program_schedule` | Schedule subtype join |
+| `ProgramScheduleItem` | `program_schedule` | `program_schedule` | Items per schedule |
+| `ProgramScheduleItemGraphicsElement` | `graphics_attachments` | `graphics_attachments` | Empty |
+| `ProgramScheduleItemWatermark` | `program_schedule` | `program_schedule` | Related IDs |
+| `ProgramScheduleMultipleItem` | `program_schedule` | `program_schedule` | Schedule subtype join |
+| `ProgramScheduleOneItem` | `program_schedule` | `program_schedule` | Schedule subtype join |
+| `RemoteStream` | `scheduling` | `scanner/lib` | Copied |
+| `RemoteStreamMetadata` | `scheduling` | `scanner/lib` | Copied |
+| `RerunCollection` | `collection` | `collection` | Empty |
+| `RerunHistory` | `scheduling` | `playout/publication` | Empty |
+| `Resolution` | `admin_settings` | `admin_settings` | Repository decode |
+| `ScheduleItemsEnumeratorState` | `playout` | `playout` | Playout aggregate |
+| `Season` | `scheduling` | `scanner/local_television` | Episode metadata join, first 25 |
+| `SeasonMetadata` | `scheduling` | `scanner/local_television` | Copied |
+| `Show` | `scheduling` | `scanner/local_television` | Copied |
+| `ShowMetadata` | `scheduling` | `scanner/local_television` | Copied |
+| `SmartCollection` | `collection` | `collection` | Repository decode |
+| `Song` | `scheduling` | `scanner/lib` | Empty |
+| `SongMetadata` | `scheduling` | `scanner/lib` | Empty |
+| `Studio` | `scheduling` | `plex` | Copied |
+| `Style` | `scheduling` | `scanner/lib` | Empty |
+| `Subtitle` | `subtitles` | `metadata` | Copied |
+| `Tag` | `scheduling` | `metadata` | Copied |
+| `Template` | `template` | `template` | Repository decode |
+| `TemplateGroup` | `template` | `template` | Repository decode |
+| `TemplateItem` | `template` | `template` | Empty |
+| `TraktList` | — | — | Empty |
+| `TraktListItem` | — | — | Empty |
+| `TraktListItemGuid` | — | — | Empty |
+| `Writer` | `scheduling` | `plex` | Copied |
+| `__EFMigrationsHistory` | — | — | Copied, EF only |
+| `__EFMigrationsLock` | — | — | Empty, EF only |

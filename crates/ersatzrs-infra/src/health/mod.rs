@@ -1556,6 +1556,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn zero_duration_check_warns_for_invalid_imported_image_override() {
+        let pool = test_pool().await;
+        seed_library_path(&pool).await;
+        pool.execute(r#"INSERT INTO "LibraryFolder" ("Id", "LibraryPathId", "Path") VALUES (9,10,'stills');
+                      INSERT INTO "ImageFolderDuration" ("LibraryFolderId", "DurationSeconds") VALUES (9,0)"#)
+            .await.unwrap();
+        let check = ZeroDurationHealthCheck::new(pool.clone());
+        let result = check.check().await.unwrap();
+        assert_eq!(result.status, HealthCheckStatus::Warning);
+        assert!(result.brief_message.contains("invalid image folder"));
+        pool.execute(r#"UPDATE "ImageFolderDuration" SET "DurationSeconds" = 0.01"#)
+            .await
+            .unwrap();
+        assert_eq!(check.check().await.unwrap().status, HealthCheckStatus::Pass);
+    }
+
+    #[tokio::test]
     async fn zero_duration_check_warns_for_video_and_animated_image_candidates() {
         let pool = test_pool().await;
         seed_library_path(&pool).await;

@@ -408,7 +408,7 @@ notes  = '`tests/e2e/media-browser-actions.spec.ts` covers list/search navigatio
 name   = 'ImagesPage'
 status = '✅'
 routes = ['/media/browser/images', '/media/images']
-notes  = '`tests/e2e/media-browser-actions.spec.ts` covers the shared browser action shell, playlist image stamping, media info, and playback troubleshooting.'
+notes  = '`tests/e2e/media-browser-actions.spec.ts` covers the shared browser action shell, playlist image stamping, media info, and playback troubleshooting. Native folder duration forms save and clear with or without JavaScript in Chromium and Firefox.'
 
 [[page]]
 name   = 'ImagePage'

@@ -2326,6 +2326,24 @@ impl ApplicationServices {
         queries::count_playout_warnings(self.ports.playouts()).await
     }
 
+    pub async fn list_image_folders(
+        &self,
+    ) -> Result<Vec<ersatzrs_core::repositories::AdminImageFolder>> {
+        self.ports
+            .libraries()
+            .list_image_folders()
+            .await
+            .map_err(Into::into)
+    }
+
+    pub async fn set_image_folder_duration(&self, id: i64, seconds: Option<f64>) -> Result<()> {
+        self.ports
+            .libraries()
+            .set_image_folder_duration(id, seconds)
+            .await
+            .map_err(Into::into)
+    }
+
     pub async fn list_admin_libraries(
         &self,
     ) -> Result<Vec<ersatzrs_core::repositories::AdminLibraryRow>> {

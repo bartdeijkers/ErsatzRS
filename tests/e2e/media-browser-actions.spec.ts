@@ -412,6 +412,51 @@ async function expectSelectAllRightAligned(page: Page): Promise<void> {
 test.describe('media browser action parity', () => {
   test.skip(!dbPath, 'E2E_DB_PATH or ERSATZRS_DB_PATH is required to seed media-browser rows');
 
+  for (const javaScriptEnabled of [true, false]) {
+    test.describe(`image folders with JS ${javaScriptEnabled}`, () => {
+      test.use({ javaScriptEnabled });
+      test('save and clear a folder duration', async ({ page }, testInfo) => {
+        const id = projectBase(testInfo) + (javaScriptEnabled ? 70 : 71);
+        const folder = `/e2e/stills-${id}`;
+        sqlite(`
+          PRAGMA foreign_keys = ON;
+          INSERT INTO "MediaSource" ("Id") VALUES (${id});
+          INSERT INTO "LocalMediaSource" ("Id") VALUES (${id});
+          INSERT INTO "Library" ("Id", "Name", "MediaKind", "MediaSourceId")
+            VALUES (${id}, 'E2E stills ${id}', 6, ${id});
+          INSERT INTO "LocalLibrary" ("Id") VALUES (${id});
+          INSERT INTO "LibraryPath" ("Id", "Path", "LibraryId") VALUES (${id}, '${folder}', ${id});
+          INSERT INTO "LibraryFolder" ("Id", "Path", "LibraryPathId") VALUES (${id}, '${folder}', ${id});
+        `);
+        try {
+          await forceEnglish(page);
+          await page.goto('/media/images');
+          if (javaScriptEnabled) await waitForHydration(page);
+          await page.getByText('Image folder durations', { exact: true }).click();
+          const form = page.locator(`#image-folder-${id}`);
+          await expect(form).toContainText(folder);
+          const input = form.getByRole('spinbutton');
+          for (const value of ['3.25', '']) {
+            await input.fill(value);
+            await Promise.all([
+              page.waitForEvent('load'),
+              form.getByRole('button', { name: 'Save' }).click(),
+            ]);
+            await expect(page.getByText('Image duration saved.', { exact: true })).toBeVisible();
+            await expect(input).toHaveValue(value);
+            expect(sqlite(`SELECT "DurationSeconds" FROM "ImageFolderDuration" WHERE "LibraryFolderId" = ${id};`)).toBe(value);
+          }
+        } finally {
+          sqlite(`PRAGMA foreign_keys = ON;
+            DELETE FROM "LibraryFolder" WHERE "Id" = ${id};
+            DELETE FROM "LibraryPath" WHERE "Id" = ${id};
+            DELETE FROM "Library" WHERE "Id" = ${id};
+            DELETE FROM "MediaSource" WHERE "Id" = ${id};`);
+        }
+      });
+    });
+  }
+
   test('songs and images expose movie-browser style selection and item actions', async ({
     page,
   }, testInfo) => {

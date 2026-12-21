@@ -3,6 +3,14 @@ use ersatzrs_domain::{EntityId, Library, LibraryMediaKind, MediaSourceKind};
 
 use super::Result;
 
+/// One folder in an image library. Only an explicit override is editable.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AdminImageFolder {
+    pub id: EntityId,
+    pub path: String,
+    pub duration_seconds: Option<f64>,
+}
+
 /// Persisted library state required to admit scan work.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LibraryScanTarget {
@@ -43,6 +51,23 @@ pub struct AdminExternalCollectionRow {
 
 #[async_trait]
 pub trait LibraryRepository: Send + Sync {
+    /// List image folders, including those inheriting a duration.
+    async fn list_image_folders(&self) -> Result<Vec<AdminImageFolder>> {
+        Err(super::RepositoryError::unavailable(
+            "list image folders",
+            "unsupported",
+        ))
+    }
+
+    /// Set or clear an override and refresh affected images atomically.
+    async fn set_image_folder_duration(&self, id: EntityId, seconds: Option<f64>) -> Result<()> {
+        let _ = (id, seconds);
+        Err(super::RepositoryError::unavailable(
+            "set image duration",
+            "unsupported",
+        ))
+    }
+
     async fn get_with_paths(&self, id: EntityId) -> Result<Library>;
     async fn list_for_source(&self, source_id: EntityId) -> Result<Vec<Library>>;
     async fn upsert(&self, library: &Library) -> Result<()>;

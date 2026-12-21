@@ -7,6 +7,7 @@ pub mod collection_detail;
 pub mod collections;
 pub mod faceted_detail;
 pub mod filler_presets;
+mod image_folders;
 pub mod images;
 pub mod movies;
 pub mod multi_collections;

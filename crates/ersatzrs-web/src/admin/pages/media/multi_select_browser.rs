@@ -280,6 +280,7 @@ pub fn MultiSelectBrowserPage(config: BrowserKindConfig) -> impl IntoView {
                 <input type="hidden" name="page_size" value=initial_page_size.to_string()/>
             </form>
 
+            {matches!(config.kind, MediaBrowserKind::Image).then(|| view! { <super::image_folders::ImageFolderSettings/> })}
             <Suspense fallback=admin_loading_resource_view>
                 {move || {
                     let query = initial_query.clone();

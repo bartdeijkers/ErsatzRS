@@ -3431,7 +3431,56 @@ description = 'Almost every write path reads before it writes, but transactions 
 discovered  = '2026-08-17'
 evidence    = 'Reproduced on the affected machine with a 30-second busy timeout: the deferred sequence failed after 0.000s while `BEGIN IMMEDIATE` succeeded, matching the production symptom of a `database is locked` 500 at 15 ms rather than a timed-out wait. `crates/ersatzrs-infra/src/db.rs::begin_write` issues `BEGIN IMMEDIATE` on SQLite and leaves MySQL alone. All 98 production transactions that write across the repositories, the add-on list and storage layers, the scanners, and the Plex, Jellyfin, and Emby persistence layers now use it; `crates/ersatzrs-infra/tests/write_transaction.rs` asserts the deferred path fails fast and the `begin_write` path survives a concurrent writer that queues behind it.'
 resolved    = true
-resolution  = 'Writing transactions take the write lock up front, where `busy_timeout` applies, so concurrent writers queue instead of failing. The one genuinely read-only transaction (`reconcile_merged_local_shows`) deliberately keeps the deferred begin, because BEGIN IMMEDIATE would serialise readers that WAL otherwise runs concurrently, and says so in a comment. No production transaction body queries the pool rather than the transaction, so none had its failure mode changed into a wait, and none awaits non-database work while holding the lock. A `cargo xtask architecture-lint` rule requires every production `.begin().await` to be `begin_write` or to carry a documented `read-only transaction` justification. Remaining verification is manual and cannot be automated here: exercise the admin UI under a concurrent library scan and confirm no `database is locked` surfaces.'
+resolution  = 'Writing transactions take the write lock up front, where `busy_timeout` applies, so concurrent writers queue instead of failing. The one genuinely read-only transaction (`reconcile_merged_local_shows`) deliberately keeps the deferred begin, because BEGIN IMMEDIATE would serialise readers that WAL otherwise runs concurrently, and says so in a comment. No production transaction body queries the pool rather than the transaction, so none had its failure mode changed into a wait, and none awaits non-database work while holding the lock. A `cargo xtask architecture-lint` rule requires every production `.begin().await` to be `begin_write` or to carry a documented `read-only transaction` justification. The follow-up manual proof is recorded under sqlite-admin-write-during-scan-proof.'
+
+[[debt]]
+feature = 'initial-schema-database-backends'
+id = 'image-folder-duration-inheritance'
+description = 'Persist image folder duration overrides and apply the nearest configured folder duration when scanning still images.'
+discovered = '2026-12-21'
+evidence = '''
+The initial migration includes ImageFolderDuration. At 2fe400f42 scanner
+library_folder.rs protects existing settings during alias repair but does not
+resolve them for images. Compare ErsatzTV.Application/Images/Commands/
+UpdateImageFolderDurationHandler.cs and ErsatzTV.Scanner/Core/Metadata/
+ImageFolderScanner.cs. Verify imported and edited durations, inheritance,
+a child override and clearing it, then check the resulting scheduled duration.
+This is separate from ucu-09 row 186 playback of known durations.
+'''
+resolved = true
+resolution = 'On 2026-12-21, scanner test image_folder_duration_survives_rescan_and_drives_scheduling verified a seeded override, nested folders, editing, rescanning, clearing, minimum duration, library type checks and scheduled output including the 15-second fallback. The save and clear cases in tests/e2e/media-browser-actions.spec.ts passed in Chromium and Firefox with JavaScript enabled and disabled. See persistence-gap-matrix.md.'
+
+[[debt]]
+feature = 'initial-schema-database-backends'
+id = 'sqlite-import-coverage-reconciliation'
+description = 'Reconcile the initial table inventory with current repository reads, writes and actual imported SQLite decode evidence.'
+discovered = '2026-04-16'
+evidence = '''
+persistence-gap-matrix.md includes partial and conditional checks. For example,
+Resolution already has queries and writes in infra/src/admin_settings.rs.
+ersatztv_real_world_compat.rs returns early without ERSATZRS_REAL_WORLD_SQLITE
+and some checks sample only populated rows. For the existing inventory, record
+which applicable paths are exercised, distinguish absent data and EF-only
+bookkeeping, and link confirmed gaps to their owners. Use redacted results
+from compatible data. A skipped case cannot establish compatibility.
+'''
+resolved = true
+resolution = 'On 2026-12-21, real_world_ersatztv_sqlite_database_is_readable imported 138 tables through migration 0001 and ran remaining migrations on an isolated copy. The persistence matrix separates 38 tables with bounded decode or relationship evidence, 28 copied only and 72 empty. It links lookup, provider, Trakt and Classic ownership. The separate profile-specific search fixture was absent and is excluded.'
+
+[[debt]]
+feature = 'initial-schema-database-backends'
+id = 'sqlite-admin-write-during-scan-proof'
+description = 'Confirm an admin edit succeeds during a concurrent library scan on SQLite without a database lock error.'
+discovered = '2026-08-17'
+evidence = '''
+The archived writing-transactions-started-deferred resolution leaves this
+manual check outstanding. BEGIN IMMEDIATE and the concurrent-writer tests in
+ersatzrs-infra/tests/write_transaction.rs cover the storage fix. Retain the
+fix as resolved. Close this evidence gap with a recorded overlapping scan
+and admin write, successful response and persisted edit.
+'''
+resolved = true
+resolution = 'On 2026-12-21, the image browser form POST during a real SQLite WAL scan redirected with HTTP 302 to HTTP 200 while the image count rose from 244 to 246. The override and all 481 image durations read back as 7.25 seconds after completion. Neither process reported a database lock. See persistence-gap-matrix.md for the setup and scope.'
 
 [[debt]]
 feature     = 'library-management'

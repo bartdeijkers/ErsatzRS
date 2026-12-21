@@ -1,7 +1,7 @@
 feature    = 'Initial schema / database backends'
 etv_source = '`$ERSATZTV_SRC/ErsatzTV.Infrastructure/Data/TvContext.cs` and `$ERSATZTV_SRC/ErsatzTV.Infrastructure.MySql/Migrations/`'
-rs_target  = '`migrations/`, `crates/ersatzrs-infra`'
-status     = 'In progress'
+rs_target  = '`migrations/`, `crates/ersatzrs-infra`, `crates/ersatzrs-scanner` and the image browser'
+status     = 'Ported'
 adr        = ['0004', '0080']
 summary    = '''
 ADRs 0004 and 0080 are implemented. The collapsed SQLite schema matches
@@ -11,50 +11,15 @@ NORMAL synchronization, a 30-second busy timeout, immediate writes, bounded
 retries and schema health checks apply. MySQL and MariaDB URLs are rejected.
 No deployed optional backend required conversion.
 
-The remaining items concern use of existing rows and verification. Classic
-owns RerunHistory under classic-rerun-history. The historical inventory in
-[the persistence matrix](../persistence-gap-matrix.md) covers 138 tables.
-'''
+Image folder overrides apply to existing stills and new scans within the
+same library path. Clearing an override restores the nearest ancestor setting
+or the 15-second playout default. The image browser supports native form
+submission. Health reports invalid imported overrides.
 
-[[debt]]
-id = 'image-folder-duration-inheritance'
-description = 'Persist image folder duration overrides and apply the nearest configured folder duration when scanning still images.'
-discovered = '2026-12-21'
-evidence = '''
-The initial migration includes ImageFolderDuration. At 2fe400f42 scanner
-library_folder.rs protects existing settings during alias repair but does not
-resolve them for images. Compare ErsatzTV.Application/Images/Commands/
-UpdateImageFolderDurationHandler.cs and ErsatzTV.Scanner/Core/Metadata/
-ImageFolderScanner.cs. Verify imported and edited durations, inheritance,
-a child override and clearing it, then check the resulting scheduled duration.
-This is separate from ucu-09 row 186 playback of known durations.
+The [persistence matrix](../persistence-gap-matrix.md) records all 138 initial
+tables, current SQL paths and the 2026-12-21 import and concurrent-write
+checks. Of 66 populated tables, 38 have explicit repository, join, ID or
+sample evidence and 28 have copy evidence only. Another 72 were empty.
+This does not claim exhaustive typed decoding or an in-place EF upgrade.
+Classic scheduling owns the completed rerun history behavior.
 '''
-resolved = false
-
-[[debt]]
-id = 'sqlite-import-coverage-reconciliation'
-description = 'Reconcile the initial table inventory with current repository reads, writes and actual imported SQLite decode evidence.'
-discovered = '2026-04-16'
-evidence = '''
-persistence-gap-matrix.md includes partial and conditional checks. For example,
-Resolution already has queries and writes in infra/src/admin_settings.rs.
-ersatztv_real_world_compat.rs returns early without ERSATZRS_REAL_WORLD_SQLITE
-and some checks sample only populated rows. For the existing inventory, record
-which applicable paths are exercised, distinguish absent data and EF-only
-bookkeeping, and link confirmed gaps to their owners. Use redacted results
-from compatible data. A skipped case cannot establish compatibility.
-'''
-resolved = false
-
-[[debt]]
-id = 'sqlite-admin-write-during-scan-proof'
-description = 'Confirm an admin edit succeeds during a concurrent library scan on SQLite without a database lock error.'
-discovered = '2026-08-17'
-evidence = '''
-The archived writing-transactions-started-deferred resolution leaves this
-manual check outstanding. BEGIN IMMEDIATE and the concurrent-writer tests in
-ersatzrs-infra/tests/write_transaction.rs cover the storage fix. Retain the
-fix as resolved. Close this evidence gap with a recorded overlapping scan
-and admin write, successful response and persisted edit.
-'''
-resolved = false
