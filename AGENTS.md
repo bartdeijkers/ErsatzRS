@@ -356,6 +356,11 @@ cargo xtask smoke                         # boot temp web host and probe IPTV/HL
 Agents must keep it current for every user-visible, parity-contract,
 runtime/build, dependency, security, release, or documented behavior change.
 
+- Keep progress-only updates out of `CHANGELOG.md`. Record status corrections,
+  milestone completion, parity debt, verification evidence and session handoffs
+  in [docs/progress/](docs/progress/README.md). Recording an existing gap or
+  result leaves the parity contract unchanged. If the same change also affects
+  behavior or the contract, describe only that impact in the changelog.
 - Follow [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/):
   keep `[Unreleased]` at the top, newest releases first, ISO `YYYY-MM-DD`
   release dates, linkable release headings, and only the standard change
@@ -367,9 +372,8 @@ runtime/build, dependency, security, release, or documented behavior change.
   `Changed`, dependency/tooling/release work goes under the category that best
   describes user or maintainer impact, and breaking changes must be called out
   explicitly in the relevant entry.
-- Write curated release notes, not a commit log dump. Combine related commits
-  into one clear entry, omit internal noise, and preserve important parity debt
-  or behavior changes in plain English.
+- Combine related changes into one clear entry. Explain behavior changes and
+  any limitations that affect users of the release in plain English.
 - Do not create a dated release section unless performing the release. During
   normal development, add entries under `[Unreleased]`.
 - Keep release instructions, PR checklists, and repo-local changelog skills
