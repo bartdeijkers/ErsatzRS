@@ -29,6 +29,7 @@ use crate::admin::ui::primitives::resource_state::AdminErrorState;
 use crate::admin::ui::primitives::settings_navigation::{
     SettingsPageLayout, SettingsPageLayoutForPath,
 };
+use crate::admin::ui::primitives::table::{list_style, style as table_style, CompleteTable};
 use crate::admin::ui::primitives::toast::{load_or_notify, use_toast, ToastSeverity, ToastStore};
 
 stylance::import_crate_style!(style, "src/admin/pages/addons.module.css");
@@ -157,22 +158,33 @@ fn AddonsSettingsIsland(
         LocalResource::new(
             move || async move { load_or_notify(load_addon_overview().await, toast) },
         );
+    let wait = initial_overview
+        .as_ref()
+        .map_or_else(AddonDetailWaitSettingsForm::default, |data| {
+            data.detail_wait
+        });
     let current = RwSignal::new(initial_overview);
     let detail_wait = DetailWaitEditor {
-        minimum: RwSignal::new("2".to_owned()),
-        maximum: RwSignal::new("16".to_owned()),
+        minimum: RwSignal::new(wait.minimum_seconds.to_string()),
+        maximum: RwSignal::new(wait.maximum_seconds.to_string()),
         save: Action::new(move |form: &AddonDetailWaitSettingsForm| {
             save_addon_detail_wait_settings(*form)
         }),
     };
     Effect::new(move |_| {
         if let Some(value) = overview.get() {
-            detail_wait
-                .minimum
-                .set(value.detail_wait.minimum_seconds.to_string());
-            detail_wait
-                .maximum
-                .set(value.detail_wait.maximum_seconds.to_string());
+            // Keep the focused filter and unsaved pacing values during a late refresh.
+            if current.with_untracked(|previous| previous.as_ref() == Some(&value)) {
+                return;
+            }
+            if current.with_untracked(Option::is_none) {
+                detail_wait
+                    .minimum
+                    .set(value.detail_wait.minimum_seconds.to_string());
+                detail_wait
+                    .maximum
+                    .set(value.detail_wait.maximum_seconds.to_string());
+            }
             current.set(Some(value));
         }
     });
@@ -195,7 +207,7 @@ fn AddonsSettingsIsland(
     let search_value = initial_search.clone();
     let filter_value = initial_filter.clone();
     view! {
-        <section class=style::page data-testid="addons-settings-page">
+        <section class=style::page data-stitch-surface data-testid="addons-settings-page">
             <header class=style::page_header>
                 <div>
                     <h1>{tr(TextKey::Addons)}</h1>
@@ -246,13 +258,13 @@ fn manager_body(
             .is_some_and(|item| can_update_from_offer(item, offer))
     };
     let available_count = data.available.len();
-    let query = search_value.trim().to_ascii_lowercase();
+    let query = search_value.trim().to_lowercase();
     let repository_tiers = data
         .repositories
         .iter()
         .map(|repository| (repository.id.clone(), repository.kind.clone()))
         .collect::<BTreeMap<_, _>>();
-    let installed_cards = data
+    let installed_rows = data
         .installed
         .iter()
         .filter(|item| addon_matches(&localized(&item.manifest.name), &item.addon_id, &query))
@@ -272,7 +284,7 @@ fn manager_body(
                 .find(|repository| repository.id == id)
         })
         .map_or_default(|repository| repository.name.clone());
-    let browse_cards = data
+    let browse_rows = data
         .available
         .iter()
         .filter(|item| repository_filter.is_none_or(|id| item.repository_id == id))
@@ -284,7 +296,7 @@ fn manager_body(
         })
         .cloned()
         .collect::<Vec<_>>();
-    let update_cards = browse_cards
+    let update_rows = browse_rows
         .iter()
         .filter(|offer| is_update(offer))
         .cloned()
@@ -304,14 +316,16 @@ fn manager_body(
 
         <form class=style::filters method="get" style:display=if view_name == "sources" { "none" } else { "" }>
             <input type="hidden" name="view" value=view_name.to_owned()/>
-            <label for="addon-search">{tr(TextKey::Search)}</label>
-            <input id="addon-search" class=style::search type="search" name="search" value=search_value.to_owned() placeholder=tr(TextKey::Search)/>
-            <label for="addon-state">{tr(TextKey::Status)}</label>
-            <select id="addon-state" class=style::select name="state">
-                <option value="all" selected=filter_value == "all">{tr(TextKey::All)}</option>
-                <option value=filter_value.to_owned() hidden=repository_filter.is_none() selected=repository_filter.is_some()>{repository_label}</option>
-                {filter_options(view_name, filter_value)}
-            </select>
+            <label for="addon-search">{tr(TextKey::SearchAddons)}
+                <input id="addon-search" class=style::search type="search" name="search" value=search_value.to_owned()/>
+            </label>
+            <label for="addon-state">{tr(TextKey::Status)}
+                <select id="addon-state" class=style::select name="state">
+                    <option value="all" selected=filter_value == "all">{tr(TextKey::AllStatuses)}</option>
+                    <option value=filter_value.to_owned() disabled=repository_filter.is_none() hidden=repository_filter.is_none() selected=repository_filter.is_some()>{repository_label}</option>
+                    {filter_options(view_name, filter_value)}
+                </select>
+            </label>
             <button class=style::btn_primary type="submit">{tr(TextKey::Search)}</button>
         </form>
 
@@ -319,8 +333,10 @@ fn manager_body(
             <p class=style::empty_setup hidden=installed_count != 0>
                 {tr(TextKey::AddonsSetupHelp)}" "<a href="/settings/addons?view=sources#install-from-file">{tr(TextKey::InstallFromFile)}</a>
             </p>
+            {addon_table(installed_rows.into_iter().map(installed_row).collect(), manager_empty_message(installed_count, TextKey::AddonsNoneInstalled))}
             <form
-                class=style::section
+                class=style::pacing
+                aria-labelledby="addon-detail-wait-title"
                 data-testid="addon-detail-wait-settings"
                 on:submit=move |event| {
                     event.prevent_default();
@@ -344,20 +360,12 @@ fn manager_body(
                     }
                 }
             >
-                <div class=style::section_header>
-                    <div>
-                        <h2>{tr(TextKey::AddonDetailWait)}</h2>
-                        <p id="addon-detail-wait-help" class=style::section_help>
-                            {tr(TextKey::AddonDetailWaitHelp)}
-                        </p>
-                    </div>
-                    <button
-                        type="submit"
-                        class=style::btn_primary
-                        disabled=move || detail_wait.save.pending().get()
-                    >{tr(TextKey::Save)}</button>
+                <div>
+                    <h2 id="addon-detail-wait-title">{tr(TextKey::AddonDetailWait)}</h2>
+                    <p id="addon-detail-wait-help" class=style::section_help>
+                        {tr(TextKey::AddonDetailWaitHelp)}
+                    </p>
                 </div>
-                <div class=style::section_divider></div>
                 <div class=style::detail_wait_fields>
                     <label for="addon-detail-wait-minimum">
                         {format!("{} ({})", tr(TextKey::MinimumDetailWait), tr(TextKey::Seconds))}
@@ -370,6 +378,7 @@ fn manager_body(
                             step="1"
                             required
                             aria-describedby="addon-detail-wait-help"
+                            value=detail_wait.minimum.get_untracked()
                             prop:value=move || detail_wait.minimum.get()
                             on:input=move |event| detail_wait.minimum.set(event_target_value(&event))
                         />
@@ -385,10 +394,16 @@ fn manager_body(
                             step="1"
                             required
                             aria-describedby="addon-detail-wait-help"
+                            value=detail_wait.maximum.get_untracked()
                             prop:value=move || detail_wait.maximum.get()
                             on:input=move |event| detail_wait.maximum.set(event_target_value(&event))
                         />
                     </label>
+                    <button
+                        type="submit"
+                        class=style::btn_primary
+                        disabled=move || detail_wait.save.pending().get()
+                    >{tr(TextKey::Save)}</button>
                 </div>
             </form>
             // A routing preference over installed add-ons, so it lives with
@@ -413,22 +428,20 @@ fn manager_body(
                 <div class=style::section_divider></div>
                 <p class=style::section_help>{tr(TextKey::DefaultRemoteStreamAddonHelp)}</p>
             </div>
-            {addon_grid(installed_cards.into_iter().map(installed_card).collect(), manager_empty_message(installed_count, TextKey::AddonsNoneInstalled))}
-
         </section>
         <section style:display=if view_name == "browse" { "" } else { "none" }>
-            {addon_grid(browse_cards.into_iter().map(|item| {
+            {addon_table(browse_rows.into_iter().map(|item| {
                 let trust = repository_tiers.get(&item.repository_id).cloned();
-                available_card(item, trust)
+                available_row(item, trust)
             }).collect(), manager_empty_message(available_count, TextKey::AddonsNoneAvailable))}
             <p class=style::empty_setup hidden=available_count != 0>
                 {tr(TextKey::AddonsSetupHelp)}" "<a href="/settings/addons?view=sources#install-from-file">{tr(TextKey::InstallFromFile)}</a>
             </p>
         </section>
         <section style:display=if view_name == "updates" { "" } else { "none" }>
-            {addon_grid(update_cards.into_iter().map(|item| {
+            {addon_table(update_rows.into_iter().map(|item| {
                 let trust = repository_tiers.get(&item.repository_id).cloned();
-                available_card(item, trust)
+                available_row(item, trust)
             }).collect(), updates_empty_message(search_value, filter_value))}
         </section>
 
@@ -542,35 +555,61 @@ fn manager_empty_message(total: usize, empty: TextKey) -> &'static str {
     })
 }
 
-fn addon_grid(cards: Vec<AnyView>, empty: &'static str) -> AnyView {
-    let is_empty = cards.is_empty();
+fn addon_table(rows: Vec<AnyView>, empty: &'static str) -> AnyView {
+    if rows.is_empty() {
+        return view! { <p class=style::empty>{empty}</p> }.into_any();
+    }
     view! {
-        <div class=style::grid>{cards}</div>
-        <div class=style::empty style:display=if is_empty { "" } else { "none" }>{empty}</div>
+        <div class=list_style::panel data-asset-list>
+            <div class=table_style::wrapper>
+                <div class=table_style::scroll>
+                    <CompleteTable headers=vec![TextKey::Addon, TextKey::Summary, TextKey::Source, TextKey::Version, TextKey::Status]>
+                        {rows}
+                    </CompleteTable>
+                </div>
+            </div>
+        </div>
     }
     .into_any()
 }
 
-fn installed_card(item: InstalledAddonRow) -> AnyView {
+fn addon_title(name: &str, id: String, icon: Option<String>) -> AnyView {
+    view! {
+        <td class=table_style::td_title>
+            <div class=style::identity>
+                {addon_icon(icon, name)}
+                <div><strong>{name.to_owned()}</strong><div class=style::identifier>{id}</div></div>
+            </div>
+        </td>
+    }
+    .into_any()
+}
+
+fn installed_row(item: InstalledAddonRow) -> AnyView {
     let name = localized(&item.manifest.name);
     let summary = localized(&item.manifest.summary);
     let href = format!("/settings/addons/{}", item.addon_id);
     view! {
-        <article class=style::card data-testid="installed-addon-row">
-            {addon_icon(item.icon_url, &name)}
-            <div class=style::card_body>
-                <div class=style::card_title_row><h2>{name}</h2>{status_badge(if item.enabled { "enabled" } else { "disabled" })}</div>
-                <p>{summary}</p>
-                <div class=style::badges>{status_badge(&item.trust_tier)}{item.last_check_code.map(|code| status_badge(&code))}</div>
-                <p class=style::muted>{format!("{} · {}", item.addon_id, item.version)}</p>
-            </div>
-            <a class=style::card_link href=href aria-label=tr(TextKey::Settings)>{tr(TextKey::Settings)}</a>
-        </article>
+        <tr class=table_style::tr data-testid="installed-addon-row">
+            {addon_title(&name, item.addon_id, item.icon_url)}
+            <td class=table_style::td data-label=tr(TextKey::Summary)>{summary}</td>
+            <td class=table_style::td data-label=tr(TextKey::Source)><div>{status_badge(&item.trust_tier)}</div></td>
+            <td class=table_style::td data-label=tr(TextKey::Version)><span class=style::version>{item.version}</span></td>
+            <td class=table_style::td data-label=tr(TextKey::Status)>
+                <div class=style::badges>
+                    {status_badge(if item.enabled { "enabled" } else { "disabled" })}
+                    {item.last_check_code.map(|code| status_badge(&code))}
+                </div>
+            </td>
+            <td class=table_style::td_actions>
+                <div data-row-actions><a class=style::row_link href=href aria-description=name>{tr(TextKey::Settings)}</a></div>
+            </td>
+        </tr>
     }
     .into_any()
 }
 
-fn available_card(item: AvailableAddonRow, trust: Option<String>) -> AnyView {
+fn available_row(item: AvailableAddonRow, trust: Option<String>) -> AnyView {
     let name = localized(&item.addon.name);
     let summary = localized(&item.addon.summary);
     let href = format!(
@@ -578,20 +617,27 @@ fn available_card(item: AvailableAddonRow, trust: Option<String>) -> AnyView {
         item.addon.id, item.repository_id
     );
     view! {
-        <article class=style::card data-testid="available-addon-row">
-            {addon_icon(item.icon_url, &name)}
-            <div class=style::card_body>
-                <div class=style::card_title_row><h2>{name}</h2>{status_badge(&item.addon.version.to_string())}</div>
-                <p>{summary}</p>
-                <div class=style::badges>
+        <tr class=table_style::tr data-testid="available-addon-row">
+            {addon_title(&name, item.addon.id, item.icon_url)}
+            <td class=table_style::td data-label=tr(TextKey::Summary)>{summary}</td>
+            <td class=table_style::td data-label=tr(TextKey::Source)>
+                <div>
                     {trust.map(|trust| status_badge(&trust))}
+                    <div class=style::identifier>{item.repository_id}</div>
+                </div>
+            </td>
+            <td class=table_style::td data-label=tr(TextKey::Version)><span class=style::version>{item.addon.version.to_string()}</span></td>
+            <td class=table_style::td data-label=tr(TextKey::Status)>
+                <div class=style::badges>
+                    {(item.host_compatible && item.package_available).then(|| status_badge("ready"))}
                     {(!item.host_compatible).then(|| status_badge("incompatible"))}
                     {(!item.package_available).then(|| status_badge("unavailable"))}
                 </div>
-                <p class=style::muted>{format!("{} · {}", item.addon.id, item.repository_id)}</p>
-            </div>
-            <a class=style::card_link href=href aria-label=tr(TextKey::AddonOverview)>{tr(TextKey::AddonOverview)}</a>
-        </article>
+            </td>
+            <td class=table_style::td_actions>
+                <div data-row-actions><a class=style::row_link href=href aria-description=name>{tr(TextKey::AddonOverview)}</a></div>
+            </td>
+        </tr>
     }
     .into_any()
 }
@@ -647,7 +693,7 @@ fn status_badge(code: &str) -> AnyView {
 
 fn addon_matches(name: &str, id: &str, query: &str) -> bool {
     query.is_empty()
-        || name.to_ascii_lowercase().contains(query)
+        || name.to_lowercase().contains(query)
         || id.to_ascii_lowercase().contains(query)
 }
 
@@ -840,7 +886,7 @@ fn AddonDetailIsland(
 
     view! {
         <SettingsPageLayoutForPath current_path="/settings/addons">
-            <section class=style::detail data-testid="addon-detail-page">
+            <section class=style::detail data-stitch-surface data-testid="addon-detail-page">
                 <p role="status" hidden=!installed_from_file>{tr(TextKey::FilePackageInstalled)}</p>
             <a class=style::back href="/settings/addons">{"← "}{tr(TextKey::BackToAddons)}</a>
             <header class=style::detail_hero>

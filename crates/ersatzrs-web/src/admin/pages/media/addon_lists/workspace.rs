@@ -213,6 +213,7 @@ fn matches_row(
             "blockers" => d.publication_blocker_items.contains(&row.id),
             "unknown" => row.availability == super::AddonMediaListItemAvailability::Unknown,
             "unnumbered" => row.season.is_none() || row.episode.is_none(),
+            "included" => row.included,
             "excluded" => !row.included,
             "unavailable" => row.availability == super::AddonMediaListItemAvailability::Unavailable,
             "added" => diff.added_item_ids.contains(&row.id),

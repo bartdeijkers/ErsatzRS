@@ -26,5 +26,6 @@ part of the contract until source and focused evidence close them.
 | [Section disclosure](disclosure.md) | Candidate | Add-on list task pages | Optional task groups and supporting details using native details/summary |
 | [Help disclosure](help-disclosure.md) | Implemented | Teletext uploads, add-on permissions and graphics previews | Explicitly labelled tips and supporting explanations using native details/summary |
 | [Navigation drawer](navigation-drawer.md) | Implemented | Global shell | Responsive primary admin navigation with keyboard-safe disclosure |
+| [Programme guide](programme-guide.md) | Implemented | EPG preview and channel player | Shared timeline with sticky headers and time-based navigation |
 | [Settings route tabs](settings-route-tabs.md) | Implemented | Broad across Settings | Settings subpage navigation without expanding the global drawer |
 | [System route tabs](system-route-tabs.md) | Implemented | Every `/system/*` page | Support subpage navigation without expanding the global drawer |

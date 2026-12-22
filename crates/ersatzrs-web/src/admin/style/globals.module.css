@@ -1,3 +1,114 @@
+@font-face {
+    font-family: "DM Sans";
+    font-weight: 100 1000;
+    font-display: swap;
+    src: url("/public/fonts/dm-sans-latin-ext-wght-normal.woff2") format("woff2");
+    unicode-range: U+0100-024F, U+1E00-1EFF;
+}
+
+@font-face {
+    font-family: "DM Sans";
+    font-weight: 100 1000;
+    font-display: swap;
+    src: url("/public/fonts/dm-sans-latin-wght-normal.woff2") format("woff2");
+}
+
+@font-face {
+    font-family: "Hanken Grotesk";
+    font-weight: 100 900;
+    font-display: swap;
+    src: url("/public/fonts/hanken-grotesk-latin-ext-wght-normal.woff2") format("woff2");
+    unicode-range: U+0100-024F, U+1E00-1EFF;
+}
+
+@font-face {
+    font-family: "Hanken Grotesk";
+    font-weight: 100 900;
+    font-display: swap;
+    src: url("/public/fonts/hanken-grotesk-latin-wght-normal.woff2") format("woff2");
+}
+
+@font-face {
+    font-family: "DM Mono";
+    font-weight: 400;
+    font-display: swap;
+    src: url("/public/fonts/dm-mono-latin-ext-400-normal.woff2") format("woff2");
+    unicode-range: U+0100-024F, U+1E00-1EFF;
+}
+
+@font-face {
+    font-family: "DM Mono";
+    font-weight: 400;
+    font-display: swap;
+    src: url("/public/fonts/dm-mono-latin-400-normal.woff2") format("woff2");
+}
+
+@font-face {
+    font-family: "DM Mono";
+    font-weight: 500;
+    font-display: swap;
+    src: url("/public/fonts/dm-mono-latin-ext-500-normal.woff2") format("woff2");
+    unicode-range: U+0100-024F, U+1E00-1EFF;
+}
+
+@font-face {
+    font-family: "DM Mono";
+    font-weight: 500;
+    font-display: swap;
+    src: url("/public/fonts/dm-mono-latin-500-normal.woff2") format("woff2");
+}
+
+/* The shell and redesigned overview pages opt into these roles. */
+[data-stitch-surface],
+[data-settings-page-layout]:has([data-stitch-surface]) {
+    --color-bg: var(--admin-canvas);
+    --color-surface: #1c1b1b;
+    --color-appbar: #201f1f;
+    --color-border: #879485;
+    --color-table-line: #343734;
+    --color-table-hover: #252825;
+    --color-primary: #62df7d;
+    --color-primary-h: #86efac;
+    --color-on-primary: #003914;
+    --color-text-primary: #e5e2e1;
+    --color-muted: #bdcaba;
+    --color-text-secondary: var(--color-muted);
+    --color-primary-20: #1b3320;
+    --color-warning-20: #452305;
+    --color-action-default: var(--color-muted);
+    --color-success: var(--color-primary);
+    --color-error: #ffb4ab;
+    --color-error-20: #690005;
+    --color-error-90: #93000a;
+    --color-warning: #fcd34d;
+    --raised: #2a2a2a;
+    --mono: "DM Mono", ui-monospace, monospace;
+    --radius: 6px;
+    font-family: "Hanken Grotesk", "Roboto", system-ui, sans-serif;
+    line-height: 1.45;
+}
+
+[data-theme="light"] [data-stitch-surface],
+[data-theme="light"] [data-settings-page-layout]:has([data-stitch-surface]) {
+    --color-surface: #fff;
+    --color-appbar: #f0eded;
+    --color-border: #6e7b6c;
+    --color-table-line: #d7dcd5;
+    --color-table-hover: #eef5ed;
+    --color-primary: #006b2c;
+    --color-primary-h: #005422;
+    --color-on-primary: #fff;
+    --color-text-primary: #1c1b1b;
+    --color-muted: #3e4a3d;
+    --color-primary-20: #dcf5df;
+    --color-warning-20: #ffedd5;
+    --color-error: #ba1a1a;
+    --color-error-20: #ffdad6;
+    --color-error-90: #ba1a1a;
+    --color-warning: #904d00;
+    --raised: #eae7e7;
+}
+
 /* Design tokens (from ErsatzTV PaletteDark) + base reset */
 @font-face {
     font-family: "Roboto";
@@ -32,6 +143,7 @@
 }
 
 :root {
+    --admin-canvas:      #131313;
     --color-bg:          #272727;
     --color-surface:     #1f1f1f;
     --color-appbar:      #121212;
@@ -76,6 +188,7 @@
 }
 
 [data-theme="light"] {
+    --admin-canvas:      #fcf9f8;
     --color-bg:          #F5F5F5;
     --color-surface:     #FFFFFF;
     --color-appbar:      #ECEFF1;

@@ -6,6 +6,34 @@ import { waitForHydration } from './hydration';
 import { test } from './isolated-web-host';
 
 // The shared editor suite has a channel fixture. Setup needs a genuinely new host.
+test('setup keeps the focused selection made while hydration is pending', async ({
+  browser, isolatedWebHost: host,
+}) => {
+  const page = await browser.newPage({ baseURL: host.baseURL, viewport: { width: 390, height: 800 } });
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/pkg/*.wasm', async route => {
+    await held;
+    await route.continue();
+  });
+  try {
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    const language = page.locator('dialog[open] select[name="language"]');
+    await language.focus();
+    await language.selectOption('nl');
+    await expect(language).toBeFocused();
+    expect(await language.evaluate(el => el.closest('dialog')!.matches(':modal'))).toBe(false);
+    release();
+    await waitForHydration(page);
+    await expect(page.locator('dialog:modal')).toBeVisible();
+    await expect(language).toHaveValue('nl');
+    await expect(language).toBeFocused();
+  } finally {
+    release();
+    await page.close();
+  }
+});
+
 for (const javaScriptEnabled of [true, false]) {
   test(`server setup saves libraries without programming a channel (JavaScript ${javaScriptEnabled})`,
     async ({ browser, isolatedWebHost: host }, info) => {

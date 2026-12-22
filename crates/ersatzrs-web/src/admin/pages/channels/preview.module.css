@@ -74,7 +74,12 @@
 }
 
 .availability {
-    color: #ffb4ab;
+    color: var(--color-error);
+}
+
+/* The dedicated player already shows the time and title in its Now card. */
+[data-watch-preview-region] .current-programme {
+    display: none;
 }
 
 .current-programme {
@@ -146,4 +151,9 @@
     max-height: 12rem;
     overflow: auto;
     overflow-wrap: anywhere;
+}
+
+.preview[data-preview-state="idle"] .status[data-unavailable="true"],
+.preview-compact[data-preview-state="idle"] .status[data-unavailable="true"] {
+    display: none;
 }

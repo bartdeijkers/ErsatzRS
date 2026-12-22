@@ -1001,6 +1001,7 @@ pub enum TextKey {
     NoReplacement,
     InvalidReplacement,
     Channels,
+    ChannelsDescription,
     Close,
     Collections,
     CollectionDeleted,
@@ -2447,6 +2448,18 @@ pub enum TextKey {
     ClickAuthorizePlex,
     ClickPlayoutItemHelp,
     ConfigureConnection,
+    SearchAddons,
+    SearchItems,
+    AllStatuses,
+    AddonListsWarningsOnly,
+    NoAddonListsWithWarnings,
+    AddonListSourceId,
+    JellyfinEmptyTitle,
+    JellyfinSetupHelp,
+    ScanAllLibraries,
+    ScanAllSummary,
+    LibraryRemovalHelp,
+    JellyfinRemovalHelp,
     Connection,
     DeepScanCollections,
     DeepScanLibrary,
@@ -2698,6 +2711,9 @@ pub enum TextKey {
     EpgPreview,
     EpgPreviewDescription,
     EpgZoom,
+    EpgZoomIn,
+    EpgZoomOut,
+    EpgHourUnit,
     EpgNow,
     NoEpgChannels,
     ScheduleGap,
@@ -4106,6 +4122,7 @@ pub const ALL_TEXT_KEYS: &[TextKey] = &[
     TextKey::NoReplacement,
     TextKey::InvalidReplacement,
     TextKey::Channels,
+    TextKey::ChannelsDescription,
     TextKey::Close,
     TextKey::Collections,
     TextKey::CollectionDeleted,
@@ -5540,6 +5557,18 @@ pub const ALL_TEXT_KEYS: &[TextKey] = &[
     TextKey::ClickAuthorizePlex,
     TextKey::ClickPlayoutItemHelp,
     TextKey::ConfigureConnection,
+    TextKey::SearchAddons,
+    TextKey::SearchItems,
+    TextKey::AllStatuses,
+    TextKey::AddonListsWarningsOnly,
+    TextKey::NoAddonListsWithWarnings,
+    TextKey::AddonListSourceId,
+    TextKey::JellyfinEmptyTitle,
+    TextKey::JellyfinSetupHelp,
+    TextKey::ScanAllLibraries,
+    TextKey::ScanAllSummary,
+    TextKey::LibraryRemovalHelp,
+    TextKey::JellyfinRemovalHelp,
     TextKey::Connection,
     TextKey::DeepScanCollections,
     TextKey::DeepScanLibrary,
@@ -5789,6 +5818,9 @@ pub const ALL_TEXT_KEYS: &[TextKey] = &[
     TextKey::EpgPreview,
     TextKey::EpgPreviewDescription,
     TextKey::EpgZoom,
+    TextKey::EpgZoomIn,
+    TextKey::EpgZoomOut,
+    TextKey::EpgHourUnit,
     TextKey::EpgNow,
     TextKey::NoEpgChannels,
     TextKey::ScheduleGap,
@@ -8277,6 +8309,14 @@ mod tests {
                     definition.code
                 );
             }
+        }
+    }
+
+    #[test]
+    fn delete_question_names_the_target_once_in_every_language() {
+        for definition in crate::admin::languages::LANGUAGES {
+            let question = definition.strings.text(TextKey::AreYouSureDelete);
+            assert_eq!(question.matches("{name}").count(), 1, "{}", definition.code);
         }
     }
 

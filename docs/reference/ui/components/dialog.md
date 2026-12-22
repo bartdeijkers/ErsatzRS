@@ -17,12 +17,19 @@
 
 ## Current behavior
 
+- Add-on list deletion also supports a native confirmation popover while
+  scripts are loading or disabled. Only the confirmation form can submit
+  the delete request. After hydration the same trigger opens `DeleteDialog`.
+  Both paths focus Cancel and identify the selected list.
 - The backdrop and panel remain mounted and visibility changes through CSS, so
   the DOM shape stays stable across hydration.
 - The overlay exposes `role="dialog"`, `aria-modal="true"`, and an accessible
   label derived from the title.
-- Opening focuses the panel in the hydrated browser; closing restores the
-  previously focused element when it is still available.
+- Opening focuses the panel by default. Channels, FFmpeg profiles, watermarks,
+  local libraries and Jellyfin opt into `focus_cancel` on delete prompts.
+  The two source lists also describe the effect on the catalogue.
+  Closing restores the previously focused element
+  when it is still available.
 - Escape and an overlay click cancel. A click inside the panel does not close
   the dialog.
 - The default and wide panels fit the viewport; the wide body becomes the
@@ -32,9 +39,7 @@
 
 ## Current limitations
 
-- Focus moves into and back out of the dialog, but the implementation does not
-  currently contain Tab focus within the open modal.
-- The visible heading and accessible label contain the same title but are not
-  connected with `aria-labelledby`.
+- Tab and Shift+Tab wrap within the panel. Restoring focus to a deleted
+  trigger is only possible while the trigger still exists.
 - Nine page CSS modules still contain modal or dialog selectors. They require
   semantic comparison before being treated as variants of this component.

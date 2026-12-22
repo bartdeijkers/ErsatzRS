@@ -94,7 +94,9 @@ async function stopFixtureTranscode(page: Page, channelNumber: string): Promise<
   await expect.poll(() => existsSync(workingDirectory)).toBe(true);
   const preview = page.locator('.channel-watch-js [data-channel-preview]');
   const stopPreview = preview.getByRole('button', { name: 'Stop Preview', exact: true });
-  if (await stopPreview.isVisible()) await stopPreview.click();
+  // The modal may already own the lease while the full player is still loading.
+  // Wait for its own controls before cancelling the shared session.
+  await stopPreview.click();
   // Stop Preview releases the browser, while the server keeps its idle lease.
   // Explicitly stop this fixture through the real administration action so the
   // next browser's channel does not wait behind the previous fixture's lease.
@@ -120,6 +122,7 @@ async function stopFixtureTranscode(page: Page, channelNumber: string): Promise<
 function makeCalibrationClip(
   testInfo: TestInfo,
   videoSource = 'testsrc2=size=640x360:rate=30',
+  withAlternateAudio = false,
 ): string {
   const clipPath = testInfo.outputPath('channel-preview-calibration.mp4');
   const ffmpegPath =
@@ -142,6 +145,11 @@ function makeCalibrationClip(
       'lavfi',
       '-i',
       'sine=frequency=440:sample_rate=48000',
+      ...(withAlternateAudio ? [
+        '-f', 'lavfi', '-i', 'sine=frequency=880:sample_rate=48000',
+        '-map', '0:v', '-map', '1:a', '-map', '2:a',
+        '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=nld',
+      ] : []),
       '-t',
       '70',
       '-c:v',
@@ -159,6 +167,30 @@ function makeCalibrationClip(
     { stdio: 'inherit' },
   );
   return clipPath;
+}
+
+// Inspect the actual preview segment requested by Hls.js. A muted player can
+// advance normally even if a profile override loses the selected audio track.
+function expectDutchPreviewAudio(segment: Buffer): void {
+  const ffmpeg = process.env.ErsatzRS_FFMPEG__PATH ?? process.env.ERSATZRS_FFMPEG__PATH
+    ?? process.env.FFMPEG_PATH ?? 'ffmpeg';
+  const pcm = execFileSync(ffmpeg, [
+    '-v', 'error', '-i', 'pipe:0', '-t', '0.5', '-map', '0:a:0',
+    '-ac', '1', '-ar', '8000', '-f', 's16le', 'pipe:1',
+  ], { input: segment, timeout: 15_000 });
+  const samples = pcm.length / 2;
+  expect(samples).toBeGreaterThanOrEqual(1600);
+  const amplitude = (frequency: number) => {
+    let real = 0, imaginary = 0;
+    for (let i = 0; i < samples; i++) {
+      const sample = pcm.readInt16LE(i * 2);
+      const phase = 2 * Math.PI * frequency * i / 8000;
+      real += sample * Math.cos(phase);
+      imaginary += sample * Math.sin(phase);
+    }
+    return Math.hypot(real, imaginary) / samples;
+  };
+  expect(amplitude(880)).toBeGreaterThan(Math.max(100, 10 * amplitude(440)));
 }
 
 function seedChannel(
@@ -679,6 +711,7 @@ test.describe('channel preview modal and watch route', () => {
     await expect(dialog).toBeVisible();
     const modalVideo = dialog.locator('video');
     await expect(modalVideo).toHaveAttribute('autoplay', '');
+    await expect(modalVideo).toHaveJSProperty('controls', true);
     await expect.poll(() => modalVideo.evaluate((video: HTMLVideoElement) => video.muted)).toBe(true);
     await expect.poll(() => playlistRequests).toBeGreaterThan(0);
     const firstModalPlaylistRequests = playlistRequests;
@@ -691,10 +724,17 @@ test.describe('channel preview modal and watch route', () => {
     await expect(page.locator('[data-preview-status]')).toContainText(
       /transcode slots|network connection/,
     );
+    const beforeReload = playlistRequests;
+    await dialog.getByRole('button', { name: 'Reload Stream', exact: true }).click();
+    await expect.poll(() => playlistRequests).toBeGreaterThan(beforeReload);
+    await dialog.getByRole('button', { name: 'Stop Preview', exact: true }).click();
+    await expect(dialog.locator('[data-preview-status]')).toContainText('Preview stopped');
+    await expect(modalVideo).not.toHaveAttribute('src');
     const modalPlaylistRequests = playlistRequests;
 
     await page.getByRole('button', { name: 'Open Full Player' }).click();
     await expect(page).toHaveURL(new RegExp(`/channels/${channel.id}/watch$`));
+    await expect(page.locator('[data-nav-drawer] a[aria-current="page"]')).toHaveAttribute('href', '/channels');
     await waitForHydration(page);
     await expect(page.getByRole('heading', { name: new RegExp(channel.name) })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Programme Guide' })).toBeVisible();
@@ -724,7 +764,7 @@ test.describe('channel preview modal and watch route', () => {
       )
       .toBeLessThan(1);
     await expectStepScrollsTimeline(page, '+2h');
-    await expect(page.getByText('Now Playing').first()).toBeVisible();
+    await expect(page.getByText('Now Playing').filter({ visible: true })).toHaveCount(1);
     const watchVideo = page.locator('.channel-watch-js [data-channel-preview] video');
     await expect(watchVideo).toHaveAttribute('autoplay', '');
     await expect.poll(() => watchVideo.evaluate((video: HTMLVideoElement) => video.muted)).toBe(true);
@@ -735,6 +775,10 @@ test.describe('channel preview modal and watch route', () => {
     const noJsPage = await noJsContext.newPage();
     await noJsPage.goto(`/channels/${channel.id}/watch`);
     await expect(noJsPage.getByRole('heading', { name: new RegExp(channel.name) })).toBeVisible();
+    const notice = noJsPage.locator('#admin-main noscript [data-stitch-surface] p');
+    await expect(notice).toBeVisible();
+    await expect(notice).toHaveText('JavaScript is required for interactive playback.');
+    await expect(noJsPage.locator('[data-watch-preview-region]')).toBeHidden();
     await noJsContext.close();
   });
 
@@ -858,7 +902,7 @@ test.describe('channel preview modal and watch route', () => {
     });
   }
 
-  test('global EPG navigation renders the shared five-hour lane grid', async ({
+  test('global EPG navigation renders the shared zoomable lane grid', async ({
     page,
   }, testInfo) => {
     const channel = seedChannel(testInfo);
@@ -1311,6 +1355,9 @@ VALUES (${channel.id + 104}, 1, 'Dutch', 0, 'subrip', 1, 0, 0, 'nld', 0,
     { timeout: 30_000 }).toBe(true);
     await captions.click();
     await expect(captions).toHaveAttribute('aria-pressed', 'false');
+    await page.getByRole('slider', { name: 'Zoom' }).fill('150');
+    await expectStepScrollsTimeline(page, '+2h');
+    await expect(captions).toHaveAttribute('aria-pressed', 'false');
     await expect.poll(() => video.evaluate((element: HTMLVideoElement) =>
       Array.from(element.textTracks).some((track) => track.mode === 'showing'))).toBe(false);
     await captions.click();
@@ -1386,6 +1433,92 @@ VALUES (${channel.id + 104}, 1, 'Dutch', 0, 'subrip', 1, 0, 0, 'nld', 0,
       await page.goto(`/channels/${channel.id}/watch`);
       await waitForHydration(page);
       await page.getByRole('button', { name: 'Stop Preview', exact: true }).click();
+      await stopFixtureTranscode(page, channel.number);
+    }
+  });
+
+  test('modal and full player keep selected audio and guide changes leave the preview session intact', async ({
+    page,
+  }, testInfo) => {
+    test.setTimeout(150_000);
+    const clip = makeCalibrationClip(testInfo, 'color=c=blue:size=640x360:rate=30', true);
+    const channel = seedChannel(testInfo, clip, 8);
+    sqlite(`
+INSERT INTO "MediaStream" ("MediaVersionId", "Index", "MediaStreamKind", "Codec",
+  "Language", "Title", "Default", "Forced", "Channels")
+VALUES (${channel.id + 105}, 2, 2, 'aac', 'nld', 'Dutch', 0, 0, 1);
+UPDATE "Channel" SET "PreferredAudioLanguageCode"='nld' WHERE "Id"=${channel.id};
+UPDATE "PlayoutItem" SET "MediaVersionId"=${channel.id + 105}, "VideoStreamIndex"=0,
+  "AudioStreamIndex"=2, "OutPoint"='00:01:00' WHERE "PlayoutId"=${channel.id + 1};
+`);
+    await forceEnglish(page);
+    const previewPath = `/iptv/preview/${channel.number}/`;
+    const unexpected: string[] = [];
+    let authorizations = 0;
+    page.on('pageerror', error => unexpected.push(error.message));
+    page.on('request', request => {
+      const path = new URL(request.url()).pathname;
+      if (path.includes('/admin-api/get_channel_preview_url')) authorizations++;
+      if (path.includes('/admin-api/stop_channel_session')
+        || (/^\/iptv\/(channel|session|preview)\//.test(path) && !path.startsWith(previewPath))) unexpected.push(path);
+    });
+    const nextSegment = () => page.waitForResponse(response => {
+      const path = new URL(response.url()).pathname;
+      return response.ok() && path.startsWith(previewPath) && path.endsWith('.ts');
+    }, { timeout: 60_000 });
+
+    await page.goto('/channels');
+    await waitForHydration(page);
+    const row = await findChannelRow(page, channel.name);
+    try {
+      const [modalSegment] = await Promise.all([
+        nextSegment(),
+        row.getByRole('button', { name: 'Preview channel' }).click(),
+      ]);
+      const dialog = page.getByRole('dialog', { name: 'Channel Preview' });
+      await expect(dialog.locator('[data-channel-preview]')).toHaveAttribute('data-preview-state', 'live',
+        { timeout: 30_000 });
+      const modalAudio = await modalSegment.body();
+      await dialog.getByRole('button', { name: 'Stop Preview', exact: true }).click();
+      await expect(dialog.locator('video')).not.toHaveAttribute('src');
+      const [watchSegment] = await Promise.all([
+        nextSegment(),
+        dialog.getByRole('button', { name: 'Open Full Player' }).click(),
+      ]);
+      await waitForHydration(page);
+      const player = page.locator('.channel-watch-js [data-channel-preview]');
+      const video = player.locator('video');
+      await expect(player).toHaveAttribute('data-preview-state', 'live', { timeout: 30_000 });
+      await expect(video).toHaveJSProperty('controls', true);
+      await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0);
+      const src = await video.evaluate((v: HTMLVideoElement) => {
+        v.pause();
+        v.volume = 0.25;
+        return v.currentSrc;
+      });
+      expect(src).not.toBe('');
+      await expect(player).toHaveAttribute('data-preview-state', 'paused');
+      await page.getByRole('slider', { name: 'Zoom' }).fill('150');
+      await expect(page.locator('[data-zoom-value]')).toHaveText('150%');
+      await expectStepScrollsTimeline(page, '+2h');
+      await expect(video).toHaveJSProperty('paused', true);
+      await expect(video).toHaveJSProperty('currentSrc', src);
+      await expect(video).toHaveJSProperty('volume', 0.25);
+      await video.evaluate((v: HTMLVideoElement) => v.play());
+      await expect(player).toHaveAttribute('data-preview-state', 'live');
+      expectDutchPreviewAudio(modalAudio);
+      expectDutchPreviewAudio(await watchSegment.body());
+      await player.getByRole('button', { name: 'Stop Preview', exact: true }).click();
+      await expect(player).toHaveAttribute('data-preview-state', 'stopped');
+      expect(authorizations).toBe(2);
+      expect(unexpected).toEqual([]);
+      expect(sqlite(`SELECT "AudioFormat" FROM "FFmpegProfile" WHERE "Id"=${channel.id + 200};`)).toBe('2');
+    } finally {
+      // A failure in the modal can still leave this fixture's transcode running.
+      if (new URL(page.url()).pathname !== `/channels/${channel.id}/watch`) {
+        await page.goto(`/channels/${channel.id}/watch`);
+        await waitForHydration(page);
+      }
       await stopFixtureTranscode(page, channel.number);
     }
   });

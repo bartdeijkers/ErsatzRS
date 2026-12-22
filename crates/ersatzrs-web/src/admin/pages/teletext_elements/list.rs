@@ -7,6 +7,11 @@ use super::data::ElementRow;
 use super::screen::teletext_screen;
 use crate::admin::i18n::{tr, TextKey};
 use crate::admin::ui::primitives::teletext::{status_badge, TeletextTone};
+use crate::admin::ui::primitives::{
+    page_header::{PageAction, PageHeader},
+    row_actions::{RowActionLink, RowActions, RowIcon},
+    table::{list_style, style as table_style, CompleteTable},
+};
 
 stylance::import_crate_style!(pub(super) style, "src/admin/pages/teletext_elements/pages.module.css");
 
@@ -51,16 +56,15 @@ pub fn TeletextElementsListPage() -> impl IntoView {
         .into_any(),
     };
     view! {
-        <div class=style::page data-teletext-elements-page="list">
-            <header class=style::header>
-                <div>
-                    <h1 class=style::title>{tr(TextKey::TeletextElements)}</h1>
-                    <p class=style::subtitle>{tr(TextKey::TeletextElementsHelp)}</p>
-                </div>
-                <a href="/teletext-elements/add" class=style::primary data-add-teletext-element>
-                    {tr(TextKey::UploadTeletextPage)}
-                </a>
-            </header>
+        <div class=list_style::overview data-stitch-surface data-asset-list data-teletext-elements-page="list">
+            <PageHeader title=tr(TextKey::TeletextElements) subtitle=tr(TextKey::TeletextElementsHelp)>
+                <PageAction
+                    href="/teletext-elements/add"
+                    label=tr(TextKey::UploadTeletextPage)
+                    marker="add-teletext-element"
+                    attr:data-add-teletext-element=""
+                />
+            </PageHeader>
             {feedback}
             <super::guide_theme::GuideTheme feedback=theme_feedback/>
             {body}
@@ -81,20 +85,16 @@ fn empty_state() -> AnyView {
 
 fn table(rows: Vec<ElementRow>) -> AnyView {
     view! {
-        <div class=style::table_wrap>
-            <table class=style::table data-teletext-elements-table>
-                <thead>
-                    <tr>
-                        <th><span class=style::visually_hidden>{tr(TextKey::Preview)}</span></th>
-                        <th>{tr(TextKey::Name)}</th>
-                        <th>{tr(TextKey::TeletextElementPageNumber)}</th>
-                        <th>{tr(TextKey::TeletextElementFieldLinks)}</th>
-                        <th>{tr(TextKey::TeletextElementUsedOn)}</th>
-                        <th><span class=style::visually_hidden>{tr(TextKey::Actions)}</span></th>
-                    </tr>
-                </thead>
-                <tbody>{rows.into_iter().map(row).collect_view()}</tbody>
-            </table>
+        <div class=format!("{} {}", list_style::panel, table_style::wrapper)>
+            <div class=table_style::scroll>
+                <CompleteTable
+                    headers=vec![TextKey::Preview, TextKey::Name, TextKey::TeletextElementPageNumber,
+                        TextKey::TeletextElementFieldLinks, TextKey::TeletextElementUsedOn]
+                    attr:data-teletext-elements-table=""
+                >
+                    {rows.into_iter().map(row).collect_view()}
+                </CompleteTable>
+            </div>
         </div>
     }
     .into_any()
@@ -149,17 +149,22 @@ fn row(row: ElementRow) -> impl IntoView {
         )
     };
     view! {
-        <tr data-teletext-element-row=row.id.to_string()>
-            <td class=style::thumb_cell><a href=href.clone() tabindex="-1" class=style::thumb>{thumbnail}</a></td>
-            <td>
+        <tr class=table_style::tr data-teletext-element-row=row.id.to_string()>
+            <td class=table_style::td_media><a href=href.clone() tabindex="-1" class=style::thumb>{thumbnail}</a></td>
+            <td class=table_style::td_title>
                 <a href=href.clone() class=style::name_link>{row.name.clone()}</a>
                 <div class=style::muted>{detail}</div>
             </td>
-            <td>{row.page}</td>
-            <td>{fields}</td>
-            <td>{usage}</td>
-            <td class=style::actions>
-                <a href=href class=style::edit_link data-teletext-element-edit>{tr(TextKey::Edit)}</a>
+            <td class=table_style::td data-label=tr(TextKey::TeletextElementPageNumber)>
+                <span class=style::number>{row.page}</span>
+            </td>
+            <td class=table_style::td data-label=tr(TextKey::TeletextElementFieldLinks)>{fields}</td>
+            <td class=table_style::td data-label=tr(TextKey::TeletextElementUsedOn)>{usage}</td>
+            <td class=table_style::td_actions>
+                <RowActions attr:role="group" attr:aria-description=row.name>
+                    <RowActionLink icon=RowIcon::Edit href=href label=tr(TextKey::Edit)
+                        attr:data-teletext-element-edit="true"/>
+                </RowActions>
             </td>
         </tr>
     }

@@ -11,13 +11,22 @@
 
 ## Purpose and responsive contract
 
+The Add-on lists destination also owns its add, list, item and task routes.
+The highlight follows the open section even when its Lists group is collapsed.
+The Settings destination owns the add-on manager and add-on details.
+FFmpeg profiles stays selected on both list URLs and their editors.
+Watermarks, graphics, teletext and media sources retain the section
+highlight on nested routes.
+
 The drawer contains the primary admin navigation. It is persistent beside the
-main region at desktop widths and becomes an off-canvas disclosure below 768
-CSS pixels. The top-bar control is a native button with `aria-controls` and an
+main region at 1024 CSS pixels and above. A 240 px drawer leaves 784 px
+for main content at that breakpoint. Below it, the same navigation opens
+over the page. The top-bar control is a native button with `aria-controls` and an
 `aria-expanded` state. The drawer retains its navigation landmark and localized
 groups at both widths. The first keyboard stop in the shell skips to the main
-region. On narrow screens the search form and IPTV links share a second
-top-bar row. With JavaScript disabled the navigation appears in normal
+region. The 56 px desktop bar groups the brand, disclosure, global GET search
+and M3U and XMLTV links. Below 768 px the search form occupies a second row.
+With JavaScript disabled the navigation appears in normal
 document flow and the disclosure button is hidden.
 
 The closed mobile drawer is `inert` and `aria-hidden`, so translated-off-canvas
@@ -26,6 +35,15 @@ the first available navigation control. Selecting a link, moving focus beyond th
 it. Escape and an explicit close restore focus to the disclosure button.
 Viewport changes synchronize the desktop and mobile defaults. Session storage
 retains user state when available but is not required for the interaction.
+
+The current destination carries `aria-current`. It and its collapsed group
+use green text on a tinted surface without a left stripe. Dark mode uses
+`#62DF7D` on `#1B3320`. Keyboard focus and forced-colors selection keep
+their own outlines. On each document request, Scheduling
+and Support read their counts from the application. A zero count hides the
+visual badge. Errors take precedence over health warnings. The localized
+description retains both counts. If a read fails, a question mark and an
+unavailable description distinguish that state from a successful zero.
 
 ## Implementation boundary
 
@@ -37,6 +55,12 @@ and the reduced-motion variant. This is not a reusable modal dialog and does
 not trap focus.
 
 ## Evidence and limitations
+
+- `tests/e2e/admin-navigation.spec.ts` exercises both sides of the breakpoints,
+  active destinations, stored preferences, storage failures, keyboard and
+  pointer navigation, real IPTV responses, no-script search and the badges.
+- `tests/e2e/search-see-all.spec.ts` submits the global search on Channels
+  and follows an episode result.
 
 - `tests/e2e/addon-metadata-editor.spec.ts` proves keyboard ordering while
   closed, Enter/Space activation, focus inside the open drawer, Escape close,

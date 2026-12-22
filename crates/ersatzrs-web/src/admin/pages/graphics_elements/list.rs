@@ -8,7 +8,11 @@ use crate::admin::ui::primitives::resource_state::{
     admin_loading_resource_view, admin_result_view,
 };
 
-use crate::admin::ui::primitives::page_header::{PageAction, PageHeader};
+use crate::admin::ui::primitives::{
+    page_header::{PageAction, PageHeader},
+    row_actions::{RowActionLink, RowActions, RowIcon},
+    table::{list_style, style as table_style, CompleteTable},
+};
 
 stylance::import_crate_style!(style, "src/admin/pages/graphics_elements/list.module.css");
 
@@ -17,8 +21,8 @@ pub fn GraphicsElementsListPage() -> impl IntoView {
     let rows = Resource::new_blocking(|| (), |()| list_graphics_element_rows());
 
     view! {
-        <div class=style::page data-graphics-elements-page="list">
-            <section class=style::content>
+        <div class=list_style::overview data-stitch-surface data-asset-list data-graphics-elements-page="list">
+            <section class=list_style::panel>
                 <PageHeader title=tr(TextKey::GraphicsElements)>
                     <PageAction
                         href="/graphics-elements/add"
@@ -47,20 +51,15 @@ fn graphics_elements_table(rows: Vec<GraphicsElementListRow>) -> AnyView {
     }
 
     view! {
-        <div class=style::table_wrap>
-            <table class=style::table data-graphics-elements-table>
-                <thead>
-                    <tr>
-                        <th>{tr(TextKey::Name)}</th>
-                        <th>{tr(TextKey::GraphicsElementType)}</th>
-                        <th>{tr(TextKey::Renderer)}</th>
-                        <th><span class=style::visually_hidden>{tr(TextKey::Actions)}</span></th>
-                    </tr>
-                </thead>
-                <tbody>
+        <div class=table_style::wrapper>
+            <div class=table_style::scroll>
+                <CompleteTable
+                    headers=vec![TextKey::Name, TextKey::GraphicsElementType, TextKey::Renderer]
+                    attr:data-graphics-elements-table=""
+                >
                     {rows.into_iter().map(graphics_element_row).collect_view()}
-                </tbody>
-            </table>
+                </CompleteTable>
+            </div>
         </div>
     }
     .into_any()
@@ -79,21 +78,26 @@ fn graphics_element_row(row: GraphicsElementListRow) -> impl IntoView {
 
     view! {
         <tr
+            class=table_style::tr
             data-graphics-element-row=row.id.to_string()
             data-graphics-element-kind=row.kind.to_string()
         >
-            <td>{name}</td>
-            <td class=style::muted>{kind}</td>
-            <td class=style::muted data-graphics-element-renderer>{renderer}</td>
-            <td class=style::actions>
-                <a
-                    href=format!("/graphics-elements/{}", row.id)
-                    class=style::edit_link
-                    aria-label=tr(TextKey::EditGraphicsElement)
-                    data-graphics-element-edit="true"
-                >
-                    {tr(TextKey::Edit)}
-                </a>
+            <td class=table_style::td_title><strong>{name.clone()}</strong></td>
+            <td class=table_style::td data-label=tr(TextKey::GraphicsElementType)>
+                <span class=style::kind>{kind}</span>
+            </td>
+            <td class=table_style::td data-label=tr(TextKey::Renderer) data-graphics-element-renderer>
+                <span class=list_style::muted>{renderer}</span>
+            </td>
+            <td class=table_style::td_actions>
+                <RowActions attr:role="group" attr:aria-description=name>
+                    <RowActionLink
+                        icon=RowIcon::Edit
+                        href=format!("/graphics-elements/{}", row.id)
+                        label=tr(TextKey::EditGraphicsElement)
+                        attr:data-graphics-element-edit="true"
+                    />
+                </RowActions>
             </td>
         </tr>
     }

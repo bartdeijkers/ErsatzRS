@@ -12,7 +12,7 @@ use crate::admin::ui::primitives::{
     dialog::DeleteDialog,
     page_header::{PageAction, PageHeader},
     row_actions::{RowActionButton, RowActionLink, RowActions, RowIcon},
-    table::{Column, PageParams, PagedTable, RowActionsRenderer},
+    table::{list_style, refresh_after_delete, Column, PageParams, PagedTable, RowActionsRenderer},
     toast::{load_or_notify, use_toast, ToastSeverity},
 };
 
@@ -24,7 +24,11 @@ const ROWS: PageSizePreference = PageSizePreference::new("ffmpeg", "/ffmpeg");
 
 #[component]
 pub fn FfmpegProfilesListPage() -> impl IntoView {
-    view! { <FfmpegProfilesListIsland initial_page_size=ROWS.initial(PAGE_SIZE, &STANDARD_SIZES)/> }
+    view! {
+        <div class=list_style::overview data-stitch-surface data-asset-list>
+            <FfmpegProfilesListIsland initial_page_size=ROWS.initial(PAGE_SIZE, &STANDARD_SIZES)/>
+        </div>
+    }
 }
 
 #[island]
@@ -56,7 +60,7 @@ fn FfmpegProfilesListIsland(initial_page_size: u32) -> impl IntoView {
 
     Effect::new(move |_| match delete_action.value().get() {
         Some(Ok(())) => {
-            rows_resource.refetch();
+            refresh_after_delete(params, rows_resource);
             count_resource.refetch();
             delete_open.set(false);
         }
@@ -73,21 +77,21 @@ fn FfmpegProfilesListIsland(initial_page_size: u32) -> impl IntoView {
     let columns: Vec<Column<FfmpegProfileListRow>> = vec![
         Column::new(tr(TextKey::Name), |p: &FfmpegProfileListRow| {
             let n = p.name.clone();
-            view! { <span>{n}</span> }.into_any()
+            view! { <span class=style::name>{n}</span> }.into_any()
         })
         .title(),
         Column::new(tr(TextKey::Resolution), |p: &FfmpegProfileListRow| {
             let r = p.resolution.clone();
-            view! { <span class=style::cell_muted>{r}</span> }.into_any()
+            view! { <span class=style::resolution>{r}</span> }.into_any()
         }),
         Column::new(tr(TextKey::VideoFormat), move |p: &FfmpegProfileListRow| {
             let v =
                 ffmpeg_profile_video_format_text(language, p.video_format, p.hardware_acceleration);
-            view! { <span class=style::cell_muted>{v}</span> }.into_any()
+            view! { <span class=list_style::muted>{v}</span> }.into_any()
         }),
         Column::new(tr(TextKey::AudioFormat), move |p: &FfmpegProfileListRow| {
             let a = ffmpeg_profile_audio_format_text(language, p.audio_format);
-            view! { <span class=style::cell_muted>{a}</span> }.into_any()
+            view! { <span class=list_style::muted>{a}</span> }.into_any()
         }),
     ];
 
@@ -95,7 +99,7 @@ fn FfmpegProfilesListIsland(initial_page_size: u32) -> impl IntoView {
         let id = p.id;
         let p_clone = p.clone();
         view! {
-            <RowActions>
+            <RowActions attr:role="group" attr:aria-description=p.name.clone()>
                 <RowActionLink
                     icon=RowIcon::Edit
                     href=format!("/ffmpeg/{id}")
@@ -118,7 +122,7 @@ fn FfmpegProfilesListIsland(initial_page_size: u32) -> impl IntoView {
         Signal::derive(move || delete_target.get().map_or_default(|p| p.name.clone()));
 
     view! {
-        <div class=style::page>
+        <div class=list_style::panel>
             <PageHeader title=tr(TextKey::FfmpegProfiles)>
                 <PageAction href="/ffmpeg/add" label=tr(TextKey::AddProfile)/>
             </PageHeader>
@@ -135,6 +139,7 @@ fn FfmpegProfilesListIsland(initial_page_size: u32) -> impl IntoView {
             <DeleteDialog
                 dialog_id="ffmpeg-profile-delete-dialog"
                 open=delete_open
+                focus_cancel=true
                 entity_name=delete_name
                 on_confirm=Callback::new(move |confirmed: bool| {
                     if confirmed {

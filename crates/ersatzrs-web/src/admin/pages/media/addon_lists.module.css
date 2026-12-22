@@ -1,3 +1,193 @@
+/* The overview shares the asset table, but keeps native sort and action forms. */
+.list-overview {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.warning-filter {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-height: 2.75rem;
+    max-width: 100%;
+    margin-bottom: 0.75rem;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--color-text-primary);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+
+.warning-filter::before {
+    content: "";
+    box-sizing: border-box;
+    flex: 0 0 2.75rem;
+    height: 1.5rem;
+    border: 1px solid var(--color-muted);
+    border-radius: 2rem;
+    background: radial-gradient(circle at 0.7rem, var(--color-muted) 0.5rem, transparent 0.55rem) var(--raised);
+}
+
+.warning-filter[aria-checked="true"]::before {
+    border-color: var(--color-primary);
+    background: radial-gradient(circle at calc(100% - 0.7rem), var(--color-on-primary) 0.5rem, transparent 0.55rem) var(--color-primary);
+}
+
+@media (forced-colors: active) {
+    .warning-filter[aria-checked="true"]::before {
+        content: "✓";
+        text-align: center;
+    }
+}
+
+.list-overview .row-title,
+.list-overview .row-note {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-width: none;
+    color: var(--color-text-primary);
+    overflow: visible;
+}
+
+.list-overview .row-note,
+.source-id {
+    color: var(--color-muted);
+    font-size: 0.8125rem;
+    line-height: 1.45;
+}
+
+.source-id {
+    font-family: var(--mono);
+}
+
+.list-status {
+    display: inline-block;
+    justify-self: start;
+    border-radius: 0.375rem;
+    padding: 0.2rem 0.5rem;
+    background: var(--raised);
+    color: var(--color-text-primary);
+    font-size: 0.8125rem;
+    font-weight: 600;
+}
+
+.list-status[data-warning="true"] {
+    color: var(--color-warning);
+    background: var(--color-warning-20);
+}
+
+.list-overview .row-actions .icon-button {
+    background: var(--color-appbar);
+    color: var(--color-muted);
+    border-radius: var(--radius);
+}
+
+.list-overview .row-actions .icon-button:hover,
+.list-overview .row-title {
+    min-height: 1.5rem;
+}
+
+.list-overview .row-title:hover {
+    color: var(--color-primary);
+}
+
+.list-overview .row-actions .icon-button[popovertarget] {
+    color: var(--color-error);
+}
+
+.delete-review {
+    display: none;
+    box-sizing: border-box;
+    width: min(28rem, 100vw - 2rem);
+    max-height: calc(100dvh - 2rem);
+    padding: 1.5rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    background: var(--color-surface);
+    color: var(--color-text-primary);
+    text-align: start;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.delete-review:popover-open {
+    display: block;
+}
+
+.delete-review::backdrop {
+    background: rgb(0 0 0 / 60%);
+}
+
+.delete-review form {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+}
+
+.list-overview :is(button, a):focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+}
+
+.list-overview .js-only > [data-pagination] {
+    width: 100%;
+}
+
+@container (width > 48rem) {
+    .list-overview th:first-child { width: 24%; }
+    .list-overview th:nth-child(2) { width: 31%; }
+    .list-overview th:nth-child(4) { min-width: 7rem; }
+}
+
+[data-addon-lists] .disk-warning-settings {
+    border-color: var(--color-table-line);
+}
+
+[data-addon-lists] .disk-warning-form p { color: var(--color-muted); }
+[data-addon-lists] .disk-warning-form button { text-transform: none; box-shadow: none; }
+
+@container (max-width: 48rem) {
+    /* Keep both sort buttons reachable above the stacked cards. */
+    .list-overview thead {
+        display: block;
+    }
+
+    .list-overview thead tr {
+        display: flex;
+        flex-wrap: wrap;
+        padding-inline: 0.75rem;
+        gap: 1rem;
+    }
+
+    .list-overview thead th[aria-sort] {
+        display: block;
+        height: auto;
+        padding: 0;
+        border: 0;
+    }
+
+    .list-overview thead th:not([aria-sort]) {
+        display: none;
+    }
+
+    .list-overview .row-actions {
+        flex-wrap: wrap;
+        justify-content: flex-start;
+    }
+
+    .list-overview .icon-button {
+        width: 2.75rem;
+        height: 2.75rem;
+    }
+
+    .list-overview .row-actions .icon-button[popovertarget] {
+        margin-inline-start: auto;
+    }
+}
+
 .page {
     --addon-muted: rgb(255 255 255 / 72%);
     --addon-warning: #ffc857;
@@ -341,18 +531,6 @@
     line-height: 1.35;
 }
 
-.list-heading {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    margin-bottom: 0.5rem;
-}
-
-.list-heading .page-title {
-    margin: 0;
-}
-
 .empty-state {
     justify-items: center;
     gap: 1rem;
@@ -363,13 +541,6 @@
 
 .empty-state p {
     margin: 0;
-}
-
-.divider {
-    height: 1px;
-    margin-bottom: 1.5rem;
-    background-color: var(--color-border);
-    opacity: 0.75;
 }
 
 .import-shell {
@@ -773,19 +944,11 @@
     font-size: 0.875rem;
 }
 
-.table-wrap {
-    overflow-x: auto;
-}
-
 table {
     width: 100%;
     border-collapse: collapse;
     color: var(--color-text-primary);
     font-size: 0.875rem;
-}
-
-col.actions-col {
-    width: 240px;
 }
 
 th {
@@ -2388,11 +2551,6 @@ tbody tr:hover {
     .publication-activity-event {
         grid-template-columns: minmax(0, 1fr);
         gap: 0.25rem;
-    }
-
-    .list-heading {
-        align-items: stretch;
-        flex-direction: column;
     }
 
     .general-metadata-panel {

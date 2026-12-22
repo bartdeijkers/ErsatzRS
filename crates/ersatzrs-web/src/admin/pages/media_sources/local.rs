@@ -13,10 +13,11 @@ use crate::admin::server_fns::media_sources::{
 };
 use crate::admin::ui::primitives::{
     dialog::DeleteDialog,
+    icon::{icon_style, IconName},
     page_header::{PageAction, PageHeader},
     resource_state::{admin_loading_resource_view, admin_result_view},
     row_actions::{RowActionButton, RowActionLink, RowActions, RowIcon},
-    table::{Column, PageParams, PagedTable, RowActionsRenderer},
+    table::{list_style, Column, PageParams, PagedTable, RowActionsRenderer},
     toast::{load_or_notify, use_toast, ToastSeverity},
 };
 
@@ -59,9 +60,9 @@ fn merge_local_sources(
 /// Row actions for add-on owned rows: the primary action opens the owning
 /// add-on instead of the library editor, and deleting stays disabled because
 /// the add-on — not the operator — manages the registration.
-fn addon_row_actions(href: String, label: &'static str) -> AnyView {
+fn addon_row_actions(name: String, href: String, label: &'static str) -> AnyView {
     view! {
-        <RowActions>
+        <RowActions attr:role="group" attr:aria-description=name>
             <RowActionLink icon=RowIcon::Edit href=href label=label/>
             <RowActionButton
                 icon=RowIcon::Delete
@@ -79,11 +80,17 @@ const ROWS: PageSizePreference = PageSizePreference::new("local", "/media/source
 
 #[component]
 pub fn LocalLibrariesPage() -> impl IntoView {
-    view! { <LocalLibrariesIsland initial_page_size=ROWS.initial(50, &STANDARD_SIZES)/> }
+    view! {
+        <div class=list_style::overview data-stitch-surface data-asset-list data-local-libraries>
+            <LocalLibrariesIsland initial_page_size=ROWS.initial(50, &STANDARD_SIZES)/>
+        </div>
+    }
 }
 
 #[island]
 fn LocalLibrariesIsland(initial_page_size: u32) -> impl IntoView {
+    #[cfg(target_arch = "wasm32")]
+    crate::admin::i18n::provide_i18n_context();
     let load_toast = use_toast();
     let libraries: LocalResource<Vec<LocalLibraryRow>> = LocalResource::new(move || async move {
         load_or_notify(list_local_libraries().await, load_toast)
@@ -116,6 +123,14 @@ fn LocalLibrariesIsland(initial_page_size: u32) -> impl IntoView {
 
     Effect::new(move |_| match delete_action.value().get() {
         Some(Ok(())) => {
+            // The pager slices the combined library and add-on rows locally.
+            if params.get_untracked().page > 0
+                && page_rows
+                    .get_untracked()
+                    .is_some_and(|page| page.len() == 1)
+            {
+                params.update(|current| current.page -= 1);
+            }
             libraries.refetch();
             delete_open.set(false);
         }
@@ -135,13 +150,13 @@ fn LocalLibrariesIsland(initial_page_size: u32) -> impl IntoView {
         Column::new(tr(TextKey::Name), |r: &LocalSourceRow| match r {
             LocalSourceRow::Library(row) => {
                 let name = row.name.clone();
-                view! { <span>{name}</span> }.into_any()
+                view! { <strong>{name}</strong> }.into_any()
             }
             LocalSourceRow::AddonStorage(row) => {
                 let name = row.name.clone();
                 let root_path = row.root_path.clone();
                 view! {
-                    <span data-testid="managed-addon-media-source" title=root_path>{name}</span>
+                    <strong data-testid="managed-addon-media-source" title=root_path>{name}</strong>
                 }
                 .into_any()
             }
@@ -152,7 +167,7 @@ fn LocalLibrariesIsland(initial_page_size: u32) -> impl IntoView {
                 LocalSourceRow::Library(row) => media_kind_label(i64::from(row.media_kind)),
                 LocalSourceRow::AddonStorage(_) => tr(TextKey::Addon).to_owned(),
             };
-            view! { <span class=style::cell_muted>{label}</span> }.into_any()
+            view! { <span class=list_style::muted>{label}</span> }.into_any()
         }),
         Column::new(tr(TextKey::Paths), |r: &LocalSourceRow| {
             let n = match r {
@@ -160,16 +175,24 @@ fn LocalLibrariesIsland(initial_page_size: u32) -> impl IntoView {
                 // The add-on owns exactly one storage root.
                 LocalSourceRow::AddonStorage(_) => 1,
             };
-            view! { <span class=style::cell_muted>{n}</span> }.into_any()
+            view! {
+                <span class=list_style::path_count>
+                    <span style=icon_style(IconName::Folder, "1rem") aria-hidden="true"/>
+                    {n}
+                </span>
+            }
+            .into_any()
         }),
     ];
 
     let row_actions: RowActionsRenderer<LocalSourceRow> = Box::new(move |r| match r {
         LocalSourceRow::AddonStorage(row) => addon_row_actions(
+            row.name.clone(),
             format!("/settings/addons/{}", row.addon_id),
             tr(TextKey::Edit),
         ),
         LocalSourceRow::Library(row) if row.managed_by_addon => addon_row_actions(
+            row.name.clone(),
             "/media/addon-lists".to_owned(),
             tr(TextKey::AddonMediaLists),
         ),
@@ -177,7 +200,7 @@ fn LocalLibrariesIsland(initial_page_size: u32) -> impl IntoView {
             let id = row.id;
             let r_clone = row.clone();
             view! {
-                <RowActions>
+                <RowActions attr:role="group" attr:aria-description=row.name.clone()>
                     <RowActionLink
                         icon=RowIcon::Edit
                         href=format!("/media/sources/local/{id}/edit")
@@ -198,7 +221,7 @@ fn LocalLibrariesIsland(initial_page_size: u32) -> impl IntoView {
     });
 
     view! {
-        <div class=style::page>
+        <div class=list_style::panel>
             <PageHeader title=tr(TextKey::LocalLibraries)>
                 <PageAction href="/media/sources/local/add" label=tr(TextKey::AddLibrary)/>
             </PageHeader>
@@ -215,6 +238,8 @@ fn LocalLibrariesIsland(initial_page_size: u32) -> impl IntoView {
             // DeleteDialog is always rendered; visibility is controlled via `open`.
             <DeleteDialog
                 dialog_id="local-source-delete-dialog"
+                focus_cancel=true
+                consequence=tr(TextKey::LibraryRemovalHelp)
                 open=delete_open
                 entity_name=Signal::derive(move || {
                     delete_target.get().map_or_default(|r| r.name.clone())

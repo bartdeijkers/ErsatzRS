@@ -139,7 +139,6 @@ for (const javaScriptEnabled of [true, false]) {
       testInfo.annotations.push({ type: 'browser-version', description: browser.version() });
       const fixture = new TeletextChannelFixture(databasePath!, { authoredPages: true });
       fixture.setAuthoringPolicy();
-      const safe = fixture.safetySnapshot();
       const context = await browser.newContext({ baseURL, javaScriptEnabled, viewport: { width: 1280, height: 900 } });
       const pages = [await context.newPage(), await context.newPage()];
       const errors: string[] = [];
@@ -151,6 +150,9 @@ for (const javaScriptEnabled of [true, false]) {
         await pages[0].request.post('/admin-api/settings/ui/save', {
           form: { language: 'en-us', is_dark_mode: String(dark) }, maxRedirects: 0,
         });
+        // The first settings save initializes the date and time formats on
+        // a fresh host. Keep both keys in the snapshot throughout authoring.
+        const safe = fixture.safetySnapshot();
         await pages[0].goto(`/channels/${fixture.channels[0]}/teletext?advanced=1`);
         await ready(pages[0], javaScriptEnabled);
         const day = await createProfile(pages[0], fixture, 'day', javaScriptEnabled);

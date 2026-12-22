@@ -2,9 +2,9 @@ use leptos::prelude::*;
 use leptos_router::hooks::use_params_map;
 
 use crate::admin::i18n::{
-    delete_failed, media_kind_label, media_source_error_message, no_media_source_configured,
-    provider_connection_title, provider_libraries_title, provider_path_label,
-    provider_path_replacements_title, save_failed, tr, TextKey,
+    delete_failed, media_kind_label, media_source_error_message, provider_connection_title,
+    provider_libraries_title, provider_path_label, provider_path_replacements_title, save_failed,
+    tr, TextKey,
 };
 use crate::admin::server_fns::media_sources::{
     delete_jellyfin_source, get_jellyfin_connection, list_jellyfin_libraries, list_jellyfin_paths,
@@ -12,12 +12,14 @@ use crate::admin::server_fns::media_sources::{
     save_jellyfin_paths, ConnectionForm, LibraryPrefRow, PathReplacementRow, RemoteSourceRow,
 };
 use crate::admin::ui::primitives::dialog::DeleteDialog;
+use crate::admin::ui::primitives::icon::{icon_style, IconName};
+use crate::admin::ui::primitives::page_header::PageHeader;
 use crate::admin::ui::primitives::resource_state::{
     admin_loading_resource_view, admin_result_view,
 };
-use crate::admin::ui::primitives::toast::{
-    load_failed_message, load_or_notify, use_toast, ToastSeverity,
-};
+use crate::admin::ui::primitives::row_actions::{RowActionButton, RowActionLink, RowIcon};
+use crate::admin::ui::primitives::table::{list_style, style as table_style, CompleteTable};
+use crate::admin::ui::primitives::toast::{load_failed_message, use_toast, ToastSeverity};
 
 // `shared.module.css` is shared across the media-source pages (emby, jellyfin,
 // local, plex); not every class is used by this particular page.
@@ -27,6 +29,8 @@ mod style_mod {
     pub use s::*;
 }
 use style_mod as style;
+
+stylance::import_crate_style!(source, "src/admin/pages/media_sources/jellyfin.module.css");
 
 #[cfg(target_arch = "wasm32")]
 fn set_browser_location(path: &str) {
@@ -45,27 +49,33 @@ pub fn JellyfinSourcesPage() -> impl IntoView {
     let initial = Resource::new_blocking(|| (), |()| list_jellyfin_sources());
 
     view! {
-        <Suspense fallback=admin_loading_resource_view>
-            {move || {
-                initial.get().map(|result| admin_result_view(result, |initial_rows| {
-                    view! { <JellyfinSourcesIsland initial_rows=initial_rows/> }.into_any()
-                }))
-            }}
-        </Suspense>
+        <div class=list_style::overview data-stitch-surface data-asset-list>
+            <Suspense fallback=admin_loading_resource_view>
+                {move || {
+                    initial.get().map(|result| admin_result_view(result, |initial_rows| {
+                        view! { <JellyfinSourcesIsland initial_rows=initial_rows/> }.into_any()
+                    }))
+                }}
+            </Suspense>
+        </div>
     }
 }
 
 #[island]
 fn JellyfinSourcesIsland(initial_rows: Vec<RemoteSourceRow>) -> impl IntoView {
+    #[cfg(target_arch = "wasm32")]
+    crate::admin::i18n::provide_i18n_context();
     let current_rows = RwSignal::new(initial_rows);
     let load_toast = use_toast();
-    let rows: LocalResource<Vec<RemoteSourceRow>> = LocalResource::new(move || async move {
-        load_or_notify(list_jellyfin_sources().await, load_toast)
-    });
-    Effect::new(move |_| {
-        if let Some(next_rows) = rows.get() {
-            current_rows.set(next_rows);
+    let load_error = RwSignal::new(String::new());
+    let rows = LocalResource::new(list_jellyfin_sources);
+    Effect::new(move |_| match rows.get() {
+        Some(Ok(next)) => {
+            current_rows.set(next);
+            load_error.set(String::new());
         }
+        Some(Err(error)) => load_error.set(load_failed_message(error)),
+        None => {}
     });
 
     let delete_action = Action::new(|id: &i64| delete_jellyfin_source(*id));
@@ -90,71 +100,67 @@ fn JellyfinSourcesIsland(initial_rows: Vec<RemoteSourceRow>) -> impl IntoView {
     });
 
     view! {
-        <div class=style::page>
-            <div class=style::toolbar>
-                <h1 class=style::page_title>"Jellyfin"</h1>
-                <div class=style::toolbar_actions>
-                    <a href="/media/sources/jellyfin/edit" class=style::btn_primary>
+        <div class=list_style::panel>
+            <div class=source::heading>
+                <PageHeader title="Jellyfin"/>
+                <section class=source::connection data-jellyfin-connection
+                    data-empty=move || current_rows.with(Vec::is_empty).then_some("")>
+                    <div style:display=move || if current_rows.with(Vec::is_empty) { "" } else { "none" }>
+                        <h2>{tr(TextKey::JellyfinEmptyTitle)}</h2>
+                        <p>{tr(TextKey::JellyfinSetupHelp)}</p>
+                    </div>
+                    <a class=list_style::primary href="/media/sources/jellyfin/edit">
+                        <span style=icon_style(IconName::Settings, "1.125rem") aria-hidden="true"/>
                         {tr(TextKey::ConfigureConnection)}
                     </a>
+                </section>
+            </div>
+            <div class=list_style::warning role="alert"
+                style:display=move || if load_error.get().is_empty() { "none" } else { "" }>
+                <span>{move || load_error.get()}</span>
+                <button type="button" on:click=move |_| {
+                    load_error.set(String::new());
+                    rows.refetch();
+                }>{tr(TextKey::Retry)}</button>
+            </div>
+
+            <div class=table_style::wrapper
+                style:display=move || if current_rows.with(Vec::is_empty) { "none" } else { "" }>
+                <div class=table_style::scroll>
+                    <CompleteTable headers=vec![TextKey::Name, TextKey::Address] attr:data-jellyfin-table="">
+                        {move || current_rows.get().into_iter().map(|row| {
+                            let id = row.id;
+                            let name = row.name.clone();
+                            view! {
+                                <tr class=table_style::tr>
+                                    <td class=table_style::td_title><strong>{name.clone()}</strong></td>
+                                    <td class=table_style::td data-label=tr(TextKey::Address)>
+                                        <span class=source::address>{row.address.clone()}</span>
+                                    </td>
+                                    <td class=table_style::td_actions>
+                                        <div class=source::actions role="group" aria-description=name>
+                                            <a href=format!("/media/sources/jellyfin/{id}/libraries")>{tr(TextKey::Libraries)}</a>
+                                            <a href=format!("/media/sources/jellyfin/{id}/paths")>{tr(TextKey::Paths)}</a>
+                                            <RowActionLink icon=RowIcon::Edit href="/media/sources/jellyfin/edit" label=tr(TextKey::Edit)/>
+                                            <RowActionButton icon=RowIcon::Delete label=tr(TextKey::Delete)
+                                                on_click=Callback::new(move |()| {
+                                                    delete_target.set(Some(row.clone()));
+                                                    delete_open.set(true);
+                                                })
+                                            />
+                                        </div>
+                                    </td>
+                                </tr>
+                            }
+                        }).collect_view()}
+                    </CompleteTable>
                 </div>
             </div>
 
-            <Suspense fallback=|| view! { <p class=style::cell_muted>{tr(TextKey::Loading)}</p> }>
-                {move || {
-                    let list = current_rows.get();
-                    let show_sources = !list.is_empty();
-                    view! {
-                        <p
-                            class=style::cell_muted
-                            style:display=move || if show_sources { "none" } else { "" }
-                        >
-                            {no_media_source_configured("Jellyfin")}
-                        </p>
-                        <table
-                            style:display=move || if show_sources { "" } else { "none" }
-                            style="width:100%;border-collapse:collapse"
-                        >
-                            <thead>
-                                <tr>
-                                    <th style="text-align:left;padding:0.5rem;font-weight:600;font-size:0.875rem">{tr(TextKey::Name)}</th>
-                                    <th style="text-align:left;padding:0.5rem;font-weight:600;font-size:0.875rem">{tr(TextKey::Address)}</th>
-                                    <th/>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {list.into_iter().map(|r| {
-                                    let id = r.id;
-                                    let r_clone = r.clone();
-                                    view! {
-                                        <tr>
-                                            <td style="padding:0.5rem;font-size:0.875rem">{r.name.clone()}</td>
-                                            <td style="padding:0.5rem;font-size:0.875rem" class=style::cell_muted>{r.address.clone()}</td>
-                                            <td style="padding:0.5rem;text-align:right">
-                                                <div class=style::row_actions>
-                                                    <a href=format!("/media/sources/jellyfin/{id}/libraries") class=style::row_btn>{tr(TextKey::Libraries)}</a>
-                                                    <a href=format!("/media/sources/jellyfin/{id}/paths") class=style::row_btn>{tr(TextKey::Paths)}</a>
-                                                    <a href="/media/sources/jellyfin/edit" class=style::row_btn>{tr(TextKey::Edit)}</a>
-                                                    <button
-                                                        class=style::row_btn_del
-                                                        on:click=move |_| {
-                                                            delete_target.set(Some(r_clone.clone()));
-                                                            delete_open.set(true);
-                                                        }
-                                                    >{tr(TextKey::Delete)}</button>
-                                                </div>
-                                            </td>
-                                        </tr>
-                                    }
-                                }).collect::<Vec<_>>()}
-                            </tbody>
-                        </table>
-                    }
-                }}
-            </Suspense>
-
             <DeleteDialog
                 dialog_id="jellyfin-source-delete-dialog"
+                focus_cancel=true
+                consequence=tr(TextKey::JellyfinRemovalHelp)
                 open=delete_open
                 entity_name=Signal::derive(move || {
                     delete_target.get().map_or_default(|r| r.name.clone())

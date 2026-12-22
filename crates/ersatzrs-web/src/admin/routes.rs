@@ -113,7 +113,7 @@ pub fn AdminRoutes() -> impl IntoView {
             .into_view()
         }>
             <Route path=StaticSegment("") view=HomePage ssr=SsrMode::InOrder/>
-            <Route path=StaticSegment("dev/components") view=ComponentsPage/>
+            <Route path=(StaticSegment("dev"), StaticSegment("components")) view=ComponentsPage/>
             <Route path=StaticSegment("epg") view=EpgPreviewPage/>
             <Route path=(StaticSegment("collections"), StaticSegment("jukebox")) view=JukeboxCollectionsPage ssr=SsrMode::InOrder/>
             <Route path=(StaticSegment("channels"), ParamSegment("id"), StaticSegment("jukebox")) view=ChannelJukeboxPage ssr=SsrMode::InOrder/>

@@ -12,7 +12,7 @@ stylance::import_crate_style!(style, "src/admin/pages/channels/guide.module.css"
 const BASE_PIXELS_PER_MINUTE: i64 = 6;
 const DEFAULT_VIEWPORT_MINUTES: i64 = 3 * 60;
 const DEFAULT_ZOOM_PERCENT: i64 = 100;
-const CHANNEL_COLUMN_PIXELS: i64 = 352;
+const ZOOM_STEP: i64 = 10;
 
 #[derive(Clone, Debug, Default)]
 pub struct GuideChannel {
@@ -36,60 +36,63 @@ pub struct GuideSnapshot {
 #[allow(clippy::too_many_lines)]
 pub fn EpgGuideGrid(snapshot: RwSignal<GuideSnapshot>) -> impl IntoView {
     let scroll_ref = NodeRef::<html::Div>::new();
-    let visible_start_minutes = RwSignal::new(0_i64);
     let zoom_percent = RwSignal::new(DEFAULT_ZOOM_PERCENT);
     let positioned = RwSignal::new(false);
-
+    let move_now = move || {
+        scroll_to_now(scroll_ref, snapshot, zoom_percent.get_untracked());
+    };
     Effect::new(move |_| {
-        let default = snapshot.with(default_visible_start_minutes);
         if !positioned.get() && snapshot.with(|data| !data.window_start.is_empty()) {
             positioned.set(true);
-            visible_start_minutes.set(default);
-            scroll_to_minutes(scroll_ref, default, zoom_percent.get_untracked());
+            move_now();
         }
     });
-
     let move_viewport = move |delta: i64| {
-        let max = snapshot.with(max_visible_start_minutes);
-        let next = (visible_start_minutes.get_untracked() + delta).clamp(0, max);
-        visible_start_minutes.set(next);
-        scroll_to_minutes(scroll_ref, next, zoom_percent.get_untracked());
+        step_timeline(scroll_ref, delta, zoom_percent.get_untracked());
     };
-    let move_now = move || {
-        let next = snapshot.with(default_visible_start_minutes);
-        visible_start_minutes.set(next);
-        scroll_to_minutes(scroll_ref, next, zoom_percent.get_untracked());
+    let zoom_by = move |delta: i64| {
+        let next = (zoom_percent.get_untracked() + delta).clamp(50, 200);
+        update_zoom(scroll_ref, zoom_percent, next);
     };
+    let hour = tr(TextKey::EpgHourUnit);
 
     view! {
         <section class=style::guide data-epg-grid>
             <div class=style::controls>
-                <span class=style::visible_label>{tr(TextKey::EpgZoom)}</span>
-                <input
-                    class=style::scrubber
-                    type="range"
-                    min="50"
-                    max="200"
-                    step="10"
-                    prop:value=move || zoom_percent.get()
-                    aria-label=tr(TextKey::EpgZoom)
-                    on:input=move |event| {
-                        if let Ok(value) = event_target_value(&event).parse::<i64>() {
-                            update_zoom(scroll_ref, zoom_percent, value.clamp(50, 200));
+                <div class=style::zoom_controls>
+                    <span class=style::visible_label>{tr(TextKey::EpgZoom)}</span>
+                    <button type="button" aria-label=tr(TextKey::EpgZoomOut)
+                        disabled=move || { zoom_percent.get() <= 50 }
+                        on:click=move |_| zoom_by(-ZOOM_STEP)>"−"</button>
+                    <input
+                        class=style::scrubber
+                        type="range"
+                        min="50"
+                        max="200"
+                        step=ZOOM_STEP
+                        prop:value=move || zoom_percent.get()
+                        aria-label=tr(TextKey::EpgZoom)
+                        on:input=move |event| {
+                            if let Ok(value) = event_target_value(&event).parse::<i64>() {
+                                update_zoom(scroll_ref, zoom_percent, value.clamp(50, 200));
+                            }
                         }
-                    }
-                />
-                <span class=style::visible_time data-zoom-value>
-                    {move || format!("{}%", zoom_percent.get())}
-                </span>
+                    />
+                    <span class=style::visible_time data-zoom-value>
+                        {move || format!("{}%", zoom_percent.get())}
+                    </span>
+                    <button type="button" aria-label=tr(TextKey::EpgZoomIn)
+                        disabled=move || { zoom_percent.get() >= 200 }
+                        on:click=move |_| zoom_by(ZOOM_STEP)>"+"</button>
+                </div>
                 <div class=style::step_controls>
-                    <button type="button" on:click=move |_| move_viewport(-120)>"-2h"</button>
-                    <button type="button" on:click=move |_| move_viewport(-60)>"-1h"</button>
+                    <button type="button" on:click=move |_| move_viewport(-120)>{format!("-2{hour}")}</button>
+                    <button type="button" on:click=move |_| move_viewport(-60)>{format!("-1{hour}")}</button>
                     <button class=style::now_button type="button" on:click=move |_| move_now()>
                         {tr(TextKey::EpgNow)}
                     </button>
-                    <button type="button" on:click=move |_| move_viewport(120)>"+2h"</button>
-                    <button type="button" on:click=move |_| move_viewport(240)>"+4h"</button>
+                    <button type="button" on:click=move |_| move_viewport(120)>{format!("+2{hour}")}</button>
+                    <button type="button" on:click=move |_| move_viewport(240)>{format!("+4{hour}")}</button>
                 </div>
             </div>
 
@@ -99,34 +102,20 @@ pub fn EpgGuideGrid(snapshot: RwSignal<GuideSnapshot>) -> impl IntoView {
                 role="grid"
                 tabindex="0"
                 aria-label=tr(TextKey::ProgrammeGuide)
-                on:scroll=move |_| {
-                    update_visible_start(
-                        scroll_ref,
-                        visible_start_minutes,
-                        snapshot,
-                        zoom_percent.get_untracked(),
-                    );
-                }
                 on:keydown=move |event| {
                     match event.key().as_str() {
                         "ArrowLeft" => move_viewport(-15),
                         "ArrowRight" => move_viewport(15),
                         "PageUp" => move_viewport(-DEFAULT_VIEWPORT_MINUTES),
                         "PageDown" => move_viewport(DEFAULT_VIEWPORT_MINUTES),
-                        "Home" => move_viewport(-i64::MAX),
-                        "End" => move_viewport(i64::MAX),
-                        _ => {}
+                        "Home" => move_viewport(-snapshot.with(window_minutes)),
+                        "End" => move_viewport(snapshot.with(window_minutes)),
+                        _ => return,
                     }
+                    event.prevent_default();
                 }
             >
-                <div
-                    class=style::track
-                    style=move || format!(
-                        "width:{}px",
-                        CHANNEL_COLUMN_PIXELS
-                            + scaled_minutes(snapshot.with(window_minutes), zoom_percent.get())
-                    )
-                >
+                <div class=style::track>
                     <div class=style::ruler role="row">
                         <div class=style::corner role="columnheader">{tr(TextKey::Channels)}</div>
                         <div
@@ -147,7 +136,7 @@ pub fn EpgGuideGrid(snapshot: RwSignal<GuideSnapshot>) -> impl IntoView {
                                 }
                             }).collect_view()}
                             <span
-                                class=style::now_line
+                                class=style::now_line data-epg-now-line
                                 style=move || format!(
                                     "left:{}px",
                                     snapshot.with(|data| {
@@ -162,28 +151,33 @@ pub fn EpgGuideGrid(snapshot: RwSignal<GuideSnapshot>) -> impl IntoView {
                     <div
                         class=style::empty
                         style:display=move || {
-                            if snapshot.with(|data| data.channels.is_empty()) { "" } else { "none" }
+                            if snapshot.with(|data| !data.generated_at.is_empty() && data.channels.is_empty()) { "" } else { "none" }
                         }
                     >
                         {tr(TextKey::NoEpgChannels)}
                     </div>
 
-                    {move || snapshot.with(|data| data.channels.clone()).into_iter().enumerate().map(
-                        |(palette, channel)| {
+                    {move || snapshot.with(|data| data.channels.clone()).into_iter().map(
+                        |channel| {
                             let channel_href = format!("/channels/{}/watch", channel.id);
-                            let channel_label = format!("{} · {}", channel.number, channel.name);
-                            let programmes = channel.programmes.clone();
+                            let mut channel_label = format!("{} · {}", channel.number, channel.name);
+                            if channel.is_active {
+                                channel_label.push_str(" · ");
+                                channel_label.push_str(tr(TextKey::ContentVariantLive));
+                            }
+                            let programmes = channel.programmes;
                             view! {
                                 <div class=style::lane role="row" data-channel-id=channel.id>
                                     <a
                                         class=style::channel
                                         href=channel_href.clone()
                                         role="rowheader"
-                                        aria-label=channel_label.clone()
+                                        aria-label=channel_label.clone() title=channel_label
                                     >
-                                        <img src=channel.logo_url alt=""/>
+                                        <span class=style::number>{channel.number}</span>
+                                        <img src=(!channel.logo_url.is_empty()).then_some(channel.logo_url) alt=""/>
                                         <span class=style::channel_identity>
-                                            <strong>{channel_label.clone()}</strong>
+                                            <strong>{channel.name}</strong>
                                             <small
                                                 class=style::active
                                                 style:display={if channel.is_active { "" } else { "none" }}
@@ -219,9 +213,10 @@ pub fn EpgGuideGrid(snapshot: RwSignal<GuideSnapshot>) -> impl IntoView {
                                                     class=style::programme
                                                     href=programme_href
                                                     role="gridcell"
-                                                    data-gap=programme.is_gap
+                                                    data-gap=programme.is_gap.to_string()
                                                     data-filler-kind=programme.filler_kind
-                                                    data-palette=palette % 6
+                                                    data-current=programme.is_current.to_string()
+                                                    aria-current=programme.is_current.then_some("time")
                                                     style=move || {
                                                         let geometry = snapshot.with(|data| {
                                                             geometry_programme.with_value(|programme| {
@@ -233,13 +228,15 @@ pub fn EpgGuideGrid(snapshot: RwSignal<GuideSnapshot>) -> impl IntoView {
                                                             })
                                                         });
                                                         format!(
-                                                            "left:{}px;width:{}px",
+                                                            "left:{}px;width:{}px;display:{}",
                                                             geometry.0,
-                                                            geometry.1
+                                                            geometry.1,
+                                                            if geometry.1 == 0 { "none" } else { "grid" }
                                                         )
                                                     }
                                                     title=format!("{title} · {time}")
                                                 >
+                                                    <span class=style::details>
                                                     <span
                                                         class=style::filler_label
                                                         style:display=move || {
@@ -263,6 +260,7 @@ pub fn EpgGuideGrid(snapshot: RwSignal<GuideSnapshot>) -> impl IntoView {
                                                     </span>
                                                     <strong>{title.clone()}</strong>
                                                     <small>{time.clone()}</small>
+                                                    </span>
                                                 </a>
                                             }
                                         }).collect_view()}
@@ -287,7 +285,9 @@ pub fn EpgGuideGrid(snapshot: RwSignal<GuideSnapshot>) -> impl IntoView {
     }
 }
 
-fn parse_time(value: &str) -> Option<ersatzrs_time::DateTime<ersatzrs_time::FixedOffset>> {
+pub(super) fn parse_time(
+    value: &str,
+) -> Option<ersatzrs_time::DateTime<ersatzrs_time::FixedOffset>> {
     ersatzrs_time::DateTime::parse_from_rfc3339(value).ok()
 }
 
@@ -301,10 +301,12 @@ fn window_minutes(snapshot: &GuideSnapshot) -> i64 {
     (finish - start).num_minutes().max(DEFAULT_VIEWPORT_MINUTES)
 }
 
+#[cfg(any(target_arch = "wasm32", test))]
 fn max_visible_start_minutes(snapshot: &GuideSnapshot) -> i64 {
     window_minutes(snapshot).saturating_sub(DEFAULT_VIEWPORT_MINUTES)
 }
 
+#[cfg(any(target_arch = "wasm32", test))]
 fn default_visible_start_minutes(snapshot: &GuideSnapshot) -> i64 {
     let (Some(start), Some(now)) = (
         parse_time(&snapshot.window_start),
@@ -355,7 +357,11 @@ where
         .step_by(60)
         .map(|minute| {
             (
-                scaled_minutes(minute, zoom_percent),
+                scaled_duration(
+                    ersatzrs_time::Duration::minutes(minute)
+                        - ersatzrs_time::Duration::seconds(i64::from(start.time().second())),
+                    zoom_percent,
+                ),
                 (start + ersatzrs_time::Duration::minutes(minute))
                     .with_timezone(timezone)
                     .format("%H:%M")
@@ -372,7 +378,7 @@ fn now_line_left_pixels(snapshot: &GuideSnapshot, zoom_percent: i64) -> i64 {
     ) else {
         return 0;
     };
-    scaled_minutes((now - start).num_minutes().max(0), zoom_percent)
+    scaled_duration(now - start, zoom_percent)
 }
 
 fn programme_geometry(
@@ -390,15 +396,17 @@ fn programme_geometry(
     };
     let clipped_start = start.max(window_start);
     let clipped_finish = finish.min(window_finish);
-    let left = scaled_minutes(
-        (clipped_start - window_start).num_minutes().max(0),
-        zoom_percent,
-    );
-    let width = (clipped_finish - clipped_start).num_seconds().max(20)
-        * BASE_PIXELS_PER_MINUTE
-        * zoom_percent
-        / 6_000;
-    (left, width.max(1))
+    if clipped_finish <= clipped_start {
+        return (0, 0);
+    }
+    // Project both boundaries independently so adjacent short items share an edge.
+    let left = scaled_duration(clipped_start - window_start, zoom_percent);
+    let right = scaled_duration(clipped_finish - window_start, zoom_percent);
+    (left, (right - left).max(1))
+}
+
+fn scaled_duration(duration: ersatzrs_time::Duration, zoom_percent: i64) -> i64 {
+    duration.num_milliseconds().max(0) * BASE_PIXELS_PER_MINUTE * zoom_percent / 6_000_000
 }
 
 const fn pixels_per_minute(zoom_percent: i64) -> i64 {
@@ -422,23 +430,46 @@ const fn filler_label(kind: i32) -> &'static str {
     }
 }
 
-fn scroll_to_minutes(node_ref: NodeRef<html::Div>, minutes: i64, zoom_percent: i64) {
+#[cfg(target_arch = "wasm32")]
+fn timeline_width(element: &web_sys::HtmlDivElement) -> i64 {
+    let labels = element
+        .query_selector("[role=columnheader]")
+        .ok()
+        .flatten()
+        .map_or(0, |column| column.client_width());
+    i64::from((element.client_width() - labels).max(0))
+}
+
+fn scroll_to_now(node_ref: NodeRef<html::Div>, snapshot: RwSignal<GuideSnapshot>, zoom: i64) {
     #[cfg(target_arch = "wasm32")]
     if let Some(element) = node_ref.get() {
-        element.set_scroll_left(
-            i32::try_from(scaled_minutes(minutes, zoom_percent)).unwrap_or(i32::MAX),
-        );
+        // Keep one hour of history when it fits, and the marker in view on phones.
+        let left = snapshot.with_untracked(|data| {
+            let default = scaled_minutes(default_visible_start_minutes(data), zoom);
+            default.max(now_line_left_pixels(data, zoom) - timeline_width(&element) / 3)
+        });
+        element.set_scroll_left(i32::try_from(left).unwrap_or(i32::MAX));
     }
     #[cfg(not(target_arch = "wasm32"))]
-    let _ = (node_ref, minutes, zoom_percent);
+    let _ = (node_ref, snapshot, zoom);
+}
+
+fn step_timeline(node_ref: NodeRef<html::Div>, delta: i64, zoom: i64) {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(element) = node_ref.get() {
+        let left = i64::from(element.scroll_left()) + scaled_minutes(delta, zoom);
+        let max = i64::from(element.scroll_width() - element.client_width()).max(0);
+        element.set_scroll_left(i32::try_from(left.clamp(0, max)).unwrap_or(i32::MAX));
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = (node_ref, delta, zoom);
 }
 
 fn update_zoom(node_ref: NodeRef<html::Div>, zoom: RwSignal<i64>, next_zoom: i64) {
     #[cfg(target_arch = "wasm32")]
     if let Some(element) = node_ref.get() {
         let old_zoom = zoom.get_untracked();
-        let timeline_viewport =
-            i64::from(element.client_width()).saturating_sub(CHANNEL_COLUMN_PIXELS);
+        let timeline_viewport = timeline_width(&element);
         let next_scroll = zoomed_scroll_left(
             i64::from(element.scroll_left()),
             timeline_viewport,
@@ -479,22 +510,6 @@ fn zoomed_scroll_left(
         .max(0)
 }
 
-fn update_visible_start(
-    node_ref: NodeRef<html::Div>,
-    visible_start: RwSignal<i64>,
-    snapshot: RwSignal<GuideSnapshot>,
-    zoom_percent: i64,
-) {
-    #[cfg(target_arch = "wasm32")]
-    if let Some(element) = node_ref.get() {
-        let minutes = i64::from(element.scroll_left()).max(0) * 100
-            / (BASE_PIXELS_PER_MINUTE * zoom_percent).max(1);
-        visible_start.set(minutes.clamp(0, snapshot.with(max_visible_start_minutes)));
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    let _ = (node_ref, visible_start, snapshot, zoom_percent);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -528,6 +543,27 @@ mod tests {
             (0, 360)
         );
         assert_eq!(programme_geometry(&snapshot(), &programme, 50), (0, 180));
+    }
+
+    #[test]
+    fn adjacent_subminute_programmes_share_a_boundary_at_every_zoom() {
+        let data = snapshot();
+        let mut programme = ChannelWatchProgramme {
+            start: "2026-07-26T08:00:15Z".to_owned(),
+            finish: "2026-07-26T08:00:50Z".to_owned(),
+            ..ChannelWatchProgramme::default()
+        };
+        for zoom in (50..=200).step_by(10) {
+            let (left, width) = programme_geometry(&data, &programme, zoom);
+            let next = ChannelWatchProgramme {
+                start: programme.finish.clone(),
+                finish: "2026-07-26T08:01:40Z".to_owned(),
+                ..ChannelWatchProgramme::default()
+            };
+            assert_eq!(left + width, programme_geometry(&data, &next, zoom).0);
+        }
+        programme.finish.clone_from(&data.window_start);
+        assert_eq!(programme_geometry(&data, &programme, 100), (0, 0));
     }
 
     #[test]

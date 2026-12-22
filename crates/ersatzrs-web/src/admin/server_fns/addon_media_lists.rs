@@ -1329,22 +1329,30 @@ pub async fn list_addon_media_lists(
     sort_field: AddonMediaListAdminSortField,
     sort_direction: AddonMediaListAdminSortDirection,
 ) -> Result<(Vec<AddonMediaListRow>, u64), ServerFnError> {
-    use crate::host::state::AppState;
-
-    let state = expect_context::<AppState>();
-    list_addon_media_lists_with_state(&state, page, page_size, sort_field, sort_direction)
-        .await
-        .map_err(ServerFnError::new)
+    let (rows, total) =
+        list_addon_media_lists_with_status(page, page_size, sort_field, sort_direction, false)
+            .await?;
+    Ok((rows.into_iter().map(|entry| entry.row).collect(), total))
 }
 
-#[cfg(feature = "ssr")]
-pub async fn list_addon_media_lists_with_state(
-    state: &crate::host::state::AppState,
+/// Keep the original list endpoint and its serialized rows stable.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AddonMediaListStatusRow {
+    pub row: AddonMediaListRow,
+    pub has_warning: bool,
+}
+
+#[server(prefix = "/admin-api")]
+pub async fn list_addon_media_lists_with_status(
     page: u32,
     page_size: u32,
     sort_field: AddonMediaListAdminSortField,
     sort_direction: AddonMediaListAdminSortDirection,
-) -> ersatzrs_app::Result<(Vec<AddonMediaListRow>, u64)> {
+    warnings_only: bool,
+) -> Result<(Vec<AddonMediaListStatusRow>, u64), ServerFnError> {
+    use crate::host::state::AppState;
+
+    let state = expect_context::<AppState>();
     let (rows, total) = state
         .application
         .list_addon_media_lists(ersatzrs_app::queries::ListAddonMediaLists {
@@ -1352,32 +1360,37 @@ pub async fn list_addon_media_lists_with_state(
             page_size,
             sort_field: sort_field.into(),
             sort_direction: sort_direction.into(),
+            warnings_only,
         })
-        .await?;
+        .await
+        .map_err(ServerFnError::new)?;
     Ok((
         rows.into_iter()
-            .map(|row| AddonMediaListRow {
-                id: row.id,
-                addon_id: row.addon_id,
-                provider_id: row.provider_id,
-                source_url: row.source_url,
-                name: row.name,
-                item_count: row.item_count,
-                match_count: row.match_count,
-                refresh_cadence: row.refresh_cadence,
-                last_refresh_succeeded_at: row.last_refresh_succeeded_at,
-                next_refresh_at: row.next_refresh_at,
-                refresh_retry_at: row.refresh_retry_at,
-                generate_playlist: row.generate_playlist,
-                presentation_kind: row.presentation_kind,
-                requested_presentation_kind: row.requested_presentation_kind,
-                presentation_error: row.presentation_error,
-                review_state: row.review_state,
-                review_error: row.review_error,
-                published_revision: row.published_revision,
-                draft_revision: row.draft_revision,
-                detail_import_policy: row.detail_import_policy,
-                import_progress: row.import_progress.map(Into::into),
+            .map(|row| AddonMediaListStatusRow {
+                has_warning: ersatzrs_app::queries::addon_media_list_has_warning(&row),
+                row: AddonMediaListRow {
+                    id: row.id,
+                    addon_id: row.addon_id,
+                    provider_id: row.provider_id,
+                    source_url: row.source_url,
+                    name: row.name,
+                    item_count: row.item_count,
+                    match_count: row.match_count,
+                    refresh_cadence: row.refresh_cadence,
+                    last_refresh_succeeded_at: row.last_refresh_succeeded_at,
+                    next_refresh_at: row.next_refresh_at,
+                    refresh_retry_at: row.refresh_retry_at,
+                    generate_playlist: row.generate_playlist,
+                    presentation_kind: row.presentation_kind,
+                    requested_presentation_kind: row.requested_presentation_kind,
+                    presentation_error: row.presentation_error,
+                    review_state: row.review_state,
+                    review_error: row.review_error,
+                    published_revision: row.published_revision,
+                    draft_revision: row.draft_revision,
+                    detail_import_policy: row.detail_import_policy,
+                    import_progress: row.import_progress.map(Into::into),
+                },
             })
             .collect(),
         total,

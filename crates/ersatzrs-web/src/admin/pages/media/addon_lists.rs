@@ -34,11 +34,12 @@ use crate::admin::server_fns::addon_media_lists::{
     get_addon_media_list_publication_readiness, get_addon_media_list_reset_impact,
     get_addon_media_list_revision_history, get_addon_media_list_saved_draft_diff,
     get_addon_media_list_source_probe, get_addon_media_lists_page_size,
-    list_addon_media_list_items, list_addon_media_list_providers, list_addon_media_lists,
-    match_addon_media_list, publish_addon_media_list, reconcile_addon_media_list,
-    recover_addon_media_list_publication, redacted_publication_diagnostics_json,
-    request_addon_media_list_item_details, request_addon_media_list_presentation,
-    reset_addon_media_list, resolve_addon_media_list_provider, restore_addon_media_list_revision,
+    list_addon_media_list_items, list_addon_media_list_providers,
+    list_addon_media_lists_with_status, match_addon_media_list, publish_addon_media_list,
+    reconcile_addon_media_list, recover_addon_media_list_publication,
+    redacted_publication_diagnostics_json, request_addon_media_list_item_details,
+    request_addon_media_list_presentation, reset_addon_media_list,
+    resolve_addon_media_list_provider, restore_addon_media_list_revision,
     save_addon_media_list_item_nfo, save_addon_media_list_show_nfo,
     search_addon_media_list_replacements, set_addon_media_list_item_replacement,
     set_addon_media_list_item_role, test_addon_media_list_source, update_addon_media_list,
@@ -56,14 +57,17 @@ use crate::admin::server_fns::addon_media_lists::{
     AddonMediaListResetImpactRow, AddonMediaListResetResult, AddonMediaListRestoreResult,
     AddonMediaListRevisionDiffRow, AddonMediaListRevisionSummaryRow, AddonMediaListRow,
     AddonMediaListSourceProbeOutcome, AddonMediaListSourceProbeRow, AddonMediaListSourceProbeState,
+    AddonMediaListStatusRow,
 };
 use crate::admin::ui::primitives::{
-    button::{Button, ButtonVariant},
+    button::{btn_class, Button, ButtonVariant},
     dialog::{DeleteDialog, Modal},
     icon::{icon_style, IconName},
-    pagination::PaginationControls,
+    page_header::{PageAction, PageHeader},
+    pagination::{PaginationControls, PaginationFormField},
     resource_state::{admin_loading_resource_view, admin_result_view},
-    toast::{load_or_notify, use_toast, ToastSeverity},
+    table::{list_style, style as table_style},
+    toast::{load_failed_message, use_toast, ToastSeverity},
 };
 
 stylance::import_crate_style!(style, "src/admin/pages/media/addon_lists.module.css");
@@ -1429,6 +1433,8 @@ fn MetadataConflictSummary(
 #[component]
 pub fn AddonMediaListsPage() -> impl IntoView {
     let query = use_query_map();
+    let warnings_only =
+        query.with_untracked(|params| params.get("warnings").as_deref() == Some("1"));
     let error = query.with_untracked(|params| params.get("error").unwrap_or_default());
     let initial_sort_field = query
         .with_untracked(|params| addon_list_sort_field(&params.get("sort").unwrap_or_default()));
@@ -1449,11 +1455,12 @@ pub fn AddonMediaListsPage() -> impl IntoView {
         || (),
         move |()| async move {
             let page_size = requested_size.unwrap_or(get_addon_media_lists_page_size().await?);
-            let rows = list_addon_media_lists(
+            let rows = list_addon_media_lists_with_status(
                 initial_page,
                 page_size,
                 initial_sort_field,
                 initial_sort_direction,
+                warnings_only,
             )
             .await?;
             let providers = list_addon_media_list_providers().await?;
@@ -1462,12 +1469,14 @@ pub fn AddonMediaListsPage() -> impl IntoView {
     );
 
     view! {
+        <div class=list_style::overview data-stitch-surface data-asset-list data-addon-lists>
         <Suspense fallback=admin_loading_resource_view>
             {move || {
                 let error = error.clone();
                 initial.get().map(move |result| admin_result_view(result, |(initial_page_size, (initial_rows, initial_total), providers)| {
                     view! {
                         <AddonMediaListsIsland
+                            warnings_only=warnings_only
                             initial_error=error.clone()
                             initial_page_size=initial_page_size
                             initial_page=initial_page
@@ -1483,6 +1492,7 @@ pub fn AddonMediaListsPage() -> impl IntoView {
             }}
         </Suspense>
         <AddonListDiskWarningSettings list_id=None/>
+        </div>
     }
 }
 
@@ -1536,15 +1546,18 @@ fn AddonListDiskWarningSettings(list_id: Option<i64>) -> impl IntoView {
 
 #[island]
 fn AddonMediaListsIsland(
+    warnings_only: bool,
     initial_error: String,
     initial_page_size: u32,
     initial_page: u32,
-    initial_rows: Vec<AddonMediaListRow>,
+    initial_rows: Vec<AddonMediaListStatusRow>,
     initial_total: u64,
     initial_sort_field: AddonMediaListAdminSortField,
     initial_sort_direction: AddonMediaListAdminSortDirection,
     providers: Vec<AddonMediaListProviderRow>,
 ) -> impl IntoView {
+    #[cfg(target_arch = "wasm32")]
+    crate::admin::i18n::provide_i18n_context();
     let page = RwSignal::new(if initial_page_size == 0 {
         0
     } else {
@@ -1582,22 +1595,28 @@ fn AddonMediaListsIsland(
     };
     let toast = use_toast();
 
-    let data: LocalResource<(Vec<AddonMediaListRow>, u64)> = LocalResource::new(move || {
-        let p = page.get();
-        let size = page_size.get();
-        let field = sort_field.get();
-        let direction = sort_direction.get();
-        async move {
-            load_or_notify(
-                list_addon_media_lists(p, size, field, direction).await,
-                toast,
-            )
-        }
+    let load_error = RwSignal::new(String::new());
+    let data = LocalResource::new(move || {
+        list_addon_media_lists_with_status(
+            page.get(),
+            page_size.get(),
+            sort_field.get(),
+            sort_direction.get(),
+            warnings_only,
+        )
     });
-    Effect::new(move |_| {
-        if let Some(next_data) = data.get() {
+    Effect::new(move |_| match data.get() {
+        Some(Ok(next_data)) => {
+            load_error.set(String::new());
+            if next_data.0.is_empty() && next_data.1 > 0 && page.get_untracked() > 0 {
+                let last = (next_data.1 - 1) / page_size_limit(page_size.get_untracked());
+                page.set(u32::try_from(last).unwrap_or_default());
+                return;
+            }
             current_data.set(next_data);
         }
+        Some(Err(error)) => load_error.set(load_failed_message(error)),
+        None => {}
     });
 
     let add_action = Action::new(
@@ -1714,34 +1733,47 @@ fn AddonMediaListsIsland(
     });
 
     view! {
-        <div class=style::page>
-            <section class=style::content>
-                <header class=style::list_heading>
-                    <h1 class=style::page_title>{tr(TextKey::AddonMediaLists)}</h1>
-                    <a
-                        class=style::btn_add
-                        href="/media/addon-lists/add"
-                        style:display=move || if current_data.with(|(rows, _)| rows.is_empty()) { "none" } else { "inline-flex" }
-                    >
-                        <span style=icon_style(IconName::Add, "1.125rem") aria-hidden="true"></span>
-                        <span>{tr(TextKey::AddAddonMediaList)}</span>
-                    </a>
-                </header>
-                <div class=style::divider/>
-                <p class=style::empty style:display=move || if has_initial_error { "" } else { "none" }>
+        <div class=style::list_overview>
+            <section>
+                <PageHeader title=tr(TextKey::AddonMediaLists)>
+                    <PageAction href="/media/addon-lists/add" label=tr(TextKey::AddAddonMediaList)/>
+                </PageHeader>
+                <p class=list_style::warning role="alert" style:display=if has_initial_error { "" } else { "none" }>
                     {initial_error_message}
                 </p>
-                <div class=style::empty_state style:display=move || if current_data.with(|(rows, _)| rows.is_empty()) { "grid" } else { "none" }>
-                    <p>{tr(TextKey::NoAddonMediaListsYet)}</p>
-                    <a class=style::btn_add href="/media/addon-lists/add">
-                        <span style=icon_style(IconName::Add, "1.125rem") aria-hidden="true"></span>
-                        <span>{tr(TextKey::AddAddonMediaList)}</span>
-                    </a>
+                <form method="get" action="/media/addon-lists">
+                    <input type="hidden" name="page_size" value=move || page_size.get().to_string()/>
+                    <input type="hidden" name="sort" value=move || match sort_field.get() {
+                        AddonMediaListAdminSortField::Name => "name",
+                        AddonMediaListAdminSortField::Id => "id",
+                    }/>
+                    <input type="hidden" name="direction" value=move || addon_list_sort_direction_value(sort_direction.get())/>
+                    <button class=style::warning_filter type="submit" role="switch" aria-checked=warnings_only.to_string()
+                        name="warnings" value=if warnings_only { "0" } else { "1" }>
+                        {tr(TextKey::AddonListsWarningsOnly)}
+                    </button>
+                </form>
+                <div class=list_style::warning role="alert"
+                    style:display=move || if load_error.get().is_empty() { "none" } else { "" }>
+                    <span>{move || load_error.get()}</span>
+                    <button type="button" on:click=move |_| { data.refetch(); }>{tr(TextKey::Retry)}</button>
+                </div>
+                <div class=style::empty_state style:display=move || if load_error.get().is_empty() && current_data.with(|(rows, _)| rows.is_empty()) { "grid" } else { "none" }>
+                    <p>{tr(if warnings_only { TextKey::NoAddonListsWithWarnings } else { TextKey::NoAddonMediaListsYet })}</p>
                 </div>
 
                 {move || {
                     let (rows, total) = current_data.get();
                     let has_rows = !rows.is_empty();
+                    let sort_value = match initial_sort_field {
+                        AddonMediaListAdminSortField::Name => "name",
+                        AddonMediaListAdminSortField::Id => "id",
+                    };
+                    let direction_value = addon_list_sort_direction_value(initial_sort_direction);
+                    let page_href = move |index: u32| format!(
+                        "?page={index}&page_size={initial_page_size}&sort={sort_value}&direction={direction_value}&warnings={}",
+                        u8::from(warnings_only),
+                    );
                     let current_sort_field = sort_field.get();
                     let current_sort_direction = sort_direction.get();
                     let (_, next_name_direction) = next_addon_list_sort(
@@ -1756,18 +1788,13 @@ fn AddonMediaListsIsland(
                     );
 
                     view! {
-                                <div class=style::table_wrap style:display=if has_rows { "block" } else { "none" }>
-                                    <table>
-                                        <colgroup>
-                                            <col/>
-                                            <col/>
-                                            <col/>
-                                            <col class=style::actions_col/>
-                                        </colgroup>
-                                        <thead>
+                                <div class=format!("{} {}", list_style::panel, table_style::wrapper)>
+                                <div class=table_style::scroll style:display=if has_rows { "block" } else { "none" }>
+                                    <table class=table_style::table aria-label=tr(TextKey::AddonMediaLists)>
+                                        <thead class=table_style::thead>
                                             <tr>
                                                 <th
-                                                    scope="col"
+                                                    class=table_style::th scope="col"
                                                     aria-sort=addon_list_sort_aria(
                                                         current_sort_field,
                                                         current_sort_direction,
@@ -1775,6 +1802,8 @@ fn AddonMediaListsIsland(
                                                     )
                                                 >
                                                     <form method="get" action="/media/addon-lists">
+                                                        <input type="hidden" name="warnings" value=if warnings_only { "1" } else { "0" }/>
+                                                        <input type="hidden" name="page_size" value=page_size.get_untracked().to_string()/>
                                                         <input type="hidden" name="sort" value="name"/>
                                                         <input
                                                             type="hidden"
@@ -1809,7 +1838,7 @@ fn AddonMediaListsIsland(
                                                     </form>
                                                 </th>
                                                 <th
-                                                    scope="col"
+                                                    class=table_style::th scope="col"
                                                     aria-sort=addon_list_sort_aria(
                                                         current_sort_field,
                                                         current_sort_direction,
@@ -1817,6 +1846,8 @@ fn AddonMediaListsIsland(
                                                     )
                                                 >
                                                     <form method="get" action="/media/addon-lists">
+                                                        <input type="hidden" name="warnings" value=if warnings_only { "1" } else { "0" }/>
+                                                        <input type="hidden" name="page_size" value=page_size.get_untracked().to_string()/>
                                                         <input type="hidden" name="sort" value="id"/>
                                                         <input
                                                             type="hidden"
@@ -1839,7 +1870,7 @@ fn AddonMediaListsIsland(
                                                                 page.set(0);
                                                             }
                                                         >
-                                                            {tr(TextKey::Id)}
+                                                            {tr(TextKey::AddonListSourceId)}
                                                             <span aria-hidden="true">
                                                                 {addon_list_sort_indicator(
                                                                     current_sort_field,
@@ -1850,12 +1881,13 @@ fn AddonMediaListsIsland(
                                                         </button>
                                                     </form>
                                                 </th>
-                                                <th scope="col">{tr(TextKey::MatchStatus)}</th>
-                                                <th/>
+                                                <th class=table_style::th scope="col">{tr(TextKey::Status)}</th>
+                                                <th class=table_style::th scope="col">{tr(TextKey::MatchStatus)}</th>
+                                                <th class=table_style::th_actions scope="col">{tr(TextKey::Actions)}</th>
                                             </tr>
                                         </thead>
                                         <tbody>
-                                            {rows.into_iter().map(|row| {
+                                            {rows.into_iter().map(|AddonMediaListStatusRow { row, has_warning }| {
                                                     let id = row.id;
                                                     let provider_id = row.provider_id.clone();
                                                     let addon_id = row.addon_id.clone();
@@ -1881,20 +1913,52 @@ fn AddonMediaListsIsland(
                                                         )
                                                     });
                                                     let has_import_summary = !import_summary.is_empty();
+                                                    let status = if has_warning {
+                                                        tr(TextKey::Warning).to_owned()
+                                                    } else if row.refresh_cadence == AddonMediaListRefreshCadence::Never {
+                                                        format!("{} · {}", tr(TextKey::AutomaticRefresh), tr(TextKey::RefreshCadenceNever))
+                                                    } else {
+                                                        tr(TextKey::AutomaticRefresh).to_owned()
+                                                    };
                                                     let row_for_delete = row.clone();
+                                                    let review_id = format!("addon-list-delete-{id}");
+                                                    let question = tr(TextKey::AreYouSureDelete).replace("{name}", &name);
                                                     view! {
-                                                        <tr>
-                                                            <td>
+                                                        <tr class=table_style::tr>
+                                                            <td class=table_style::td_title>
                                                                 <a
                                                                     class=style::row_title
                                                                     href=format!("/media/addon-lists/{id}")
                                                                 >{name}</a>
                                                                 <small class=style::row_note style:display=if has_import_summary { "block" } else { "none" }>{import_summary}</small>
                                                             </td>
-                                                            <td>{format!("{addon_id} / {provider_id}")}</td>
-                                                            <td>{match_status}</td>
-                                                            <td>
-                                                                <div class=style::row_actions>
+                                                            <td class=table_style::td data-label=tr(TextKey::AddonListSourceId)>
+                                                                <span class=style::source_id>{format!("{addon_id} · {provider_id}")}</span>
+                                                            </td>
+                                                            <td class=table_style::td data-label=tr(TextKey::Status)>
+                                                                <span class=style::list_status data-warning=has_warning.to_string()>{status}</span>
+                                                            </td>
+                                                            <td class=table_style::td data-label=tr(TextKey::MatchStatus)>
+                                                                <span class=list_style::muted>{match_status}</span>
+                                                            </td>
+                                                            <td class=table_style::td_actions>
+                                                                <div class=style::row_actions data-row-actions role="group" aria-label=row.name>
+                                                                    <form method="post" action="/admin-api/addon-lists/match">
+                                                                        <input type="hidden" name="id" value=id.to_string()/>
+                                                                        <button
+                                                                            type="submit"
+                                                                            class=style::icon_button
+                                                                            disabled=move || match_action.pending().get()
+                                                                            title=tr(TextKey::MatchAddonMediaListItems)
+                                                                            aria-label=tr(TextKey::MatchAddonMediaListItems)
+                                                                            on:click=move |event| {
+                                                                                event.prevent_default();
+                                                                                match_action.dispatch(id);
+                                                                            }
+                                                                        >
+                                                                            <span style=icon_style(IconName::Refresh, "1.25rem") aria-hidden="true"></span>
+                                                                        </button>
+                                                                    </form>
                                                                     <a
                                                                         class=style::icon_button
                                                                         href=format!("/media/addon-lists/{id}")
@@ -1911,37 +1975,46 @@ fn AddonMediaListsIsland(
                                                                     >
                                                                         <span style=icon_style(IconName::Search, "1.25rem") aria-hidden="true"></span>
                                                                     </a>
-                                                                    <form method="post" action="/admin-api/addon-lists/match">
-                                                                        <input type="hidden" name="id" value=id.to_string()/>
-                                                                        <button
-                                                                            type="submit"
-                                                                            class=style::icon_button
-                                                                            title=tr(TextKey::MatchAddonMediaListItems)
-                                                                            aria-label=tr(TextKey::MatchAddonMediaListItems)
-                                                                            on:click=move |event| {
-                                                                                event.prevent_default();
-                                                                                match_action.dispatch(id);
-                                                                            }
-                                                                        >
-                                                                            <span style=icon_style(IconName::Refresh, "1.25rem") aria-hidden="true"></span>
-                                                                        </button>
-                                                                    </form>
-                                                                    <form method="post" action="/admin-api/addon-lists/delete">
-                                                                        <input type="hidden" name="id" value=id.to_string()/>
-                                                                        <button
-                                                                            type="submit"
-                                                                            class=style::icon_button
-                                                                            title=tr(TextKey::DeleteAddonMediaList)
-                                                                            aria-label=tr(TextKey::DeleteAddonMediaList)
-                                                                            on:click=move |event| {
-                                                                                event.prevent_default();
-                                                                                delete_target.set(Some(row_for_delete.clone()));
-                                                                                delete_open.set(true);
-                                                                            }
-                                                                        >
-                                                                            <span style=icon_style(IconName::Delete, "1.25rem") aria-hidden="true"></span>
-                                                                        </button>
-                                                                    </form>
+                                                                    // Until hydration takes over, only the native review can submit.
+                                                                    <button
+                                                                        type="button"
+                                                                        popovertarget=review_id.clone()
+                                                                        class=style::icon_button
+                                                                        title=tr(TextKey::DeleteAddonMediaList)
+                                                                        aria-label=tr(TextKey::DeleteAddonMediaList)
+                                                                        on:click=move |event| {
+                                                                            event.prevent_default();
+                                                                            delete_target.set(Some(row_for_delete.clone()));
+                                                                            delete_open.set(true);
+                                                                        }
+                                                                    >
+                                                                        <span style=icon_style(IconName::Delete, "1.25rem") aria-hidden="true"></span>
+                                                                    </button>
+                                                                    <div
+                                                                        popover="auto"
+                                                                        id=review_id.clone()
+                                                                        class=style::delete_review
+                                                                        role="dialog"
+                                                                        aria-labelledby=format!("{review_id}-title")
+                                                                        aria-describedby=format!("{review_id}-question")
+                                                                    >
+                                                                        <strong id=format!("{review_id}-title")>{tr(TextKey::ConfirmDelete)}</strong>
+                                                                        <p id=format!("{review_id}-question")>{question}</p>
+                                                                        <p>{tr(TextKey::ThisActionCannotBeUndone)}</p>
+                                                                        <form method="post" action="/admin-api/addon-lists/delete">
+                                                                            <input type="hidden" name="id" value=id.to_string()/>
+                                                                            <button
+                                                                                type="button"
+                                                                                autofocus
+                                                                                popovertarget=review_id.clone()
+                                                                                popovertargetaction="hide"
+                                                                                class=btn_class(ButtonVariant::Text)
+                                                                            >{tr(TextKey::Cancel)}</button>
+                                                                            <button type="submit" class=btn_class(ButtonVariant::Danger)>
+                                                                                {tr(TextKey::Delete)}
+                                                                            </button>
+                                                                        </form>
+                                                                    </div>
                                                                 </div>
                                                             </td>
                                                         </tr>
@@ -1952,9 +2025,13 @@ fn AddonMediaListsIsland(
                                 </div>
                                 <noscript><crate::admin::ui::primitives::pagination::PaginationLinks
                                     page=initial_page total=initial_total page_size=initial_page_size
-                                    previous_href=format!("?page={}&page_size={}&sort={}&direction={}",initial_page.saturating_sub(1),initial_page_size,match initial_sort_field {AddonMediaListAdminSortField::Name=>"name",AddonMediaListAdminSortField::Id=>"id"},addon_list_sort_direction_value(initial_sort_direction))
-                                    next_href=format!("?page={}&page_size={}&sort={}&direction={}",initial_page.saturating_add(1),initial_page_size,match initial_sort_field {AddonMediaListAdminSortField::Name=>"name",AddonMediaListAdminSortField::Id=>"id"},addon_list_sort_direction_value(initial_sort_direction))
-                                    page_size_fields=vec![crate::admin::ui::primitives::pagination::PaginationFormField{name:"sort".into(),value:match initial_sort_field {AddonMediaListAdminSortField::Name=>"name",AddonMediaListAdminSortField::Id=>"id"}.into()},crate::admin::ui::primitives::pagination::PaginationFormField{name:"direction".into(),value:addon_list_sort_direction_value(initial_sort_direction).into()}]
+                                    previous_href=page_href(initial_page.saturating_sub(1))
+                                    next_href=page_href(initial_page.saturating_add(1))
+                                    page_size_fields=vec![
+                                        PaginationFormField{name:"warnings".into(),value:u8::from(warnings_only).to_string()},
+                                        PaginationFormField{name:"sort".into(),value:sort_value.into()},
+                                        PaginationFormField{name:"direction".into(),value:direction_value.into()},
+                                    ]
                                     page_size_action="/media/addon-lists".into()
                                     page_size_options=Some(vec![10,25,50,100,0])
                                 /></noscript>
@@ -1978,6 +2055,7 @@ fn AddonMediaListsIsland(
                                         page.update(|value| *value = value.saturating_add(1).min(max_page));
                                     })
                                 /></div>
+                                </div>
                             }.into_any()
                 }}
             </section>
@@ -1999,6 +2077,7 @@ fn AddonMediaListsIsland(
             />
             <DeleteDialog
                 dialog_id="addon-media-list-delete-dialog"
+                focus_cancel=true
                 open=delete_open
                 entity_name=Signal::derive(move || {
                     delete_target.get().map_or_default(|row| row.name)

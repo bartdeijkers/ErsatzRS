@@ -13,10 +13,32 @@ release section when tagging a release.
 
 ## [Unreleased]
 
+### Added
+
+- **Add-on lists** can show only lists with warnings across all pages. The item workspace can filter by inclusion and start a source comparison from the heading.
+- **Scan all** queues a normal scan for each unlocked library and reports queued, skipped and failed requests. Deep scans and external collection sync remain separate actions.
+
+### Changed
+
+- **EPG Preview and the channel player** now share a responsive timeline with pinned channel labels, highlighted current programmes and zoom buttons alongside the slider. The player keeps current and upcoming programmes beside the video on wide screens.
+- **Add-on management** now uses responsive lists, labelled search and status filters, and a separate timing panel. The workspace keeps publication readiness next to the editable title and the active list highlighted in the sidebar. Installation, permissions and updates still require review.
+- **Media sources and scan management** now keep library names, paths, progress and actions together on small screens. Jellyfin explains how to set up a first connection. Active sidebar links and their collapsed groups use a tinted background and green text across the admin interface.
+- **FFmpeg profiles, watermarks, graphics and teletext elements** now share a responsive list layout. Small screens show labelled cards with previews and larger edit buttons. Profile and watermark deletion starts on Cancel and returns to the previous page when the last row on a later page is removed.
+- **Navigation and Home** now share a responsive layout with a wider search field, clearer warning counts and direct access to setup, Channels and release notes. The drawer opens over the page below 1024 pixels and remembers its desktop setting.
+- **Channels** now uses a more compact layout with locally bundled fonts, clearer controls in both themes and larger touch targets on small screens. Row actions identify the channel, and the delete prompt starts on Cancel.
+
 ### Fixed
 
+- **Channels** returns to the first page when filtering disabled channels and moves back a page after deleting the last result on a later page. The player skips past programmes when showing what comes next during a gap.
+- **Navigation** keeps the current section highlighted on the FFmpeg profiles alias and nested asset and media source pages.
+- **Scan all** waits for a successful refresh before using library IDs after a failed request.
+- **Guide navigation** keeps the current time visible on small screens when selecting Now. Zoom follows the centre of the visible schedule and End reaches the final programme at every zoom level.
+- **Add-on lists** ask for confirmation before deletion even while scripts are loading or disabled. A failed refresh keeps the last successful results and offers Retry.
 - **Image folders** now let you set or clear how long still images play. Existing images and new scans use the nearest folder setting, with a default of 15 seconds. Health flags invalid imported durations.
 - Classic Shuffle now keeps multipart episodes and grouped multi-collection members together and honors show-specific MultiEpisodeShuffle scripts. First runs and repeats use their configured orders and remember aired items across restarts. Reset clears that history for the selected playout and collections.
+- **Jellyfin and Libraries** keep the last successful results when a refresh fails. Retry reloads failed lists without repeating a scan. Deleting the only local library on a later page returns to the preceding page.
+- **Watermarks** now shows the correct rows on later pages instead of repeating the first page.
+- The opt-in development gallery at `/dev/components` now opens the interactive table and dialog examples instead of a page-not-found message.
 
 ## [1.6.0] - 2026-12-20
 

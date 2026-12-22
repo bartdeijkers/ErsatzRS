@@ -74,7 +74,8 @@ fn action_class(icon: RowIcon) -> String {
 pub fn RowActionButton(
     icon: RowIcon,
     /// Tooltip and accessible name.
-    label: &'static str,
+    #[prop(into)]
+    label: String,
     on_click: Callback<()>,
     /// Whether the action applies to this row. A hidden action keeps its slot.
     #[prop(optional, into)]
@@ -89,7 +90,7 @@ pub fn RowActionButton(
         <button
             type="button"
             class=action_class(icon)
-            title=title.unwrap_or(label)
+            title=title.map_or_else(|| label.clone(), str::to_owned)
             aria-label=label
             disabled=disabled
             style:visibility=move || if shown() { "visible" } else { "hidden" }
@@ -108,7 +109,8 @@ pub fn RowActionLink(
     icon: RowIcon,
     #[prop(into)] href: String,
     /// Tooltip and accessible name.
-    label: &'static str,
+    #[prop(into)]
+    label: String,
     /// The action does not apply to this row; it keeps its slot.
     #[prop(optional)]
     hidden: bool,
@@ -120,7 +122,7 @@ pub fn RowActionLink(
             aria-disabled=disabled.then_some("true")
             role=disabled.then_some("link")
             class=action_class(icon)
-            title=label
+            title=label.clone()
             aria-label=label
             style:visibility=if hidden { "hidden" } else { "visible" }
             aria-hidden=if hidden { "true" } else { "false" }

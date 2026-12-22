@@ -632,7 +632,7 @@ WHERE playout."ChannelId" = ${channelId}
       const stopped = page.waitForResponse((response) =>
         response.request().method() === 'POST'
         && new URL(response.url()).pathname.includes('/admin-api/stop_channel_session'));
-      await row.getByRole('button', { name: 'Stop Transcode Session', exact: true }).click();
+      await row.getByRole('button', { name: 'Stop Transcode Session · nsf live', exact: true }).click();
       const response = await stopped;
       expect(response.ok()).toBe(true);
       expect(await response.json()).toBe(true);

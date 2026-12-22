@@ -92,6 +92,9 @@ pub fn Modal(
     #[prop(into, default = Signal::from(false))]
     confirm_disabled: Signal<bool>,
     #[prop(default = false)] destructive: bool,
+    /// Start a destructive decision on the safe action instead of the panel.
+    #[prop(optional)]
+    focus_cancel: bool,
     #[prop(default = false)] wide: bool,
 ) -> impl IntoView {
     let panel_ref = NodeRef::<html::Div>::new();
@@ -126,7 +129,16 @@ pub fn Modal(
                     .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok());
                 previous_focus.set_value(active);
                 if let Some(panel) = panel_ref.get() {
-                    let _ = panel.focus();
+                    let cancel = panel
+                        .query_selector("[data-initial-cancel] button")
+                        .ok()
+                        .flatten()
+                        .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok());
+                    if let Some(button) = cancel {
+                        let _ = button.focus();
+                    } else {
+                        let _ = panel.focus();
+                    }
                 }
             } else if !is_open && previously_open {
                 if let Some(element) = previous_focus.get_value() {
@@ -175,7 +187,7 @@ pub fn Modal(
             >
                 <h2 id=title_id class=style::title>{move || title.get()}</h2>
                 <div class=style::body>{children()}</div>
-                <div class=style::footer>
+                <div class=style::footer data-modal-actions data-initial-cancel=focus_cancel.then_some("")>
                     <Button variant=ButtonVariant::Text
                             on_click=Some(Callback::new(move |()| do_cancel()))>
                         {cancel_label.unwrap_or_else(|| tr(TextKey::Cancel))}
@@ -199,10 +211,15 @@ pub fn Modal(
 #[component]
 pub fn DeleteDialog(
     dialog_id: &'static str,
+    #[prop(optional)] focus_cancel: bool,
+    #[prop(optional)] consequence: Option<&'static str>,
     open: RwSignal<bool>,
     entity_name: Signal<String>,
     on_confirm: Callback<bool>,
 ) -> impl IntoView {
+    // Keep the reactive name in a text node, in the order each language needs.
+    let question = tr(TextKey::AreYouSureDelete);
+    let (before, after) = question.split_once("{name}").unwrap_or((question, ""));
     view! {
         <Modal
             dialog_id=dialog_id
@@ -211,8 +228,10 @@ pub fn DeleteDialog(
             on_close=on_confirm
             confirm_label=Some(tr(TextKey::Delete))
             destructive=true
+            focus_cancel=focus_cancel
         >
-            <p>{tr(TextKey::AreYouSureDelete)}" "<strong>{move || entity_name.get()}</strong>"?"</p>
+            <p>{before}<strong>{move || entity_name.get()}</strong>{after}</p>
+            {consequence.map(|message| view! { <p>{message}</p> })}
             <p class=style::muted_note>{tr(TextKey::ThisActionCannotBeUndone)}</p>
         </Modal>
     }

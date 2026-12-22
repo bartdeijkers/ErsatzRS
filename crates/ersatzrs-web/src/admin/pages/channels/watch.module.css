@@ -1,22 +1,27 @@
-.page {
-    min-height: 100%;
-    margin: -1.875rem;
-    background:
-        radial-gradient(circle at top right, rgba(0, 144, 144, 0.13), transparent 32rem),
-        var(--color-background);
+.page,
+.header,
+.content,
+.now-next,
+.programme-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.25rem;
+    color: var(--color-text-primary);
+    overflow-wrap: anywhere;
 }
 
 .header {
-    display: grid;
-    gap: 1.25rem;
-    padding: 1.5rem;
-    background: var(--color-surface);
-    border-bottom: 1px solid var(--color-border);
+    gap: 0.875rem;
+    align-items: center;
 }
 
-.back-link,
-.action-link {
-    color: var(--color-action-default);
+.back-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 1.5rem;
+    justify-self: start;
+    color: var(--color-primary);
+    font-size: 0.875rem;
     text-decoration: none;
 }
 
@@ -25,7 +30,12 @@
     margin-right: 0.4rem;
 }
 
-.identity {
+.back-link:hover {
+    text-decoration: underline;
+}
+
+.identity,
+.actions {
     display: flex;
     align-items: center;
     gap: 1rem;
@@ -33,134 +43,129 @@
 }
 
 .identity h1 {
-    margin: 0.25rem 0;
-    color: var(--color-text-primary);
-    font-size: clamp(1.5rem, 4vw, 2.25rem);
-    overflow-wrap: anywhere;
+    margin: 0;
+    font: 600 1.75rem/1.22 "DM Sans", "Roboto", system-ui, sans-serif;
+    letter-spacing: -0.025rem;
 }
 
 .identity p {
-    margin: 0;
+    margin: 0.375rem 0 0;
     color: var(--color-muted);
+    font-size: 0.875rem;
 }
 
 .logo {
-    width: 7rem;
-    height: 4.5rem;
+    width: clamp(3rem, 8vw, 5rem);
+    height: 3.75rem;
     object-fit: contain;
+}
+
+.logo:not([src]) {
+    display: none;
 }
 
 .live-badge {
     display: inline-flex;
-    border-radius: 999px;
-    padding: 0.2rem 0.6rem;
-    background: #bb1b1b;
-    color: #fff;
-    font-size: 0.7rem;
+    margin-bottom: 0.25rem;
+    border-radius: var(--radius);
+    padding: 0.125rem 0.5rem;
+    background: var(--color-primary-20);
+    color: var(--color-primary);
+    font-size: 0.75rem;
     font-weight: 700;
-    letter-spacing: 0.06em;
     text-transform: uppercase;
 }
 
 .actions {
-    display: flex;
     flex-wrap: wrap;
-    align-items: center;
-    gap: 0.75rem;
+    gap: 0.5rem;
 }
 
 .action-link,
 .danger-button {
-    min-height: 2.5rem;
+    box-sizing: border-box;
     display: inline-flex;
     align-items: center;
+    min-height: 2.5rem;
     border-radius: var(--radius);
-    padding: 0.5rem 0.9rem;
+    padding: 0.5rem 0.75rem;
     border: 1px solid var(--color-border);
-}
-
-.danger-button {
-    background: transparent;
-    color: #ffb4ab;
+    background: var(--color-surface);
+    color: var(--color-text-primary);
+    font: inherit;
+    font-size: 0.875rem;
+    font-weight: 600;
+    text-decoration: none;
     cursor: pointer;
 }
 
-.content {
-    display: grid;
-    /* minmax(0, 1fr), not the implicit `auto` track: the programme guide section
-       is a plain grid item, so with an `auto` min track sizing function its
-       automatic minimum size resolves to the guide's content width (the full
-       zoomed timeline, ~9700px). That blew the track out and left the guide's
-       own `overflow: auto` scroller as wide as its content, so it never
-       scrolled and the Now/±2h controls had nothing to move. */
-    grid-template-columns: minmax(0, 1fr);
-    gap: 1.5rem;
-    box-sizing: border-box;
-    width: 100%;
-    margin: 0;
-    padding: 1.5rem;
+.danger-button {
+    color: var(--color-error);
+}
+
+.actions > :hover {
+    background: var(--raised);
+}
+
+.header :focus-visible,
+.preview-region button:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
 }
 
 .preview-region {
+    min-width: 0;
     width: min(100%, 72rem);
 }
 
 .now-next {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 1rem;
+    align-content: start;
+    gap: 0.75rem;
 }
 
 .programme-card {
-    display: grid;
-    gap: 0.35rem;
-    min-width: 0;
+    gap: 0.375rem;
     padding: 1rem;
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius);
+    border: 1px solid var(--color-table-line);
+    border-radius: 0.5rem;
     background: var(--color-surface);
 }
 
 .programme-card span,
 .programme-card small {
     color: var(--color-muted);
+    font-size: 0.875rem;
 }
 
-.programme-card strong {
-    color: var(--color-text-primary);
-    overflow-wrap: anywhere;
+.programme-card small {
+    font-family: var(--mono);
 }
 
-@media (min-width: 900px) {
-    .header {
-        grid-template-columns: minmax(0, 1fr) auto;
-    }
-
-    .back-link {
-        grid-column: 1 / -1;
-    }
+.programme-card:first-child {
+    background: var(--color-primary-20);
 }
 
-@media (max-width: 767px) {
-    .page {
-        margin: -1.5rem;
-    }
+.programme-card:first-child span {
+    color: var(--color-primary);
+}
 
-    .header,
-    .content {
-        padding: 1rem;
-    }
+.schedule {
+    min-width: 0;
+    grid-column: 1 / -1;
+}
 
-    .identity {
-        align-items: flex-start;
-    }
+.schedule h2 {
+    margin: 0 0 0.75rem;
+    font: 600 1.375rem/1.27 "DM Sans", "Roboto", system-ui, sans-serif;
+}
 
-    .logo {
-        width: 5rem;
-        height: 3.5rem;
-    }
+@media (min-width: 640px) and (max-width: 1099px) {
+    .now-next { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 
-    .now-next {
-        grid-template-columns: 1fr;
-    }
+@media (min-width: 1100px) {
+    .header { grid-template-columns: minmax(0, 1fr) fit-content(55%); }
+    .back-link { grid-column: 1 / -1; }
+    .actions { justify-content: end; }
+    .content:has(.preview-region) { grid-template-columns: minmax(0, 1fr) minmax(15rem, 27%); }
 }

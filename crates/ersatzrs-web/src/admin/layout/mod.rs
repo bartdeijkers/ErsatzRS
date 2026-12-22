@@ -35,7 +35,7 @@ pub fn AppShell(children: Children) -> impl IntoView {
             class=style::shell
             data-theme=theme
         >
-            <a class=style::skip_link href="#admin-main">{tr(TextKey::SkipToMainContent)}</a>
+            <a class=style::skip_link href="#admin-main" data-stitch-surface>{tr(TextKey::SkipToMainContent)}</a>
             <TopBar/>
             <div class=style::body>
                 <NavDrawer/>
@@ -297,7 +297,7 @@ pub fn NavStateHeadScript() -> impl IntoView {
 
   try {
     const stored = window.sessionStorage.getItem(drawerKey);
-    if (window.matchMedia("(max-width: 767px)").matches) {
+    if (window.matchMedia("(width < 1024px)").matches) {
       document.documentElement.dataset.navDrawerOpen = "false";
     } else if (stored === "true" || stored === "false") {
       document.documentElement.dataset.navDrawerOpen = stored;
@@ -312,7 +312,7 @@ pub fn NavStateHeadScript() -> impl IntoView {
 #[component]
 fn TopBar() -> impl IntoView {
     view! {
-        <header class=style::topbar>
+        <header class=style::topbar data-stitch-surface>
             <a href="/" class=style::logo>
                 <img src="/public/images/ersatzrs-mark.svg" alt="" width="38" height="38" class=style::logo_image/>
                 <span class=style::logo_wordmark>"ErsatzRS"</span>
@@ -331,13 +331,10 @@ fn TopBar() -> impl IntoView {
                 <Icon name=IconName::Menu/>
             </button>
 
-            <div class=style::flex_1/>
-
             // Server-rendered GET form: pressing Enter navigates to
             // /search?query=... with no hydration cost. Mirrors ErsatzTV's
             // MainLayout search-bar (Search.razor reads ?query= on load).
             <form method="get" action="/search" class=style::search_form role="search">
-                <Icon name=IconName::Search class=style::search_icon/>
                 <input
                     type="search"
                     name="query"
@@ -346,6 +343,9 @@ fn TopBar() -> impl IntoView {
                     aria-label=tr(TextKey::SearchMedia)
                     autocomplete="off"
                 />
+                <button type="submit" class=style::search_submit aria-label=tr(TextKey::SearchMedia)>
+                    <Icon name=IconName::Search/>
+                </button>
             </form>
 
             <nav class=style::topbar_nav aria-label="IPTV">
@@ -391,7 +391,7 @@ fn NavStateScript() -> impl IntoView {
 (() => {
   const drawerKey = "ersatzrs.nav.drawer.open.v2";
   const groupsKey = "ersatzrs.nav.groups.v1";
-  const mobile = window.matchMedia("(max-width: 767px)");
+  const mobile = window.matchMedia("(width < 1024px)");
 
   function storage() {
     try {
@@ -423,12 +423,11 @@ fn NavStateScript() -> impl IntoView {
     const drawer = document.querySelector("[data-nav-drawer]");
     if (!toggle || !drawer) return;
 
-    const stored = store?.getItem(drawerKey);
-    let open = mobile.matches
-      ? false
-      : stored === "true" || stored === "false"
-        ? stored === "true"
-        : true;
+    function desktopOpen() {
+      try { return store?.getItem(drawerKey) !== "false"; }
+      catch { return true; }
+    }
+    let open = !mobile.matches && desktopOpen();
     syncDrawer(open, toggle, drawer);
 
     function setOpen(next, { restoreFocus = false, persist = true } = {}) {
@@ -459,6 +458,12 @@ fn NavStateScript() -> impl IntoView {
       if (mobile.matches && event.target.closest("a")) setOpen(false);
     });
 
+    document.addEventListener("click", (event) => {
+      if (mobile.matches && open && !drawer.contains(event.target) && !toggle.contains(event.target)) {
+        setOpen(false, { restoreFocus: drawer.contains(document.activeElement) });
+      }
+    });
+
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && mobile.matches && open) {
         event.preventDefault();
@@ -467,9 +472,8 @@ fn NavStateScript() -> impl IntoView {
     });
 
     mobile.addEventListener("change", (event) => {
-      const stored = store?.getItem(drawerKey);
-      const desktopOpen = stored === "false" ? false : true;
-      setOpen(event.matches ? false : desktopOpen, { persist: false });
+      const next = !event.matches && desktopOpen();
+      setOpen(next, { persist: false, restoreFocus: !next && drawer.contains(document.activeElement) });
     });
   }
 

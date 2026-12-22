@@ -7,7 +7,7 @@ routed  = true
 
 [[route]]
 nav     = '/epg'
-backing = '`EpgPreviewPage` aggregate five-hour EPG grid (ADR 0054)'
+backing = '`EpgPreviewPage` aggregate 26-hour schedule with a responsive zoomable viewport (ADR 0054)'
 routed  = true
 
 [[route]]
@@ -52,7 +52,7 @@ routed  = true
 
 [[route]]
 nav     = '/media/libraries'
-backing = 'management + per-library Scan/Deep Scan + External Collections section with per-source Scan/Deep Scan'
+backing = 'management + Scan all unlocked libraries + per-library Scan/Deep Scan + External Collections section with per-source Scan/Deep Scan'
 routed  = true
 
 [[route]]
@@ -132,7 +132,7 @@ routed  = true
 
 [[route]]
 nav     = '/media/addon-lists'
-backing = 'provider-neutral overview and dedicated add page; provider-ordered Items/review plus settings, playback, activity, item and artwork task routes. Native POST forms retain unsaved task input and use coherent revision-fenced saves. Overview search/match/delete and schema-defined options remain available. AMM-N-01B local acceptance includes the corrected item edit/tools hierarchy, explicit native numbering and staged replacements; its milestone owns current functional and visual proof.'
+backing = 'Provider-neutral overview with cross-page warning filtering, retry and a dedicated add page. Provider-ordered Items/review includes source comparison and publication filters, with settings, playback, activity, item and artwork task routes. Native POST forms retain unsaved task input and use coherent revision-fenced saves. Overview search/match/delete and schema-defined options remain available. AMM-N-01B records the accepted item tools, explicit native numbering and staged replacements.'
 routed  = true
 
 [[route]]
@@ -212,7 +212,7 @@ routed  = true
 
 [[route]]
 nav     = '/settings/addons'
-backing = 'localized Installed/Browse/Updates/Sources manager with tiered trust, package and repository uploads, the default remote stream processor, lifecycle actions, health, optional icons, and links to canonical add-on details'
+backing = 'Localized Installed/Browse/Updates/Sources manager with search and status filters, detail timing limits, tiered trust, package and repository uploads, the default remote stream processor, lifecycle actions, health, optional icons, and links to canonical add-on details'
 routed  = true
 
 [[route]]

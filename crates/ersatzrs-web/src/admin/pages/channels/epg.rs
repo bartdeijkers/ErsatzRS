@@ -11,10 +11,11 @@ stylance::import_crate_style!(style, "src/admin/pages/channels/epg.module.css");
 pub fn EpgPreviewPage() -> impl IntoView {
     view! {
         <noscript>
-            <main class=style::page>
+            <style>".epg-preview-js { display: none; }"</style>
+            <div class=style::page data-stitch-surface>
                 <h1>{tr(TextKey::EpgPreview)}</h1>
                 <p>{tr(TextKey::JavascriptRequiredPlayback)}</p>
-            </main>
+            </div>
         </noscript>
         <div class="epg-preview-js">
             <EpgPreviewIsland/>
@@ -51,7 +52,14 @@ fn EpgPreviewIsland() -> impl IntoView {
                 if !loop_running.load(Ordering::Relaxed) {
                     break;
                 }
-                match get_epg_preview_data().await {
+                if initial.with_untracked(Option::is_none) {
+                    continue;
+                }
+                let result = get_epg_preview_data().await;
+                if !loop_running.load(Ordering::Relaxed) {
+                    break;
+                }
+                match result {
                     Ok(data) => {
                         error.set(String::new());
                         snapshot.set(guide_snapshot(data));
@@ -64,18 +72,19 @@ fn EpgPreviewIsland() -> impl IntoView {
     }
 
     view! {
-        <main class=style::page data-epg-preview-route>
+        <div class=style::page data-epg-preview-route data-stitch-surface>
             <header class=style::header>
                 <div>
                     <h1>{tr(TextKey::EpgPreview)}</h1>
                     <p>{tr(TextKey::EpgPreviewDescription)}</p>
                 </div>
-                <span class=style::updated>
+                <span class=style::updated data-epg-clock
+                    style:display=move || if error.get().is_empty() { "" } else { "none" }>
                     {move || snapshot.with(|data| {
                         if data.generated_at.is_empty() {
                             tr(TextKey::Loading).to_owned()
                         } else {
-                            super::preview::programme_time(&data.generated_at)
+                            format!("{} · {}", tr(TextKey::EpgNow), super::preview::programme_time(&data.generated_at))
                         }
                     })}
                 </span>
@@ -88,7 +97,7 @@ fn EpgPreviewIsland() -> impl IntoView {
                 {move || format!("{}: {}", tr(TextKey::ErrorOccurred), error.get())}
             </p>
             <EpgGuideGrid snapshot=snapshot/>
-        </main>
+        </div>
     }
 }
 

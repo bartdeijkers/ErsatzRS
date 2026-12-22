@@ -506,6 +506,23 @@ test('Atlas saves assigned pages, colour keys and subpage timing from the deskto
     await expect(page.locator('[data-guide-theme]')).toBeVisible();
     await page.locator('#guide-theme details summary').click();
     await expect(page.locator('#guide-theme details a[href="/teletext-elements/'+elementId+'"]')).toBeVisible();
+    await page.setViewportSize({ width: 320, height: 760 });
+    const library = page.locator('#guide-theme [data-guide-theme]');
+    const banner = library.locator('[name=banner]');
+    const feedback = library.getByRole('status');
+    const longTitle = 'W'.repeat(36);
+    await banner.fill(longTitle);
+    await expect(library.locator('[data-banner]')).toHaveText(longTitle);
+    expect(await page.locator('#admin-main').evaluate(e => e.scrollWidth - e.clientWidth)).toBe(0);
+    await library.getByRole('button').click();
+    await expect(page).toHaveURL(/\/teletext-elements\?theme=saved#guide-theme$/);
+    await expect(feedback).toHaveText((await feedback.getAttribute('data-saved'))!);
+    await expect(banner).toHaveValue(longTitle);
+    await banner.fill('   ');
+    await library.getByRole('button').click();
+    await expect(page).toHaveURL(/\/teletext-elements\?theme=error#guide-theme$/);
+    await expect(feedback).toHaveText((await feedback.getAttribute('data-error'))!);
+    await expect(banner).toHaveValue(longTitle);
     expect(errors).toEqual([]);
   } finally {
     await context.close().catch(() => undefined);

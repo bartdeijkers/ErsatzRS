@@ -2,6 +2,7 @@
 use leptos::prelude::*;
 
 use crate::admin::i18n::{tr, TextKey};
+#[cfg(feature = "development-routes")]
 use crate::admin::ui::primitives::{
     badge::Badge,
     button::{Button, ButtonVariant, IconButton, LinkButton},
@@ -13,19 +14,24 @@ use crate::admin::ui::primitives::{
 };
 
 /// Component gallery for Phase 6.0 verification. Accessible at `/dev/components`.
-#[allow(clippy::too_many_lines)]
 #[component]
 pub fn ComponentsPage() -> impl IntoView {
-    if !development_routes_enabled() {
-        return view! {
-            <div data-not-found="true">
-                <h1>"404"</h1>
-                <a href="/">{tr(TextKey::GoHome)}</a>
-            </div>
-        }
-        .into_any();
+    #[cfg(feature = "development-routes")]
+    if development_routes_enabled() {
+        return view! { <ComponentsDemo/> }.into_any();
     }
+    view! {
+        <div data-not-found="true">
+            <h1>"404"</h1>
+            <a href="/">{tr(TextKey::GoHome)}</a>
+        </div>
+    }
+    .into_any()
+}
 
+#[cfg(feature = "development-routes")]
+#[island]
+fn ComponentsDemo() -> impl IntoView {
     let text_val = RwSignal::new(tr(TextKey::EnterName).to_string());
     let num_val = RwSignal::new(42i64);
     let check_val = RwSignal::new(false);
@@ -48,20 +54,15 @@ pub fn ComponentsPage() -> impl IntoView {
     ];
     let rows_data_for_total = rows_data.clone();
     let total = Signal::derive(move || Some(rows_data_for_total.len() as u64));
-    let rows = Resource::new(
-        move || params.get(),
-        move |p| {
-            let data = rows_data.clone();
-            async move {
-                if p.page_size == 0 {
-                    return data;
-                }
-                let start = (p.page * p.page_size) as usize;
-                let end = (start + p.page_size as usize).min(data.len());
-                data.get(start..end).unwrap_or(&[]).to_vec()
-            }
-        },
-    );
+    let rows = Signal::derive(move || {
+        let p = params.get();
+        if p.page_size == 0 {
+            return Some(rows_data.clone());
+        }
+        let start = (p.page * p.page_size) as usize;
+        let end = (start + p.page_size as usize).min(rows_data.len());
+        Some(rows_data.get(start..end).unwrap_or(&[]).to_vec())
+    });
 
     let columns: Vec<Column<(String, String)>> = vec![
         Column::new("#", |row: &(String, String)| {
@@ -273,12 +274,12 @@ pub fn ComponentsPage() -> impl IntoView {
     .into_any()
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "development-routes", not(target_arch = "wasm32")))]
 fn development_routes_enabled() -> bool {
     crate::host::config::development_routes_enabled()
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(feature = "development-routes", target_arch = "wasm32"))]
 fn development_routes_enabled() -> bool {
-    cfg!(feature = "development-routes")
+    true
 }

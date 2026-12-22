@@ -20,6 +20,7 @@ acceptance from implementation notes or from the presence of a release.
 
 These plans include proposals and deferred work, not blanket implementation approval.
 
+- [Stitch admin design rollout](stitch-admin-design.md) — apply the revised visual language to twelve admin views while preserving existing tasks, routes, server-rendered forms and playback.
 - [Full CI performance](full-ci-performance.md) — measured browser, build and runtime bottlenecks, staged trials and full-run verification.
 
 - [Domain-scoped PR CI](domain-scoped-pr-ci.md) — rolled out through PR #121 and verified with full CI. The ten-PR cohort missed the 15–30 minute target (milestone `dci`); the maintainer-requested follow-up selects browser specs per admin page and moves the full run to weekly (section 12, milestone `dci-browser-evidence`, complete 2026-12-01); server functions without a reviewed area and the application shell are narrowed in section 13.

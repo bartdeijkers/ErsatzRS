@@ -38,6 +38,25 @@ pub(super) struct Workspace {
     pub item_id: Option<i64>,
 }
 
+fn error_field_label(name: &str, items: &[AddonMediaListItemRow]) -> String {
+    let label = match name {
+        "metadata_title" => TextKey::Title,
+        "metadata_year" => TextKey::Year,
+        "chapter_input" => TextKey::UseChaptersAsMediaItems,
+        "season" | "bulk_season" | "detect_season" => TextKey::Season,
+        value if value.starts_with("season_") => TextKey::Season,
+        _ => TextKey::Episode,
+    };
+    let item = name
+        .rsplit_once('_')
+        .and_then(|(_, id)| id.parse::<i64>().ok())
+        .and_then(|id| items.iter().find(|row| row.id == id));
+    item.map_or_else(
+        || tr(label).to_owned(),
+        |row| format!("{}: {}", tr(label), row.display_title),
+    )
+}
+
 pub(super) fn render(w: &Workspace) -> AnyView {
     let base = format!("/media/addon-lists/{}", w.form.id);
     let draft = &w.submission.draft;
@@ -54,26 +73,7 @@ pub(super) fn render(w: &Workspace) -> AnyView {
         .error_fields
         .iter()
         .map(|name| {
-            let label = match name.as_str() {
-                "metadata_title" => TextKey::Title,
-                "metadata_year" => TextKey::Year,
-                "chapter_input" => TextKey::UseChaptersAsMediaItems,
-                value
-                    if matches!(value, "season" | "bulk_season" | "detect_season")
-                        || value.starts_with("season_") =>
-                {
-                    TextKey::Season
-                }
-                _ => TextKey::Episode,
-            };
-            let item = name
-                .rsplit_once('_')
-                .and_then(|(_, id)| id.parse::<i64>().ok())
-                .and_then(|id| w.items.iter().find(|row| row.id == id));
-            let label = item.map_or_else(
-                || tr(label).to_owned(),
-                |row| format!("{}: {}", tr(label), row.display_title),
-            );
+            let label = error_field_label(name, &w.items);
             view! {<li><a href=format!("#workspace-{name}")>{label}</a></li>}
         })
         .collect_view();
@@ -113,19 +113,42 @@ pub(super) fn render(w: &Workspace) -> AnyView {
         task => task,
     };
     view! {
-        <div class=format!("{} addon-workspace design-main view-{view_class}", super::style::workspace)>
-            <div class="content-breadcrumb"><a href="/media/addon-lists">{tr(TextKey::AddonMediaLists)}</a><span aria-hidden="true">"/"</span><span>{title.clone()}</span></div>
+        <div data-stitch-surface class=format!("{} addon-workspace design-main view-{view_class}", super::style::workspace)>
+            <div class="content-breadcrumb">
+                <a href="/media/addon-lists">
+                    <span aria-hidden="true" style=icon_style(IconName::ChevronLeft,"1rem")></span>
+                    {tr(TextKey::AddonMediaLists)}
+                </a>
+                {(!items_heading).then(|| view! {<span aria-hidden="true">"/"</span><span>{title}</span>})}
+            </div>
             <form id=FORM method="post" enctype=w.task.starts_with("artwork").then_some("multipart/form-data")>
                 <input type="hidden" name="draft" value=serde_json::to_string(draft).expect("draft serializes")/>
                 <input type="hidden" name="group" value=w.task.clone()/>
+                // Enter in the search field applies the filter and never queues a source comparison.
+                {items_heading.then(|| view! {<input type="submit" hidden name="intent" value="filter" formnovalidate/>})}
             </form>
+            <div class=if w.task=="items" {"page-heading media-masthead"} else {"page-heading"}>
+                <div class="masthead-body">
+                    <div class="title-row">
+                        {heading}{status}
+                        {items_heading.then(|| view! {
+                            <button type="submit" class="button secondary source-sync" form=FORM name="intent"
+                                value="reconcile" formnovalidate disabled=w.load_status.disabled_tasks.contains("items")
+                                title=tr(TextKey::ReconcileEntireSourceHelp) aria-description=tr(TextKey::ReconcileEntireSourceHelp)>
+                                <span aria-hidden="true" style=icon_style(IconName::Refresh,"1.125rem")></span>
+                                {tr(TextKey::SyncNow)}
+                            </button>
+                        })}
+                    </div>
+                    {publication}
+                </div>
+            </div>
             <nav class="content-navigation" aria-label=tr(TextKey::AddonWorkspaceSections)>
                 {[("items", TextKey::AddonWorkspaceItems), ("settings", TextKey::AddonWorkspaceSettings), ("playback",TextKey::AddonWorkspacePlayback), ("activity", TextKey::AddonWorkspaceActivity)].into_iter().map(|(task,key)| {
                     let url = if task == "items" { base.clone() } else { format!("{base}/{task}") };
                     view! { <button class="tab-link" form=FORM name="intent" value="navigate" formaction=url formnovalidate aria-current=(w.task == task || (task == "items" && w.task.starts_with("item:"))).then_some("page")>{tr(key)}</button> }
                 }).collect_view()}
             </nav>
-            <div class=if w.task=="items" {"page-heading media-masthead"} else {"page-heading"}>{(w.task=="items").then(||view!{<div class="cover-art"><span aria-hidden="true" style=icon_style(presentation_icon(w.form.presentation_kind),"2rem")></span></div>})}<div class="masthead-body"><div class="title-row">{heading}{status}</div>{publication}</div></div>
             {w.submission.arrival_error.map(|key| view! { <div class="notice error" role="alert" data-testid="addon-list-arrival-error"><p>{tr(key)}</p><button class="button secondary" form=FORM name="intent" value="navigate" formaction=format!("{base}/settings") formnovalidate>{tr(TextKey::AddonWorkspaceSettings)}</button></div> })}
             {w.submission.error.clone().map(|error| view! { <div class="notice error" role="alert" tabindex="-1" autofocus id="workspace-errors"><strong>{tr(TextKey::AddonWorkspaceRetained)}</strong><p>{error}</p><ul>{error_links}</ul>{button("review-current",TextKey::AddonWorkspaceReviewLatest,false)}</div> })}
             // A successful save is shown by the Save button returning to its
@@ -455,8 +478,8 @@ fn items(w: &Workspace) -> AnyView {
     view! {
         <section class="panel episode-editor" aria-label=tr(TextKey::AddonWorkspaceItems)>
             <div class="filter-row">
-                {select("category",TextKey::Filters,d.category.clone(),category_choices(w))}
-                {input("query",TextKey::Search,d.query.clone(),"search")}
+                {input("query",TextKey::SearchItems,d.query.clone(),"search")}
+                {select("category",TextKey::Status,d.category.clone(),category_choices(w))}
                 {button("filter",TextKey::Search,false)}
             </div>
             {active_filter(w)}
@@ -502,7 +525,7 @@ fn items(w: &Workspace) -> AnyView {
                     <div class="review-first-column">{sort_heading(TextKey::Playlist,"playlist",&d.sort,true)}<button type="submit" class="header-select" form=FORM name="intent" value=selection_intent disabled=selectable_here==0 formnovalidate aria-label=tr(selection_label) title=tr(selection_label) aria-pressed=all_visible_selected.to_string()><span aria-hidden="true">{if all_visible_selected {"✓"} else {""}}</span></button></div>
                     {sort_heading(TextKey::Name,"name",&d.sort,false)}
                     {sort_heading(TextKey::AddonWorkspaceItemDate,"date",&d.sort,false)}
-                    <span>{tr(TextKey::Duration)}</span><span>{tr(TextKey::Season)}" / "{tr(TextKey::Episode)}</span><span></span>
+                    <span>{tr(TextKey::Duration)}</span><span>{tr(TextKey::Season)}" / "{tr(TextKey::Episode)}</span><span>{tr(TextKey::Actions)}</span>
                 </div>
                 <ol class="episode-rows">{visible.iter().map(|row| item_row(w,row)).collect_view()}</ol>
                 <p hidden=!rows.is_empty()>{tr(TextKey::NoItems)}</p>
@@ -635,7 +658,8 @@ fn active_filter(w: &Workspace) -> Option<AnyView> {
 
 fn category_choices(w: &Workspace) -> Vec<(String, String)> {
     [
-        ("", TextKey::All),
+        ("", TextKey::AllStatuses),
+        ("included", TextKey::IncludeInPublication),
         ("review", TextKey::NeedReview),
         ("blockers", TextKey::AddonWorkspaceBlockedItems),
         ("unknown", TextKey::UnknownAvailability),

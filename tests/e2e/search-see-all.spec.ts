@@ -270,7 +270,12 @@ test.describe('P7C-03 search and See All parity', () => {
       route.fulfill({ status: 200, contentType: 'image/png', body: TINY_PNG }),
     );
 
-    await gotoHydrated(page, `/search?query=${encodedQuery}`);
+    await gotoHydrated(page, '/channels');
+    const search = page.getByRole('banner').getByRole('searchbox');
+    await search.fill(seed.query);
+    await search.press('Enter');
+    await expect(page).toHaveURL(`/search?query=${encodedQuery}`);
+    await waitForHydration(page);
     const poster = page.locator(
       `img[src="/artwork/posters/jellyfin/${seed.showArtworkId}"]`,
     );
@@ -296,6 +301,12 @@ test.describe('P7C-03 search and See All parity', () => {
     expect(allSeeAllHrefs).toContain(`/media/tv/seasons?query=${encodedQuery}&page=1`);
     expect(allSeeAllHrefs).toContain(`/media/tv/episodes?query=${encodedQuery}&page=1`);
     expect(allSeeAllHrefs).toContain(`/media/music/videos?query=${encodedQuery}&page=1`);
+
+    const episodeHref = `/media/tv/seasons/${seed.seasonId}#episode-${seed.episodeId}`;
+    await page.locator(`a[href="${episodeHref}"]`).click();
+    await expect(page).toHaveURL(episodeHref);
+    await waitForHydration(page);
+    await expect(page.locator(`#episode-${seed.episodeId}`)).toContainText(`${seed.query} episode 1`);
 
     await gotoHydrated(page, `/media/tv/seasons?query=${encodedQuery}&page=1`);
     const seasonCard = page.getByText('Season 1', { exact: true }).first();

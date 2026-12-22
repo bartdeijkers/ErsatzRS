@@ -1,20 +1,3 @@
-.page {
-    display: flex;
-    flex-direction: column;
-    gap: 1.5rem;
-}
-
-.section-title {
-    font-size: 1rem;
-    font-weight: 600;
-    color: var(--color-gray-200);
-    margin: 0 0 0.75rem 0;
-}
-
-.table-wrap {
-    overflow-x: auto;
-}
-
 table {
     width: 100%;
     border-collapse: collapse;
@@ -40,53 +23,93 @@ tr:last-child td {
     border-bottom: none;
 }
 
-.cell-muted {
+.section-title {
+    margin: 1.5rem 0 0.75rem;
+    color: var(--color-text-primary);
+    font: 600 1.25rem/1.3 "DM Sans", system-ui, sans-serif;
+    overflow-wrap: anywhere;
+}
+
+.kind {
+    display: inline-block;
+    justify-self: start;
     color: var(--color-muted);
+    font-weight: 500;
 }
 
 .actions {
     display: flex;
-    gap: 0.125rem;
     align-items: center;
     justify-content: flex-end;
+    gap: 0.25rem;
 }
 
-/* Mirrors MudIconButton: a 2.25rem circular hit area centered on a 1.125rem icon.
- * Used for Scan, Deep Scan, and Search Library row actions. */
 .icon-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    flex: none;
     width: 2.25rem;
     height: 2.25rem;
-    border-radius: 50%;
-    background-color: transparent;
-    color: var(--color-gray-300);
-    transition: background-color 150ms, color 150ms;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius);
+    background-color: var(--color-appbar);
+    color: var(--color-action-default);
+    cursor: pointer;
 }
-.icon-btn:hover {
-    background-color: var(--color-primary-20);
+
+.icon-btn:hover:not(:disabled) {
+    background-color: var(--raised);
     color: var(--color-primary);
 }
+
 .icon-btn:disabled {
-    opacity: 0.4;
+    opacity: 0.5;
     cursor: not-allowed;
 }
-.icon-btn:disabled:hover {
-    background-color: transparent;
-    color: var(--color-gray-300);
+
+.icon-btn:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+}
+
+@container (width > 48rem) {
+    [data-scan-table] td:last-child {
+        width: 1%;
+        white-space: nowrap;
+    }
+}
+
+@container (max-width: 48rem) {
+    .actions {
+        flex-wrap: wrap;
+        justify-content: start;
+        gap: 0.5rem;
+    }
+
+    .icon-btn {
+        width: 2.75rem;
+        height: 2.75rem;
+    }
 }
 
 .empty {
-    padding: 2rem;
-    text-align: center;
+    padding: 1.5rem;
+    border: 1px dashed var(--color-border);
+    border-radius: 8px;
+    background: var(--color-surface);
     color: var(--color-muted);
-    font-size: 0.875rem;
+    text-align: center;
+    overflow-wrap: anywhere;
 }
+
+.empty p { margin: 0 0 1rem; }
 
 .scan-status {
     margin: 0 0 1rem;
     font-size: 0.875rem;
+    overflow-wrap: anywhere;
 }
 
 /* Scan progress ring. Mirrors MudProgressCircular: a circular track plus an
@@ -140,4 +163,9 @@ tr:last-child td {
 
 @keyframes ring-spin {
     to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ring-arc-indeterminate { animation: none; }
+    .ring-arc-determinate { transition: none; }
 }

@@ -12,6 +12,10 @@
 
 ## Purpose and contract
 
+The add-on manager, Sources and detail pages opt into the shared Stitch
+palette. All eight links keep their native destinations and local active
+state. The global drawer highlights Settings throughout these views.
+
 The global navigation exposes one Settings link. Once an operator enters the
 Settings area, route tabs navigate Add-ons, FFmpeg, Logging, HDHomeRun,
 Scanner, Playout, UI, and XMLTV. This deliberately adds one navigation step for

@@ -91,6 +91,54 @@ async function openDeleteDialog(page: Page, language: string, name: string, remo
   return { row, dialog };
 }
 
+test('local paging preserves managed sources and returns after the last row is deleted', async ({ page }) => {
+  const libraries = Array.from({ length: 10 }, (_, index) => ({
+    id: index + 1, name: `Library ${index}`, media_kind: 1, path_count: 2, managed_by_addon: index === 0,
+  }));
+  const deletions: string[] = [];
+  await page.route('**/admin-api/list_local_libraries*', route => route.fulfill({ json: libraries }));
+  await page.route('**/admin-api/list_managed_addon_media_sources*', route => route.fulfill({
+    json: [{ addon_id: 'test.storage', name: 'Archive', root_path: '/fixture/storage' }],
+  }));
+  await page.route('**/admin-api/delete_local_library*', async route => {
+    deletions.push(route.request().postData() ?? '');
+    libraries.pop();
+    await route.fulfill({ json: null });
+  });
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto('/media/sources/local');
+  const rows = page.locator('main tbody tr');
+  await expect(rows).toHaveCount(11);
+  const size = page.locator('[data-pagination-page-size]');
+  await expect(size).toHaveValue('50');
+  await size.selectOption('10');
+  await page.reload();
+  await expect(rows).toHaveCount(10);
+  await expect(size).toHaveValue('10');
+  await expect(rows.first().locator('a')).toHaveAttribute('href', '/settings/addons/test.storage');
+  await expect(rows.first().locator('button')).toBeDisabled();
+  await expect(rows.nth(1).locator('a')).toHaveAttribute('href', '/media/addon-lists');
+  await expect(rows.nth(1).locator('button')).toBeDisabled();
+  await page.getByRole('button', { name: 'Next page' }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText('Library 9');
+  const remove = rows.first().getByRole('button', { name: 'Delete' });
+  await remove.press('Enter');
+  const modal = page.locator('#local-source-delete-dialog');
+  await expect(modal.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(remove).toBeFocused();
+  expect(deletions).toHaveLength(0);
+  await remove.click();
+  await modal.getByRole('button', { name: 'Delete' }).click();
+  await expect(rows).toHaveCount(10);
+  await expect(page.getByRole('button', { name: 'Next page' })).toBeDisabled();
+  expect(deletions).toHaveLength(1);
+  expect(new URLSearchParams(deletions[0]).get('id')).toBe('10');
+  await size.selectOption('0');
+  await expect(rows).toHaveCount(10);
+});
+
 test.describe('local library deletion', () => {
   test.describe.configure({ mode: 'serial' });
   test.afterEach(async ({ page }) => {
