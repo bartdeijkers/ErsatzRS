@@ -36,6 +36,10 @@ release section when tagging a release.
 
 ### Fixed
 
+- Live remote HLS inputs no longer start with a gap, produce no output or repeat
+  the first frame on the managed FFmpeg 9.1 runtime. ErsatzRS-ffmpeg 2.1.1
+  carries the upstream HLS live start-time fix; installations without a pinned
+  `ERSATZRS_FFMPEG_RELEASE_TAG` pick it up as the latest release.
 - **Channels** returns to the first page when filtering disabled channels and moves back a page after deleting the last result on a later page. The player skips past programmes when showing what comes next during a gap.
 - **Navigation** keeps the current section highlighted on the FFmpeg profiles alias and nested asset and media source pages.
 - **Scan all** waits for a successful refresh before using library IDs after a failed request.

@@ -72,14 +72,6 @@ evidence = 'Upstream 048be561 adds video.b_frames to the Next channel configurat
 resolved = false
 
 [[debt]]
-id = 'ucu19-ffmpeg-hls-live-start-time'
-description = 'Ship an ErsatzRS-ffmpeg runtime successor that carries the upstream ErsatzTV-ffmpeg HLS live start-time fix (patch 0055) so live remote HLS inputs no longer start with a gap, produce no output or repeat the first frame (row 341, 7ce1260d).'
-discovered = '2026-12-22'
-adr = '0135'
-evidence = 'FFmpeg 84bc576371 (first released in n9.1) reports the start of a live playlist segment list as start_time while playback starts three segments from the end. The managed runtime installs the latest ErsatzRS-ffmpeg release 2.1.0 (n9.1-ErsatzRS-2.1.0); upstream reproducer patches/tests/hls-live-start-time.sh fails 4 of 5 cases on its linux-x64 archive (start-time, shallow-audio, shallow-video, deep-igndts). ErsatzTV-ffmpeg 14a8188a adds patch 0055 with that reproducer. Closure: a qualified runtime successor passes the reproducer and is published by the maintainer. 2026-12-23: maintainer decision 2026-12-22 to ship 2.1.1. ErsatzRS-ffmpeg patch 0037 carries upstream 0055 unchanged; the Release workflow now also builds linux-arm64 and linux-arm. All four 2.1.1 packages pass the reproducer 5/5 and the version, graphics and SVG gates (Release runs 51141217221, 51254341229, 51269063557, 51278668879; ARM under QEMU emulation only). Closure: release 2.1.1 published with those exact archives.'
-resolved = false
-
-[[debt]]
 id = 'ucu-next-rtsp-patch-retirement'
 description = 'At every Next update, verify the unpatched candidate against live RTSP startup and EOF/handoff acceptance; remove the temporary buffer patch and return to official artifacts when an equivalent upstream correction passes.'
 discovered = '2026-10-06'
