@@ -264,7 +264,10 @@ impl NextHost {
         )
         .map_err(|_| ProcessError::Preparation("profile conversion"))?;
         if self.indexed.is_some() {
-            configuration.version = Some("https://ersatztv.org/channel/version/0.1.4".into());
+            config::require_version(
+                &mut configuration,
+                "https://ersatztv.org/channel/version/0.1.4",
+            );
             configuration.playout.layout = Some(super::publication::indexed::INDEX_VERSION.into());
         }
         if !self.legacy_configuration {

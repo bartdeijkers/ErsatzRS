@@ -477,6 +477,8 @@ async fn output_frame_rate_host_fixture() -> (
             normalize_framerate: true,
             video_format: FFmpegProfileVideoFormat::Hevc,
             audio_format: FFmpegProfileAudioFormat::Ac3,
+            // New profiles allow B-frames (row 337).
+            allow_b_frames: true,
             ..Default::default()
         })
         .await
