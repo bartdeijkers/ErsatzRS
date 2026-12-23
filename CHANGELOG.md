@@ -39,6 +39,9 @@ release section when tagging a release.
 
 ### Fixed
 
+- New installations offer the official add-on repository v0.15.1 offline. Its
+  TV Guide teletext 0.1.9 refreshes guides whose programme titles, subtitles
+  or channel names contain Chinese, Japanese or Korean characters.
 - Live remote HLS inputs no longer start with a gap, produce no output or repeat
   the first frame on the managed FFmpeg 9.1 runtime. ErsatzRS-ffmpeg 2.1.1
   carries the upstream HLS live start-time fix; installations without a pinned

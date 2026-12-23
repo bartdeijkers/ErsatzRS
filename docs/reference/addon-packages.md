@@ -6,9 +6,13 @@ combinations are rejected.
 
 ## Official package availability
 
-The development build bundles official repository v0.15.0. It offers X-Ray
-Trivia 0.2.0 for cast and trivia pages offline on first start. Installing the
-add-on and configuring its channel and sidecar source remain separate steps.
+ErsatzRS 1.7.0 bundles official repository v0.15.1. Its TV Guide teletext
+0.1.9 refreshes guides whose titles, subtitles or channel names contain
+Chinese, Japanese or Korean characters; the other packages match v0.15.0.
+
+ErsatzRS 1.6.0 bundles official repository v0.15.0. It offers X-Ray Trivia
+0.2.0 for cast and trivia pages offline on first start. Installing the add-on
+and configuring its channel and sidecar source remain separate steps.
 
 ErsatzRS 1.5.0 bundles official repository v0.14.4 with Internet Archive,
 Jukebox teletext, TV-guide teletext, Video jukebox, X-Ray Trivia and yt-dlp.
