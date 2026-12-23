@@ -772,7 +772,7 @@ SELECT COUNT(*) FROM "MediaItem" WHERE "Id" = ${seed.trashMovieId};
     await forceEnglish(page);
 
     await gotoHydrated(page, '/media/addon-lists');
-    await expect(page.getByText(seed.editorListName)).toBeVisible();
+    await expect(page.getByRole('link', { name: seed.editorListName, exact: true })).toBeVisible();
     await page.getByRole('link', { name: /^add add-on list$/i }).click();
     await expect(page).toHaveURL(/\/media\/addon-lists\/add$/);
     await waitForHydration(page);

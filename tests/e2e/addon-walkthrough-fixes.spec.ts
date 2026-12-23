@@ -470,7 +470,7 @@ test('166-entry overview reports overlapping preparation tasks separately from i
     INSERT INTO "AddonMediaListItemOperationJob"
     ("AddonMediaListId","AddonMediaListItemId","Kind","SavedDraftRevision","InputJson","ContextFingerprint","State","NextEligibleAt","CreatedAt","UpdatedAt")
     SELECT ${listId},${pendingItem},3,"DraftRevision",'{}','activity-waiting',0,datetime('now','+1 hour'),datetime('now','-1 minute'),datetime('now') FROM "AddonMediaList" WHERE "Id"=${listId};`);
-  await page.locator('button[formaction$="/activity"]').first().click();
+  await page.getByRole('navigation').getByRole('button', { name: 'Activity & recovery', exact: true }).click();
   await hydrated(page);
   const activity = page.getByTestId('addon-preparation-tasks');
   await expect(activity.getByText('Affected items', { exact: true }).locator('..').locator('dd')).toHaveText('165');

@@ -1,10 +1,8 @@
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { waitForHydration } from './hydration';
 import { test as isolatedTest } from './isolated-web-host';
-
-const dbPath = process.env.E2E_DB_PATH;
 
 function channelInsert(db: DatabaseSync) {
   return db.prepare(`
@@ -85,25 +83,23 @@ isolatedTest('filtering and deleting the only channel on the last page return to
   }
 });
 
-test('channel actions keep their target across filtering, resizing and delete confirmation', async ({
-  page, browserName,
+isolatedTest('channel actions keep their target across filtering, resizing and delete confirmation', async ({
+  page, browserName, isolatedWebHost: host,
 }) => {
-  test.skip(!dbPath, 'Requires the disposable Playwright database');
-  test.setTimeout(60_000); // Includes two live-session polling intervals.
-  const db = new DatabaseSync(dbPath!);
+  isolatedTest.setTimeout(60_000); // Includes two live-session polling intervals.
+  const db = new DatabaseSync(host.databasePath);
   db.exec('PRAGMA busy_timeout = 10000');
   const visibleId = randomUUID();
   const disabledId = randomUUID();
   const name = `E2E ${'HiddenFromGuideWithLongUnbrokenName'.repeat(3)} ${browserName}`;
   const disabled = `E2E Disabled ${browserName}`;
-  // Sort before the wrapper's channel 1, independent of other seeded pages.
   const prefix = browserName === 'chromium' ? '0.41' : '0.42';
   try {
     const insert = channelInsert(db);
     const { lastInsertRowid: id } = insert.run(visibleId, prefix + '1', prefix + '1', name, 1, 1);
     insert.run(disabledId, prefix + '2', prefix + '2', disabled, 0, 0);
 
-    await page.request.post('/admin-api/settings/ui/save', {
+    await page.request.post(`${host.baseURL}/admin-api/settings/ui/save`, {
       form: { language: 'en-us', is_dark_mode: 'true' }, maxRedirects: 0,
     });
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -120,7 +116,7 @@ test('channel actions keep their target across filtering, resizing and delete co
     const row = page.locator('tbody tr').filter({ hasText: name });
     const other = page.locator('tbody tr').filter({ hasText: disabled });
     try {
-      await page.goto('/channels', { waitUntil: 'commit' });
+      await page.goto(`${host.baseURL}/channels`, { waitUntil: 'commit' });
       await expect(row.getByRole('link', { name: /Edit Channel/ })).toHaveAttribute('href', `/channels/${id}`);
       await expect(page.locator('[data-page-action="add-channel"]')).toHaveAttribute('href', '/channels/add');
     } finally {
