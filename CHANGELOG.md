@@ -40,6 +40,11 @@ release section when tagging a release.
 - **Watermarks** now shows the correct rows on later pages instead of repeating the first page.
 - The opt-in development gallery at `/dev/components` now opens the interactive table and dialog examples instead of a page-not-found message.
 
+### Security
+
+- Updated `ammonia` to 4.2.7 to address [RUSTSEC-2026-0716](https://rustsec.org/advisories/RUSTSEC-2026-0716.html).
+  Release notes continue to use the default HTML sanitization settings.
+
 ## [1.6.0] - 2026-12-20
 
 ### Added
