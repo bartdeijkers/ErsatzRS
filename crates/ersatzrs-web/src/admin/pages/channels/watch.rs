@@ -26,7 +26,8 @@ pub fn ChannelWatchPage() -> impl IntoView {
 
     view! {
         <noscript>
-            <div inner_html=no_script_html></div>
+            <style>".channel-watch-js { display: none; }"</style>
+            <div data-stitch-surface inner_html=no_script_html></div>
         </noscript>
         <div class="channel-watch-js">
             <ChannelWatchIsland channel_id=channel_id/>
@@ -49,21 +50,25 @@ fn ChannelWatchIsland(channel_id: i64) -> impl IntoView {
         availability: crate::admin::server_fns::channels::ChannelWatchAvailability::Failed,
         programmes: Vec::new(),
     });
+    let loading = RwSignal::new(true);
     let initial = LocalResource::new(move || get_channel_watch_data(channel_id));
-    Effect::new(move |_| match initial.get() {
-        Some(Ok(snapshot)) => data.set(snapshot),
-        Some(Err(_)) => data.update(|watch| {
-            watch.availability =
-                crate::admin::server_fns::channels::ChannelWatchAvailability::Failed;
-        }),
-        None => {}
+    Effect::new(move |_| {
+        let Some(result) = initial.get() else { return };
+        loading.set(false);
+        match result {
+            Ok(snapshot) => data.set(snapshot),
+            Err(_) => data.update(|watch| {
+                watch.availability =
+                    crate::admin::server_fns::channels::ChannelWatchAvailability::Failed;
+            }),
+        }
     });
 
-    view! { <ChannelWatchContent data=data/> }
+    view! { <ChannelWatchContent data=data loading=loading/> }
 }
 
 #[component]
-fn ChannelWatchContent(data: RwSignal<ChannelWatchData>) -> impl IntoView {
+fn ChannelWatchContent(data: RwSignal<ChannelWatchData>, loading: RwSignal<bool>) -> impl IntoView {
     let guide_snapshot = RwSignal::new(GuideSnapshot::default());
     Effect::new(move |_| {
         guide_snapshot.set(channel_guide_snapshot(data.get()));
@@ -90,7 +95,14 @@ fn ChannelWatchContent(data: RwSignal<ChannelWatchData>) -> impl IntoView {
                 if !loop_running.load(Ordering::Relaxed) {
                     break;
                 }
-                match get_channel_watch_data(channel_id).await {
+                if loading.get_untracked() {
+                    continue;
+                }
+                let result = get_channel_watch_data(channel_id).await;
+                if !loop_running.load(Ordering::Relaxed) {
+                    break;
+                }
+                match result {
                     Ok(snapshot) => data.set(snapshot),
                     Err(_) => data.update(|watch| {
                         watch.availability = crate::admin::server_fns::channels::ChannelWatchAvailability::Failed;
@@ -116,35 +128,47 @@ fn ChannelWatchContent(data: RwSignal<ChannelWatchData>) -> impl IntoView {
                 .programmes
                 .iter()
                 .find(|programme| programme.is_current)
-                .map(|programme| programme.finish.as_str());
+                .map_or(watch.generated_at.as_str(), |programme| {
+                    programme.finish.as_str()
+                });
+            let earliest = super::guide::parse_time(current_finish)?;
             watch
                 .programmes
                 .iter()
                 .find(|programme| {
                     !programme.is_current
                         && !programme.is_gap
-                        && current_finish.is_none_or(|finish| programme.start.as_str() >= finish)
+                        && super::guide::parse_time(&programme.start)
+                            .is_some_and(|start| start >= earliest)
                 })
                 .cloned()
         })
     };
 
     view! {
-        <div class=style::page data-channel-watch-route>
+        <div class=style::page data-channel-watch-route data-stitch-surface>
             <header class=style::header>
                 <a href="/channels" class=style::back_link>{tr(TextKey::BackToChannels)}</a>
                 <div class=style::identity>
                     <img
                         class=style::logo
-                        src=move || data.with(|watch| watch.logo_url.clone())
+                        src=move || data.with(|watch| (!watch.logo_url.is_empty()).then(|| watch.logo_url.clone()))
                         alt=move || data.with(|watch| format!("{} {}", watch.name, tr(TextKey::Logo)))
                     />
                     <div>
-                        <span class=style::live_badge>{tr(TextKey::ContentVariantLive)}</span>
+                        <span class=style::live_badge style:display=move || {
+                            if data.with(|watch| watch.availability.can_play()) { "" } else { "none" }
+                        }>{tr(TextKey::ContentVariantLive)}</span>
                         <h1>
-                            {move || data.with(|watch| format!("{} · {}", watch.number, watch.name))}
+                            {move || data.with(|watch| {
+                                if watch.name.is_empty() {
+                                    tr(TextKey::ChannelPreview).to_owned()
+                                } else {
+                                    format!("{} · {}", watch.number, watch.name)
+                                }
+                            })}
                         </h1>
-                        <p>
+                        <p style:display=move || if data.with(|watch| watch.ffmpeg_profile_name.is_empty()) { "none" } else { "" }>
                             {move || data.with(|watch| {
                                 format!(
                                     "{} · {}",
@@ -173,6 +197,7 @@ fn ChannelWatchContent(data: RwSignal<ChannelWatchData>) -> impl IntoView {
                     <button
                         type="button"
                         class=style::danger_button
+                        disabled=move || data.with(|watch| watch.number.is_empty()) || stop_action.pending().get()
                         on:click=move |_| stop_confirm_open.set(true)
                     >
                         {tr(TextKey::StopTranscodeSession)}
@@ -180,7 +205,10 @@ fn ChannelWatchContent(data: RwSignal<ChannelWatchData>) -> impl IntoView {
                 </div>
             </header>
 
-            <main class=style::content>
+            <p role="status" style:display=move || if loading.get() { "" } else { "none" }>
+                {tr(TextKey::Loading)}
+            </p>
+            <div class=style::content style:display=move || if loading.get() { "none" } else { "" }>
                 <div class=style::preview_region data-watch-preview-region>
                     <ChannelPreviewPlayer data=data align_start=true/>
                 </div>
@@ -224,19 +252,20 @@ fn ChannelWatchContent(data: RwSignal<ChannelWatchData>) -> impl IntoView {
                     </article>
                 </section>
 
-                <section aria-label=tr(TextKey::ProgrammeGuide)>
+                <section class=style::schedule aria-label=tr(TextKey::ProgrammeGuide)>
                     <h2>{tr(TextKey::ProgrammeGuide)}</h2>
                     <EpgGuideGrid snapshot=guide_snapshot/>
                 </section>
-            </main>
+            </div>
 
             <Modal
                 dialog_id="channel-stop-transcode-dialog"
                 open=stop_confirm_open
                 title=tr(TextKey::StopTranscodeSession).to_owned()
                 on_close=Callback::new(move |confirmed: bool| {
-                    if confirmed {
-                        stop_action.dispatch(data.with_untracked(|watch| watch.number.clone()));
+                    let number = data.with_untracked(|watch| watch.number.clone());
+                    if confirmed && !number.is_empty() {
+                        stop_action.dispatch(number);
                     }
                 })
                 confirm_label=Some(tr(TextKey::StopTranscodeSession))
@@ -255,14 +284,14 @@ fn channel_watch_no_script_html(data: Result<ChannelWatchData, String>) -> Strin
                 == crate::admin::server_fns::channels::ChannelWatchAvailability::NotFound =>
         {
             format!(
-                r#"<main class="{}"><p>{}</p><a href="/channels">{}</a></main>"#,
+                r#"<div class="{}"><p>{}</p><a href="/channels">{}</a></div>"#,
                 style::content,
                 escape_html(tr(TextKey::NotFound)),
                 escape_html(tr(TextKey::BackToChannels)),
             )
         }
         Ok(watch) => format!(
-            r#"<main class="{}"><h1>{} · {}</h1><p>{}</p><a href="/channels">{}</a></main>"#,
+            r#"<div class="{}"><h1>{} · {}</h1><p>{}</p><a href="/channels">{}</a></div>"#,
             style::content,
             escape_html(&watch.number),
             escape_html(&watch.name),
@@ -270,7 +299,7 @@ fn channel_watch_no_script_html(data: Result<ChannelWatchData, String>) -> Strin
             escape_html(tr(TextKey::BackToChannels)),
         ),
         Err(error) => format!(
-            r#"<main class="{}"><p role="alert">{}: {}</p><a href="/channels">{}</a></main>"#,
+            r#"<div class="{}"><p role="alert">{}: {}</p><a href="/channels">{}</a></div>"#,
             style::content,
             escape_html(tr(TextKey::ErrorOccurred)),
             escape_html(&error),

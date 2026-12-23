@@ -76,12 +76,13 @@ test.describe('channel streaming engine', () => {
         expect(id).toMatch(/^\d+$/);
         expect(sqlite(`SELECT "StreamingEngine", "StreamingMode" FROM "Channel" WHERE "Id" = ${id};`)).toBe('1|5');
         const actions = page.locator('[data-row-actions]').filter({ has: page.locator(`a[href="/channels/${id}"]`) });
-        const atlas = actions.locator('a[aria-label="Channel teletext"]');
-        const jukebox = actions.locator('a[aria-label="Channel jukebox"]');
+        const atlas = actions.locator(`a[aria-label="Channel teletext · ${name}"]`);
+        const jukebox = actions.locator(`a[aria-label="Channel jukebox · ${name}"]`);
         await expectHidden(atlas);
         await expectHidden(jukebox);
         const initialPositions = await slotPositions(actions);
-        await expect(actions.locator('a[aria-label="Channel teletext"] + a')).toHaveAttribute('aria-label', 'Troubleshoot channel');
+        await expect(actions.locator(`a[aria-label="Channel teletext · ${name}"] + a`))
+          .toHaveAttribute('aria-label', `Troubleshoot channel · ${name}`);
         await page.goto(`/channels/${id}`);
         await expect(engine).toHaveValue('1');
         const hlsWarning = page.locator('[data-route-warning="hls"]');

@@ -168,7 +168,7 @@ test('the import landing page shows the imported list without a manual reload', 
   await expect(page.getByRole('button', { name: 'Prepared calibration 2', exact: true })).toBeVisible();
   // The workspace keeps a hidden empty-state paragraph for a stable DOM shape.
   await expect(page.getByText('No items.', { exact: true })).toBeHidden();
-  await expect(page.locator('select[name="category"] option').first()).toHaveText('All (2)');
+  await expect(page.locator('select[name="category"] option').first()).toHaveText('All statuses (2)');
   expect(errors).toEqual([]);
 });
 
@@ -293,7 +293,7 @@ test('add-on settings show Check results live and ask for a new check after a sa
 
   // Manager filters carry programmatic names.
   await hydrated(page, '/settings/addons');
-  await expect(page.getByRole('searchbox', { name: 'Search', exact: true })).toBeVisible();
+  await expect(page.getByRole('searchbox', { name: 'Search add-ons', exact: true })).toBeVisible();
   await expect(page.getByRole('combobox', { name: 'Status', exact: true })).toBeVisible();
   await expect(page.locator('main main')).toHaveCount(0);
 

@@ -2,6 +2,10 @@ use leptos::prelude::*;
 
 use crate::admin::i18n::{tr, TextKey};
 use crate::admin::release_notes::ReleaseNotesCard;
+use crate::admin::ui::primitives::{
+    button::LinkButton,
+    icon::{Icon, IconName},
+};
 
 #[cfg(feature = "ssr")]
 mod onboarding;
@@ -77,13 +81,17 @@ fn SetupDialog(children: Children) -> impl IntoView {
 #[component]
 pub fn HomePage() -> impl IntoView {
     view! {
-        <div class=style::page_home>
-            <h1 class=style::page_home_title>"ErsatzRS"</h1>
-            <p class=style::page_home_subtitle>{tr(TextKey::HomeRunning)}</p>
-            {setup()}
-            <p>
-                <a href="/channels" class=style::page_home_link>{format!("-> {}", tr(TextKey::Channels))}</a>
-            </p>
+        <div class=style::page_home data-stitch-surface>
+            <div class=style::intro>
+                <header>
+                    <h1>"ErsatzRS"</h1>
+                    <p>{tr(TextKey::HomeRunning)}</p>
+                </header>
+                {setup()}
+                <LinkButton href="/channels".to_owned()>
+                    <Icon name=IconName::ChevronRight/>{tr(TextKey::Channels)}
+                </LinkButton>
+            </div>
             <ReleaseNotesCard/>
         </div>
     }

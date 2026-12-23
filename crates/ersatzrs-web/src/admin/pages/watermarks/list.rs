@@ -11,7 +11,7 @@ use crate::admin::ui::primitives::{
     form::TextField,
     page_header::{PageAction, PageHeader},
     row_actions::{RowActionButton, RowActionLink, RowActions, RowIcon},
-    table::{Column, PageParams, PagedTable, RowActionsRenderer},
+    table::{list_style, refresh_after_delete, Column, PageParams, PagedTable, RowActionsRenderer},
     toast::{load_or_notify, use_toast, ToastSeverity},
 };
 
@@ -33,7 +33,11 @@ const ROWS: PageSizePreference = PageSizePreference::new("watermarks", "/waterma
 
 #[component]
 pub fn WatermarksListPage() -> impl IntoView {
-    view! { <WatermarksListIsland initial_page_size=ROWS.initial(PAGE_SIZE, &STANDARD_SIZES)/> }
+    view! {
+        <div class=list_style::overview data-stitch-surface data-asset-list>
+            <WatermarksListIsland initial_page_size=ROWS.initial(PAGE_SIZE, &STANDARD_SIZES)/>
+        </div>
+    }
 }
 
 #[island]
@@ -57,7 +61,7 @@ fn WatermarksListIsland(initial_page_size: u32) -> impl IntoView {
 
     Effect::new(move |_| match delete_action.value().get() {
         Some(Ok(())) => {
-            rows_resource.refetch();
+            refresh_after_delete(params, rows_resource);
             count_resource.refetch();
             delete_open.set(false);
         }
@@ -108,7 +112,7 @@ fn WatermarksListIsland(initial_page_size: u32) -> impl IntoView {
     let columns: Vec<Column<WatermarkListRow>> = vec![
         Column::new(tr(TextKey::Name), |r: &WatermarkListRow| {
             let n = r.name.clone();
-            view! { <span>{n}</span> }.into_any()
+            view! { <span class=style::name>{n}</span> }.into_any()
         })
         .title(),
         Column::new(tr(TextKey::Image), |r: &WatermarkListRow| {
@@ -122,7 +126,7 @@ fn WatermarksListIsland(initial_page_size: u32) -> impl IntoView {
                 }
                 .into_any()
             } else if r.image_source == 1 {
-                view! { <span class=style::cell_muted>{tr(TextKey::ChannelLogo)}</span> }.into_any()
+                view! { <span class=list_style::muted>{tr(TextKey::ChannelLogo)}</span> }.into_any()
             } else {
                 view! { <span/> }.into_any()
             }
@@ -130,11 +134,11 @@ fn WatermarksListIsland(initial_page_size: u32) -> impl IntoView {
         .media(),
         Column::new(tr(TextKey::Mode), |r: &WatermarkListRow| {
             let m = watermark_mode_label(r.mode_id);
-            view! { <span class=style::cell_muted>{m}</span> }.into_any()
+            view! { <span class=list_style::muted>{m}</span> }.into_any()
         }),
         Column::new(tr(TextKey::Location), |r: &WatermarkListRow| {
             let l = watermark_location_label(r.location_id);
-            view! { <span class=style::cell_muted>{l}</span> }.into_any()
+            view! { <span class=list_style::muted>{l}</span> }.into_any()
         }),
     ];
 
@@ -143,7 +147,7 @@ fn WatermarksListIsland(initial_page_size: u32) -> impl IntoView {
         let r_for_delete = r.clone();
         let r_for_copy = r.clone();
         view! {
-            <RowActions>
+            <RowActions attr:role="group" attr:aria-description=r.name.clone()>
                 <RowActionLink
                     icon=RowIcon::Edit
                     href=format!("/watermarks/{id}")
@@ -175,25 +179,24 @@ fn WatermarksListIsland(initial_page_size: u32) -> impl IntoView {
         Signal::derive(move || delete_target.get().map_or_default(|r| r.name.clone()));
 
     view! {
-        <div class=style::page>
-            <section class=style::content>
-                <PageHeader title=tr(TextKey::Watermarks)>
-                    <PageAction href="/watermarks/add" label=tr(TextKey::AddWatermark)/>
-                </PageHeader>
+        <div class=list_style::panel>
+            <PageHeader title=tr(TextKey::Watermarks)>
+                <PageAction href="/watermarks/add" label=tr(TextKey::AddWatermark)/>
+            </PageHeader>
 
-                <PagedTable
+            <PagedTable
                 preference=ROWS
-                    rows=rows_resource
-                    columns=columns
-                    row_actions=Some(row_actions)
-                    params=params
-                    total=total
-                />
-            </section>
+                rows=rows_resource
+                columns=columns
+                row_actions=Some(row_actions)
+                params=params
+                total=total
+            />
 
             <DeleteDialog
                 dialog_id="watermark-delete-dialog"
                 open=delete_open
+                focus_cancel=true
                 entity_name=delete_name
                 on_confirm=Callback::new(move |confirmed: bool| {
                     if confirmed {

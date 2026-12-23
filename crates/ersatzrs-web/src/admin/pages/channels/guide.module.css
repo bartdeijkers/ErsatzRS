@@ -1,92 +1,123 @@
 .guide {
-    /* Text and row sizes below use em so the whole grid scales with this
-       base size. Wide (4K) viewports get a larger base; the channel column
-       stays in rem because guide.rs measures it as CHANNEL_COLUMN_PIXELS. */
+    --channel-width: 11.25rem;
+    min-width: 0;
     font-size: 1rem;
-    overflow: hidden;
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius);
-    background: var(--color-surface);
 }
 
-.controls {
+.controls,
+.zoom-controls,
+.step-controls {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.65em;
-    min-height: 2.75em;
-    padding: 0.45em 0.75em;
-    border-bottom: 1px solid var(--color-border);
+    gap: 0.375rem;
 }
 
-.visible-label,
-.visible-time {
+.controls {
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+}
+
+.visible-label {
     color: var(--color-muted);
     font-size: 0.875em;
-    white-space: nowrap;
+    font-weight: 600;
+    margin-inline-end: 0.25rem;
+}
+
+.visible-time,
+.controls button,
+.hour-tick,
+.number,
+.details small,
+.filler-label {
+    font: 0.8125em/1.35 var(--mono);
+    font-variant-numeric: tabular-nums;
 }
 
 .visible-time {
-    min-width: 3.75em;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    min-width: 4.5ch;
+    text-align: center;
 }
 
 .scrubber {
-    min-width: 8rem;
-    flex: 1 1 14rem;
-    accent-color: var(--color-action-default);
+    width: clamp(5rem, 10vw, 9rem);
+    height: 2rem;
+    margin: 0;
+    accent-color: var(--color-primary);
+    cursor: pointer;
 }
 
-.step-controls {
-    display: flex;
-    gap: 0.25rem;
-}
-
-.step-controls button {
-    min-height: 2.25em;
+.controls button {
+    min-height: 2.125rem;
+    min-width: 2.125rem;
+    padding: 0.375rem 0.75rem;
+    border-radius: var(--radius);
     border: 1px solid var(--color-border);
-    border-radius: 0.25rem;
-    padding: 0 0.6em;
-    background: transparent;
+    background: var(--color-surface);
     color: var(--color-muted);
     cursor: pointer;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 0.8125em;
 }
 
-.step-controls button:hover,
-.step-controls button:focus-visible,
-.now-button {
-    border-color: var(--color-action-default);
-    color: var(--color-action-default);
+.zoom-controls button {
+    padding: 0.25rem;
+    font-size: 1em;
+}
+
+.controls button:hover:enabled {
+    background: var(--raised);
+    color: var(--color-text-primary);
+}
+
+.controls .now-button,
+.controls .now-button:hover:enabled {
+    border-color: transparent;
+    background: var(--color-primary);
+    color: var(--color-on-primary);
+    font: inherit;
+    font-size: 0.875em;
+    font-weight: 700;
+}
+
+.controls button:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.controls :focus-visible,
+.scroll:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
 }
 
 .scroll {
-    max-height: max(24rem, calc(100vh - 13rem));
     overflow: auto;
-    outline: none;
-    scroll-behavior: smooth;
-}
-
-.scroll:focus-visible {
-    box-shadow: inset 0 0 0 2px var(--color-action-default);
+    max-height: max(20rem, calc(100dvh - 14rem));
+    scroll-padding: 3em 0 0 var(--channel-width);
+    overflow-anchor: none;
+    border: 1px solid var(--color-table-line);
+    border-radius: 0.5rem;
+    background: var(--color-surface);
+    container-type: inline-size;
 }
 
 .track {
+    width: max-content;
     min-width: 100%;
 }
 
 .ruler,
 .lane {
     display: flex;
+    border-bottom: 1px solid var(--color-table-line);
 }
 
 .ruler {
     position: sticky;
     top: 0;
-    z-index: 8;
-    min-height: 2.75em;
-    border-bottom: 1px solid var(--color-border);
+    z-index: 4;
+    min-height: 2.625em;
     background: var(--color-surface);
 }
 
@@ -94,23 +125,64 @@
 .channel {
     position: sticky;
     left: 0;
-    z-index: 6;
+    z-index: 3;
     box-sizing: border-box;
-    width: 22rem;
-    min-width: 22rem;
-    border-right: 1px solid var(--color-border);
-    background: color-mix(in srgb, var(--color-surface) 96%, black);
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+    width: var(--channel-width);
+    padding: 0.625rem;
+    border-right: 1px solid var(--color-table-line);
+    background: var(--color-appbar);
+    color: var(--color-text-primary);
+    text-decoration: none;
 }
 
 .corner {
-    z-index: 10;
-    display: flex;
-    align-items: center;
-    padding: 0 0.85em;
-    color: var(--color-muted);
-    font-size: 0.8125em;
+    font-size: 0.875em;
     font-weight: 700;
-    letter-spacing: 0.08em;
+    overflow-wrap: anywhere;
+}
+
+.channel img {
+    width: 1.625em;
+    height: 1.625em;
+    object-fit: contain;
+}
+
+.channel img:not([src]) {
+    display: none;
+}
+
+.number {
+    flex: none;
+    max-width: 40%;
+    overflow-wrap: anywhere;
+    color: var(--color-muted);
+}
+
+.channel-identity {
+    display: grid;
+    justify-items: start;
+    gap: 0.125em;
+    min-width: 0;
+}
+
+.channel-identity strong {
+    font-size: 0.875em;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.active {
+    font-size: 0.6875em;
+    font-weight: 700;
+    color: var(--color-primary);
     text-transform: uppercase;
 }
 
@@ -118,220 +190,134 @@
 .lane-track {
     position: relative;
     flex: none;
+    overflow: clip;
     background-image: repeating-linear-gradient(
         to right,
-        transparent 0,
-        transparent calc(var(--quarter-hour-width, 90px) - 1px),
-        color-mix(in srgb, var(--color-border) 55%, transparent)
-            calc(var(--quarter-hour-width, 90px) - 1px),
-        color-mix(in srgb, var(--color-border) 55%, transparent)
-            var(--quarter-hour-width, 90px)
+        transparent 0 calc(var(--quarter-hour-width) - 1px),
+        var(--color-table-line) calc(var(--quarter-hour-width) - 1px) var(--quarter-hour-width)
     );
 }
 
 .hour-tick {
     position: absolute;
-    top: 0;
-    bottom: 0;
+    inset-block: 0;
     display: flex;
     align-items: center;
     border-left: 1px solid var(--color-border);
-    padding-left: 0.4em;
+    padding-inline-start: 0.625em;
     color: var(--color-muted);
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 0.8125em;
-}
-
-.lane {
-    min-height: 4em;
-    border-bottom: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
-}
-
-.channel {
-    display: flex;
-    align-items: center;
-    gap: 0.7em;
-    padding: 0.35em 0.75em;
-    color: var(--color-text-primary);
-    text-decoration: none;
-}
-
-.channel:hover,
-.channel:focus-visible {
-    color: var(--color-action-default);
-    outline: 2px solid var(--color-action-default);
-    outline-offset: -2px;
-}
-
-.channel img {
-    width: 3em;
-    height: 2.4em;
-    object-fit: contain;
-}
-
-.channel-identity {
-    display: flex;
-    align-items: center;
-    gap: 0.55em;
-    min-width: 0;
-}
-
-.channel-identity strong {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.active {
-    border-radius: 999px;
-    padding: 0.12em 0.45em;
-    background: rgba(187, 27, 27, 0.22);
-    color: #ffb4ab;
-    font-size: 0.75em;
-    font-weight: 700;
-    text-transform: uppercase;
 }
 
 .lane-track {
-    min-height: 4em;
+    min-height: 4.5em;
 }
 
 .programme {
     position: absolute;
-    top: 0.3em;
-    bottom: 0.3em;
-    box-sizing: border-box;
-    display: grid;
+    inset-block: 0.25rem;
     align-content: center;
-    min-width: 1px;
-    overflow: hidden;
-    border: 1px solid color-mix(in srgb, var(--color-action-default) 30%, var(--color-border));
-    border-radius: 0.28rem;
-    padding: 0.2em 0.5em;
-    background: rgba(0, 144, 144, 0.18);
+    justify-items: start;
+    grid-template-columns: minmax(0, 1fr);
+    overflow: clip;
+    border-radius: var(--radius);
+    background: var(--raised);
+    box-shadow: inset 0 0 0 1px var(--color-bg);
     color: var(--color-text-primary);
     text-decoration: none;
 }
 
-.programme[data-palette="1"] { background: rgba(47, 129, 247, 0.2); }
-.programme[data-palette="2"] { background: rgba(163, 113, 247, 0.2); }
-.programme[data-palette="3"] { background: rgba(46, 160, 67, 0.2); }
-.programme[data-palette="4"] { background: rgba(219, 109, 40, 0.2); }
-.programme[data-palette="5"] { background: rgba(210, 153, 34, 0.2); }
-
-.programme:hover,
-.programme:focus-visible {
-    z-index: 4;
-    border-color: var(--color-action-default);
-    outline: 2px solid var(--color-action-default);
-    outline-offset: 1px;
+.programme[data-current="true"] {
+    background: var(--color-primary-20);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-primary) 50%, var(--color-surface));
 }
 
-.programme strong,
-.programme small {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.programme strong {
-    font-size: 0.875em;
-}
-
-.programme small {
+.programme[data-gap="true"] {
+    background: repeating-linear-gradient(-45deg, var(--color-surface) 0 6px, var(--color-appbar) 6px 12px);
     color: var(--color-muted);
-    font-size: 0.8125em;
+}
+
+.channel:hover,
+.programme:hover {
+    color: var(--color-primary);
+}
+
+.channel:focus-visible,
+.programme:focus-visible,
+.programme:hover {
+    outline: 2px solid var(--color-primary);
+    outline-offset: -2px;
+}
+
+/* Keep long broadcasts readable as their start passes behind the pinned label. */
+.details {
+    position: sticky;
+    z-index: 1;
+    background: inherit;
+    left: var(--channel-width);
+    display: grid;
+    box-sizing: border-box;
+    max-width: min(100%, 100cqw - var(--channel-width));
+    padding-inline: 0.5rem;
+    line-height: 1.25;
+    gap: 0.125em;
+}
+
+.details > * {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.details strong {
+    font-size: 0.875em;
+    font-weight: 600;
+}
+
+.details small {
+    color: var(--color-muted);
+    font-size: 0.75em;
 }
 
 .filler-label {
-    color: currentColor;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 0.75em;
-    font-weight: 800;
-}
-
-.programme[data-filler-kind="1"] { background: rgba(0, 200, 164, 0.22); }
-.programme[data-filler-kind="2"] { background: rgba(72, 149, 239, 0.24); }
-.programme[data-filler-kind="3"] { background: rgba(247, 127, 0, 0.24); }
-.programme[data-filler-kind="4"] { background: rgba(255, 190, 11, 0.22); }
-.programme[data-filler-kind="5"] { background: rgba(131, 56, 236, 0.24); }
-.programme[data-filler-kind="99"] { background: rgba(58, 134, 255, 0.18); }
-.programme[data-filler-kind="100"] { background: rgba(255, 0, 110, 0.18); }
-
-.programme[data-gap="true"] {
-    border-color: rgba(255, 82, 82, 0.6);
-    background:
-        repeating-linear-gradient(
-            -45deg,
-            rgba(255, 82, 82, 0.05),
-            rgba(255, 82, 82, 0.05) 0.45rem,
-            rgba(255, 82, 82, 0.2) 0.45rem,
-            rgba(255, 82, 82, 0.2) 0.9rem
-        );
+    color: var(--color-warning);
+    font-size: 0.6875em;
 }
 
 .now-line {
     position: absolute;
-    top: 0;
-    bottom: 0;
-    z-index: 5;
+    inset-block: 0;
+    z-index: 0;
     width: 2px;
-    background: #00e7bf;
-    box-shadow: 0 0 0.5rem rgba(0, 231, 191, 0.9);
+    background: var(--color-primary);
     pointer-events: none;
 }
 
 .empty {
     position: sticky;
     left: 0;
-    width: min(100vw, 50rem);
-    padding: 2rem;
+    width: 100cqw;
+    box-sizing: border-box;
+    padding: 2rem 1rem;
     color: var(--color-muted);
 }
 
-/* Large and 4K displays: scale the whole grid up so titles and times stay
-   readable from a normal viewing distance. 4K at 150% OS scaling reports
-   about 2560 CSS px; at 100% scaling it reports 3840 CSS px. */
 @media (min-width: 2200px) {
-    .guide {
-        font-size: 1.2rem;
-    }
+    .guide { font-size: 1.2rem; --channel-width: 15rem; }
 }
 
 @media (min-width: 3000px) {
-    .guide {
-        font-size: 1.45rem;
-    }
+    .guide { font-size: 1.45rem; --channel-width: 18rem; }
 }
 
 @media (max-width: 767px) {
-    .controls {
-        align-items: stretch;
-        flex-wrap: wrap;
-    }
-
-    .visible-label {
-        width: 100%;
-    }
-
-    .scrubber {
-        order: 3;
-        width: 100%;
-    }
-
-    .step-controls {
-        order: 4;
-        width: 100%;
-        overflow-x: auto;
-    }
-
-    .corner,
-    .channel {
-        width: 12rem;
-        min-width: 12rem;
-    }
-
-    .channel img {
-        width: 2.25em;
-    }
+    .guide { --channel-width: 6.25rem; }
+    .channel { display: grid; align-content: center; gap: 0.125rem; }
+    .channel img { display: none; }
+    .number { max-width: none; }
+    .channel-identity strong { font-size: 0.8125em; }
+    .controls button { min-height: 2.5rem; padding-inline: 0.5rem; }
+    .controls { gap: 0.5rem; }
+    .step-controls, .zoom-controls { width: 100%; }
+    .step-controls button { flex: 1 0 auto; padding-inline: 0.3rem; }
+    .scrubber { flex: 1; min-width: 3rem; }
 }

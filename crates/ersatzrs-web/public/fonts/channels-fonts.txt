@@ -1,0 +1,16 @@
+Channels typography
+
+These are unmodified normal-style WOFF2 files from the Latin and Latin
+Extended subsets in the following npm packages. Each adjacent OFL-1.1
+notice is the original LICENSE from its package.
+
+Family          Package                                    License file
+DM Sans         @fontsource-variable/dm-sans@5.3.1         dm-sans-OFL.txt
+Hanken Grotesk  @fontsource-variable/hanken-grotesk@5.3.1  hanken-grotesk-OFL.txt
+DM Mono         @fontsource/dm-mono@5.3.1                  dm-mono-OFL.txt
+
+DM Sans and Hanken Grotesk use the variable weight axis. DM Mono uses
+static weights 400 and 500. For updates, verify each tarball against its
+npm dist.integrity, then copy the matching files from package/files/
+and the license from package/LICENSE. Keep the existing system font
+fallbacks for channel names in other scripts.

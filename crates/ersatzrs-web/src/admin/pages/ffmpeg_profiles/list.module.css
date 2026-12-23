@@ -1,9 +1,8 @@
-.page {
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
+.name, .resolution {
+    font: 400 0.8125rem/1.45 var(--mono);
 }
 
-.cell-muted {
+.resolution {
+    font-variant-numeric: tabular-nums;
     color: var(--color-muted);
 }

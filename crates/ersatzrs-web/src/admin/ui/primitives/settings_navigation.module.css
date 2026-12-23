@@ -43,6 +43,14 @@
     color: var(--color-text-primary);
 }
 
+.layout:has([data-stitch-surface]) .tabs {
+    border-bottom-color: var(--color-table-line);
+    font-size: 0.875rem;
+}
+
+.layout:has([data-stitch-surface]) :is(.tab, .tab-active) { font-size: inherit; }
+.layout:has([data-stitch-surface]) .tab-active { color: var(--color-primary); }
+
 .tab:focus-visible,
 .tab-active:focus-visible {
     outline: 2px solid var(--color-primary);

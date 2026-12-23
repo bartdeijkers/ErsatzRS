@@ -161,6 +161,12 @@
         overflow-wrap: anywhere;
     }
 
+    [data-asset-list] .td {
+        grid-column: 1 / -1;
+        grid-template-columns: minmax(0, 38%) minmax(0, 1fr);
+        gap: 0.5rem;
+    }
+
     .td::before {
         content: attr(data-label);
         color: var(--color-muted);

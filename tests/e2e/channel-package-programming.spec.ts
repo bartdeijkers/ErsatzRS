@@ -336,7 +336,7 @@ test('confirmed replacements retain operator choices, missing slots and live med
         await channels.goto('/channels');
         await waitForHydration(channels);
         await channels.getByRole('row').filter({ hasText: 'Local news' })
-          .getByRole('button', { name: 'Delete channel', exact: true }).click();
+          .getByRole('button', { name: 'Delete channel · Local news', exact: true }).click();
         const dialog = channels.locator('#channel-delete-dialog');
         await expect(dialog).toContainText('Local news');
         expect(identity()).toEqual(saved);

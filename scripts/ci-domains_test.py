@@ -339,7 +339,10 @@ class DomainSelection(unittest.TestCase):
         result = select("crates/ersatzrs-web/src/admin/pages/teletext_elements/list.rs")
         self.assertFalse(result["everything"] or result["next"])
         self.assertTrue(result["teletext_browser"])
-        self.assertEqual(result["general_specs"], sorted(domains.SMOKE_SPECS))
+        self.assertEqual(
+            result["general_specs"],
+            sorted([*domains.SMOKE_SPECS, "admin-asset-lists", "admin-navigation"]),
+        )
         self.assertEqual(result["teletext_specs"], ["teletext-guide-authoring-flow", "teletext-restart-flow"])
 
     def test_backend_items_used_only_by_admin_code_select_their_pages(self):

@@ -813,7 +813,7 @@ ORDER BY job."Generation" DESC LIMIT 1;
     const listTable = editorRow.locator('xpath=ancestor::table');
     await expect(listTable.locator('thead th').nth(0).getByRole('button', { name: 'Sort by Name', exact: true })).toBeVisible();
     await expect(listTable.locator('thead th').nth(0)).toHaveAttribute('aria-sort', 'ascending');
-    await expect(listTable.locator('thead th').nth(1)).toHaveText('Id');
+    await expect(listTable.locator('thead th').nth(1)).toHaveText('Source ID');
     await expect(
       editorRow.getByRole('link', { name: seed.editorListName, exact: true }),
     ).toHaveAttribute('href', `/media/addon-lists/${seed.editorListId}`);

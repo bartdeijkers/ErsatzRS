@@ -6,7 +6,28 @@ use crate::admin::i18n::{tr, TextKey};
 use crate::admin::ui::primitives::empty_state::EmptyState;
 use crate::admin::ui::primitives::pagination::PaginationControls;
 
-stylance::import_crate_style!(style, "src/admin/ui/primitives/table.module.css");
+stylance::import_crate_style!(pub(crate) list_style, "src/admin/ui/primitives/list.module.css");
+// Server-rendered, unpaged lists use the same table and responsive card roles.
+stylance::import_crate_style!(pub(crate) style, "src/admin/ui/primitives/table.module.css");
+
+/// Server-rendered lists keep all their rows and native links. Reuse the
+/// responsive table shell without a client resource, pager or loading state.
+#[component]
+pub(crate) fn CompleteTable(headers: Vec<TextKey>, children: Children) -> impl IntoView {
+    view! {
+        <table class=style::table>
+            <thead class=style::thead>
+                <tr>
+                    {headers.into_iter().map(|key| view! {
+                        <th scope="col" class=style::th>{tr(key)}</th>
+                    }).collect_view()}
+                    <th scope="col" class=style::th_actions>{tr(TextKey::Actions)}</th>
+                </tr>
+            </thead>
+            <tbody>{children()}</tbody>
+        </table>
+    }
+}
 
 /// Where a column's value goes when the table collapses into cards on a
 /// narrow container. On wide screens it only affects alignment.
@@ -139,6 +160,21 @@ impl PageParams {
             page_size,
             sort: SortState::new(),
         }
+    }
+}
+
+/// Moving back reloads the resource through its page dependency. Otherwise
+/// refresh the same page. Read the rows untracked so this effect runs once.
+pub(crate) fn refresh_after_delete<T: Send + Sync + 'static>(
+    params: RwSignal<PageParams>,
+    rows: LocalResource<Vec<T>>,
+) {
+    if params.get_untracked().page > 0
+        && rows.with_untracked(|items| items.as_ref().is_some_and(|items| items.len() == 1))
+    {
+        params.update(|current| current.page -= 1);
+    } else {
+        rows.refetch();
     }
 }
 

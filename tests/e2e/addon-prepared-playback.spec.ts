@@ -80,7 +80,7 @@ test('prepared publication pins its generated file and plays it instead of raw p
   await expect(page.locator('#workspace-errors')).toHaveCount(0);
   await hydrated(page, `/media/addon-lists/${listId}`);
   await hydrated(page);
-  const unsavedFilter = page.getByRole('searchbox', { name: 'Search', exact: true });
+  const unsavedFilter = page.getByRole('searchbox', { name: 'Search items', exact: true });
   await unsavedFilter.fill('Unsubmitted filter');
   await expect.poll(() => sqlite(`SELECT COUNT(*) FROM "AddonMediaListItemOperationJob" WHERE "AddonMediaListId"=${listId} AND "Kind"=1 AND "State"=2;`), { timeout: 90000 }).toBe('1');
   // PublishedRevision advances before verification; wait for retained completion.

@@ -1,34 +1,15 @@
-.page {
-    display: flex;
-    flex-direction: column;
-    min-height: 100%;
-    margin: -1.875rem;
-}
-
-.content {
-    width: 100%;
-    max-width: 120rem;
-    margin: 0 auto;
-    padding: 2rem 1.5rem 0;
-}
-
-.cell-muted {
-    color: var(--color-muted);
+.name {
+    font-weight: 600;
 }
 
 .thumb {
+    display: block;
     max-height: 36px;
     max-width: 120px;
     object-fit: contain;
     border-radius: 2px;
 }
 
-@media (max-width: 767px) {
-    .page {
-        margin: -1.5rem;
-    }
-
-    .content {
-        padding: 1.5rem 1rem 0;
-    }
+@container (max-width: 30rem) {
+    .thumb { max-width: 5rem; }
 }

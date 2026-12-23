@@ -586,7 +586,7 @@ pub async fn list_watermarks(
     repository: &dyn WatermarkRepository,
 ) -> Result<Vec<WatermarkListRead>> {
     let (page, page_size) = admin_page(page, page_size);
-    let offset = usize::try_from(page.saturating_sub(1))
+    let offset = usize::try_from(page)
         .unwrap_or(usize::MAX)
         .saturating_mul(usize::try_from(page_size).unwrap_or(usize::MAX));
     Ok(repository
@@ -1916,6 +1916,8 @@ pub async fn list_settings_playout_ids(
 /// Page through persisted Add-on media lists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ListAddonMediaLists {
+    /// Limit the overview to lists requiring attention before paginating.
+    pub warnings_only: bool,
     /// Zero-based page index.
     pub page: u32,
     /// Page size persisted for the next visit.
@@ -1926,6 +1928,19 @@ pub struct ListAddonMediaLists {
     pub sort_direction: ersatzrs_core::repositories::AddonMediaListAdminSortDirection,
 }
 
+/// Expose the warning state without sending provider error text to the browser.
+#[must_use]
+pub fn addon_media_list_has_warning(row: &AddonMediaListAdminRow) -> bool {
+    row.refresh_retry_at.is_some()
+        || [&row.last_error, &row.review_error, &row.presentation_error]
+            .into_iter()
+            .any(|message| message.as_ref().is_some_and(|s| !s.trim().is_empty()))
+        || row.import_progress.as_ref().is_some_and(|progress| {
+            progress.state == ersatzrs_domain::AddonMediaListImportState::NeedsAttention
+                || progress.detail_failed > 0
+        })
+}
+
 /// List add-on media-list rows and preserve the existing page-size preference.
 pub async fn list_addon_media_lists(
     query: ListAddonMediaLists,
@@ -1933,6 +1948,20 @@ pub async fn list_addon_media_lists(
 ) -> Result<(Vec<AddonMediaListAdminRow>, u64)> {
     let page_size = query.page_size;
     repository.set_page_size(page_size).await?;
+    if query.warnings_only {
+        // Use the existing "All" read without persisting it as the preferred size.
+        let (mut rows, _) = repository
+            .list_admin(0, 0, query.sort_field, query.sort_direction)
+            .await?;
+        rows.retain(addon_media_list_has_warning);
+        let total = rows.len() as u64;
+        if page_size > 0 {
+            let size = page_size as usize;
+            let offset = (query.page as usize).saturating_mul(size);
+            rows = rows.into_iter().skip(offset).take(size).collect();
+        }
+        return Ok((rows, total));
+    }
     repository
         .list_admin(
             query.page,

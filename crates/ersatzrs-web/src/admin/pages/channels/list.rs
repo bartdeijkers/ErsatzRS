@@ -17,7 +17,7 @@ use crate::admin::ui::primitives::{
     page_header::{PageAction, PageActionKind, PageHeader},
     resource_state::admin_result_view,
     row_actions::{RowActionButton, RowActionLink, RowActions, RowIcon},
-    table::{Column, PageParams, PagedTable, RowActionsRenderer},
+    table::{list_style, refresh_after_delete, Column, PageParams, PagedTable, RowActionsRenderer},
     toast::{load_or_notify, use_toast, ToastSeverity},
 };
 
@@ -45,9 +45,9 @@ pub fn ChannelsListPage() -> impl IntoView {
         })
     });
     view! {
-        <div class=style::page>
-            <section class=style::content>
-                <PageHeader title=tr(TextKey::Channels)>
+        <div class=style::page data-stitch-surface>
+            <section class=format!("{} {}", style::content, list_style::overview)>
+                <PageHeader title=tr(TextKey::Channels) subtitle=tr(TextKey::ChannelsDescription)>
                     <PageAction
                         href="/channels/numbers"
                         label=tr(TextKey::EditNumbers)
@@ -65,7 +65,7 @@ pub fn ChannelsListPage() -> impl IntoView {
                         kind=PageActionKind::Secondary
                         marker="import-package"
                     />
-                    <PageAction href="/channels/add" label=tr(TextKey::AddChannel)/>
+                    <PageAction href="/channels/add" label=tr(TextKey::AddChannel) marker="add-channel"/>
                 </PageHeader>
                 {package}
                 {content}
@@ -162,7 +162,8 @@ fn ChannelsListIsland(
 
     Effect::new(move |_| match delete_action.value().get() {
         Some(Ok(())) => {
-            rows_resource.refetch();
+            count.set(None);
+            refresh_after_delete(params, rows_resource);
             count_resource.refetch();
             delete_open.set(false);
         }
@@ -220,7 +221,7 @@ fn ChannelsListIsland(
         .media(),
         Column::new(tr(TextKey::Name), |ch: &ChannelListRow| {
             let n = ch.name.clone();
-            view! { <span>{n}</span> }.into_any()
+            view! { <span class=style::channel_name>{n}</span> }.into_any()
         })
         .title(),
         Column::new(tr(TextKey::Language), |ch: &ChannelListRow| {
@@ -249,6 +250,8 @@ fn ChannelsListIsland(
         let jukebox_enabled = ch.jukebox_enabled;
         let teletext_enabled = ch.teletext_enabled;
         let can_troubleshoot = can_troubleshoot_channel(ch);
+        let name = ch.name.clone();
+        let action_label = move |key| format!("{} · {name}", tr(key));
         let troubleshoot_href = if can_troubleshoot {
             format!("/system/troubleshooting/playback?channel={id}")
         } else {
@@ -258,7 +261,7 @@ fn ChannelsListIsland(
             <RowActions>
                 <RowActionButton
                     icon=RowIcon::Watch
-                    label=tr(TextKey::PreviewChannel)
+                    label=action_label(TextKey::PreviewChannel)
                     on_click=Callback::new(move |()| {
                         let generation =
                             preview_request_generation.get_untracked().wrapping_add(1);
@@ -286,7 +289,7 @@ fn ChannelsListIsland(
                 // the live-session poll.
                 <RowActionButton
                     icon=RowIcon::Stop
-                    label=tr(TextKey::StopTranscodeSession)
+                    label=action_label(TextKey::StopTranscodeSession)
                     visible=Signal::derive(is_active)
                     on_click=Callback::new(move |()| {
                         stop_action.dispatch(stop_number.clone());
@@ -295,31 +298,31 @@ fn ChannelsListIsland(
                 <RowActionLink
                     icon=RowIcon::Edit
                     href=format!("/channels/{id}")
-                    label=tr(TextKey::EditChannel)
+                    label=action_label(TextKey::EditChannel)
                 />
                 <RowActionLink
                     icon=RowIcon::Jukebox
                     href=format!("/channels/{id}/jukebox")
-                    label=tr(TextKey::JukeboxChannel)
+                    label=action_label(TextKey::JukeboxChannel)
                     hidden=!jukebox_enabled
                     disabled=!jukebox_enabled
                 />
                 <RowActionLink
                     icon=RowIcon::Teletext
                     href=format!("/channels/{id}/teletext")
-                    label=tr(TextKey::TeletextChannelTitle)
+                    label=action_label(TextKey::TeletextChannelTitle)
                     hidden=!teletext_enabled
                     disabled=!teletext_enabled
                 />
                 <RowActionLink
                     icon=RowIcon::Troubleshoot
                     href=troubleshoot_href
-                    label=tr(TextKey::TroubleshootChannel)
+                    label=action_label(TextKey::TroubleshootChannel)
                     hidden=!can_troubleshoot
                 />
                 <RowActionButton
                     icon=RowIcon::Delete
-                    label=tr(TextKey::DeleteChannel)
+                    label=action_label(TextKey::DeleteChannel)
                     on_click=Callback::new(move |()| {
                         delete_target.set(Some(ch_clone.clone()));
                         delete_open.set(true);
@@ -332,14 +335,19 @@ fn ChannelsListIsland(
 
     view! {
         <div>
-            <div class=style::table_panel>
+            <div class=format!("{} {}", style::table_panel, list_style::panel)>
                 <div class=style::table_toolbar>
                     <label class=style::switch_label>
                         <input
                             type="checkbox"
                             class=style::switch_input
                             prop:checked=move || show_disabled.get()
-                            on:change=move |e| show_disabled.set(event_target_checked(&e))
+                            on:change=move |e| {
+                                // The previous total may allow navigation past the filtered results.
+                                count.set(None);
+                                params.update(|current| current.page = 0);
+                                show_disabled.set(event_target_checked(&e));
+                            }
                         />
                         <span class=style::switch_track>
                             <span class=style::switch_thumb/>
@@ -362,6 +370,7 @@ fn ChannelsListIsland(
             // A stable DOM shape is required to avoid failed_to_cast_marker_node on hydration.
             <DeleteDialog
                 dialog_id="channel-delete-dialog"
+                focus_cancel=true
                 open=delete_open
                 entity_name=Signal::derive(move || {
                     delete_target.get().map_or_default(|ch| ch.name.clone())

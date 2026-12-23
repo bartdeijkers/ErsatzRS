@@ -10,20 +10,20 @@ use super::style;
 #[component]
 pub(super) fn NavDrawer() -> impl IntoView {
     view! {
-        <aside id="admin-navigation-drawer" class=style::drawer data-nav-drawer>
+        <aside id="admin-navigation-drawer" class=style::drawer data-nav-drawer data-stitch-surface>
             <nav class=style::drawer_nav aria-label=tr(TextKey::MainNavigation)>
-                <NavLink href="/channels" label=tr(TextKey::Channels) icon=IconName::Play/>
+                <NavLink href="/channels" match_prefix="/channels/" label=tr(TextKey::Channels) icon=IconName::Play/>
                 <NavLink href="/epg" label=tr(TextKey::EpgPreview) icon=IconName::Calendar/>
-                <NavLink href="/ffmpeg" label=tr(TextKey::FfmpegProfiles) icon=IconName::Tune/>
-                <NavLink href="/watermarks" label=tr(TextKey::Watermarks) icon=IconName::Visibility/>
-                <NavLink href="/graphics-elements" label=tr(TextKey::GraphicsElements) icon=IconName::Visibility/>
-                <NavLink href="/teletext-elements" label=tr(TextKey::TeletextElements) icon=IconName::Visibility/>
+                <NavLink href="/ffmpeg" match_prefix="/ffmpeg/" label=tr(TextKey::FfmpegProfiles) icon=IconName::Tune/>
+                <NavLink href="/watermarks" match_prefix="/watermarks/" label=tr(TextKey::Watermarks) icon=IconName::Image/>
+                <NavLink href="/graphics-elements" match_prefix="/graphics-elements/" label=tr(TextKey::GraphicsElements) icon=IconName::Copy/>
+                <NavLink href="/teletext-elements" match_prefix="/teletext-elements/" label=tr(TextKey::TeletextElements) icon=IconName::Teletext/>
 
                 <NavGroup storage_key="media-sources" label=tr(TextKey::MediaSources)>
-                    <NavLink href="/media/sources/local" label=tr(TextKey::Local) icon=IconName::Download/>
-                    <NavLink href="/media/sources/emby" label="Emby" icon=IconName::Download/>
-                    <NavLink href="/media/sources/jellyfin" label="Jellyfin" icon=IconName::Download/>
-                    <NavLink href="/media/sources/plex" label="Plex" icon=IconName::Download/>
+                    <NavLink href="/media/sources/local" match_prefix="/media/sources/local/" label=tr(TextKey::Local) icon=IconName::Download/>
+                    <NavLink href="/media/sources/emby" match_prefix="/media/sources/emby/" label="Emby" icon=IconName::Download/>
+                    <NavLink href="/media/sources/jellyfin" match_prefix="/media/sources/jellyfin/" label="Jellyfin" icon=IconName::Download/>
+                    <NavLink href="/media/sources/plex" match_prefix="/media/sources/plex/" label="Plex" icon=IconName::Download/>
                 </NavGroup>
 
                 <NavGroup storage_key="media" label=tr(TextKey::Media)>
@@ -39,7 +39,7 @@ pub(super) fn NavDrawer() -> impl IntoView {
                 </NavGroup>
 
                 <NavGroup storage_key="lists" label=tr(TextKey::Lists)>
-                    <NavLink href="/media/addon-lists" label=tr(TextKey::AddonMediaLists) icon=IconName::Download/>
+                    <NavLink href="/media/addon-lists" match_prefix="/media/addon-lists/" label=tr(TextKey::AddonMediaLists) icon=IconName::Download/>
                     <NavLink href="/media/collections" label=tr(TextKey::Collections) icon=IconName::Copy/>
                     <NavLink href="/collections/jukebox" label=tr(TextKey::JukeboxCollections) icon=IconName::MusicNote/>
                     <NavLink href="/media/smart-collections" label=tr(TextKey::SmartCollections) icon=IconName::Search/>
@@ -152,7 +152,7 @@ fn NavLink(
     };
 
     view! {
-        <a href=href class=cls>
+        <a href=href class=cls aria-current=move || is_active().then_some("page")>
             <Icon name=icon/>
             <span class=style::nav_link_text>{label}</span>
             {children.map(|children| view! {

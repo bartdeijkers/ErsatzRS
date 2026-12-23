@@ -19,6 +19,7 @@ use crate::admin::ui::primitives::resource_state::{
 use crate::admin::ui::primitives::toast::{use_toast, ToastSeverity};
 
 use crate::admin::ui::primitives::page_header::PageHeader;
+use crate::admin::ui::primitives::table::{list_style, style as table_style, CompleteTable};
 
 stylance::import_crate_style!(style, "src/admin/pages/libraries/libraries.module.css");
 
@@ -28,13 +29,15 @@ pub fn LibrariesPage() -> impl IntoView {
         Resource::new_blocking(|| (), |()| load_libraries_page());
 
     view! {
-        <Suspense fallback=move || view! {
-            <AdminResourceState state=Signal::derive(|| AdminLoadState::Loading)>
-                <AdminLoadingState/>
-            </AdminResourceState>
-        }>
-            {move || initial.get().map(render_libraries_page_state)}
-        </Suspense>
+        <div class=list_style::overview data-stitch-surface data-asset-list>
+            <Suspense fallback=move || view! {
+                <AdminResourceState state=Signal::derive(|| AdminLoadState::Loading)>
+                    <AdminLoadingState/>
+                </AdminResourceState>
+            }>
+                {move || initial.get().map(render_libraries_page_state)}
+            </Suspense>
+        </div>
     }
 }
 
@@ -48,7 +51,11 @@ fn render_libraries_page_state(result: Result<LibrariesPageData, ServerFnError>)
         .into_any(),
         Ok(data) if data.libraries.is_empty() && data.external_collections.is_empty() => view! {
             <AdminResourceState state=Signal::derive(|| AdminLoadState::Empty)>
-                <p class=style::empty>{tr(TextKey::NoLibrariesConfigured)}</p>
+                <PageHeader title=tr(TextKey::Libraries)/>
+                <div class=style::empty>
+                    <p>{tr(TextKey::NoLibrariesConfigured)}</p>
+                    <a class=list_style::primary href="/media/sources/local/add">{tr(TextKey::AddLibrary)}</a>
+                </div>
             </AdminResourceState>
         }
         .into_any(),
@@ -132,6 +139,45 @@ fn DeepScanConfirmation(
     }
 }
 
+/// Use the same admission path as a normal row scan. Each library in the
+/// snapshot is considered once. Deep scans and collection sync stay explicit.
+#[derive(Clone, Default)]
+struct ScanSummary {
+    queued: usize,
+    skipped: usize,
+    failed: Vec<String>,
+}
+
+impl ScanSummary {
+    fn message(&self) -> String {
+        let summary = tr(TextKey::ScanAllSummary)
+            .replace("{queued}", &self.queued.to_string())
+            .replace("{skipped}", &self.skipped.to_string())
+            .replace("{failed}", &self.failed.len().to_string());
+        if self.failed.is_empty() {
+            summary
+        } else {
+            format!("{summary} · {}", self.failed.join(", "))
+        }
+    }
+}
+
+async fn queue_libraries(rows: Vec<LibraryRow>, locked: RwSignal<Vec<i64>>) -> ScanSummary {
+    let mut result = ScanSummary::default();
+    for row in rows {
+        if locked.with_untracked(|ids| ids.contains(&row.id)) {
+            result.skipped += 1;
+            continue;
+        }
+        match scan_library(row.id, row.kind, false).await {
+            Ok(true) => result.queued += 1,
+            Ok(false) => result.skipped += 1,
+            Err(_) => result.failed.push(row.name),
+        }
+    }
+    result
+}
+
 #[island]
 fn LibrariesIsland(
     initial_libraries: Vec<LibraryRow>,
@@ -148,6 +194,8 @@ fn LibrariesIsland(
     let media_revision = RwSignal::new(String::new());
     let libraries_error = RwSignal::new(String::new());
     let externals_error = RwSignal::new(String::new());
+    let retrying_libraries = RwSignal::new(false);
+    let retrying_externals = RwSignal::new(false);
     let polling_error = RwSignal::new(String::new());
     let current_libraries = RwSignal::new(initial_libraries);
     let libs: LocalResource<Result<Vec<LibraryRow>, ServerFnError>> =
@@ -155,13 +203,17 @@ fn LibrariesIsland(
             let _ = media_revision.get();
             list_libraries()
         });
-    Effect::new(move |_| match libs.get() {
-        Some(Ok(rows)) => {
-            current_libraries.set(rows);
-            libraries_error.set(String::new());
+    Effect::new(move |_| {
+        if let Some(result) = libs.get() {
+            match result {
+                Ok(rows) => {
+                    current_libraries.set(rows);
+                    libraries_error.set(String::new());
+                }
+                Err(error) => libraries_error.set(error.to_string()),
+            }
+            retrying_libraries.set(false);
         }
-        Some(Err(error)) => libraries_error.set(error.to_string()),
-        None => {}
     });
     let scan_action = Action::new(|(id, kind, deep_scan): &(i64, String, bool)| {
         let id = *id;
@@ -196,13 +248,17 @@ fn LibrariesIsland(
             let _ = media_revision.get();
             list_external_collections()
         });
-    Effect::new(move |_| match externals.get() {
-        Some(Ok(rows)) => {
-            current_externals.set(rows);
-            externals_error.set(String::new());
+    Effect::new(move |_| {
+        if let Some(result) = externals.get() {
+            match result {
+                Ok(rows) => {
+                    current_externals.set(rows);
+                    externals_error.set(String::new());
+                }
+                Err(error) => externals_error.set(error.to_string()),
+            }
+            retrying_externals.set(false);
         }
-        Some(Err(error)) => externals_error.set(error.to_string()),
-        None => {}
     });
     let collections_action =
         Action::new(|(media_source_id, kind, deep_scan): &(i64, String, bool)| {
@@ -215,10 +271,15 @@ fn LibrariesIsland(
     Effect::new(move |_| {
         if let Some(result) = collections_action.value().get() {
             match result {
-                Ok(_) => {
-                    scan_status.set(tr(TextKey::ScanQueued).to_string());
+                Ok(queued) => {
+                    let label = tr(if queued {
+                        TextKey::ScanQueued
+                    } else {
+                        TextKey::Scanning
+                    });
+                    scan_status.set(label.to_owned());
                     scan_failed.set(false);
-                    collections_toast.push(tr(TextKey::ScanQueued), ToastSeverity::Success);
+                    collections_toast.push(label, ToastSeverity::Success);
                 }
                 Err(error) => {
                     let message = format!("{}: {error}", tr(TextKey::ScanFailed));
@@ -234,6 +295,14 @@ fn LibrariesIsland(
     // running. Mirrors ETV's `IEntityLocker.OnLibraryChanged` poll loop, but
     // implemented client-side with `gloo-timers` (no SignalR).
     let locked: RwSignal<Vec<i64>> = RwSignal::new(Vec::new());
+    let locks_ready = RwSignal::new(false);
+    let scan_all = Action::new(move |rows: &Vec<LibraryRow>| queue_libraries(rows.clone(), locked));
+    Effect::new(move |_| {
+        if let Some(result) = scan_all.value().get() {
+            scan_failed.set(!result.failed.is_empty());
+            scan_status.set(result.message());
+        }
+    });
     let locked_collections: RwSignal<Vec<(String, i64)>> = RwSignal::new(Vec::new());
     let scan_progress: RwSignal<Vec<(i64, f32)>> = RwSignal::new(Vec::new());
     Effect::new(move |_| {
@@ -243,7 +312,10 @@ fn LibrariesIsland(
                 loop {
                     let mut cycle_error = None;
                     match list_locked_libraries().await {
-                        Ok(ids) => locked.set(ids),
+                        Ok(ids) => {
+                            locked.set(ids);
+                            locks_ready.set(true);
+                        }
                         Err(error) => record_polling_error(&mut cycle_error, &error),
                     }
                     match list_locked_collections().await {
@@ -284,7 +356,7 @@ fn LibrariesIsland(
                 .any(|(k, id)| k == kind && *id == media_source_id)
         })
     };
-    let scanning = move || scan_action.pending().get();
+    let scanning = move || scan_action.pending().get() || scan_all.pending().get();
     let scanning_collections = move || collections_action.pending().get();
     let deep_scan_disabled = Signal::derive(move || {
         !interactive.get()
@@ -318,6 +390,32 @@ fn LibrariesIsland(
             .unwrap_or_default()
     });
 
+    let batch_disabled = Signal::derive(move || {
+        !interactive.get()
+            || !locks_ready.get()
+            || scanning()
+            || !load_error.get().is_empty()
+            || current_libraries.with(|items| items.iter().all(|row| is_locked(row.id)))
+    });
+    let start_batch = move |_| {
+        if !batch_disabled.get_untracked() {
+            scan_status.set(tr(TextKey::Scanning).to_owned());
+            scan_failed.set(false);
+            scan_all.dispatch(current_libraries.get_untracked());
+        }
+    };
+    // Keep Scan all blocked by the error until the replacement rows are installed.
+    let retry = move |_| {
+        if !libraries_error.get_untracked().is_empty() {
+            retrying_libraries.set(true);
+            libs.refetch();
+        }
+        if !externals_error.get_untracked().is_empty() {
+            retrying_externals.set(true);
+            externals.refetch();
+        }
+    };
+
     let resource_state = Signal::derive(move || {
         if !load_error.get().is_empty() {
             AdminLoadState::Failed
@@ -330,8 +428,17 @@ fn LibrariesIsland(
 
     view! {
         <AdminResourceState state=resource_state>
-        <div class=style::page>
-            <PageHeader title=tr(TextKey::Libraries)/>
+        <div class=list_style::panel>
+            <PageHeader title=tr(TextKey::Libraries)>
+                <button type="button" class=list_style::primary
+                    data-scan-all
+                    disabled=move || batch_disabled.get()
+                    style:display=move || if current_libraries.with(Vec::is_empty) { "none" } else { "" }
+                    on:click=start_batch>
+                    <span style=icon_style(IconName::Refresh, "1.125rem") aria-hidden="true"/>
+                    {tr(TextKey::ScanAllLibraries)}
+                </button>
+            </PageHeader>
             <p
                 data-library-scan-javascript-required
                 class=style::scan_status
@@ -341,12 +448,16 @@ fn LibrariesIsland(
             </p>
             <div
                 role="alert"
-                class=style::empty
+                class=list_style::warning
                 style:display=move || if load_error.get().is_empty() { "none" } else { "" }
             >
                 <strong>{tr(TextKey::ErrorOccurred)}</strong>
-                " "
-                {move || load_error.get()}
+                <span>{move || load_error.get()}</span>
+                <button type="button" on:click=retry
+                    disabled=move || retrying_libraries.get() || retrying_externals.get()
+                    style:display=move || if libraries_error.get().is_empty() && externals_error.get().is_empty() { "none" } else { "" }>
+                    {tr(TextKey::Retry)}
+                </button>
             </div>
             <p
                 role="status"
@@ -368,18 +479,12 @@ fn LibrariesIsland(
                 }
 
                 view! {
-                    <div class=style::table_wrap>
-                        <table>
-                            <thead>
-                                <tr>
-                                    <th>{tr(TextKey::Kind)}</th>
-                                    <th>{tr(TextKey::Server)}</th>
-                                    <th>{tr(TextKey::Name)}</th>
-                                    <th>{tr(TextKey::MediaKind)}</th>
-                                    <th/>
-                                </tr>
-                            </thead>
-                            <tbody>
+                    <div class=table_style::wrapper>
+                        <div class=table_style::scroll>
+                            <CompleteTable
+                                headers=vec![TextKey::Kind, TextKey::Server, TextKey::Name, TextKey::MediaKind]
+                                attr:data-scan-table=""
+                            >
                                 {rows
                                     .into_iter()
                                     .map(|lib| {
@@ -390,16 +495,27 @@ fn LibrariesIsland(
                                         let kind_scan = kind.clone();
                                         let kind_deep = kind.clone();
                                         let name_deep = lib.name.clone();
-                                        let srv = lib.source_name.clone().unwrap_or_default();
+                                        let srv = lib.source_name.filter(|s| !s.trim().is_empty())
+                                            .unwrap_or_else(|| if kind == "Local" {
+                                                display_kind.clone()
+                                            } else {
+                                                tr(TextKey::Unavailable).to_owned()
+                                            });
                                         let search_href = format!("/search?query=library_id%3a{id}");
                                         view! {
-                                            <tr>
-                                                <td>{display_kind}</td>
-                                                <td class=style::cell_muted>{srv}</td>
-                                                <td>{lib.name.clone()}</td>
-                                                <td class=style::cell_muted>{display_media_kind}</td>
-                                                <td>
-                                                    <div class=style::actions>
+                                            <tr class=table_style::tr>
+                                                <td class=table_style::td data-label=tr(TextKey::Kind)>
+                                                    <span class=style::kind>{display_kind}</span>
+                                                </td>
+                                                <td class=table_style::td data-label=tr(TextKey::Server)>
+                                                    <span class=list_style::muted>{srv}</span>
+                                                </td>
+                                                <td class=table_style::td_title><strong>{lib.name.clone()}</strong></td>
+                                                <td class=table_style::td data-label=tr(TextKey::MediaKind)>
+                                                    <span class=list_style::muted>{display_media_kind}</span>
+                                                </td>
+                                                <td class=table_style::td_actions>
+                                                    <div class=style::actions role="group" aria-description=lib.name>
                                                         // Scan indicator goes first (left) so it occupies the
                                                         // free space at the start of the right-justified action
                                                         // row instead of pushing the icon column wider on the
@@ -459,8 +575,8 @@ fn LibrariesIsland(
                                         }
                                     })
                                     .collect_view()}
-                            </tbody>
-                        </table>
+                            </CompleteTable>
+                        </div>
                     </div>
                 }
                 .into_any()
@@ -472,16 +588,12 @@ fn LibrariesIsland(
                 }
                         view! {
                             <h2 class=style::section_title>{tr(TextKey::ExternalCollections)}</h2>
-                            <div class=style::table_wrap>
-                                <table>
-                                    <thead>
-                                        <tr>
-                                            <th>{tr(TextKey::LibraryKind)}</th>
-                                            <th>{tr(TextKey::Server)}</th>
-                                            <th/>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
+                            <div class=table_style::wrapper>
+                                <div class=table_style::scroll>
+                                    <CompleteTable
+                                        headers=vec![TextKey::LibraryKind, TextKey::Server]
+                                        attr:data-scan-table=""
+                                    >
                                         {rows
                                             .into_iter()
                                             .map(|ext| {
@@ -492,19 +604,24 @@ fn LibrariesIsland(
                                                 let kind_lock_a = kind.clone();
                                                 let kind_lock_b = kind.clone();
                                                 let kind_lock_c = kind.clone();
-                                                let srv = ext.server_name.clone().unwrap_or_default();
+                                                let srv = ext.server_name.filter(|s| !s.trim().is_empty()).unwrap_or_default();
                                                 let collections_name = format!("{} {}", library_kind_label(&kind), tr(TextKey::Collections));
                                                 let name_deep = if srv.is_empty() {
                                                     collections_name
                                                 } else {
                                                     format!("{collections_name} ({srv})")
                                                 };
+                                                let action_description = name_deep.clone();
                                                 view! {
-                                                    <tr>
-                                                        <td>{kind.clone()}</td>
-                                                        <td class=style::cell_muted>{srv}</td>
-                                                        <td>
-                                                            <div class=style::actions>
+                                                    <tr class=table_style::tr>
+                                                        <td class=table_style::td data-label=tr(TextKey::LibraryKind)>
+                                                            <span class=style::kind>{kind.clone()}</span>
+                                                        </td>
+                                                        <td class=table_style::td_title>
+                                                            <strong>{if srv.is_empty() { tr(TextKey::Unavailable).to_owned() } else { srv }}</strong>
+                                                        </td>
+                                                        <td class=table_style::td_actions>
+                                                            <div class=style::actions role="group" aria-description=action_description>
                                                                 <ScanIndicator
                                                                     visible=Signal::derive(move || are_collections_locked(&kind_lock_c, media_source_id))
                                                                     fraction=Signal::derive(|| None)
@@ -555,8 +672,8 @@ fn LibrariesIsland(
                                                 }
                                             })
                                             .collect_view()}
-                                    </tbody>
-                                </table>
+                                    </CompleteTable>
+                                </div>
                             </div>
                         }
                             .into_any()
@@ -631,7 +748,9 @@ fn ScanIndicator(visible: Signal<bool>, fraction: Signal<Option<f32>>) -> impl I
     };
 
     view! {
-        <span class=style::ring style:display=display title=tr(TextKey::Scanning) aria-label=tr(TextKey::Scanning)>
+        <span class=style::ring style:display=display
+            role="progressbar" aria-valuenow=move || fraction.get().map(|value| (value.clamp(0.0, 1.0) * 100.0).round().to_string())
+            title=tr(TextKey::Scanning) aria-label=tr(TextKey::Scanning)>
             <svg viewBox="0 0 20 20" class=style::ring_svg aria-hidden="true">
                 <circle cx="10" cy="10" r="8" class=style::ring_track/>
                 <circle
@@ -743,7 +862,8 @@ mod tests {
             }).collect();
             let html = view! { <LibrariesIsland initial_libraries=libraries initial_externals=Vec::new()/> }.to_html();
             assert_eq!(html.matches(r#"aria-label="Deep Scan Library""#).count(), 4);
-            assert_eq!(html.matches("disabled").count(), 9); // Eight row actions and the closed confirmation.
+            assert!(html.contains("data-scan-all"));
+            assert_eq!(html.matches("disabled").count(), 10); // Eight row actions, Scan all and confirmation.
             assert_eq!(html.matches(r#"role="dialog""#).count(), 1);
             assert!(html.contains("data-library-scan-javascript-required"));
             assert!(html.contains(tr(TextKey::LibraryScanJavascriptRequired)));

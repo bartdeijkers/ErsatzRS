@@ -249,7 +249,8 @@ pub fn ChannelPreviewPlayer(
             >
                 {availability_message}
             </p>
-            <p class=style::status data-preview-status aria-live="polite">
+            <p class=style::status data-preview-status aria-live="polite"
+                data-unavailable=move || (!can_play()).to_string()>
                 {move || {
                     let error = request_error.get();
                     if error.is_empty() { tr(TextKey::PreviewIdle).to_owned() } else { error }

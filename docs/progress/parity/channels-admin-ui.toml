@@ -5,6 +5,31 @@ status     = 'Ported'
 adr        = ['0053', '0054', '0055', '0095', '0122', '0149', '0152']
 
 summary    = '''
+Channels pilot, 2026-12-21 Stitch revision against 2fe400f42. With the
+same synthetic lineup, a long name pushed actions 372 px beyond the table
+at 1280 px in Dutch. The revised table and cards fit at 320, 390, 640,
+768, 1024, 1280 and 1440 px in Dutch dark and German light. At 320 px
+the first card shrank from 374 to 256 px. The palette and local typefaces
+apply to this list. Server order and page-size preferences are unchanged.
+
+The list still opens numbering, package management and upload at their
+original URLs, including #channel-package, and links to Add and Edit.
+Preview can open the full player. Stop targets the active channel number.
+Jukebox and teletext follow their enable flags. Troubleshooting requires
+an enabled channel with a playout. Each action names its channel. Cancel
+receives focus on delete and returns it to the opener on dismissal.
+See channels-list, admin-row-actions, channels-edit-numbers, channel-packages,
+channel-package-programming, channel-streaming-engine and channel-watch
+under tests/e2e for the corresponding checks.
+
+Chromium and Firefox exercised delayed hydration, a simulated active
+registry with a real stop request, cancellation without a delete request
+and one confirmed deletion verified after reload. The focused suites
+passed 49 distinct cases including an isolated Chromium error-slate rerun.
+That check timed out in both the baseline and initial comparison. Number
+editing runs only in Chromium by design. The standard build passed all 60
+hydration smoke cases. The opt-in gallery also passed in both browsers.
+
 P11C–G. Review, replace, detach or refresh packages. Retry individual
 items from the current bundle after a failed update. Preserve tracks.
 Long FFmpeg profile names wrap beside row actions.

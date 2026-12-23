@@ -74,7 +74,7 @@ pub(super) fn page(data: AddonOverview, route: &SourceRoute) -> AnyView {
     let picker_disabled = !unknown;
     let open_advanced = route.advanced;
     view! {
-        <section class=style::page data-testid="addons-settings-page">
+        <section class=style::page data-stitch-surface data-testid="addons-settings-page">
             <header class=style::page_header><h1>{tr(TextKey::Addons)}</h1></header>
             {tabs}
             <div class=style::sources>
