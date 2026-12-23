@@ -1,5 +1,5 @@
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index 4e5bb73..d85580f 100644
+index d7e283b..4220661 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
 @@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
@@ -9,10 +9,10 @@ index 4e5bb73..d85580f 100644
 +### Added
 +- Optional `ersatzrs.playout-index.v1` indexed playout with immutable day files and reader leases (channel config schema 0.1.6).
  
- ## [0.2.11] - 2026-12-11
+ ## [0.2.12] - 2026-12-22
  ### Added
 diff --git a/Cargo.lock b/Cargo.lock
-index 2598fa3..aed6297 100644
+index 6205b51..f2ca54e 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -154,6 +154,15 @@ version = "2.13.2"
@@ -87,7 +87,7 @@ index 2598fa3..aed6297 100644
   "tempfile",
   "thiserror",
 @@ -476,9 +512,11 @@ name = "ersatztv-playout"
- version = "0.2.11"
+ version = "0.2.12"
  dependencies = [
   "ersatztv-core",
 + "libc",
@@ -146,7 +146,7 @@ index 2598fa3..aed6297 100644
  name = "unicase"
  version = "2.10.0"
 diff --git a/Cargo.toml b/Cargo.toml
-index bc332a4..fc51402 100644
+index 8e9e21e..39fafd3 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -56,6 +56,7 @@ rstest = "0.26.1"
@@ -169,15 +169,15 @@ index 1544643..1a42a1c 100644
 +[dev-dependencies]
 +sha2 = { workspace = true }
 diff --git a/crates/ersatztv-channel/src/config.rs b/crates/ersatztv-channel/src/config.rs
-index 940c8ad..f422dc4 100644
+index 68d8b97..9b0684f 100644
 --- a/crates/ersatztv-channel/src/config.rs
 +++ b/crates/ersatztv-channel/src/config.rs
 @@ -14,7 +14,7 @@ use crate::error::{ChannelError, IoContext};
  
  pub const SUPPORTED_SCHEMA: SchemaVersion = SchemaVersion {
      breaking: 1,
--    compatible: 8,
-+    compatible: 9,
+-    compatible: 9,
++    compatible: 10,
  };
  pub const SCHEMA: VersionedSchema =
      VersionedSchema::new("https://ersatztv.org/channel/version/", SUPPORTED_SCHEMA);
@@ -204,7 +204,7 @@ index 940c8ad..f422dc4 100644
      /// Folder of playout files, named `{start}_{finish}.json`.
      pub folder: String,
      /// Play the playout as if the channel started at this time instead of now. RFC 3339, e.g.
-@@ -991,6 +1005,7 @@ impl ChannelConfig {
+@@ -997,6 +1011,7 @@ impl ChannelConfig {
  
              ersatztv_core::resolve_relative_paths(&mut v, &relative_to, PATH_FIELDS);
  
@@ -212,7 +212,7 @@ index 940c8ad..f422dc4 100644
              ersatztv_core::deep_merge(&mut config_value, v);
          }
  
-@@ -1103,6 +1118,28 @@ fn deserialize_optional_string<'de, D: Deserializer<'de>>(
+@@ -1113,6 +1128,28 @@ fn deserialize_optional_string<'de, D: Deserializer<'de>>(
      Ok(Option::<String>::deserialize(d)?.filter(|s| !s.is_empty()))
  }
  
@@ -241,7 +241,7 @@ index 940c8ad..f422dc4 100644
  fn deserialize_optional_path<'de, D: Deserializer<'de>>(d: D) -> Result<Option<PathBuf>, D::Error> {
      Ok(Option::<PathBuf>::deserialize(d)?.filter(|p| !p.as_os_str().is_empty()))
  }
-@@ -1172,6 +1209,46 @@ mod tests {
+@@ -1182,6 +1219,46 @@ mod tests {
          assert_eq!(config.version, Some(SCHEMA.uri()));
      }
  
@@ -288,7 +288,7 @@ index 940c8ad..f422dc4 100644
      /// Before 0.1.0, `"format": null` in an overlay meant copy. It must not load as transcode now.
      #[tokio::test]
      async fn unversioned_overlay_is_rejected() {
-@@ -1466,3 +1543,32 @@ mod tests {
+@@ -1489,3 +1566,32 @@ mod tests {
          );
      }
  }
@@ -1148,10 +1148,10 @@ index 03332bf..c02d03e 100644
  pub mod playout;
  pub mod template;
 diff --git a/crates/ersatztv-playout/src/playout.rs b/crates/ersatztv-playout/src/playout.rs
-index d0c52a2..dae00ac 100644
+index dac55c2..9d6759c 100644
 --- a/crates/ersatztv-playout/src/playout.rs
 +++ b/crates/ersatztv-playout/src/playout.rs
-@@ -491,6 +491,18 @@ impl PlayoutLoadResult {
+@@ -499,6 +499,18 @@ impl PlayoutLoadResult {
  
  /// Only envelope errors (read, JSON, version, `items`) fail the whole file.
  pub async fn from_file(path: &str) -> Result<PlayoutLoadResult, PlayoutError> {
@@ -1170,7 +1170,7 @@ index d0c52a2..dae00ac 100644
      #[derive(Deserialize)]
      struct PlayoutVersion {
          version: String,
-@@ -502,20 +514,12 @@ pub async fn from_file(path: &str) -> Result<PlayoutLoadResult, PlayoutError> {
+@@ -510,20 +522,12 @@ pub async fn from_file(path: &str) -> Result<PlayoutLoadResult, PlayoutError> {
          items: Vec<&'a serde_json::value::RawValue>,
      }
  
@@ -1194,35 +1194,35 @@ index d0c52a2..dae00ac 100644
  
      let mut items = Vec::with_capacity(envelope.items.len());
 diff --git a/examples/channel.json b/examples/channel.json
-index 1c7df6d..9b00cd1 100644
+index 9b00cd1..9251733 100644
 --- a/examples/channel.json
 +++ b/examples/channel.json
 @@ -1,5 +1,5 @@
  {
--  "version": "https://ersatztv.org/channel/version/0.1.8",
-+  "version": "https://ersatztv.org/channel/version/0.1.9",
+-  "version": "https://ersatztv.org/channel/version/0.1.9",
++  "version": "https://ersatztv.org/channel/version/0.1.10",
    "playout": {
      "folder": "./playout"
    },
 diff --git a/examples/channel_copy.json b/examples/channel_copy.json
-index 60c6a41..0872c00 100644
+index 0872c00..3c7130b 100644
 --- a/examples/channel_copy.json
 +++ b/examples/channel_copy.json
 @@ -1,5 +1,5 @@
  {
--  "version": "https://ersatztv.org/channel/version/0.1.8",
-+  "version": "https://ersatztv.org/channel/version/0.1.9",
+-  "version": "https://ersatztv.org/channel/version/0.1.9",
++  "version": "https://ersatztv.org/channel/version/0.1.10",
    "playout": {
      "folder": "./playout"
    },
 diff --git a/schema/channel_config.json b/schema/channel_config.json
-index bc15d74..b05ab88 100644
+index 3e3eeb9..eee3c02 100644
 --- a/schema/channel_config.json
 +++ b/schema/channel_config.json
 @@ -1,5 +1,5 @@
  {
--  "$id": "https://ersatztv.org/channel/version/0.1.8",
-+  "$id": "https://ersatztv.org/channel/version/0.1.9",
+-  "$id": "https://ersatztv.org/channel/version/0.1.9",
++  "$id": "https://ersatztv.org/channel/version/0.1.10",
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "title": "ChannelConfig",
    "description": "Settings for one channel: where its playout is, which ffmpeg to use, and the output format.\nA relative path in any of these settings is relative to the file that sets it.",
@@ -1260,7 +1260,7 @@ index bc15d74..b05ab88 100644
        "type": "object",
        "properties": {
 diff --git a/schema/describe.json b/schema/describe.json
-index 97a417e..b02bb9e 100644
+index 8b4d09e..d5aa7de 100644
 --- a/schema/describe.json
 +++ b/schema/describe.json
 @@ -158,6 +158,13 @@

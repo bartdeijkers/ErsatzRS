@@ -1,8 +1,8 @@
 diff --git a/crates/ffpipeline/src/pipeline.rs b/crates/ffpipeline/src/pipeline.rs
-index 2e0c411..ada9b3f 100644
+index 505f600..6c76c7d 100644
 --- a/crates/ffpipeline/src/pipeline.rs
 +++ b/crates/ffpipeline/src/pipeline.rs
-@@ -1735,6 +1735,7 @@ impl Pipeline {
+@@ -2027,6 +2027,7 @@ impl Pipeline {
          let mut result: ArgVec = Vec::new();
  
          let mut audio_label = String::from("0:a");
@@ -10,7 +10,7 @@ index 2e0c411..ada9b3f 100644
          let mut video_label = String::from("0:v");
          let mut subtitle_label = None;
          let mut graphics_labels = vec![
-@@ -1874,6 +1875,7 @@ impl Pipeline {
+@@ -2166,6 +2167,7 @@ impl Pipeline {
                          }
                      };
                      audio_label = format!("{}:{}", audio_input_index, index);
@@ -18,7 +18,7 @@ index 2e0c411..ada9b3f 100644
                  }
                  PipelineInput::Subtitle {
                      input_source,
-@@ -1942,11 +1944,17 @@ impl Pipeline {
+@@ -2252,11 +2254,17 @@ impl Pipeline {
          result.extend(args!["-map", filter_chain.video_label().to_owned()]);
          result.extend(args!["-map", filter_chain.audio_label().to_owned()]);
  
@@ -41,7 +41,7 @@ index 2e0c411..ada9b3f 100644
  
          result
      }
-@@ -2343,6 +2351,85 @@ mod tests {
+@@ -2699,6 +2707,86 @@ mod tests {
          }
      }
  
@@ -88,8 +88,9 @@ index 2e0c411..ada9b3f 100644
 +                "1:s:0",
 +            ),
 +        ] {
-+            let mut pipeline = Pipeline::full(&FfmpegInfo::default(), input, output).unwrap();
-+            pipeline.optimize();
++            let mut pipeline =
++                Pipeline::full(&FfmpegInfo::software_defaults(), input, output).unwrap();
++            pipeline.optimize().unwrap();
 +            assert_selected_audio_metadata(&pipeline.args(), expected, name);
 +        }
 +
