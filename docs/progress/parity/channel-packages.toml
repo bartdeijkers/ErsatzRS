@@ -60,9 +60,11 @@ identity protects track preferences. Retained bundles still allow retry
 after rejection. Next reads up to four consecutive remote slots together
 and publishes them in schedule order. See p11g for the dense schedule
 regression, upgrade limits and managed runtime evidence.
-PR 318 merged P11A–G into main as f4a17ff45. Full PR and post-merge
-CI passed. See p11g for the verified tree, run links and scope.
-P11H verified 18 browser cases on the Linux x64 archive with each of
-two FFmpeg versions and both Windows import cases. The corrected package
-checks merged in PR 320. See p11h and p11i for the 1.6.0 gates.
+
+PR 318 merged P11A–G as f4a17ff45. PR 320 fixed package qualification.
+P11H qualified 2fe400f42 with full CI, four archives, three images and
+179 TSDuck checks. ARM ran under QEMU. P11I shipped stable v1.6.0.
+All four published archives matched the tested draft. Linux x64 passed
+18 packaged browser cases and Windows passed both import cases.
+See p11h and p11i for evidence.
 '''

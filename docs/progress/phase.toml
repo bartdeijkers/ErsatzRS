@@ -2,9 +2,20 @@
 # fine-grained execution state lives in milestones.toml.
 
 current_phase = 'Phase 11 — Channel Packages'
-current_focus = 'P11H — Qualify the integrated 1.6.0 release candidate before publication.'
+current_focus = 'P11A–I complete — Channel Packages shipped in stable ErsatzRS 1.6.0.'
 
 summary = '''
+2026-12-20 — P11I complete. Stable v1.6.0 was published as GitHub Latest
+and GHCR latest from 2fe400f42. Release workflow 50593757006 passed. Four archives
+matched the tested bytes before and after publication. Docker manifests,
+packaged add-on upgrade, playback and import checks passed. See p11i
+for checksums, skipped signing and the ARM emulation boundary.
+
+2026-12-20 — PR 302 merged as 2fe400f42 with a matching tree and
+green required checks. P11H completed on that exact SHA. Full CI
+50554203896, package qualification 50566720591, local closeout, browser
+and playback verification passed. See p11h for scope and checksums.
+
 2026-12-19 — PRs 320, 319 and 315 merged after successful required
 checks. PR 321 closed as a duplicate. PR 302 prepares 1.6.0 with
 Channel Packages, block scheduling fixes and NFO graphics. See p11h
@@ -161,9 +172,7 @@ backup, rollback, quarantine and expanded administration, not defers them.
 '''
 
 next_steps = '''
-Merge PR 302 after passing checks. Complete the local gates, full CI
-and package qualification on the final main SHA. Tag and publish 1.6.0
-through the draft and archive verification procedure in p11i.
+No open 1.6.0 qualification or publication steps remain.
 Preserve the ADR 0100 limits on embedded text subtitles.
 Keep the independent CI milestone, platform deferrals and experimental
 Level 2.5 boundary. ADR 0151 is proposed. For the remaining explicit legacy

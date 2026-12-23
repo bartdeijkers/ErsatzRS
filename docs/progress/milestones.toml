@@ -44018,7 +44018,7 @@ integration. Release qualification and platform deferrals are unchanged.
 id = 'p11h'
 phase = 'Phase 11 — Channel Packages'
 title = 'Qualify the integrated Channel Packages release candidate'
-status = 'In progress'
+status = 'Complete'
 feature = 'channel-packages'
 depends_on = ['p11g']
 acceptance = '''
@@ -44145,15 +44145,77 @@ PR 302 incorporates all three integrations and Channel Packages in the
 and unchanged external dependencies. The add-on contract stays at 0.4.0.
 All six packaged manifests in the pinned official repository v0.15.0
 passed validation. The distribution keeps Next 0.2.11-b4bb136f-ersatzrs.1.
-Remaining evidence: green PR 302 integration, local closeout, full CI
-and all four archives plus three Linux images on the same final main SHA.
+
+2026-12-20 — Main run 50547232421 passed after PR 315. Release
+preparation PR 302 passed required [CI](https://github.com/bartdeijkers/ErsatzRS/actions/runs/50547543807)
+on e4e79c85f and merged as 2fe400f42be45cf2af6b5bcbea868f87dbbd12a8.
+The PR and merge trees both equal edbd56475750524ff8b553ff85a0206aad43f60e.
+Main push run 50554144671 passed. [Full candidate CI](https://github.com/bartdeijkers/ErsatzRS/actions/runs/50554203896)
+passed on the first attempt for this merge. All 15 applicable jobs
+passed, including CI ok. Only the optional Next candidate was skipped.
+Format, Clippy, build, dependencies, links, 4,469 general tests and
+2,592 Teletext 1.5 tests passed.
+Next engine passed both selections (546 + 1 tests) and both HTTP
+smokes, including reconnect, HLS, preview and idle cleanup. Local
+workspace Clippy with all targets and warnings denied also passed.
+Local test-closeout passed at this SHA. Nextest ran 9,022 tests across
+137 binaries (579 skipped by the default selection, no failures,
+run 112260d1-0629-4676-9b80-1afe7bbfb510). The workspace doctest step
+passed with no examples. Local parity-check passed progress, format,
+architecture, hydration and the matched Leptos build.
+The workspace checks supplied the test and Clippy results.
+
+Full CI recorded 928 browser passes and 78 skips across four jobs.
+General Chromium passed 411 with four skips and Firefox passed 386
+with 29 skips. Teletext 1.5 Chromium passed 68 with 20 skips and
+Firefox passed 63 with 25 skips.
+
+After local compilation, dispatched [Heavy checks](https://github.com/bartdeijkers/ErsatzRS/actions/runs/50566720591)
+once with qualify_packages=true and expected_sha set to the full merge SHA.
+Verified the workflow_dispatch head and self-hosted selection.
+Release web assets passed. Verified the Actions digests and extracted
+the linux-x64 and linux-arm64 candidates. On the packaged x64 server and its own site,
+managed FFmpeg v2.0.10, isolated defaults and bundled Next, the default,
+Next HLS lifecycle and Next Convert HTTP smoke tests passed. The checked-in
+TSDuck gate passed 93 default and 86 Next copy checks with zero failures
+after supplying missing jq from Ubuntu packages in the temporary directory.
+The extracted linux-x64 candidate (17344366171) passed all 18 cases
+from channel-packages.spec.ts and channel-package-programming.spec.ts
+with managed FFmpeg v2.0.10. Nine per browser, no skips or retries, all
+28 starts verified bundled Next. Both browsers decoded the Dutch audio
+(868–880 Hz) and French subtitle (87 pixels in all eight frames).
+The native Windows job passed, including console delivery and isolation.
+Verified the archive (17344978983) against report 17344899246 and its
+binary, CSS, online/offline, restart, upgrade from 119 migrations, pinned
+runtime and five clean shutdowns.
+
+The four archive and report artifact IDs and inner archive SHA-256
+values were verified against the qualification reports.
+- win-x64 17344978983 / 17344899246
+  23f6ca7bfa478a53492076d3e811522953e58dd29eff75d68b2edd345e52bb2a
+- linux-x64 17344366171 / 17346925208
+  e2a0c6bb9427705d455c215715ed8f7c61a1d3abc33e94efa1d859afc42fc525
+- linux-arm64 17345177161 / 17347283422
+  b501cc44800d5501949e67d956ef1db503c50a9d256bdb28731f6bf4c41d4f0c
+- linux-arm 17350028587 / 17353085902
+  9db087bca20fed6585c014fcc4346e04b3108ea3d2164ee8dd6d346e33ade3c3
+
+Heavy checks 50566720591 completed on the first attempt. Identity and
+all four package jobs passed. The two general-dispatch jobs were excluded
+by the package selector. Verified all seven reports against the exact
+clean source SHA, artifact metadata, package identities, web CSS, managed
+FFmpeg v2.0.10, online/offline, restart, upgrade from 119 migrations
+and five clean shutdowns each. Linux x64 and Windows ran natively. ARM64
+and ARMv7 ran under QEMU only. The x64 archive also passed the explicit
+verify-web-bundle gate for JavaScript and WASM. P11H complete. Publication
+and fresh acceptance of the tagged archives are tracked separately in P11I.
 '''
 
 [[milestone]]
 id = 'p11i'
 phase = 'Phase 11 — Channel Packages'
 title = 'Publish ErsatzRS 1.6.0 from the qualified commit'
-status = 'Not started'
+status = 'Complete'
 feature = 'channel-packages'
 depends_on = ['p11h']
 acceptance = '''
@@ -44170,4 +44232,64 @@ evidence = '''
 2026-12-19 — The maintainer authorized a stable 1.6.0 rollout after
 successful qualification. The tag starts image publication. Publish
 the GitHub draft only after accepting the release archives.
+
+2026-12-20 — P11H passed before tagging. Rechecked origin/main,
+both successful workflow heads and that only local progress edits
+differed from the clean release tree. Created and pushed annotated tag
+v1.6.0 (ebfc247807771926e3e1ba6894a9f68305fa17d5). The remote tag
+peels to 2fe400f42be45cf2af6b5bcbea868f87dbbd12a8. Confirmed the tag
+triggered [release workflow](https://github.com/bartdeijkers/ErsatzRS/actions/runs/50593757006)
+on that same SHA. Verified the unpublished stable draft and its curated
+changelog notes, with the two guide links resolved against v1.6.0.
+The Windows build skipped both optional Azure signing steps.
+The Docker job published ghcr.io/bartdeijkers/ersatzrs.
+Independent inspection of v1.6.0 and
+latest confirmed the same index digest
+sha256:3bd4e7094407b33e42df8038dabdd759f30ec88039de848fe6e1074f1aca2f81
+with linux/amd64, linux/arm64 and linux/arm/v7 plus three attestation
+manifests. Workflow manifest artifact 17360441978.
+Release 50593757006 completed on attempt 1 with all seven applicable
+jobs successful. The Windows-only beta job was excluded. Downloaded all
+four draft assets into a fresh directory, checked the annotated tag,
+asset sizes, hashes, executable architecture, packaged worker, licenses,
+graphics, release version and 65 identical site files across the four
+archives. Linux x64 passed verify-web-bundle with both referenced assets.
+Native Windows and Linux x64 lifecycle checks passed, five clean exits
+each. Draft asset node IDs and SHA-256 values:
+- linux-x64 RA_kwDOSDHsdM42PAo4
+  2ab8d8ba2f3c3f62d1e055060617f7206e851bed0e1b973e550f670a0e784b6b
+- linux-arm64 RA_kwDOSDHsdM42P04J
+  c3b6df1f504a989114230f78bdd439b5fe9a11df570800ae2329107cf5c34eb6
+- linux-arm RA_kwDOSDHsdM42OTKG
+  bc0e61fbb89d329adf82cfe1ce293609314fb13cb2d7efc08fbfdf3e6b2c5f43
+- win-x64 RA_kwDOSDHsdM42OkK5
+  cab4da56c379a7619d1dd6caa6a1898eb2c7d6c89a9dcf88d3c139bdf1a1c18c
+All four draft lifecycle reports passed on clean production inputs and
+matched these archives, Next, web CSS and FFmpeg v2.0.10. ARM64 and ARMv7
+were emulated on x64 in Ubuntu 24.04 with QEMU. Each RID completed five
+clean shutdowns. Online registration fetched v0.15.1. Offline startup
+retained all six v0.15.0 offers. Disabled auto-updates and explicit removal
+survived restart. Upgrading from schema 202612020806 (119 migrations)
+required explicit catalog adoption and kept automatic updates disabled.
+Native Chrome on Windows passed import with and without JavaScript,
+verifying bundled Next on four starts. The actual Linux x64 package passed
+default, Next HLS lifecycle and Next Convert probes and both TSDuck gates
+(93 default + 86 Next copy, zero failures).
+The tagged Linux x64 package passed all 18 Channel Packages cases
+(nine Chromium, nine Firefox, no skips or retries). All 28 starts used
+verified bundled Next. Both browsers decoded the requested Dutch audio
+(868–880 Hz) and French subtitles (87 pixels across eight frames).
+The POSIX provider playback fixture ran on Linux. Windows Chrome covered
+the two import cases. The publisher validator remains a source-built tool.
+
+2026-12-20 10:40:08 UTC — Published [stable v1.6.0](https://github.com/bartdeijkers/ErsatzRS/releases/tag/v1.6.0)
+as Latest (release 489781662) after confirming no workflow or rerun
+was active and rechecking the tag, notes and four draft downloads.
+No assets were rebuilt or replaced. Verified Latest via the API, draft
+and prerelease both false, and matched the release body to the changelog.
+A third download after publication matched the same four asset IDs,
+sizes, SHA-256 values and bytes in both prior sets. Both GHCR tags
+pointed to the verified index after publication. ARM execution was
+limited to QEMU. macOS remains deferred and Level 2.5 experimental.
+No personal installation or profile was upgraded. P11I complete.
 '''
