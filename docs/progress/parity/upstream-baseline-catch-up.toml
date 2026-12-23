@@ -72,6 +72,14 @@ evidence = 'Upstream 048be561 adds video.b_frames to the Next channel configurat
 resolved = false
 
 [[debt]]
+id = 'ucu20-next-v0212'
+description = 'Rebase, qualify, publish and adopt a Next v0.2.12 candidate (row 342) for managed playback under ADR 0135, and advance the Pin table to upstream v26.17.0 for ErsatzRS 1.7.0.'
+discovered = '2026-12-23'
+adr = '0135'
+evidence = 'Upstream v26.17.0 (5af9a826) pins the released Next v0.2.12 (c020b7ee: FFmpeg capability model and dependency checks, accel capability gating, colour-range handling, shared input scheduling, RTMP source, optional B-frames, NVENC delay and CUDA-context reuse). Against v0.2.12, row305 patches 0001-0008 and 0013 apply unchanged; 0009 and 0010 conflict in channel_session.rs, video_filter.rs and dynamic.rs; 0011 and 0012 need three-way merges (0011 must move its indexed-layout extension to channel schema 0.1.10 because upstream took 0.1.9 for video.b_frames). Closure: candidate next-0.2.12-c020b7ee-ersatzrs.1 qualifies on the four required targets, is published unchanged and pinned for managed acquisition, together with ucu19-next-b-frames and the ucu18-next-canvas-codec proof.'
+resolved = false
+
+[[debt]]
 id = 'ucu19-ffmpeg-hls-live-start-time'
 description = 'Ship an ErsatzRS-ffmpeg runtime successor that carries the upstream ErsatzTV-ffmpeg HLS live start-time fix (patch 0055) so live remote HLS inputs no longer start with a gap, produce no output or repeat the first frame (row 341, 7ce1260d).'
 discovered = '2026-12-22'
