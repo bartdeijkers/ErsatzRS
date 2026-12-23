@@ -13,6 +13,8 @@ release section when tagging a release.
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-23
+
 ### Added
 
 - **Add-on lists** can show only lists with warnings across all pages. The item workspace can filter by inclusion and start a source comparison from the heading.
@@ -6987,7 +6989,8 @@ separate changelog section.
 - Web startup tracing, listen address handling, UTF-8 FFmpeg output validation,
   and FFmpeg version test coverage were tightened.
 
-[Unreleased]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.6.0...HEAD
+[Unreleased]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.7.0...HEAD
+[1.7.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.3.0...v1.4.0
