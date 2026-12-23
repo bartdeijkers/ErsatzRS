@@ -13,6 +13,8 @@ release section when tagging a release.
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-23
+
 ### Added
 
 - **Add-on lists** can show only lists with warnings across all pages. The item workspace can filter by inclusion and start a source comparison from the heading.
@@ -39,6 +41,9 @@ release section when tagging a release.
 
 ### Fixed
 
+- New installations offer the official add-on repository v0.15.1 offline. Its
+  TV Guide teletext 0.1.9 refreshes guides whose programme titles, subtitles
+  or channel names contain Chinese, Japanese or Korean characters.
 - Live remote HLS inputs no longer start with a gap, produce no output or repeat
   the first frame on the managed FFmpeg 9.1 runtime. ErsatzRS-ffmpeg 2.1.1
   carries the upstream HLS live start-time fix; installations without a pinned
@@ -6984,7 +6989,8 @@ separate changelog section.
 - Web startup tracing, listen address handling, UTF-8 FFmpeg output validation,
   and FFmpeg version test coverage were tightened.
 
-[Unreleased]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.6.0...HEAD
+[Unreleased]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.7.0...HEAD
+[1.7.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.3.0...v1.4.0

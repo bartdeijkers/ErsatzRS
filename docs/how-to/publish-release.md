@@ -42,6 +42,12 @@ stay backward compatible within a major version
 Official add-ons accept `<2.0.0`, so a minor or patch release needs no add-on
 repository release first once the installed packages use this range.
 
+For v1.7.0, bundle the published official repository v0.15.1 (TV Guide
+teletext 0.1.9); every package accepts `<2.0.0`, so no add-on release is needed.
+The release adopts the Next 0.2.12 worker (`next-0.2.12-c020b7ee-ersatzrs.1`),
+the ErsatzRS-ffmpeg 2.1.1 runtime as the latest managed release and the
+ErsatzTV v26.17.0 parity baseline.
+
 For v1.6.0, keep the bundled official repository v0.15.0: its packages accept
 `<2.0.0`, so no add-on release is needed. The release adopts the Next 0.2.11
 worker (`next-0.2.11-b4bb136f-ersatzrs.1`) and the ErsatzTV v26.16.0 parity
