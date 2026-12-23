@@ -304,15 +304,18 @@ test.describe('native-only profile guidance', () => {
         await page.goto(href);
         await waitForHydration(page);
         const editor = page.locator('form[data-ffmpeg-profile-editor-hydrated="true"]');
+        // Allow B-Frames also applies to Next since row 337, so it carries no Native-only hint.
         const fields = ['thread_count', 'pad_mode', 'video_profile', 'video_preset',
-          'allow_b_frames', 'vaapi_display', 'qsv_extra_hardware_frames', 'normalize_colors'];
-        await expect(editor.locator('[data-native-engine-only]')).toHaveCount(8);
+          'vaapi_display', 'qsv_extra_hardware_frames', 'normalize_colors'];
+        await expect(editor.locator('[data-native-engine-only]')).toHaveCount(7);
+        await expect(editor.locator('[data-native-engine-only="allow_b_frames"]')).toHaveCount(0);
         for (const field of fields) {
           await expect(editor.locator(`[data-native-engine-only="${field}"] p`)).toHaveText(expected);
         }
         await expect(editor.locator('[data-native-engine-only="thread_count"] input')).toHaveValue('3');
         await expect(editor.locator('[data-native-engine-only="normalize_colors"] input')).toBeChecked();
-        await expect(editor.locator('[data-native-engine-only="allow_b_frames"] input')).toBeChecked();
+        const allowBFrames = language === 'nl' ? 'B-frames toestaan' : 'Allow B-Frames';
+        await expect(editor.getByRole('checkbox', { name: allowBFrames, exact: true })).toBeChecked();
         // Hidden accelerator-specific help remains mounted and becomes visible with its field.
         const hardware = editor.locator('select[name="hardware_acceleration"]');
         await hardware.selectOption('3');
@@ -380,7 +383,7 @@ test.describe('row282 profile validation and save feedback', () => {
         await expect(editor.locator('select[name="video_profile"]')).toHaveValue('high10');
         await editor.locator('select[name="bit_depth"]').selectOption('0');
         await expect(editor.locator('select[name="video_profile"]')).toHaveValue('high');
-        await expect(editor.locator('[data-native-engine-only]')).toHaveCount(8);
+        await expect(editor.locator('[data-native-engine-only]')).toHaveCount(7);
         await editor.getByRole('button', { name: 'Add Profile', exact: true }).first().click();
         await expect(page).toHaveURL(/\/ffmpeg$/);
         const href = await page.getByRole('row').filter({ hasText: name }).locator('a[href^="/ffmpeg/"]').first().getAttribute('href');
