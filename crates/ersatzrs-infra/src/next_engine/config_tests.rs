@@ -18,6 +18,7 @@ fn profile() -> PlaybackProfile {
             target_loudness: Some(-16.0),
             scaling_behavior: ScalingBehavior::Crop,
             deinterlace_video: Some(true),
+            allow_b_frames: true,
             ..Default::default()
         },
         resolution: Resolution {
@@ -725,4 +726,33 @@ fn row296_cache_is_optional_typed_and_selects_the_real_schema() {
     assert!(serde_json::from_value::<wire::Cache>(json!({"max_unused_days":0})).is_err());
     assert!(serde_json::from_value::<wire::Cache>(json!({"max_unused_days":-1})).is_err());
     assert!(serde_json::from_value::<wire::Cache>(json!({})).is_ok());
+}
+
+#[test]
+fn row337_disabled_b_frames_select_schema_019_without_downgrade() {
+    let mut allowed = profile();
+    allowed.profile.allow_b_frames = true;
+    let allowed = json_config(&allowed);
+    assert_eq!(allowed["version"], wire::CHANNEL_VERSION);
+    assert!(allowed["normalization"]["video"].get("b_frames").is_none());
+
+    let mut disabled = profile();
+    disabled.profile.allow_b_frames = false;
+    let mut config = config(&disabled).unwrap();
+    assert_eq!(
+        config.version.as_deref(),
+        Some(wire::CHANNEL_B_FRAMES_VERSION)
+    );
+    assert_eq!(
+        serde_json::to_value(&config).unwrap()["normalization"]["video"]["b_frames"],
+        false
+    );
+    require_version(&mut config, "https://ersatztv.org/channel/version/0.1.4");
+    configure_shared_cache(&mut config, Path::new("owned/next-cache")).unwrap();
+    config.playout.layout = Some(super::super::publication::indexed::INDEX_VERSION.into());
+    configure_shared_cache(&mut config, Path::new("owned/next-cache")).unwrap();
+    assert_eq!(
+        config.version.as_deref(),
+        Some(wire::CHANNEL_B_FRAMES_VERSION)
+    );
 }

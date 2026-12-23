@@ -174,6 +174,8 @@ fn profile(case: Case) -> FFmpegProfile {
         video_buffer_size: 2000,
         audio_sample_rate: 48,
         audio_channels: 1,
+        // New profiles allow B-frames (row 337), keeping the cache schema.
+        allow_b_frames: true,
         ..Default::default()
     }
 }

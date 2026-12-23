@@ -7,6 +7,8 @@ pub const PLAYOUT_VERSION: &str = "https://ersatztv.org/playout/version/0.0.7";
 pub const CHANNEL_VERSION: &str = "https://ersatztv.org/channel/version/0.1.2";
 pub const CHANNEL_CACHE_VERSION: &str = "https://ersatztv.org/channel/version/0.1.5";
 pub const CHANNEL_INDEXED_VERSION: &str = "https://ersatztv.org/channel/version/0.1.6";
+/// First channel schema with `normalization.video.b_frames` (upstream 048be561).
+pub const CHANNEL_B_FRAMES_VERSION: &str = "https://ersatztv.org/channel/version/0.1.9";
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ChannelConfig {
@@ -165,6 +167,10 @@ pub struct Video {
     /// Windows adapter index. Omission keeps Next's automatic AMD selection.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub amf_device: Option<u32>,
+    /// Schema 0.1.9. Omission keeps Next's encoder default, which allows
+    /// B-frames; copied video keeps the source's B-frames.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub b_frames: Option<bool>,
     pub filters: VideoFilters,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vaapi_device: Option<String>,

@@ -20,6 +20,8 @@ pub(crate) async fn fixture_with_pool(
         .upsert(&FFmpegProfile {
             id: 1,
             resolution_id: 1,
+            // New profiles allow B-frames (row 337).
+            allow_b_frames: true,
             ..Default::default()
         })
         .await

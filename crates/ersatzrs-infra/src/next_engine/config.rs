@@ -57,7 +57,7 @@ pub fn channel_config(
     ffmpeg_path: &Path,
     ffprobe_path: &Path,
 ) -> Result<wire::ChannelConfig, ConfigError> {
-    Ok(wire::ChannelConfig {
+    let mut configuration = wire::ChannelConfig {
         version: Some(wire::CHANNEL_VERSION.to_owned()),
         session: None,
         cache: None,
@@ -89,7 +89,11 @@ pub fn channel_config(
                 },
             },
         },
-    })
+    };
+    if configuration.normalization.video.b_frames.is_some() {
+        require_version(&mut configuration, wire::CHANNEL_B_FRAMES_VERSION);
+    }
+    Ok(configuration)
 }
 
 /// Select the actual cache schema and one application-owned shared directory.
@@ -109,15 +113,36 @@ pub fn configure_shared_cache(
         folder: Some(folder),
         max_unused_days: std::num::NonZeroU32::new(30),
     });
-    configuration.version = Some(
+    require_version(
+        configuration,
         if configuration.playout.layout.is_some() {
             wire::CHANNEL_INDEXED_VERSION
         } else {
             wire::CHANNEL_CACHE_VERSION
-        }
-        .to_owned(),
+        },
     );
     Ok(())
+}
+
+/// Raise the declared channel schema to `minimum` without lowering a newer
+/// requirement, such as the B-frames field's schema 0.1.9.
+pub fn require_version(configuration: &mut wire::ChannelConfig, minimum: &str) {
+    let current = configuration
+        .version
+        .as_deref()
+        .and_then(channel_schema_number);
+    if current.is_none_or(|current| channel_schema_number(minimum) > Some(current)) {
+        configuration.version = Some(minimum.to_owned());
+    }
+}
+
+fn channel_schema_number(version: &str) -> Option<(u32, u32, u32)> {
+    let mut parts = version
+        .strip_prefix("https://ersatztv.org/channel/version/")?
+        .split('.')
+        .map(|part| part.parse::<u32>().ok());
+    let number = (parts.next()??, parts.next()??, parts.next()??);
+    parts.next().is_none().then_some(number)
 }
 
 fn audio(profile: &FFmpegProfile) -> Result<wire::Audio, ConfigError> {
@@ -231,6 +256,9 @@ fn video(playback: &PlaybackProfile) -> Result<wire::Video, ConfigError> {
         buffer_kbps: positive(profile.video_buffer_size),
         accel,
         amf_device: None,
+        // Upstream sends AllowBFrames unconditionally; omitting the encoder
+        // default keeps earlier channel schemas for profiles that allow them.
+        b_frames: (!profile.allow_b_frames).then_some(false),
         filters: wire::VideoFilters {
             scale: None,
             libplacebo: wire::LibplaceboOptions {

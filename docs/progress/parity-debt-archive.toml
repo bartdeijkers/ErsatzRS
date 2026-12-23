@@ -6379,3 +6379,20 @@ managed runtime manager installs the latest release when no tag is pinned, so
 new and updating installations receive the fix.
 '''
 resolved    = true
+
+[[debt]]
+id          = 'ucu19-next-b-frames'
+description = 'Send Allow B-Frames to Next as the channel setting video.b_frames and offer the field for Next profiles once the upstream Next release that carries it (v0.2.12 or later) is adopted (row 337, 048be561).'
+discovered  = '2026-12-14'
+adr         = '0135'
+evidence    = '''
+Upstream 048be561 adds video.b_frames to the Next channel configuration (channel schema 0.1.9) for the unreleased Next build v0.2.12-dc54581e-develop. Maintainer decision 2026-12-14: enable Allow B-Frames by default for the Native engine now (editor default, startup seed and a migration for existing profiles) and follow with Next at its release. Upstream 0.1.9 collides with the ErsatzRS indexed-layout extension of row305 patch 0011, which must move to 0.1.10 in the Next v0.2.12 candidate.
+
+2026-12-23: with Next 0.2.12 adopted, the Next channel configuration sends
+normalization.video.b_frames = false when a profile disables Allow B-Frames and
+then declares channel schema 0.1.9; allowed B-frames keep the omitted encoder
+default and the earlier schema. Schema upgrades for the shared cache and the
+indexed layout never lower that requirement. The FFmpeg profile editor no longer
+marks the field Native-only.
+'''
+resolved    = true

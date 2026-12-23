@@ -951,9 +951,7 @@ fn FfmpegProfileEditorForm(
                             />
                         </div>
                     </div>
-                    <NativeEngineField field="allow_b_frames">
-                        <CheckBox label=tr(TextKey::AllowBFrames) value=allow_b_frames/>
-                    </NativeEngineField>
+                    <CheckBox label=tr(TextKey::AllowBFrames) value=allow_b_frames/>
                 </div>
             </div>
 
@@ -1045,14 +1043,15 @@ mod tests {
                 "pad_mode",
                 "video_profile",
                 "video_preset",
-                "allow_b_frames",
             ] {
                 assert!(html.contains(&format!("data-native-engine-only=\"{field}\"")));
             }
+            assert!(!html.contains("data-native-engine-only=\"allow_b_frames\""));
+            assert!(html.contains(text(language, TextKey::AllowBFrames)));
             assert_eq!(
                 html.matches(text(language, TextKey::NativeEngineOnlyHelp))
                     .count(),
-                8
+                7
             );
         }
     }
