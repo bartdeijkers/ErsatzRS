@@ -1,16 +1,17 @@
 diff --git a/crates/ersatztv-channel/src/channel_session.rs b/crates/ersatztv-channel/src/channel_session.rs
-index dcca36e..401e617 100644
+index a6d6811..99831fa 100644
 --- a/crates/ersatztv-channel/src/channel_session.rs
 +++ b/crates/ersatztv-channel/src/channel_session.rs
-@@ -26,6 +26,7 @@ use ffpipeline::frame_size::FrameSize;
+@@ -26,7 +26,7 @@ use ffpipeline::frame_size::FrameSize;
  use ffpipeline::input::{
      FfmpegInputArgs, GraphicsInput, HttpInputOptions, HttpInputSource, InputSettings, InputSource,
-     LavfiInputSource, LocalInputSource, ProbedInput, RtspInputOptions, RtspInputSource,
-+    SourceFrameCut,
+     LavfiInputSource, LiveStreamInputOptions, LiveStreamInputSource, LiveStreamProtocol,
+-    LocalInputSource, ProbedInput,
++    LocalInputSource, ProbedInput, SourceFrameCut,
  };
  use ffpipeline::keyframe_seek::{
      CopySeekRequest, InputStart, Keyframe, KeyframeLocator, plan_copy_seek,
-@@ -789,7 +790,13 @@ impl ChannelSession {
+@@ -863,7 +863,13 @@ impl ChannelSession {
              channel_number: Some(self.channel_config.number().to_owned()),
              video_copy_seek: None,
              video_copy_blockers: Vec::new(),
@@ -24,7 +25,7 @@ index dcca36e..401e617 100644
  
          let window = input_settings.duration();
          let output_frame_rate = output_settings.frame_rate.clone().or_else(|| {
-@@ -2111,6 +2118,45 @@ fn source_is_live(source: &PlayoutItemSource) -> bool {
+@@ -2208,6 +2214,45 @@ fn source_is_live(source: &PlayoutItemSource) -> bool {
      )
  }
  
@@ -67,10 +68,10 @@ index dcca36e..401e617 100644
 +    )?))
 +}
 +
- fn probe_hint_to_result(hint: &ProbeHint, path: String) -> ProbeResult {
-     let video = hint.video.iter().map(|v| {
-         ProbeResultStream::Video(Box::new(ProbeResultVideoStream {
-@@ -2206,6 +2252,115 @@ mod tests {
+ fn source_is_safe_to_reopen(source: &PlayoutItemSource) -> bool {
+     match source {
+         PlayoutItemSource::Local { .. } => true,
+@@ -2319,6 +2364,115 @@ mod tests {
      use serde_json::json;
      use time::macros::datetime;
  
@@ -186,7 +187,7 @@ index dcca36e..401e617 100644
      use super::*;
  
      #[test]
-@@ -2490,6 +2645,7 @@ mod tests {
+@@ -2603,6 +2757,7 @@ mod tests {
              channel_number: None,
              video_copy_seek: None,
              video_copy_blockers: Vec::new(),
@@ -194,6 +195,14 @@ index dcca36e..401e617 100644
          };
          let output = OutputSettings {
              audio,
+@@ -2978,6 +3133,7 @@ mod tests {
+                 channel_number: None,
+                 video_copy_seek: None,
+                 video_copy_blockers: Vec::new(),
++                source_frame_cut: None,
+             }
+         };
+ 
 diff --git a/crates/ersatztv-channel/src/dynamic.rs b/crates/ersatztv-channel/src/dynamic.rs
 index b71ef1a..1a76e3f 100644
 --- a/crates/ersatztv-channel/src/dynamic.rs
@@ -224,10 +233,10 @@ index ddfbfac..d7e6a35 100644
                              } else {
                                  None
 diff --git a/crates/ersatztv-playout/src/playout.rs b/crates/ersatztv-playout/src/playout.rs
-index f59def2..ac6528a 100644
+index 5434315..a51fad5 100644
 --- a/crates/ersatztv-playout/src/playout.rs
 +++ b/crates/ersatztv-playout/src/playout.rs
-@@ -362,6 +362,17 @@ pub struct VideoHint {
+@@ -370,6 +370,17 @@ pub struct VideoHint {
      pub has_hdr10_metadata: Option<bool>,
      #[serde(skip_serializing_if = "Option::is_none")]
      pub rotation: Option<i32>,
@@ -246,7 +255,7 @@ index f59def2..ac6528a 100644
  
  impl VideoHint {
 diff --git a/crates/ffpipeline/src/error.rs b/crates/ffpipeline/src/error.rs
-index 248ba58..8a0804c 100644
+index 6e1d36b..90be5d2 100644
 --- a/crates/ffpipeline/src/error.rs
 +++ b/crates/ffpipeline/src/error.rs
 @@ -2,6 +2,8 @@ use thiserror::Error;
@@ -259,10 +268,10 @@ index 248ba58..8a0804c 100644
      GraphicsStreamNotFound(usize),
      #[error("error detecting ffmpeg capabilities: {0}")]
 diff --git a/crates/ffpipeline/src/input.rs b/crates/ffpipeline/src/input.rs
-index 6c887ed..1d3a419 100644
+index 93dcff1..ad0e6da 100644
 --- a/crates/ffpipeline/src/input.rs
 +++ b/crates/ffpipeline/src/input.rs
-@@ -28,6 +28,43 @@ pub struct InputSettings {
+@@ -29,6 +29,43 @@ pub struct InputSettings {
      pub video_copy_seek: Option<CopySeek>,
      /// Blockers that need a dry run, so only the caller can find them
      pub video_copy_blockers: Vec<CopyBlocker>,
@@ -307,7 +316,7 @@ index 6c887ed..1d3a419 100644
  
  impl InputSettings {
 diff --git a/crates/ffpipeline/src/pipeline.rs b/crates/ffpipeline/src/pipeline.rs
-index ada9b3f..b4e73c0 100644
+index 6c76c7d..4d8e687 100644
 --- a/crates/ffpipeline/src/pipeline.rs
 +++ b/crates/ffpipeline/src/pipeline.rs
 @@ -22,7 +22,7 @@ use crate::global_option::{GlobalOption, LogLevel};
@@ -330,7 +339,7 @@ index ada9b3f..b4e73c0 100644
  };
  
  pub const KEYFRAME_INTERVAL_SECONDS: u32 = 2;
-@@ -645,6 +645,9 @@ impl Pipeline {
+@@ -650,6 +650,9 @@ impl Pipeline {
          mut input_settings: InputSettings,
          output_settings: OutputSettings,
      ) -> Result<Pipeline, FFPipelineError> {
@@ -340,7 +349,7 @@ index ada9b3f..b4e73c0 100644
          let mut final_output_settings = output_settings;
  
          // A live RTSP reader cannot work ahead to fill the default ten-second
-@@ -733,6 +736,18 @@ impl Pipeline {
+@@ -853,6 +856,18 @@ impl Pipeline {
              }
          };
  
@@ -359,7 +368,7 @@ index ada9b3f..b4e73c0 100644
          // source rate is not probed; 48 kHz matches loudnorm
          let sample_rate = final_output_settings
              .audio
-@@ -858,6 +873,16 @@ impl Pipeline {
+@@ -984,6 +999,16 @@ impl Pipeline {
              PipelineFilter::Audio(AudioFilter::Pad),
          ];
  
@@ -376,20 +385,31 @@ index ada9b3f..b4e73c0 100644
          filters.extend([
              PipelineFilter::Video(
                  LoopFilter {
-@@ -1413,8 +1438,10 @@ impl Pipeline {
+@@ -1568,14 +1593,20 @@ impl Pipeline {
                  OutputOption::VideoBuffer(final_output_settings.video.transcode.buffer),
                  OutputOption::DoNotMapMetadata,
                  OutputOption::Duration(duration),
 -                // apad does not end; stop at the end of video
--                OutputOption::Shortest(shortest_buffer),
+-                OutputOption::Shortest(None),
 +            ])
 +            // apad does not end; retain shortest except for an exact final cut.
-+            .chain((!cut_ends_final_pass).then_some(OutputOption::Shortest(shortest_buffer)))
++            .chain((!cut_ends_final_pass).then_some(OutputOption::Shortest(None)))
 +            .chain([
                  OutputOption::TsOffset(pts_offset),
                  OutputOption::VideoTrackTimeScale(90_000),
                  OutputOption::FrameRate(output_frame_rate),
-@@ -1976,6 +2003,26 @@ impl std::fmt::Display for Pipeline {
+                 OutputOption::Format(final_output_settings.format),
+             ])
+-            .chain(shortest_buffer.map(OutputOption::ShortestBufDuration))
++            .chain(
++                shortest_buffer
++                    .filter(|_| !cut_ends_final_pass)
++                    .map(OutputOption::ShortestBufDuration),
++            )
+             .collect(),
+             input_request_context,
+             output_context,
+@@ -2286,6 +2317,26 @@ impl std::fmt::Display for Pipeline {
      }
  }
  
@@ -416,7 +436,7 @@ index ada9b3f..b4e73c0 100644
  // PGS is 1080p. With no size, ffmpeg uses the video size (e.g. 4K) and scales that canvas on
  // every frame until the first subtitle.
  fn unknown_pgs_canvas_size(stream: &ProbeResultVideoStream) -> Option<FrameSize> {
-@@ -2108,6 +2155,135 @@ fn own_input_keeps_sync(format_name: Option<&str>) -> bool {
+@@ -2460,6 +2511,134 @@ fn own_input_keeps_sync(format_name: Option<&str>) -> bool {
  mod tests {
      use super::*;
  
@@ -442,8 +462,8 @@ index ada9b3f..b4e73c0 100644
 +    }
 +
 +    fn finite_cut_args(input: InputSettings, output: OutputSettings) -> ArgVec {
-+        let mut pipeline = Pipeline::full(&FfmpegInfo::default(), input, output).unwrap();
-+        pipeline.optimize();
++        let mut pipeline = Pipeline::full(&FfmpegInfo::software_defaults(), input, output).unwrap();
++        pipeline.optimize().unwrap();
 +        pipeline.args()
 +    }
 +
@@ -487,12 +507,11 @@ index ada9b3f..b4e73c0 100644
 +            let mut output = stereo_output();
 +            output.video.transcode.format = format;
 +            output.frame_rate = FrameRate::parse_target("25");
-+            let info = FfmpegInfo {
-+                video_filters: [crate::ffmpeg_info::KnownVideoFilter::Yadif.to_string()].into(),
-+                ..Default::default()
-+            };
++            let mut info = FfmpegInfo::software_defaults();
++            info.video_filters
++                .insert(crate::ffmpeg_info::KnownVideoFilter::Yadif.to_string());
 +            let mut pipeline = Pipeline::full(&info, input, output).unwrap();
-+            pipeline.optimize();
++            pipeline.optimize().unwrap();
 +            let args = pipeline.args();
 +            let filter = filter_complex(&args);
 +            assert!(filter.find("trim=end_pts=").unwrap() < filter.find("yadif").unwrap());
@@ -533,7 +552,7 @@ index ada9b3f..b4e73c0 100644
 +            }
 +            assert!(
 +                matches!(
-+                    Pipeline::full(&FfmpegInfo::default(), input, output),
++                    Pipeline::full(&FfmpegInfo::software_defaults(), input, output),
 +                    Err(FFPipelineError::InvalidSourceFrameCut)
 +                ),
 +                "scenario {scenario}"
@@ -552,7 +571,7 @@ index ada9b3f..b4e73c0 100644
      #[test]
      fn video_format_parses_ffmpeg_codec_names() {
          for (codec, format) in [
-@@ -2190,6 +2366,7 @@ mod tests {
+@@ -2544,6 +2723,7 @@ mod tests {
              channel_number: None,
              video_copy_seek: None,
              video_copy_blockers: Vec::new(),
@@ -560,8 +579,20 @@ index ada9b3f..b4e73c0 100644
          }
      }
  
+diff --git a/crates/ffpipeline/src/probe.rs b/crates/ffpipeline/src/probe.rs
+index 9152e38..2fb6b11 100644
+--- a/crates/ffpipeline/src/probe.rs
++++ b/crates/ffpipeline/src/probe.rs
+@@ -1156,6 +1156,7 @@ mod tests {
+                 channel_number: None,
+                 video_copy_seek: None,
+                 video_copy_blockers: Vec::new(),
++                source_frame_cut: None,
+             }
+         };
+ 
 diff --git a/crates/ffpipeline/src/video_filter.rs b/crates/ffpipeline/src/video_filter.rs
-index cddf558..46736f0 100644
+index a35bc25..fcae7dc 100644
 --- a/crates/ffpipeline/src/video_filter.rs
 +++ b/crates/ffpipeline/src/video_filter.rs
 @@ -52,6 +52,7 @@ pub enum VideoFilter {
@@ -570,9 +601,9 @@ index cddf558..46736f0 100644
      Fps(FpsFilter),
 +    SourceFrameCut(SourceFrameCutFilter),
      Format(FormatFilter),
-     LimitedRange(LimitedRangeFilter),
+     ColorRange(ColorRangeFilter),
      NormalizeChroma(NormalizeChromaFilter),
-@@ -105,6 +106,42 @@ pub enum VideoFilter {
+@@ -109,6 +110,42 @@ pub enum VideoFilter {
  
  // --- Software filter structs ---
  
@@ -615,7 +646,7 @@ index cddf558..46736f0 100644
  #[derive(Debug, Clone)]
  pub struct HwUploadFilter {
      pub target_surface: FrameSurface,
-@@ -1118,6 +1155,26 @@ mod tests {
+@@ -1131,6 +1168,26 @@ mod tests {
      use time::{Date, Month, Time, UtcOffset};
  
      use super::*;
@@ -642,7 +673,7 @@ index cddf558..46736f0 100644
      #[test]
      fn text_subtitle_seek_borrows_and_restores_the_same_rounded_tick_offset() {
          for (seek, expected) in [
-@@ -1210,8 +1267,6 @@ mod tests {
+@@ -1223,8 +1280,6 @@ mod tests {
          }
      }
  
@@ -652,10 +683,10 @@ index cddf558..46736f0 100644
      fn subtitles_filter_selects_stream_after_the_first() {
          let filter = |subtitle_index| SubtitlesFilter {
 diff --git a/crates/ffpipeline/tests/common/mod.rs b/crates/ffpipeline/tests/common/mod.rs
-index 9c6079d..dee44e7 100644
+index 397d11b..280a35c 100644
 --- a/crates/ffpipeline/tests/common/mod.rs
 +++ b/crates/ffpipeline/tests/common/mod.rs
-@@ -1335,6 +1335,7 @@ pub fn build_input(
+@@ -1515,6 +1515,7 @@ pub fn build_input(
          channel_number: None,
          video_copy_seek: None,
          video_copy_blockers: Vec::new(),

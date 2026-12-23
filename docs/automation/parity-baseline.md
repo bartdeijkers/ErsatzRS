@@ -11,9 +11,9 @@ prompt](gap-prompt-rules.md) MUST honor it.
 | Field | Value |
 | --- | --- |
 | **Upstream repo** | `https://github.com/ErsatzTV/legacy` |
-| **Pinned commit** | `00de74f7672a55adcedf72e5bcee5843468e2469` |
-| **Commit subject** | `prep for release v26.16.0` |
-| **Commit URL** | https://github.com/ErsatzTV/legacy/commit/00de74f7672a55adcedf72e5bcee5843468e2469 |
+| **Pinned commit** | `5af9a8265a10c4eed60f5bdba1c2bfc883cba1ac` |
+| **Commit subject** | `prep for release v26.17.0` |
+| **Commit URL** | https://github.com/ErsatzTV/legacy/commit/5af9a8265a10c4eed60f5bdba1c2bfc883cba1ac |
 | **Status** | Active baseline ("for now" — advance deliberately, see below) |
 
 ## Rules
@@ -172,6 +172,18 @@ next-0.2.11-b4bb136f-ersatzrs.1 and is adopted for managed playback on 2026-12-1
 so the pin advances to v26.16.0 for the ErsatzRS 1.6.0 release under the daily
 catch-up routine's release follow-through. Native ARM, macOS and unavailable
 hardware retain their approved deferrals.
+
+The v26.17.0 window (UCU-19) processes rows337–343 through upstream release
+v26.17.0 (tag target 5af9a826 verified on 2026-12-23). The ledger has **343
+processed and zero pending rows**. Row342 moves upstream Next to v0.2.12
+(c020b7ee); the worker with twelve ErsatzRS patches qualified on all four required
+targets in the PR328 CI (run 51262267340), is published unchanged as release
+next-0.2.12-c020b7ee-ersatzrs.1 and is adopted for managed playback on 2026-12-23.
+Row341's FFmpeg 9.1 live HLS start-time fix is delivered by the ErsatzRS-ffmpeg
+2.1.1 runtime successor (maintainer decision 2026-12-22), so the pin advances to
+v26.17.0 for the ErsatzRS 1.7.0 release under the daily catch-up routine's release
+follow-through. Native ARM, macOS and unavailable hardware retain their approved
+deferrals.
 
 At each start, print the pin, last processed ledger row (initial pin when no
 rows are processed), and upstream HEAD. Stop on disagreement; do not
