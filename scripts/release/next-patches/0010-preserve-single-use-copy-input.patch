@@ -1,5 +1,5 @@
 diff --git a/crates/ersatztv-channel/src/channel_session.rs b/crates/ersatztv-channel/src/channel_session.rs
-index 401e617..562c0bd 100644
+index 99831fa..c08b9f0 100644
 --- a/crates/ersatztv-channel/src/channel_session.rs
 +++ b/crates/ersatztv-channel/src/channel_session.rs
 @@ -14,8 +14,8 @@ use ersatztv_core::{
@@ -13,7 +13,7 @@ index 401e617..562c0bd 100644
  };
  use ersatztv_playout::template::expand_template;
  use ffpipeline::copy_decision::{CopyBlocker, CopyDecision};
-@@ -587,13 +587,13 @@ impl ChannelSession {
+@@ -660,13 +660,13 @@ impl ChannelSession {
          let subtitle_source_is_video_source =
              subtitle_source.as_ref().is_some_and(|s| s == &video_source);
  
@@ -30,7 +30,7 @@ index 401e617..562c0bd 100644
              Some(video_input_source.clone())
          } else {
              subtitle_source
-@@ -665,6 +665,25 @@ impl ChannelSession {
+@@ -738,6 +738,25 @@ impl ChannelSession {
          // consider an item to be live if any of its sources are live;
          // live sources can never seek or work ahead
          let is_live = source_is_live(&video_source) || source_is_live(&audio_source);
@@ -56,7 +56,7 @@ index 401e617..562c0bd 100644
  
          let (audio, mut video) = stream_output_settings(&self.channel_config.normalization);
          video.transcode.filter_options.libplacebo.shader_cache =
-@@ -843,6 +862,7 @@ impl ChannelSession {
+@@ -916,6 +935,7 @@ impl ChannelSession {
                  start_at_zero,
                  realtime,
                  &video_source,
@@ -64,7 +64,7 @@ index 401e617..562c0bd 100644
              )
              .await
          } else {
-@@ -1063,6 +1083,7 @@ impl ChannelSession {
+@@ -1150,6 +1170,7 @@ impl ChannelSession {
          start_at_zero: bool,
          realtime: bool,
          video_source: &PlayoutItemSource,
@@ -72,7 +72,7 @@ index 401e617..562c0bd 100644
      ) -> Option<(OffsetDateTime, bool)> {
          let resume = self.copy_resume.take().filter(|r| {
              !start_at_zero && r.item_id == current_item.id && r.at == self.transcoded_until
-@@ -1098,14 +1119,18 @@ impl ChannelSession {
+@@ -1185,14 +1206,18 @@ impl ChannelSession {
              input_settings.video_input.probe_result.path.clone(),
              video_index,
          );
@@ -99,7 +99,7 @@ index 401e617..562c0bd 100644
          }
  
          let mut request = CopySeekRequest {
-@@ -1377,6 +1402,7 @@ impl ChannelSession {
+@@ -1467,6 +1492,7 @@ impl ChannelSession {
                  Ok(InputSource::Http(HttpInputSource {
                      uri: expanded_uri,
                      options: HttpInputOptions {
@@ -107,7 +107,7 @@ index 401e617..562c0bd 100644
                          headers: expanded_headers,
                          user_agent: expanded_ua,
                          timeout_us,
-@@ -1440,15 +1466,12 @@ impl ChannelSession {
+@@ -1534,15 +1560,12 @@ impl ChannelSession {
  
          // live content never seeks. limit it to the remaining schedule interval
          // so pipeline duration and graphics timing end at the same point.
@@ -129,7 +129,7 @@ index 401e617..562c0bd 100644
          }
  
          let progress_ms = if start_at_zero {
-@@ -1867,6 +1890,7 @@ fn fallback_item(
+@@ -1961,6 +1984,7 @@ fn fallback_item(
                  source: Some(PlayoutItemSource::Lavfi {
                      params: String::from("anullsrc=channel_layout=stereo:sample_rate=48000"),
                      probe_hint: Some(ProbeHint {
@@ -137,7 +137,7 @@ index 401e617..562c0bd 100644
                          video: Vec::new(),
                          audio: vec![AudioHint {
                              stream_index: 0,
-@@ -1894,6 +1918,7 @@ fn fallback_item(
+@@ -1988,6 +2012,7 @@ fn fallback_item(
                              size.width, size.height
                          ),
                          probe_hint: Some(ProbeHint {
@@ -145,7 +145,7 @@ index 401e617..562c0bd 100644
                              video: vec![VideoHint {
                                  frame_rate: Some(frame_rate),
                                  ..VideoHint::new(
-@@ -1926,6 +1951,7 @@ fn error_card_track(path: String, duration: Duration) -> TrackSelection {
+@@ -2020,6 +2045,7 @@ fn error_card_track(path: String, duration: Duration) -> TrackSelection {
              in_point_ms: None,
              out_point_ms: None,
              probe_hint: Some(ProbeHint {
@@ -153,7 +153,7 @@ index 401e617..562c0bd 100644
                  video: Vec::new(),
                  audio: Vec::new(),
                  subtitle: vec![SubtitleHint {
-@@ -2105,6 +2131,64 @@ fn source_points_ms(item: &PlayoutItem, source: &PlayoutItemSource) -> (u64, u64
+@@ -2200,6 +2226,64 @@ fn source_points_ms(item: &PlayoutItem, source: &PlayoutItemSource) -> (u64, u64
      }
  }
  
@@ -218,7 +218,7 @@ index 401e617..562c0bd 100644
  fn source_is_live(source: &PlayoutItemSource) -> bool {
      matches!(
          source,
-@@ -2252,6 +2336,100 @@ mod tests {
+@@ -2364,6 +2448,100 @@ mod tests {
      use serde_json::json;
      use time::macros::datetime;
  
@@ -319,6 +319,22 @@ index 401e617..562c0bd 100644
      fn source_cut_fixture() -> (PlayoutItem, PlayoutItemSource) {
          let start = datetime!(2026-01-01 12:00 UTC);
          let item = PlayoutItem::new(
+@@ -2952,6 +3130,7 @@ mod tests {
+             video: vec![],
+             audio: vec![],
+             subtitle: vec![],
++            single_use: None,
+         };
+         let local_unhinted = PlayoutItemSource::Local {
+             path: String::from("/tmp/movie.mkv"),
+@@ -3180,6 +3359,7 @@ mod tests {
+                 video: vec![],
+                 audio: vec![],
+                 subtitle: vec![],
++                single_use: None,
+             }),
+         };
+ 
 diff --git a/crates/ersatztv-channel/src/dynamic.rs b/crates/ersatztv-channel/src/dynamic.rs
 index 1a76e3f..5edbd5a 100644
 --- a/crates/ersatztv-channel/src/dynamic.rs
@@ -356,10 +372,10 @@ index d7e6a35..240d163 100644
                                  audio: vec![AudioHint {
                                      stream_index: 0,
 diff --git a/crates/ersatztv-playout/src/playout.rs b/crates/ersatztv-playout/src/playout.rs
-index ac6528a..d0c52a2 100644
+index a51fad5..dac55c2 100644
 --- a/crates/ersatztv-playout/src/playout.rs
 +++ b/crates/ersatztv-playout/src/playout.rs
-@@ -321,6 +321,8 @@ impl PlayoutItemSource {
+@@ -329,6 +329,8 @@ impl PlayoutItemSource {
  
  #[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
  pub struct ProbeHint {
@@ -368,7 +384,7 @@ index ac6528a..d0c52a2 100644
      #[serde(default, skip_serializing_if = "Vec::is_empty")]
      pub video: Vec<VideoHint>,
      #[serde(default, skip_serializing_if = "Vec::is_empty")]
-@@ -331,6 +333,21 @@ pub struct ProbeHint {
+@@ -339,6 +341,21 @@ pub struct ProbeHint {
      pub duration_ms: Option<u64>,
  }
  
@@ -391,7 +407,7 @@ index ac6528a..d0c52a2 100644
  pub struct VideoHint {
      pub codec: String,
 diff --git a/crates/ffpipeline/src/copy_decision.rs b/crates/ffpipeline/src/copy_decision.rs
-index 17fb09e..213a2e9 100644
+index 51b14da..df06d7a 100644
 --- a/crates/ffpipeline/src/copy_decision.rs
 +++ b/crates/ffpipeline/src/copy_decision.rs
 @@ -39,6 +39,8 @@ pub enum CopyBlocker {
@@ -414,10 +430,10 @@ index 17fb09e..213a2e9 100644
              CopyBlocker::FrameRateMismatch { source, target } => {
                  write!(f, "frame rate {source} is not {target}")
 diff --git a/crates/ffpipeline/src/input.rs b/crates/ffpipeline/src/input.rs
-index 1d3a419..2da0a09 100644
+index ad0e6da..9213aaa 100644
 --- a/crates/ffpipeline/src/input.rs
 +++ b/crates/ffpipeline/src/input.rs
-@@ -228,6 +228,8 @@ impl InputSettings {
+@@ -229,6 +229,8 @@ impl InputSettings {
  
  #[derive(Clone, Debug, Default)]
  pub struct HttpInputOptions {
@@ -426,7 +442,7 @@ index 1d3a419..2da0a09 100644
      pub headers: Vec<String>,
      pub user_agent: Option<String>,
      pub timeout_us: Option<u64>,
-@@ -269,6 +271,12 @@ pub struct HttpInputSource {
+@@ -276,6 +278,12 @@ pub struct HttpInputSource {
  impl HttpInputSource {
      fn base_args(&self) -> ArgVec {
          let mut args: ArgVec = Vec::new();
@@ -439,7 +455,7 @@ index 1d3a419..2da0a09 100644
  
          if self.options.reconnect {
              args.extend(args![
-@@ -700,3 +708,25 @@ pub enum GraphicsLocation {
+@@ -712,3 +720,25 @@ pub enum GraphicsLocation {
  }
  
  pub type WatermarkLocation = GraphicsLocation;

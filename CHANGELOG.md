@@ -20,6 +20,13 @@ release section when tagging a release.
 
 ### Changed
 
+- **Managed playback** now uses the published Next 0.2.12 worker
+  (`0.2.12-c020b7ee-ersatzrs.1`) on the four required targets, with exact
+  archive and payload checksums. It brings upstream's FFmpeg capability and
+  dependency checks, accelerator capability gating, colour-range handling,
+  shared input scheduling and an RTMP live source, and keeps twelve ErsatzRS
+  patches. The ErsatzTV parity baseline now points at upstream release
+  v26.17.0. Native remains selectable.
 - **EPG Preview and the channel player** now share a responsive timeline with pinned channel labels, highlighted current programmes and zoom buttons alongside the slider. The player keeps current and upcoming programmes beside the video on wide screens.
 - **Add-on management** now uses responsive lists, labelled search and status filters, and a separate timing panel. The workspace keeps publication readiness next to the editable title and the active list highlighted in the sidebar. Installation, permissions and updates still require review.
 - **Media sources and scan management** now keep library names, paths, progress and actions together on small screens. Jellyfin explains how to set up a first connection. Active sidebar links and their collapsed groups use a tinted background and green text across the admin interface.
@@ -29,6 +36,10 @@ release section when tagging a release.
 
 ### Fixed
 
+- Live remote HLS inputs no longer start with a gap, produce no output or repeat
+  the first frame on the managed FFmpeg 9.1 runtime. ErsatzRS-ffmpeg 2.1.1
+  carries the upstream HLS live start-time fix; installations without a pinned
+  `ERSATZRS_FFMPEG_RELEASE_TAG` pick it up as the latest release.
 - **Channels** returns to the first page when filtering disabled channels and moves back a page after deleting the last result on a later page. The player skips past programmes when showing what comes next during a gap.
 - **Navigation** keeps the current section highlighted on the FFmpeg profiles alias and nested asset and media source pages.
 - **Scan all** waits for a successful refresh before using library IDs after a failed request.

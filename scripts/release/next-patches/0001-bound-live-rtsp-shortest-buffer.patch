@@ -1,8 +1,34 @@
+diff --git a/crates/ffpipeline/src/output_option.rs b/crates/ffpipeline/src/output_option.rs
+index b4f4f15..0aa44b8 100644
+--- a/crates/ffpipeline/src/output_option.rs
++++ b/crates/ffpipeline/src/output_option.rs
+@@ -22,6 +22,8 @@ pub enum OutputOption {
+     Duration(Duration),
+     /// `-shortest`, optionally capping how much it buffers while streams catch up
+     Shortest(Option<Duration>),
++    /// Stock global `-shortest_buf_duration`, understood by every supported FFmpeg build.
++    ShortestBufDuration(Duration),
+     /// Output `-ss`: drops packets by dts
+     Seek(Duration),
+     H264CopyParameterSets,
+@@ -88,6 +90,12 @@ impl OutputOption {
+                     format!("{:.3}", buffer.as_secs_f64()),
+                 ]
+             }
++            OutputOption::ShortestBufDuration(buffer) => {
++                args![
++                    "-shortest_buf_duration",
++                    format!("{:.3}", buffer.as_secs_f64())
++                ]
++            }
+             OutputOption::Seek(position) => {
+                 args!["-ss", format!("{:.6}", position.as_secs_f64())]
+             }
 diff --git a/crates/ffpipeline/src/pipeline.rs b/crates/ffpipeline/src/pipeline.rs
-index ceec036..57dc775 100644
+index 76de6aa..fd9fc2b 100644
 --- a/crates/ffpipeline/src/pipeline.rs
 +++ b/crates/ffpipeline/src/pipeline.rs
-@@ -646,6 +646,15 @@ impl Pipeline {
+@@ -651,6 +651,18 @@ impl Pipeline {
      ) -> Result<Pipeline, FFPipelineError> {
          let mut final_output_settings = output_settings;
  
@@ -11,43 +37,64 @@ index ceec036..57dc775 100644
 +        let shortest_buffer = (final_output_settings.is_live
 +            && matches!(
 +                &input_settings.video_input.input_source,
-+                InputSource::Rtsp(_)
++                InputSource::LiveStream(crate::input::LiveStreamInputSource {
++                    protocol: crate::input::LiveStreamProtocol::Rtsp,
++                    ..
++                })
 +            ))
 +        .then_some(Duration::from_millis(500));
 +
          if let Some(silence) = input_settings.audio_input.silence_if_missing() {
              log::info!(
                  "source {} has no audio stream; using silence",
-@@ -1382,7 +1391,7 @@ impl Pipeline {
-                 OutputOption::DoNotMapMetadata,
-                 OutputOption::Duration(duration),
-                 // apad does not end; stop at the end of video
--                OutputOption::Shortest(None),
-+                OutputOption::Shortest(shortest_buffer),
-                 OutputOption::TsOffset(pts_offset),
-                 OutputOption::VideoTrackTimeScale(90_000),
+@@ -1540,6 +1552,7 @@ impl Pipeline {
                  OutputOption::FrameRate(output_frame_rate),
-@@ -3018,6 +3027,80 @@ mod tests {
+                 OutputOption::Format(final_output_settings.format),
+             ])
++            .chain(shortest_buffer.map(OutputOption::ShortestBufDuration))
+             .collect(),
+             input_request_context,
+             output_context,
+@@ -1568,6 +1581,7 @@ impl Pipeline {
+                         | OutputOption::AudioChannels(_)
+                         | OutputOption::AudioSampleRate(_)
+                         | OutputOption::Shortest(_)
++                        | OutputOption::ShortestBufDuration(_)
+                 )
+             });
+ 
+@@ -3384,6 +3398,93 @@ mod tests {
              .map(|a| a[1].as_ref())
      }
  
++    fn shortest_buf_duration(args: &ArgVec) -> Option<&str> {
++        args.windows(2)
++            .find(|a| a[0] == "-shortest_buf_duration")
++            .map(|a| a[1].as_ref())
++    }
++
 +    #[test]
 +    fn live_rtsp_bounds_shortest_buffer_without_changing_other_sources() {
-+        use crate::input::{HttpInputOptions, HttpInputSource, RtspInputOptions, RtspInputSource};
++        use crate::input::{
++            HttpInputOptions, HttpInputSource, LiveStreamInputOptions, LiveStreamInputSource,
++            LiveStreamProtocol,
++        };
 +
 +        for (source, live, expected) in [
 +            (
-+                InputSource::Rtsp(RtspInputSource {
++                InputSource::LiveStream(LiveStreamInputSource {
 +                    uri: "rtsp://example.test/source".to_owned(),
-+                    options: RtspInputOptions::default(),
++                    protocol: LiveStreamProtocol::Rtsp,
++                    options: LiveStreamInputOptions::default(),
 +                }),
 +                true,
 +                Some("0.500"),
 +            ),
 +            (
-+                InputSource::Rtsp(RtspInputSource {
++                InputSource::LiveStream(LiveStreamInputSource {
 +                    uri: "rtsp://example.test/source".to_owned(),
-+                    options: RtspInputOptions::default(),
++                    protocol: LiveStreamProtocol::Rtsp,
++                    options: LiveStreamInputOptions::default(),
 +                }),
 +                false,
 +                None,
@@ -73,8 +120,9 @@ index ceec036..57dc775 100644
 +            input.audio_input.input_source = source;
 +            let mut output = stereo_output();
 +            output.is_live = live;
-+            let mut pipeline = Pipeline::full(&FfmpegInfo::default(), input, output).unwrap();
-+            pipeline.optimize();
++            let mut pipeline =
++                Pipeline::full(&FfmpegInfo::software_defaults(), input, output).unwrap();
++            pipeline.optimize().unwrap();
 +            let args = pipeline.args();
 +            assert_eq!(shortest_buf_duration(&args), expected, "{args:?}");
 +        }
@@ -82,20 +130,21 @@ index ceec036..57dc775 100644
 +
 +    #[test]
 +    fn live_rtsp_audio_copy_still_omits_shortest() {
-+        use crate::input::{RtspInputOptions, RtspInputSource};
++        use crate::input::{LiveStreamInputOptions, LiveStreamInputSource, LiveStreamProtocol};
 +
 +        let mut input = multichannel_ac3_input("fixture.mkv");
-+        let source = InputSource::Rtsp(RtspInputSource {
++        let source = InputSource::LiveStream(LiveStreamInputSource {
 +            uri: "rtsp://example.test/source".to_owned(),
-+            options: RtspInputOptions::default(),
++            protocol: LiveStreamProtocol::Rtsp,
++            options: LiveStreamInputOptions::default(),
 +        });
 +        input.video_input.input_source = source.clone();
 +        input.audio_input.input_source = source;
 +        let mut output = stereo_output();
 +        output.is_live = true;
 +        output.audio.copy = Some(crate::output_settings::CopyPolicy::default());
-+        let mut pipeline = Pipeline::full(&FfmpegInfo::default(), input, output).unwrap();
-+        pipeline.optimize();
++        let mut pipeline = Pipeline::full(&FfmpegInfo::software_defaults(), input, output).unwrap();
++        pipeline.optimize().unwrap();
 +        let args = pipeline.args();
 +        assert!(
 +            !args

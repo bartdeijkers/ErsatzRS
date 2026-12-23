@@ -1,8 +1,8 @@
 diff --git a/crates/ersatztv-channel/src/channel_session.rs b/crates/ersatztv-channel/src/channel_session.rs
-index 799f1a7..dcca36e 100644
+index acdfa63..a6d6811 100644
 --- a/crates/ersatztv-channel/src/channel_session.rs
 +++ b/crates/ersatztv-channel/src/channel_session.rs
-@@ -1148,6 +1148,23 @@ impl ChannelSession {
+@@ -1236,6 +1236,23 @@ impl ChannelSession {
              return None;
          }
  
@@ -26,7 +26,7 @@ index 799f1a7..dcca36e 100644
          for input in [
              &mut input_settings.video_input,
              &mut input_settings.audio_input,
-@@ -1155,17 +1172,13 @@ impl ChannelSession {
+@@ -1243,17 +1260,13 @@ impl ChannelSession {
              input.in_point = plan.in_point;
              input.out_point = plan.in_point + plan.duration;
          }
@@ -51,7 +51,7 @@ index 799f1a7..dcca36e 100644
          }
          input_settings.video_copy_seek = Some(plan.seek);
  
-@@ -2035,6 +2048,32 @@ fn shortfall_end(
+@@ -2131,6 +2144,32 @@ fn shortfall_end(
      (finish - reached > SHORTFALL_TOLERANCE).then_some(reached)
  }
  
@@ -84,7 +84,7 @@ index 799f1a7..dcca36e 100644
  /// Without an out point, the source runs for the scheduled duration.
  fn source_points_ms(item: &PlayoutItem, source: &PlayoutItemSource) -> (u64, u64) {
      let item_duration_ms = (item.finish - item.start).whole_milliseconds() as u64;
-@@ -2266,6 +2305,143 @@ mod tests {
+@@ -2379,6 +2418,143 @@ mod tests {
          }
      }
  
