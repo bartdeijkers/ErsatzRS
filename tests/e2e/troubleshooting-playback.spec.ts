@@ -550,10 +550,9 @@ DELETE FROM "Resolution" WHERE "Id"=${id};`);
     // Crossing the mobile breakpoint closes the drawer asynchronously. Clicking
     // from its old desktop state can reopen it after that media-query event.
     await expect(navigation).toHaveAttribute('aria-expanded', 'false');
-    await expect.poll(async () => {
-      const drawer = await page.locator('[data-nav-drawer]').boundingBox();
-      return drawer ? drawer.x + drawer.width : 0;
-    }).toBeLessThanOrEqual(0);
+    // Firefox rounds Playwright's x and width separately for a fractional drawer width.
+    const drawer = page.locator('[data-nav-drawer]');
+    await expect.poll(() => drawer.evaluate(el => el.getBoundingClientRect().right)).toBeLessThanOrEqual(0);
     for (const field of await page.locator('form[data-playback-troubleshooting] select').all()) {
       const box = await field.boundingBox();
       expect(box).not.toBeNull();

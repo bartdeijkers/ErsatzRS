@@ -159,6 +159,7 @@ for (const javaScriptEnabled of [false, true]) {
       if (javaScriptEnabled) await waitForHydration(page);
     };
     try {
+      db.exec('PRAGMA busy_timeout = 10000');
       await page.request.post('/admin-api/settings/ui/save', {
         form: { language: 'de-de', is_dark_mode: String(!javaScriptEnabled) }, maxRedirects: 0,
       });
