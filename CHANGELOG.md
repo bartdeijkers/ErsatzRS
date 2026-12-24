@@ -35,6 +35,11 @@ release section when tagging a release.
   revision between queueing and publication. After publication, the detail
   worker reuses saved results when provider inputs are unchanged and requests
   fresh details when options change, respecting the provider's waiting period.
+- Rescanning a remote stream now restores a missing media version and file
+  link when the provider returns the item again. Scheduled programmes keep
+  their original identity. Health now lists missing playback links alongside
+  invalid stream definitions and shows up to five affected streams. A saved
+  local replacement only covers a missing link when playback uses it.
 
 ## [1.7.0] - 2026-12-23
 

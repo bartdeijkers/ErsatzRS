@@ -1916,9 +1916,9 @@ async fn upsert_local_remote_stream(
                FROM "RemoteStream" AS "rs"
                JOIN "RemoteStreamMetadata" AS "rsm"
                  ON "rsm"."RemoteStreamId" = "rs"."Id"
-               JOIN "MediaVersion" AS "mv" ON "mv"."RemoteStreamId" = "rs"."Id"
+               LEFT JOIN "MediaVersion" AS "mv" ON "mv"."RemoteStreamId" = "rs"."Id"
                WHERE "rs"."AddonId" = ? AND "rs"."ProviderId" = ?
-               ORDER BY "mv"."Id" LIMIT 1"#,
+               ORDER BY "mv"."Id" IS NULL, "mv"."Id", "rs"."Id" LIMIT 1"#,
         )
         .bind(addon_id)
         .bind(provider_id)
@@ -1934,10 +1934,10 @@ async fn upsert_local_remote_stream(
                        FROM "RemoteStream" AS "rs"
                        JOIN "RemoteStreamMetadata" AS "rsm"
                          ON "rsm"."RemoteStreamId" = "rs"."Id"
-                       JOIN "MediaVersion" AS "mv" ON "mv"."RemoteStreamId" = "rs"."Id"
+                       LEFT JOIN "MediaVersion" AS "mv" ON "mv"."RemoteStreamId" = "rs"."Id"
                        WHERE "rs"."AddonId" = ?
                          AND LOWER("rs"."ProviderId") = LOWER(?)
-                       ORDER BY "mv"."Id" LIMIT 1"#,
+                       ORDER BY "mv"."Id" IS NULL, "mv"."Id", "rs"."Id" LIMIT 1"#,
                 )
                 .bind(addon_id)
                 .bind(provider_id)
@@ -1988,10 +1988,10 @@ async fn upsert_local_remote_stream(
     let sort_title = definition.sort_title.as_deref().unwrap_or(&title);
     let now = Utc::now();
 
-    let (item_id, metadata_id, version_id, existed) = if let Some(row) = maybe_existing {
+    let (item_id, metadata_id, existing_version) = if let Some(row) = maybe_existing {
         let item_id: i64 = row.get::<Option<i64>, _>("MediaItemId").unwrap_or_default();
         let metadata_id: i64 = row.get("MetadataId");
-        let version_id: i64 = row.get("MediaVersionId");
+        let version_id: Option<i64> = row.try_get("MediaVersionId")?;
         sqlx::query(
             r#"UPDATE "RemoteStreamMetadata"
                SET "DateUpdated" = ?, "MetadataKind" = 1, "Title" = ?,
@@ -2024,27 +2024,7 @@ async fn upsert_local_remote_stream(
         .bind(metadata_id)
         .execute(&mut *tx)
         .await?;
-        let updated_file = sqlx::query(
-            r#"UPDATE "MediaFile" SET "Path" = ?, "PathHash" = ?
-               WHERE "MediaVersionId" = ?"#,
-        )
-        .bind(&path_text)
-        .bind(&path_hash)
-        .bind(version_id)
-        .execute(&mut *tx)
-        .await?;
-        if updated_file.rows_affected() == 0 {
-            sqlx::query(
-                r#"INSERT INTO "MediaFile" ("MediaVersionId", "Path", "PathHash")
-                   VALUES (?, ?, ?)"#,
-            )
-            .bind(version_id)
-            .bind(&path_text)
-            .bind(&path_hash)
-            .execute(&mut *tx)
-            .await?;
-        }
-        (item_id, metadata_id, version_id, true)
+        (item_id, metadata_id, version_id)
     } else {
         let item_id = insert_media_item(&mut tx, library_path.id).await?;
         sqlx::query(r#"INSERT INTO "RemoteStream" ("Id") VALUES (?)"#)
@@ -2083,6 +2063,14 @@ async fn upsert_local_remote_stream(
         .execute(&mut *tx)
         .await?;
         let metadata_id = ersatzrs_infra::db::last_insert_id(metadata_result);
+        (item_id, metadata_id, None)
+    };
+
+    // The provider identity can outlive a removed generated file and its
+    // version. Keep the ID used by playouts and rebuild only the missing link.
+    let version_id = if let Some(version_id) = existing_version {
+        version_id
+    } else {
         let result = sqlx::query(
             r#"INSERT INTO "MediaVersion" (
                 "DateAdded", "DateUpdated", "Duration", "Height", "Name",
@@ -2100,7 +2088,23 @@ async fn upsert_local_remote_stream(
         .bind(item_id)
         .execute(&mut *tx)
         .await?;
-        let version_id = ersatzrs_infra::db::last_insert_id(result);
+        ersatzrs_infra::db::last_insert_id(result)
+    };
+    let updated = if existing_version.is_some() {
+        sqlx::query(
+            r#"UPDATE "MediaFile" SET "Path" = ?, "PathHash" = ?
+               WHERE "MediaVersionId" = ?"#,
+        )
+        .bind(&path_text)
+        .bind(&path_hash)
+        .bind(version_id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+    } else {
+        0
+    };
+    if updated == 0 {
         sqlx::query(
             r#"INSERT INTO "MediaFile" ("MediaVersionId", "Path", "PathHash")
                VALUES (?, ?, ?)"#,
@@ -2110,8 +2114,7 @@ async fn upsert_local_remote_stream(
         .bind(&path_hash)
         .execute(&mut *tx)
         .await?;
-        (item_id, metadata_id, version_id, false)
-    };
+    }
 
     sqlx::query(
         r#"UPDATE "RemoteStream"
@@ -2166,7 +2169,7 @@ async fn upsert_local_remote_stream(
                 .execute(&mut *tx)
                 .await?;
         }
-    } else if resolved.configured_duration.is_some() || !existed {
+    } else if resolved.configured_duration.is_some() || existing_version.is_none() {
         sqlx::query(
             r#"UPDATE "MediaVersion" SET "DateUpdated" = ?, "Duration" = ? WHERE "Id" = ?"#,
         )
@@ -7356,6 +7359,7 @@ create_playlist: true
     }
 
     #[tokio::test]
+    #[allow(clippy::too_many_lines)] // One database tracks the original identity through renames, removal and repeated recovery.
     async fn remote_stream_provider_identity_survives_generated_path_change() {
         use super::{upsert_local_remote_stream, LocalLibraryPath};
         use ersatzrs_domain::{AddonMediaListItemAvailability, RemoteStreamLiveness};
@@ -7454,6 +7458,42 @@ create_playlist: true
             row.get::<String, _>("Path"),
             third_path.display().to_string()
         );
+        // An existing provider can outlive its generated version and file.
+        // Recreate both without changing the ID referenced by the schedule.
+        for input in [&case_changed_definition, &definition] {
+            pool.execute(r#"DELETE FROM "MediaFile""#)
+                .await
+                .expect("remove file");
+            pool.execute(r#"DELETE FROM "MediaVersion""#)
+                .await
+                .expect("remove version");
+            for _ in 0..2 {
+                let recovered = upsert_local_remote_stream(
+                    &pool,
+                    &library_path,
+                    &third_path,
+                    input,
+                    &resolved,
+                    None,
+                )
+                .await
+                .expect("recover the scheduled stream");
+                assert_eq!(recovered, first_id);
+            }
+            let versions = sqlx::query_as::<_, (String, String)>(
+                r#"SELECT mv."Duration", mf."Path" FROM "MediaVersion" mv
+                   JOIN "MediaFile" mf ON mf."MediaVersionId" = mv."Id"
+                   WHERE mv."RemoteStreamId" = ?"#,
+            )
+            .bind(first_id)
+            .fetch_all(&pool)
+            .await
+            .expect("recovered playback link");
+            assert_eq!(
+                versions,
+                vec![("00:01:00".to_owned(), third_path.display().to_string())]
+            );
+        }
     }
 
     #[cfg(unix)]
