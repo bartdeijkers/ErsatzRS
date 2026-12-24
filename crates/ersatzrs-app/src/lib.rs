@@ -3118,7 +3118,7 @@ impl ApplicationServices {
         }
         self.ports
             .media_items()
-            .delete_admin(ids)
+            .delete_selected_trash_admin(ids)
             .await
             .map_err(Into::into)
     }

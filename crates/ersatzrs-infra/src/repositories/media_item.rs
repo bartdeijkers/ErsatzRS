@@ -2,11 +2,10 @@ use crate::db::DbRow;
 use crate::repositories::SqlxResultExt as _;
 use async_trait::async_trait;
 use ersatzrs_core::repositories::{MediaItemRepository, Result};
-use ersatzrs_domain::{EntityId, MediaItem};
+use ersatzrs_domain::{EntityId, MediaItem, MediaItemState};
 use sqlx::{Pool, Row};
 
-use super::common::upsert_sql;
-use super::common::{decode_enum_column, encode_enum, not_found};
+use super::common::{decode_enum_column, decode_message, encode_enum, not_found, upsert_sql};
 
 #[derive(Clone)]
 pub struct SqliteMediaItemRepository(pub Pool<crate::db::Db>);
@@ -75,34 +74,67 @@ impl MediaItemRepository for SqliteMediaItemRepository {
     }
 
     async fn delete_admin(&self, ids: &[EntityId]) -> Result<u64> {
-        if ids.is_empty() {
-            return Ok(0);
-        }
-        self.delete_media_items(Some(ids)).await
+        self.delete_media_items(Deletion::Explicit(ids)).await
+    }
+
+    async fn delete_selected_trash_admin(&self, ids: &[EntityId]) -> Result<u64> {
+        self.delete_media_items(Deletion::SelectedTrash(ids)).await
     }
 
     async fn empty_trash_admin(&self) -> Result<u64> {
-        self.delete_media_items(None).await
+        self.delete_media_items(Deletion::AllTrash).await
     }
 }
 
+enum Deletion<'a> {
+    Explicit(&'a [EntityId]),
+    SelectedTrash(&'a [EntityId]),
+    AllTrash,
+}
+
 impl SqliteMediaItemRepository {
-    async fn delete_media_items(&self, ids: Option<&[EntityId]>) -> Result<u64> {
-        let predicate = match ids {
-            Some(ids) => format!(r#""Id" IN ({})"#, vec!["?"; ids.len()].join(",")),
-            None => r#""State" = 1"#.to_owned(),
+    async fn delete_media_items(&self, deletion: Deletion<'_>) -> Result<u64> {
+        if matches!(
+            deletion,
+            Deletion::Explicit([]) | Deletion::SelectedTrash([])
+        ) {
+            return Ok(0);
+        }
+        let encode_ids = |ids: &[EntityId]| {
+            serde_json::to_string(ids)
+                .map_err(|error| decode_message("media deletion IDs", &error.to_string()))
         };
-        let bind_ids = |sql: String| {
-            let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
-            for id in ids.unwrap_or_default() {
-                query = query.bind(*id);
-            }
-            query
-        };
+        // Resolve trash membership once under BEGIN IMMEDIATE. A scan may
+        // have recovered an item after selection but cannot change the set
+        // between detaching shared versions and deleting their projections.
         let mut tx = crate::db::begin_write(&self.0).await.repository()?;
-        // A projected item shares its Remote Stream's version. Detach just
-        // the selected projection before the subtype's delete cascade reaches
-        // the version and its file. Deleting the source still cascades.
+        let missing = encode_enum(MediaItemState::FileNotFound);
+        let targets: String = match deletion {
+            Deletion::Explicit(ids) => encode_ids(ids)?,
+            Deletion::SelectedTrash(ids) => sqlx::query_scalar(
+                r#"SELECT json_group_array("Id") FROM "MediaItem"
+                   WHERE "State" = ? AND "Id" IN (SELECT "value" FROM json_each(?))"#,
+            )
+            .bind(missing)
+            .bind(encode_ids(ids)?)
+            .fetch_one(&mut *tx)
+            .await
+            .repository()?,
+            Deletion::AllTrash => sqlx::query_scalar(
+                r#"SELECT json_group_array("Id") FROM "MediaItem" WHERE "State" = ?"#,
+            )
+            .bind(missing)
+            .fetch_one(&mut *tx)
+            .await
+            .repository()?,
+        };
+        if targets == "[]" {
+            tx.commit().await.repository()?;
+            return Ok(0);
+        }
+
+        // Bind the same ID set for every subtype without a per-ID variable
+        // limit. Explicit removal of a Remote Stream still cascades to its file.
         for column in [
             "MovieId",
             "EpisodeId",
@@ -111,20 +143,24 @@ impl SqliteMediaItemRepository {
             "SongId",
             "ImageId",
         ] {
-            bind_ids(format!(
+            sqlx::query(sqlx::AssertSqlSafe(format!(
                 r#"UPDATE "MediaVersion" SET "{column}" = NULL
                    WHERE "RemoteStreamId" IS NOT NULL
-                     AND "{column}" IN (SELECT "Id" FROM "MediaItem" WHERE {predicate})"#
-            ))
+                     AND "{column}" IN (SELECT "value" FROM json_each(?))"#
+            )))
+            .bind(&targets)
             .execute(&mut *tx)
             .await
             .repository()?;
         }
-        let deleted = bind_ids(format!(r#"DELETE FROM "MediaItem" WHERE {predicate}"#))
-            .execute(&mut *tx)
-            .await
-            .repository()?
-            .rows_affected();
+        let deleted = sqlx::query(
+            r#"DELETE FROM "MediaItem" WHERE "Id" IN (SELECT "value" FROM json_each(?))"#,
+        )
+        .bind(&targets)
+        .execute(&mut *tx)
+        .await
+        .repository()?
+        .rows_affected();
         tx.commit().await.repository()?;
         Ok(deleted)
     }
@@ -198,9 +234,99 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn selected_trash_rechecks_recovered_sources_and_projections() {
+        let repo = trash_fixture().await;
+        repo.0
+            .execute(r#"UPDATE "MediaItem" SET "State" = 1 WHERE "Id" = 1"#)
+            .await
+            .unwrap();
+        let selection: Vec<i64> =
+            sqlx::query_scalar(r#"SELECT "Id" FROM "MediaItem" WHERE "State" = 1 ORDER BY "Id""#)
+                .fetch_all(&repo.0)
+                .await
+                .unwrap();
+        assert_eq!(selection, [1, 11, 12, 14]);
+
+        // The scanner recovers the owner and its video before confirmation.
+        repo.0
+            .execute(r#"UPDATE "MediaItem" SET "State" = 0 WHERE "Id" IN (1, 11)"#)
+            .await
+            .unwrap();
+        assert_eq!(
+            repo.delete_selected_trash_admin(&selection).await.unwrap(),
+            2
+        );
+        assert_eq!(
+            playback_links(&repo).await,
+            [
+                (21, Some(1), Some(11)),
+                (22, Some(2), None),
+                (23, Some(3), Some(13)),
+            ]
+        );
+        assert_eq!(
+            repo.delete_selected_trash_admin(&selection).await.unwrap(),
+            0
+        );
+    }
+
+    #[tokio::test]
+    async fn empty_trash_does_not_rescan_the_library_for_each_subtype() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+
+        let repo = trash_fixture().await;
+        repo.0
+            .execute(
+                r#"WITH RECURSIVE items(id) AS (
+                       VALUES (100) UNION ALL SELECT id + 1 FROM items WHERE id < 20100
+                   ) INSERT INTO "MediaItem" ("Id", "LibraryPathId", "State")
+                     SELECT id, 1, 0 FROM items"#,
+            )
+            .await
+            .unwrap();
+
+        // Compare SQLite VM work against one scan on the same connection.
+        // This avoids relying on the machine's speed or wall-clock timings.
+        let ticks = Arc::new(AtomicUsize::new(0));
+        let counter = ticks.clone();
+        let mut connection = repo.0.acquire().await.unwrap();
+        connection
+            .lock_handle()
+            .await
+            .unwrap()
+            .set_progress_handler(100, move || {
+                counter.fetch_add(1, Ordering::Relaxed);
+                true
+            });
+        let count: i64 =
+            sqlx::query_scalar(r#"SELECT COUNT(*) FROM "MediaItem" WHERE "State" = 1"#)
+                .fetch_one(&mut *connection)
+                .await
+                .unwrap();
+        assert_eq!(count, 3);
+        let scan = ticks.swap(0, Ordering::Relaxed);
+        drop(connection);
+        assert_eq!(repo.empty_trash_admin().await.unwrap(), 3);
+        let total = ticks.load(Ordering::Relaxed);
+        assert!(
+            total < 2 * scan,
+            "empty trash took {total} ticks, one scan took {scan}"
+        );
+    }
+
+    #[tokio::test]
     async fn trash_preserves_shared_playback_links_and_removes_local_versions() {
         let repo = trash_fixture().await;
-        assert_eq!(repo.delete_admin(&[11]).await.unwrap(), 1);
+        assert_eq!(repo.delete_selected_trash_admin(&[]).await.unwrap(), 0);
+        assert_eq!(
+            repo.delete_selected_trash_admin(&[11, 11, 999])
+                .await
+                .unwrap(),
+            1
+        );
         assert_eq!(
             playback_links(&repo).await,
             [
@@ -219,6 +345,8 @@ mod tests {
                 (23, Some(3), Some(13))
             ]
         );
+        assert_eq!(repo.empty_trash_admin().await.unwrap(), 0);
+        // Explicit source removal still cascades even for an active owner.
         assert_eq!(repo.delete_admin(&[3, 13]).await.unwrap(), 2);
         assert_eq!(playback_links(&repo).await.len(), 2);
     }
@@ -234,6 +362,8 @@ mod tests {
             )
             .await
             .unwrap();
+        assert!(repo.delete_selected_trash_admin(&[11]).await.is_err());
+        assert_eq!(playback_links(&repo).await, before);
         assert!(repo.empty_trash_admin().await.is_err());
         assert_eq!(playback_links(&repo).await, before);
     }

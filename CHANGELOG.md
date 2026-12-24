@@ -44,9 +44,10 @@ release section when tagging a release.
   Shuffle across restarts and guide extensions without repeating or skipping
   a film at the join. Inactive alternate schedules share their saved order
   across programme checkpoints within each day.
-- Emptying the trash or deleting a selected video or other media entry now
-  preserves the playback file shared with a Remote Stream that is still in
-  the library.
+- Deleting selected trash items skips anything a scan has restored since
+  selection. Removing a missing video or other media entry directly keeps the
+  playback file of a Remote Stream that shares it. Emptying the trash now
+  checks the library for missing items once.
 
 ## [1.7.0] - 2026-12-23
 
