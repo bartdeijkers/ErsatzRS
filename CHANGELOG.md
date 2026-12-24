@@ -20,6 +20,12 @@ release section when tagging a release.
   pending while other eligible results remain reusable. CI builds from scratch
   when it cannot verify the required artifacts during selection.
 
+### Fixed
+
+- Dolby Vision Profile 5 checks now use the same 10-bit frame layout as
+  NVIDIA decoding. ErsatzRS retests previously rejected SDR and HDR10 paths
+  and enables them only when the hardware checks pass.
+
 ## [1.7.0] - 2026-12-23
 
 ### Added
