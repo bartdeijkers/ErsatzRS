@@ -27,7 +27,9 @@ release section when tagging a release.
   and enables them only when the hardware checks pass.
 - Next channels with graphics now wait briefly for a playout rebuild to finish
   before requesting the next overlay. This avoids switching to fallback video
-  when the scheduled programme is still valid.
+  when the scheduled programme is still valid. If the streaming engine, mirror
+  source or time offset changes during that wait, Next discards requests for
+  overlays and song backgrounds tied to the old schedule.
 - Add-on lists now hold incoming metadata updates while a saved revision is
   queued for publication. Background updates can no longer invalidate that
   revision between queueing and publication.
