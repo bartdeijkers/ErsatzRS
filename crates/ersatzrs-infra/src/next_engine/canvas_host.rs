@@ -291,15 +291,29 @@ impl NextHost {
                 .ok_or_else(unavailable)?;
             return schedule::bind_media(&self.pool, item).await;
         }
-        let snapshot = schedule::read_locked(
-            &self.pool,
-            &self.locker,
-            channel,
-            binding.start,
-            binding.finish,
-        )
-        .await?
-        .ok_or_else(unavailable)?;
+        // A build can briefly exclude readers between two canvas chunks.
+        // None means no stable snapshot yet. An empty committed schedule is
+        // definitive and must go through the exact occurrence check below.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(4);
+        let mut delay = std::time::Duration::from_millis(50);
+        let snapshot = loop {
+            if let Some(snapshot) = schedule::read_locked(
+                &self.pool,
+                &self.locker,
+                channel,
+                binding.start,
+                binding.finish,
+            )
+            .await?
+            {
+                break snapshot;
+            }
+            if tokio::time::Instant::now() + delay > deadline || binding.expires <= Utc::now() {
+                return Err(unavailable());
+            }
+            tokio::time::sleep(delay).await;
+            delay = (delay * 2).min(std::time::Duration::from_millis(250));
+        };
         let mut matches = snapshot
             .items
             .iter()

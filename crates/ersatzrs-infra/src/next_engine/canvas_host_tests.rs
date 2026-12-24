@@ -100,6 +100,51 @@ async fn canvas_region_stays_fixed_after_profile_shrink_and_rejects_invalid_boun
 }
 
 #[tokio::test]
+async fn canvas_waits_for_playout_build_and_rechecks_the_committed_item() {
+    use ersatzrs_core::locking::PlayoutLockGuard;
+    use std::time::Duration;
+
+    let (host, instance, binding, _root) = fixture().await;
+    let timing = canvas_timing();
+    for changed in [false, true] {
+        let writer = PlayoutLockGuard::try_acquire(&host.locker, 1).unwrap();
+        let request = host.canvas_session(instance, &binding, &timing);
+        tokio::pin!(request);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), &mut request)
+                .await
+                .is_err(),
+            "a temporary writer must neither admit nor reject the canvas"
+        );
+        if changed {
+            sqlx::query(r#"DELETE FROM "PlayoutItem" WHERE "Id" = ?"#)
+                .bind(binding.item)
+                .execute(&host.pool)
+                .await
+                .unwrap();
+        }
+        drop(writer);
+        let result = tokio::time::timeout(Duration::from_secs(2), request)
+            .await
+            .expect("resume after the build releases its lock");
+        assert_eq!(result.is_ok(), !changed);
+    }
+}
+
+#[tokio::test]
+async fn canvas_fails_closed_when_the_playout_remains_busy() {
+    let (host, instance, binding, _root) = fixture().await;
+    let _writer = ersatzrs_core::locking::PlayoutLockGuard::try_acquire(&host.locker, 1).unwrap();
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(6),
+        host.canvas_session(instance, &binding, &canvas_timing()),
+    )
+    .await
+    .expect("busy canvas reads must leave time for the HTTP deadline");
+    assert!(result.is_err());
+}
+
+#[tokio::test]
 async fn canvas_session_requires_current_item_and_exact_active_process() {
     let (host, instance, binding, _root) = fixture().await;
     let first = host
