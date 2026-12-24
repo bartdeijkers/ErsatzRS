@@ -7359,7 +7359,7 @@ create_playlist: true
     }
 
     #[tokio::test]
-    #[allow(clippy::too_many_lines)]
+    #[allow(clippy::too_many_lines)] // One database tracks the original identity through renames, removal and repeated recovery.
     async fn remote_stream_provider_identity_survives_generated_path_change() {
         use super::{upsert_local_remote_stream, LocalLibraryPath};
         use ersatzrs_domain::{AddonMediaListItemAvailability, RemoteStreamLiveness};
