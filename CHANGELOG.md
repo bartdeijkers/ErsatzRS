@@ -31,6 +31,9 @@ release section when tagging a release.
 - Add-on lists now hold incoming metadata updates while a saved revision is
   queued for publication. Background updates can no longer invalidate that
   revision between queueing and publication.
+- Rescanning a remote stream now restores a missing media version and file
+  link when the provider returns the item again. Scheduled programmes keep
+  their original identity. Health flags published streams missing this link.
 
 ## [1.7.0] - 2026-12-23
 

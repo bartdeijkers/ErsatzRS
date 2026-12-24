@@ -157,6 +157,7 @@ impl HealthCheck for RemoteStreamHealthCheck {
         }
 
         let mut invalid = Vec::new();
+        let mut missing_links = 0_usize;
         let mut unknown = Vec::new();
         let mut warnings = Vec::new();
         // The joins above can return several rows for one Remote Stream, so a
@@ -165,6 +166,13 @@ impl HealthCheck for RemoteStreamHealthCheck {
         for row in rows {
             let id = row.try_get::<i64, _>("Id").unwrap_or_default();
             if !reported.insert(id) {
+                continue;
+            }
+            if row
+                .try_get::<bool, _>("MissingPlaybackLink")
+                .map_err(sqlx_error)?
+            {
+                missing_links += 1;
                 continue;
             }
             let title = remote_stream_title(&row);
@@ -197,6 +205,17 @@ impl HealthCheck for RemoteStreamHealthCheck {
                 "One or more Remote Stream definitions are invalid",
             )
             .with_link("/media/remote/streams"));
+        }
+        if missing_links > 0 {
+            return Ok(HealthCheckResult::new(
+                self.title(),
+                HealthCheckStatus::Fail,
+                format!(
+                    "{missing_links} published Remote Stream(s) have no playback file link. Verify the source and rescan the affected add-on libraries."
+                ),
+                "Published Remote Streams are missing playback file links",
+            )
+            .with_link("/media/addon-lists"));
         }
         if !warnings.is_empty() {
             return Ok(HealthCheckResult::new(
@@ -234,6 +253,14 @@ async fn remote_stream_rows(pool: &Pool<Db>) -> Result<Vec<DbRow>> {
                   rs."FallbackQuery", rs."Liveness", rs."IsLive",
                   rsm."Title", mf."Path", mv."Duration" AS "ProbedDuration",
                   ai."Enabled" AS "AddonEnabled", ai."ManifestJson" AS "AddonManifestJson",
+                  CASE WHEN mf."Path" IS NULL THEN EXISTS (
+                      SELECT 1 FROM "AddonMediaListItem" item
+                      WHERE item."MediaItemId" = rs."Id" AND item."Published" = 1
+                        AND NOT EXISTS (
+                            SELECT 1 FROM "AddonMediaListItemReplacement" replacement
+                            WHERE replacement."AddonMediaListItemId" = item."Id"
+                        )
+                  ) ELSE 0 END AS "MissingPlaybackLink",
                   -- A replaced item plays from its local file, so that
                   -- file's duration is the one scheduling actually uses.
                   -- Read as a subquery so an assigned replacement cannot
@@ -251,7 +278,8 @@ async fn remote_stream_rows(pool: &Pool<Db>) -> Result<Vec<DbRow>> {
            LEFT JOIN "MediaVersion" mv ON mv."RemoteStreamId" = rs."Id"
            LEFT JOIN "MediaFile" mf ON mf."MediaVersionId" = mv."Id"
            LEFT JOIN "AddonInstallation" ai ON ai."AddonId" = rs."AddonId"
-           ORDER BY rs."Id""#,
+           -- Prefer a playable version when a stream has multiple versions.
+           ORDER BY rs."Id", mf."Path" IS NULL"#,
     )
     .fetch_all(pool)
     .await
@@ -376,7 +404,7 @@ mod tests {
             r#"CREATE TABLE "AddonInstallation" (
                 "AddonId" TEXT, "Enabled" INTEGER, "ManifestJson" TEXT
             )"#,
-            r#"CREATE TABLE "AddonMediaListItem" ("Id" INTEGER, "MediaItemId" INTEGER)"#,
+            r#"CREATE TABLE "AddonMediaListItem" ("Id" INTEGER, "MediaItemId" INTEGER, "Published" INTEGER DEFAULT 1)"#,
             r#"CREATE TABLE "AddonMediaListItemReplacement" (
                 "AddonMediaListItemId" INTEGER, "MediaVersionId" INTEGER
             )"#,
@@ -387,6 +415,43 @@ mod tests {
                 .expect("fixture statement");
         }
         pool
+    }
+
+    #[tokio::test]
+    async fn published_stream_needs_one_playable_version_even_with_a_duration() {
+        let pool = health_pool().await;
+        sqlx::raw_sql(
+            r#"INSERT INTO "RemoteStream" ("Id", "Url", "Duration", "Liveness", "IsLive")
+                   VALUES (1, 'https://example.test/one', '00:10:00', 1, 0);
+               INSERT INTO "AddonMediaListItem" ("Id", "MediaItemId", "Published")
+                   VALUES (1, 1, 0);"#,
+        )
+        .execute(&pool)
+        .await
+        .expect("unpublished stream");
+        let check = RemoteStreamHealthCheck::new(pool.clone());
+        assert_eq!(
+            check.check().await.expect("stream health").status,
+            HealthCheckStatus::Pass
+        );
+        sqlx::query(r#"UPDATE "AddonMediaListItem" SET "Published" = 1"#)
+            .execute(&pool)
+            .await
+            .expect("publish");
+        let failure = check.check().await.expect("missing link");
+        assert_eq!(failure.status, HealthCheckStatus::Fail);
+        assert!(failure.message.contains("playback file link"));
+        sqlx::raw_sql(
+            r#"INSERT INTO "MediaVersion" ("Id", "RemoteStreamId") VALUES (2, 1), (3, 1);
+               INSERT INTO "MediaFile" ("MediaVersionId", "Path") VALUES (3, 'generated.yml');"#,
+        )
+        .execute(&pool)
+        .await
+        .expect("add a playable version");
+        assert_eq!(
+            check.check().await.expect("stream health").status,
+            HealthCheckStatus::Pass
+        );
     }
 
     #[tokio::test]
@@ -509,7 +574,7 @@ mod tests {
             r#"CREATE TABLE "AddonInstallation" (
                 "AddonId" TEXT, "Enabled" INTEGER, "ManifestJson" TEXT
             )"#,
-            r#"CREATE TABLE "AddonMediaListItem" ("Id" INTEGER, "MediaItemId" INTEGER)"#,
+            r#"CREATE TABLE "AddonMediaListItem" ("Id" INTEGER, "MediaItemId" INTEGER, "Published" INTEGER DEFAULT 1)"#,
             r#"CREATE TABLE "AddonMediaListItemReplacement" (
                 "AddonMediaListItemId" INTEGER, "MediaVersionId" INTEGER
             )"#,
