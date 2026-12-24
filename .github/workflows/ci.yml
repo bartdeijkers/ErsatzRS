@@ -102,6 +102,10 @@ on:
         type: boolean
         required: false
         default: false
+      release_candidate:
+        description: Automatically verify and reuse eligible merged PR artifacts and checks for full self-hosted release CI
+        type: boolean
+        default: false
       reuse_artifacts:
         description: Exact local artifact references as JSON (self-hosted recovery; full CI requires complete workspace coverage; no rebuild)
         type: string
@@ -149,7 +153,6 @@ env:
   # Same-host runners share the user's cache by default. Other machines safely
   # miss this cache and download the unchanged GitHub artifact instead.
   CI_LOCAL_ARTIFACT_CACHE: ${{ vars.CI_LOCAL_ARTIFACT_CACHE }}
-  CI_REUSE_ARTIFACTS: ${{ inputs.reuse_artifacts }}
 
 jobs:
   # light: format, policy, deny and Clippy for changes outside documentation.
@@ -160,8 +163,9 @@ jobs:
   # separately. A draft never establishes a passing required merge check.
   preflight:
     name: Preflight
-    if: ${{ inputs.qualify_next_candidate || inputs.audit_only || (!inputs.test_only && !inputs.next_engine_only && (!inputs.teletext_only || inputs.teletext_only == 'none') && (!inputs.browser_only || inputs.browser_only == 'none')) }}
-    runs-on: ubuntu-24.04
+    if: ${{ inputs.release_candidate || inputs.qualify_next_candidate || inputs.audit_only || (!inputs.test_only && !inputs.next_engine_only && (!inputs.teletext_only || inputs.teletext_only == 'none') && (!inputs.browser_only || inputs.browser_only == 'none')) }}
+    # Automatic release selection must inspect the same local cache as the build.
+    runs-on: ${{ fromJSON(inputs.release_candidate && '["self-hosted","Linux","X64"]' || '"ubuntu-24.04"') }}
     permissions:
       actions: read
       contents: read
@@ -181,6 +185,8 @@ jobs:
       run_teletext: ${{ steps.resume.outputs.run_teletext || steps.select.outputs.run_teletext }}
       run_browser: ${{ steps.resume.outputs.run_browser || steps.select.outputs.run_browser }}
       run_test: ${{ steps.resume.outputs.run_test || steps.select.outputs.run_test }}
+      release_artifacts: ${{ steps.resume.outputs.release_artifacts }}
+      release_run: ${{ steps.resume.outputs.release_run }}
       reuse_clippy: ${{ steps.resume.outputs.reuse_clippy }}
       resumed_checks: ${{ steps.resume.outputs.resumed_checks }}
       resume_matrix: ${{ steps.resume.outputs.resume_matrix }}
@@ -193,6 +199,11 @@ jobs:
       deselected: ${{ steps.select.outputs.deselected }}
       required_jobs: ${{ steps.select.outputs.required_jobs }}
     steps:
+      - name: Reject mixed release candidate mode
+        if: ${{ inputs.release_candidate && (inputs.runner != 'self-hosted' || inputs.reset_target_dir || inputs.qualify_next_candidate || inputs.audit_only || inputs.test_only || inputs.next_engine_only || inputs.teletext_only != 'none' || inputs.browser_only != 'none' || inputs.reuse_artifacts || inputs.resume_run) }}
+        run: |
+          echo "::error::Release selection requires ordinary full self-hosted CI without recovery inputs or a target reset."
+          exit 1
       - name: Check candidate qualification mode
         if: ${{ inputs.qualify_next_candidate && (inputs.resume_run || inputs.audit_only || inputs.test_only || inputs.next_engine_only || (inputs.teletext_only && inputs.teletext_only != 'none') || (inputs.browser_only && inputs.browser_only != 'none')) }}
         run: |
@@ -402,59 +413,44 @@ jobs:
               ? 'Exact-tree PR/full behavioral proof found; running small checks.'
               : 'No exact-tree behavioral proof found. Small CI is not integration or release acceptance. Run full qualification before release.').write();
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        if: ${{ steps.duplicate.outputs.lane == 'pr' || inputs.resume_run }}
+        if: ${{ steps.duplicate.outputs.lane == 'pr' || inputs.resume_run || inputs.release_candidate }}
         # Source-shape validation needs the actual merge-result source files.
         with:
           # Include the PR head's direct parent, even through the merge ref.
           fetch-depth: 3
       - id: resume
         name: Verify completed check inputs and provenance
-        if: ${{ inputs.resume_run }}
+        if: ${{ inputs.resume_run || inputs.release_candidate }}
         env:
           GH_TOKEN: ${{ github.token }}
           RESUME_RUN_ID: ${{ inputs.resume_run }}
           RESUME_ARTIFACTS: ${{ inputs.reuse_artifacts }}
-          RESUME_ALLOWED: ${{ github.event_name == 'workflow_dispatch' && steps.duplicate.outputs.lane == 'full' && inputs.reuse_artifacts && inputs.runner == 'self-hosted' && !inputs.audit_only && !inputs.test_only && !inputs.next_engine_only && (!inputs.teletext_only || inputs.teletext_only == 'none') && (!inputs.browser_only || inputs.browser_only == 'none') }}
+          AUTO_RELEASE: ${{ inputs.release_candidate }}
+          RESUME_ALLOWED: ${{ github.event_name == 'workflow_dispatch' && steps.duplicate.outputs.lane == 'full' && (inputs.release_candidate || inputs.reuse_artifacts) && inputs.runner == 'self-hosted' && !inputs.audit_only && !inputs.test_only && !inputs.next_engine_only && (!inputs.teletext_only || inputs.teletext_only == 'none') && (!inputs.browser_only || inputs.browser_only == 'none') }}
         run: |
           python3 - >> "$GITHUB_OUTPUT" <<'PY'
-          import importlib.util, json, os, re, subprocess
-          if os.environ['RESUME_ALLOWED'] != 'true' or not re.fullmatch(r'[1-9][0-9]*', os.environ['RESUME_RUN_ID']):
+          import importlib.util, json, os, re, sys
+          if os.environ['RESUME_ALLOWED'] != 'true':
               raise ValueError('Check resumption requires a full self-hosted artifact-reuse dispatch')
           spec = importlib.util.spec_from_file_location('artifacts', 'scripts/ci-build-artifacts.py')
           artifacts = importlib.util.module_from_spec(spec)
           spec.loader.exec_module(artifacts)
-          route = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['RESUME_RUN_ID']}"
-          def api(path):
-              return json.loads(subprocess.check_output(['gh', 'api', path], text=True))
-          run, jobs = api(route), api(route + '/jobs?per_page=100&filter=latest')
-          producer, = [row for row in jobs['jobs']
-                       if row['name'] in ('Build CI artifacts', 'Verify reused CI artifacts')]
-          log_args = ['gh', 'api',
-              f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/jobs/{producer['id']}/logs"]
-          if '--allow-escape-sequences' in subprocess.check_output(['gh', 'api', '--help'], text=True):
-              log_args.append('--allow-escape-sequences')
-          producer_log = subprocess.check_output(log_args, text=True)
-          browser_logs, job_logs = {}, {}
-          is_pr = run['event'] == 'pull_request'
-          for row in jobs['jobs']:
-              name = row['name']
-              log_needed = (is_pr and row['conclusion'] == 'success'
-                            and (name in ('Test', 'Next engine') or name.startswith('Playwright E2E (')))
-              if log_needed or (not is_pr and name in (
-                      'Playwright E2E (general, chromium)', 'Playwright E2E (general, firefox)')):
-                  args = list(log_args)
-                  args[2] = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/jobs/{row['id']}/logs"
-                  try:
-                      log = subprocess.check_output(args, text=True)
-                  except subprocess.CalledProcessError:
-                      continue
-                  if is_pr:
-                      job_logs[name] = log
-                  else:
-                      browser_logs[name] = log
-          proof = artifacts.resume_checks(run, jobs, os.environ['GITHUB_REPOSITORY'],
-              os.environ['GITHUB_SHA'], os.environ['RESUME_ARTIFACTS'], producer_log, browser_logs,
-              job_logs=job_logs)
+          repo, sha = os.environ['GITHUB_REPOSITORY'], os.environ['GITHUB_SHA']
+          if os.environ['AUTO_RELEASE'] == 'true':
+              selected = artifacts.resume_release(repo, sha, artifacts.local_cache())
+              if selected is None:
+                  print('No eligible PR artifacts. Building and running full CI.', file=sys.stderr)
+                  sys.exit(0)
+              proof, references = selected
+              print('release_artifacts=' + references)
+              print('release_run=' + str(proof['run_id']))
+              print(f"Verified artifacts from PR run {proof['run_id']} for {sha}", file=sys.stderr)
+          else:
+              run_id = os.environ['RESUME_RUN_ID']
+              if not re.fullmatch(r'[1-9][0-9]*', run_id):
+                  raise ValueError('Invalid completed run ID')
+              run = artifacts.resume_api(repo, f'runs/{run_id}')
+              proof, _ = artifacts.resume_run_evidence(repo, sha, run, os.environ['RESUME_ARTIFACTS'])
           print('resumed_checks=' + json.dumps(proof, separators=(',', ':')))
           for output, job in [('run_test', 'test'), ('run_next', 'next_engine'),
                               ('run_teletext', 'teletext'), ('run_browser', 'hydration')]:
@@ -700,16 +696,16 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
 
   build:
-    name: ${{ inputs.reuse_artifacts && 'Verify reused CI artifacts' || 'Build CI artifacts' }}
+    name: ${{ (inputs.reuse_artifacts || needs.preflight.outputs.release_artifacts) && 'Verify reused CI artifacts' || 'Build CI artifacts' }}
     needs: [preflight, fmt]
-    if: ${{ always() && !cancelled() && !inputs.audit_only && needs.preflight.outputs.lane != 'light' && (needs.fmt.result == 'success' || inputs.test_only || inputs.next_engine_only || (inputs.teletext_only && inputs.teletext_only != 'none') || (inputs.browser_only && inputs.browser_only != 'none')) }}
+    if: ${{ always() && !cancelled() && (!inputs.release_candidate || needs.preflight.result == 'success') && !inputs.audit_only && needs.preflight.outputs.lane != 'light' && (needs.fmt.result == 'success' || inputs.test_only || inputs.next_engine_only || (inputs.teletext_only && inputs.teletext_only != 'none') || (inputs.browser_only && inputs.browser_only != 'none')) }}
     runs-on: ${{ fromJSON((inputs.runner == 'github-hosted' || needs.preflight.outputs.pool == 'github-hosted') && '"ubuntu-24.04"' || '["self-hosted","Linux","X64"]') }}
     # The two self-hosted runners share one memory budget. A single
     # archive can compile the web library and its test harness together.
     # Queue producers before runner allocation. Verification reuses both
     # artifacts without compiling, and hosted runners have separate memory.
     concurrency:
-      group: ersatzrs-build-${{ (inputs.reuse_artifacts || inputs.runner == 'github-hosted' || needs.preflight.outputs.pool == 'github-hosted') && format('isolated-{0}-{1}', github.run_id, github.run_attempt) || 'self-hosted' }}
+      group: ersatzrs-build-${{ (inputs.reuse_artifacts || needs.preflight.outputs.release_artifacts || inputs.runner == 'github-hosted' || needs.preflight.outputs.pool == 'github-hosted') && format('isolated-{0}-{1}', github.run_id, github.run_attempt) || 'self-hosted' }}
       queue: max
       cancel-in-progress: false
     timeout-minutes: 120
@@ -723,6 +719,7 @@ jobs:
       rust_source_sha: ${{ steps.reuse.outputs.rust_source_sha || github.sha }}
       web_source_sha: ${{ steps.reuse.outputs.web_source_sha || github.sha }}
     env:
+      CI_REUSE_ARTIFACTS: ${{ inputs.reuse_artifacts || needs.preflight.outputs.release_artifacts }}
       # Keep parallelism within the single active self-hosted producer.
       CARGO_BUILD_JOBS: ${{ (inputs.runner == 'github-hosted' || needs.preflight.outputs.pool == 'github-hosted') && '4' || '6' }}
       CARGO_PROFILE_TEST_DEBUG: "0"
@@ -730,9 +727,9 @@ jobs:
       LEPTOS_OUTPUT_NAME: ersatzrs-web
       LEPTOS_HASH_FILES: "false"
       ARCHIVE_PACKAGES: ${{ needs.preflight.outputs.archive_packages }}
-      BUILD_RUST: ${{ !inputs.reuse_artifacts && (!inputs.browser_only || inputs.browser_only == 'none') && (needs.preflight.outputs.lane != 'pr' || needs.preflight.outputs.build_rust == 'true') }}
-      BUILD_WEB: ${{ !inputs.reuse_artifacts && !inputs.test_only && !inputs.next_engine_only && inputs.teletext_only != '1.5-rust' && (needs.preflight.outputs.lane != 'pr' || needs.preflight.outputs.build_web == 'true') }}
-      BUILD_SMOKE: ${{ !inputs.reuse_artifacts && !inputs.test_only && (!inputs.browser_only || inputs.browser_only == 'none') && (!inputs.teletext_only || inputs.teletext_only == 'none') && needs.preflight.outputs.lane != 'light' && (needs.preflight.outputs.lane != 'pr' || needs.preflight.outputs.build_smoke == 'true') }}
+      BUILD_RUST: ${{ !(inputs.reuse_artifacts || needs.preflight.outputs.release_artifacts) && (!inputs.browser_only || inputs.browser_only == 'none') && (needs.preflight.outputs.lane != 'pr' || needs.preflight.outputs.build_rust == 'true') }}
+      BUILD_WEB: ${{ !(inputs.reuse_artifacts || needs.preflight.outputs.release_artifacts) && !inputs.test_only && !inputs.next_engine_only && inputs.teletext_only != '1.5-rust' && (needs.preflight.outputs.lane != 'pr' || needs.preflight.outputs.build_web == 'true') }}
+      BUILD_SMOKE: ${{ !(inputs.reuse_artifacts || needs.preflight.outputs.release_artifacts) && !inputs.test_only && (!inputs.browser_only || inputs.browser_only == 'none') && (!inputs.teletext_only || inputs.teletext_only == 'none') && needs.preflight.outputs.lane != 'light' && (needs.preflight.outputs.lane != 'pr' || needs.preflight.outputs.build_smoke == 'true') }}
     steps:
       - name: Validate dispatch mode
         env:
@@ -742,10 +739,10 @@ jobs:
           TELETEXT_ONLY: ${{ inputs.teletext_only }}
           BROWSER_ONLY: ${{ inputs.browser_only }}
           BROWSER_CASE_SET: ${{ inputs.browser_case_set || 'fixtures' }}
-          REUSE_ARTIFACTS: ${{ inputs.reuse_artifacts }}
+          REUSE_ARTIFACTS: ${{ env.CI_REUSE_ARTIFACTS }}
           RUNNER_POOL: ${{ inputs.runner }}
           RESET_TARGET_DIR: ${{ inputs.reset_target_dir }}
-          RESUME_RUN_ID: ${{ inputs.resume_run }}
+          RESUME_RUN_ID: ${{ inputs.resume_run || needs.preflight.outputs.release_run }}
         run: |
           python3 - <<'PYCODE'
           import json, os
@@ -780,7 +777,7 @@ jobs:
         # free disk; a full workspace test build exceeds that, and the runner
         # then dies with "lost communication". Drop preinstalled toolchains CI
         # does not use and add swap so linking large test binaries survives.
-        if: ${{ (inputs.runner == 'github-hosted' || needs.preflight.outputs.pool == 'github-hosted') && !inputs.reuse_artifacts }}
+        if: ${{ (inputs.runner == 'github-hosted' || needs.preflight.outputs.pool == 'github-hosted') && !env.CI_REUSE_ARTIFACTS }}
         run: |
           df -h / ; free -g
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
@@ -793,7 +790,7 @@ jobs:
           echo "CARGO_INCREMENTAL=0" >> "$GITHUB_ENV"
       - name: Reuse verified CI artifacts
         id: reuse
-        if: ${{ inputs.reuse_artifacts != '' }}
+        if: ${{ env.CI_REUSE_ARTIFACTS != '' }}
         env:
           REUSE_KINDS: ${{ inputs.browser_only && inputs.browser_only != 'none' && 'web' || (inputs.test_only || inputs.next_engine_only || inputs.teletext_only == '1.5-rust') && 'rust' || 'rust web' }}
           REQUIRE_FULL_WORKSPACE: ${{ !inputs.test_only && !inputs.next_engine_only && (!inputs.teletext_only || inputs.teletext_only == 'none') && (!inputs.browser_only || inputs.browser_only == 'none') }}
@@ -808,25 +805,25 @@ jobs:
               --archive "ci-artifacts/$kind.tar.gz" --output-file "$GITHUB_OUTPUT" "${coverage[@]}"
           done
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
-        if: ${{ !inputs.reuse_artifacts }}
+        if: ${{ !env.CI_REUSE_ARTIFACTS }}
         with:
           toolchain: "1.100.1"
           targets: ${{ env.BUILD_WEB == 'true' && 'wasm32-unknown-unknown' || '' }}
       - name: Reset persistent target-dir (manual escape hatch)
-        if: ${{ inputs.reset_target_dir == true && !inputs.reuse_artifacts }}
+        if: ${{ inputs.reset_target_dir == true && !env.CI_REUSE_ARTIFACTS }}
         run: rm -rf "$CARGO_TARGET_DIR"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        if: ${{ (inputs.runner == 'github-hosted' || needs.preflight.outputs.pool == 'github-hosted') && !inputs.reuse_artifacts }}
+        if: ${{ (inputs.runner == 'github-hosted' || needs.preflight.outputs.pool == 'github-hosted') && !env.CI_REUSE_ARTIFACTS }}
         with:
           key: ci-build
           cache-bin: "true"
       - name: Install LLVM linker
-        if: ${{ (inputs.runner == 'github-hosted' || needs.preflight.outputs.pool == 'github-hosted') && !inputs.reuse_artifacts }}
+        if: ${{ (inputs.runner == 'github-hosted' || needs.preflight.outputs.pool == 'github-hosted') && !env.CI_REUSE_ARTIFACTS }}
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends --yes lld
       - name: Install build tools
-        if: ${{ !inputs.reuse_artifacts }}
+        if: ${{ !env.CI_REUSE_ARTIFACTS }}
         run: |
           if [[ "$BUILD_WEB" == 'true' ]] && { ! command -v stylance >/dev/null 2>&1 || [ "$(stylance --version)" != "stylance-cli 0.8.2" ]; }; then
             cargo install stylance-cli --version 0.8.2 --locked
@@ -838,7 +835,7 @@ jobs:
             cargo install cargo-leptos --version 0.3.6 --locked
           fi
       - name: Build CI helper executables
-        if: ${{ !inputs.reuse_artifacts }}
+        if: ${{ !env.CI_REUSE_ARTIFACTS }}
         run: |
           git diff --exit-code
           echo "Runner hardware: $(nproc) threads, CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS"
@@ -855,7 +852,7 @@ jobs:
             cp "$CARGO_TARGET_DIR/debug/examples/provision_runtime" "ci-artifacts/build-$kind/bin/provision_runtime"
           done
       - name: Validate progress and architecture without a Rust test job
-        if: ${{ !inputs.reuse_artifacts && needs.preflight.outputs.run_test == 'false' }}
+        if: ${{ !env.CI_REUSE_ARTIFACTS && needs.preflight.outputs.run_test == 'false' }}
         run: |
           "$CARGO_TARGET_DIR/debug/xtask" progress check
           "$CARGO_TARGET_DIR/debug/xtask" architecture-lint
@@ -915,7 +912,7 @@ jobs:
             --archive ci-artifacts/web.tar.gz --sha "$GITHUB_SHA"
       - name: Record immutable artifact names
         id: identity
-        if: ${{ !inputs.reuse_artifacts }}
+        if: ${{ !env.CI_REUSE_ARTIFACTS }}
         run: |
           echo "rust_artifact=ci-rust-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
           echo "web_artifact=ci-web-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
@@ -965,7 +962,7 @@ jobs:
           compression-level: 1
           retention-days: 7
       - name: Bound completed self-hosted build cache
-        if: ${{ (inputs.runner != 'github-hosted' && needs.preflight.outputs.pool != 'github-hosted') && !inputs.reuse_artifacts }}
+        if: ${{ (inputs.runner != 'github-hosted' && needs.preflight.outputs.pool != 'github-hosted') && !env.CI_REUSE_ARTIFACTS }}
         run: |
           # All consumers use uploaded/local immutable copies, never this target.
           cache_kib=$(du -sk -- "$CARGO_TARGET_DIR" | awk '{print $1}')
@@ -985,6 +982,7 @@ jobs:
     if: ${{ always() && !cancelled() && needs.build.result == 'success' && needs.preflight.outputs.run_test != 'false' && !inputs.next_engine_only && (!inputs.teletext_only || inputs.teletext_only == 'none') && (!inputs.browser_only || inputs.browser_only == 'none') }}
     runs-on: ${{ fromJSON((inputs.runner == 'github-hosted' || needs.preflight.outputs.pool == 'github-hosted') && '"ubuntu-24.04"' || '["self-hosted","Linux","X64"]') }}
     env:
+      CI_REUSE_ARTIFACTS: ${{ inputs.reuse_artifacts || needs.preflight.outputs.release_artifacts }}
       NEXTEST_TEST_THREADS: "4"
       # Set only by a `pr` lane run: the touched crates and their dependents.
       NEXTEST_FILTER: ${{ needs.preflight.outputs.nextest_filter }}
@@ -1001,7 +999,7 @@ jobs:
             --sha "$GITHUB_SHA" --cache-key "$CI_ARTIFACT_KEY" --expected-digest "$CI_ARTIFACT_DIGEST" \
             --output-file "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        if: ${{ !inputs.reuse_artifacts && steps.local_artifact.outputs.hit != 'true' }}
+        if: ${{ !env.CI_REUSE_ARTIFACTS && steps.local_artifact.outputs.hit != 'true' }}
         with:
           name: ${{ needs.build.outputs.rust_artifact }}
           path: ci-input
@@ -1063,6 +1061,7 @@ jobs:
     if: ${{ always() && !cancelled() && needs.build.result == 'success' && (needs.preflight.outputs.next_candidate != 'true' || needs.next_candidate_packages.result == 'success') && needs.preflight.outputs.lane != 'light' && needs.preflight.outputs.run_next != 'false' && !inputs.test_only && (!inputs.teletext_only || inputs.teletext_only == 'none') && (!inputs.browser_only || inputs.browser_only == 'none') }}
     timeout-minutes: 45
     env:
+      CI_REUSE_ARTIFACTS: ${{ inputs.reuse_artifacts || needs.preflight.outputs.release_artifacts }}
       CARGO_BUILD_JOBS: ${{ (inputs.runner == 'github-hosted' || needs.preflight.outputs.pool == 'github-hosted') && '8' || '2' }}
       # Runtime fixtures share channel1's report path in this owned app-data root.
       NEXTEST_TEST_THREADS: "1"
@@ -1080,7 +1079,7 @@ jobs:
             --sha "$GITHUB_SHA" --cache-key "$CI_ARTIFACT_KEY" --expected-digest "$CI_ARTIFACT_DIGEST" \
             --output-file "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        if: ${{ !inputs.reuse_artifacts && steps.local_artifact.outputs.hit != 'true' }}
+        if: ${{ !env.CI_REUSE_ARTIFACTS && steps.local_artifact.outputs.hit != 'true' }}
         with:
           name: ${{ needs.build.outputs.rust_artifact }}
           path: ci-input
@@ -1275,6 +1274,7 @@ jobs:
       matrix:
         level: ${{ fromJSON(inputs.teletext_only == 'all' && '["1.5","2.5"]' || inputs.teletext_only == '2.5' && '["2.5"]' || '["1.5"]') }}
     env:
+      CI_REUSE_ARTIFACTS: ${{ inputs.reuse_artifacts || needs.preflight.outputs.release_artifacts }}
       CARGO_BUILD_JOBS: "1"
       TELETEXT_LEVEL: ${{ matrix.level }}
       NEXTEST_TEST_THREADS: "4"
@@ -1292,7 +1292,7 @@ jobs:
             --sha "$GITHUB_SHA" --cache-key "$CI_ARTIFACT_KEY" --expected-digest "$CI_ARTIFACT_DIGEST" \
             --output-file "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        if: ${{ !inputs.reuse_artifacts && steps.local_artifact.outputs.hit != 'true' }}
+        if: ${{ !env.CI_REUSE_ARTIFACTS && steps.local_artifact.outputs.hit != 'true' }}
         with:
           name: ${{ needs.build.outputs.rust_artifact }}
           path: ci-input
@@ -1420,6 +1420,7 @@ jobs:
       max-parallel: 1
       matrix: ${{ fromJSON(needs.preflight.outputs.lane == 'pr' && '{"include":[{"suite":"smoke","project":"chromium","port":"18409"}]}' || needs.preflight.outputs.resume_matrix || inputs.browser_only == 'chromium' && '{"include":[{"suite":"recovery","project":"chromium","port":"18409"}]}' || inputs.browser_only == 'firefox' && '{"include":[{"suite":"recovery","project":"firefox","port":"18410"}]}' || inputs.browser_only == 'both' && '{"include":[{"suite":"recovery","project":"chromium","port":"18409"},{"suite":"recovery","project":"firefox","port":"18410"}]}' || inputs.teletext_only == 'all' && '{"include":[{"suite":"1.5","project":"chromium","port":"18411"},{"suite":"1.5","project":"firefox","port":"18412"},{"suite":"2.5","project":"chromium","port":"18413"},{"suite":"2.5","project":"firefox","port":"18414"}]}' || inputs.teletext_only == '1.5' && '{"include":[{"suite":"1.5","project":"chromium","port":"18411"},{"suite":"1.5","project":"firefox","port":"18412"}]}' || inputs.teletext_only == '2.5' && '{"include":[{"suite":"2.5","project":"chromium","port":"18413"},{"suite":"2.5","project":"firefox","port":"18414"}]}' || '{"include":[{"suite":"general","project":"chromium","port":"18409"},{"suite":"general","project":"firefox","port":"18410"},{"suite":"1.5","project":"chromium","port":"18411"},{"suite":"1.5","project":"firefox","port":"18412"}]}') }}
     env:
+      CI_REUSE_ARTIFACTS: ${{ inputs.reuse_artifacts || needs.preflight.outputs.release_artifacts }}
       # Keep CI independent from the maintainer's live admin server on 8409.
       ERSATZRS_E2E_PORT: ${{ matrix.port }}
       # Keep each project's result JSON and host log separate; both jobs upload
@@ -1444,7 +1445,7 @@ jobs:
             --sha "$GITHUB_SHA" --cache-key "$CI_ARTIFACT_KEY" --expected-digest "$CI_ARTIFACT_DIGEST" \
             --output-file "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        if: ${{ !inputs.reuse_artifacts && steps.local_artifact.outputs.hit != 'true' }}
+        if: ${{ !env.CI_REUSE_ARTIFACTS && steps.local_artifact.outputs.hit != 'true' }}
         with:
           name: ${{ needs.build.outputs.web_artifact }}
           path: ci-input
@@ -1698,7 +1699,7 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           EVENT_NAME: ${{ github.event_name }}
           DRAFT_PR: ${{ github.event.pull_request.draft }}
-          RESUME_RUN_ID: ${{ inputs.resume_run }}
+          RESUME_RUN_ID: ${{ inputs.resume_run || needs.preflight.outputs.release_run }}
         run: |
           python3 - <<'PY'
           import json, os, re, sys

@@ -912,6 +912,114 @@ class CompletedCheckReuse(unittest.TestCase):
         self.assertEqual(len(proof["browser_pending"]), 4)
         self.assertNotIn("hydration", proof["jobs"])
 
+    def release_pr(self):
+        # PR #334 ran only the Chromium smoke suite and skipped the matrix.
+        evidence = self.ready_pr()
+        jobs = evidence["jobs"]
+        rows = jobs["jobs"]
+        rows[:] = [row for row in rows if row["name"] != "Playwright E2E (1.5, chromium)"]
+        for row in rows:
+            if row["name"] == "Playwright E2E (general, chromium)":
+                row["name"] = "Playwright E2E (smoke, chromium)"
+            if row["name"] == "Teletext 1.5":
+                row.update(name="Teletext ${{ matrix.level }}", conclusion="skipped")
+        rows.append(dict(id=9999, run_id=123, run_attempt=1, name="Qualify Next candidate",
+                         status="completed", conclusion="skipped"))
+        jobs["total_count"] = len(rows)
+        return evidence
+
+    def test_pr_334_skipped_matrix_is_inventory_only(self):
+        proof = self.plan(**self.release_pr())
+        self.assertEqual(set(proof["jobs"]), {"clippy", "test", "next_engine"})
+        self.assertEqual(proof["browser_passed"], [])
+        self.assertEqual(len(proof["browser_pending"]), 4)
+
+    def test_skipped_matrix_exception_is_exact_and_pr_only(self):
+        for change in (dict(conclusion="success"), dict(conclusion="failure"),
+                       dict(name="Teletext unknown"), dict(run_attempt=2), dict(status="queued")):
+            evidence = self.release_pr()
+            row = next(r for r in evidence["jobs"]["jobs"] if r["name"].startswith("Teletext"))
+            row.update(change)
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "job inventory"):
+                self.plan(**evidence)
+        row = next(r for r in self.jobs["jobs"] if r["name"] == "Teletext 1.5")
+        row.update(name="Teletext ${{ matrix.level }}", conclusion="skipped")
+        with self.assertRaisesRegex(ValueError, "job inventory"):
+            self.plan()
+
+    def select_release(self, evidence, *, changed=(), cache_error=False):
+        head, execution = "f" * 40, "b" * 40
+        rows = evidence["jobs"]["jobs"]
+
+        def api(repo, path, *, log=False):
+            self.assertEqual(repo, "fixture/repo")
+            if path.startswith("workflows/ci.yml/runs?"):
+                self.assertIn(f"head_sha={head}", path)
+                return {"workflow_runs": [evidence["run"]]}
+            if path.startswith("runs/123/jobs?"):
+                return evidence["jobs"]
+            self.assertTrue(log)
+            row, = [r for r in rows if path == f"jobs/{r['id']}/logs"]
+            if row["name"] == "Build CI artifacts":
+                return evidence["producer_log"]
+            return evidence["job_logs"].get(row["name"], "")
+
+        def command(args, **_):
+            if args == ["rustc", "--version"]:
+                return "rustc fixture\n"
+            if args == ["git", "show", "-s", "--format=%P", execution]:
+                return f"{'d' * 40} {head}\n"
+            if args == ["git", "rev-parse", "HEAD"]:
+                return execution
+            if args == ["git", "cat-file", "commit", SHA]:
+                return f"tree {'c' * 40}\nparent {'d' * 40}\nparent {head}\n\nMerge"
+            if args[:2] == ["git", "show"]:
+                return self.workflow if args[2].endswith("ci.yml") else self.helper
+            self.fail(f"unexpected command {args!r}")
+
+        checked = []
+        def verify(path, sha, kind, reference, cache, full_workspace):
+            self.assertEqual((sha, full_workspace), (execution, kind == "rust"))
+            self.assertEqual(reference["source_sha"], SHA)
+            self.assertEqual(reference["cache_key"], f"456-{SHA}-123-1-{kind}")
+            self.assertEqual(reference["sha256"], "e" * 64)
+            self.assertEqual(reference["build_flags"]["CARGO_PROFILE_TEST_DEBUG"], "0")
+            checked.append(kind)
+            if cache_error and kind == "rust":
+                raise ValueError("partial Rust workspace")
+
+        with (patch.object(artifacts, "resume_api", side_effect=api),
+              patch.object(artifacts.subprocess, "check_output", side_effect=command),
+              patch.object(artifacts.subprocess, "run", return_value=SimpleNamespace(returncode=0)),
+              patch.object(artifacts, "verify_source_equivalence", return_value=list(changed)),
+              patch.object(artifacts, "resume_browser_inventory", return_value={}),
+              patch.object(artifacts, "reuse_local", side_effect=verify)):
+            return artifacts.resume_release("fixture/repo", execution, Path("cache")), checked
+
+    def test_release_discovers_pr_334_and_verifies_both_products_before_skips(self):
+        (proof, references), checked = self.select_release(self.release_pr())
+        self.assertEqual(checked, ["web", "rust"])
+        self.assertEqual(set(json.loads(references)), {"rust", "web"})
+        self.assertEqual(proof["run_id"], 123)
+        self.assertEqual(set(proof["jobs"]), {"clippy", "test", "next_engine"})
+        evidence = self.release_pr()
+        evidence["job_logs"]["Test"] = "  NEXTEST_FILTER: package(=ersatzrs-web)"
+        (proof, _), _ = self.select_release(evidence)
+        self.assertNotIn("test", proof["jobs"])
+
+    def test_release_falls_back_before_any_skip_for_ineligible_pr_or_products(self):
+        for fault in (dict(head_sha="1" * 40), dict(head_repository={"full_name": "fork/repo"}),
+                      dict(event="push"), dict(conclusion="failure"), dict(status="in_progress")):
+            evidence = self.release_pr()
+            evidence["run"].update(fault)
+            with self.subTest(fault=fault):
+                self.assertEqual(self.select_release(evidence), (None, []))
+        evidence = self.release_pr()
+        self.assertEqual(self.select_release(evidence, changed=["BUILD.md"]), (None, []))
+        self.assertEqual(self.select_release(evidence, cache_error=True), (None, ["web", "rust"]))
+        evidence["producer_log"] = evidence["producer_log"].replace(SHA, "2" * 40, 1)
+        self.assertEqual(self.select_release(evidence), (None, []))
+
     def test_different_browser_filter_syntax_can_cover_the_same_specs(self):
         evidence = self.ready_pr()
         evidence["browser_specs"] = {"1.5": {"teletext-flow", "teletext-health"}}
@@ -1183,7 +1291,7 @@ class FocusedAuditSelection(unittest.TestCase):
         }))
 
     def scheduled(self, lane="full", selection=None, **selected):
-        inputs = dict(qualify_next_candidate=False, audit_only=False, test_only=False, next_engine_only=False,
+        inputs = dict(release_candidate=False, qualify_next_candidate=False, audit_only=False, test_only=False, next_engine_only=False,
                       teletext_only="none", browser_only="none", browser_case_set="fixtures", reuse_artifacts="", next_case_set="all")
         inputs.update(selected)
         scheduled = set()
@@ -1547,6 +1655,27 @@ class FocusedAuditSelection(unittest.TestCase):
                                          RESUME_RUN_ID=resume, DRAFT_PR=draft, GITHUB_SHA='b' * 40))
         return result.returncode
 
+    def test_release_dispatch_runs_missing_checks_or_the_entire_full_lane(self):
+        self.assertEqual(self.scheduled(release_candidate=True), self.scheduled())
+        flags = dict(run_test="false", run_next="false", run_teletext="true", run_browser="true",
+                     reuse_clippy="true", release_artifacts="references", release_run="123")
+        self.assertEqual(self.scheduled(release_candidate=True, selection=flags),
+                         set(self.jobs) - {"clippy", "test", "next_engine", "next_candidate_packages"})
+        for job in ("build", "ci_ok"):
+            self.assertIn("RESUME_RUN_ID: ${{ inputs.resume_run || needs.preflight.outputs.release_run }}",
+                          self.jobs[job])
+        guard = self.jobs["preflight"].split("name: Reject mixed release candidate mode", 1)[1]
+        condition = re.search(r"^        if: (.+)$", guard, re.M)[1]
+        base = dict(release_candidate=True, runner="self-hosted", reset_target_dir=False,
+                    qualify_next_candidate=False, audit_only=False, test_only=False, next_engine_only=False,
+                    teletext_only="none", browser_only="none", reuse_artifacts="", resume_run="")
+        self.assertFalse(self.evaluate(condition, base, preflight()))
+        for mode in (dict(runner="github-hosted"), dict(test_only=True), dict(teletext_only="1.5"),
+                     dict(reset_target_dir=True), dict(reuse_artifacts="{}"), dict(resume_run="123"),
+                     dict(qualify_next_candidate=True), dict(browser_only="both"), dict(audit_only=True)):
+            with self.subTest(mode=mode):
+                self.assertTrue(self.evaluate(condition, dict(base, **mode), preflight()))
+
     def test_resumption_schedules_only_failed_consumers_and_keeps_current_guards(self):
         flags = dict(run_test='false', run_next='true', run_teletext='true',
                      run_browser='false', reuse_clippy='true')
@@ -1882,24 +2011,31 @@ class FocusedAuditSelection(unittest.TestCase):
                 self.assertEqual(result.returncode == 0, valid, result.stderr)
 
     def test_reuse_provider_never_builds_installs_resets_uploads_or_prunes(self):
-        for mode in ({}, {"teletext_only": "1.5-rust"}, {"browser_only": "both", "browser_case_set": "teletext-runtime"}):
+        for mode in ({}, {"release_candidate": True}, {"teletext_only": "1.5-rust"},
+                     {"browser_only": "both", "browser_case_set": "teletext-runtime"}):
             inputs = dict(test_only=False, next_engine_only=False, browser_only="none", teletext_only="none",
                           runner="self-hosted", reset_target_dir=False, reuse_artifacts='{"explicit":"reference"}')
             inputs.update(mode)
+            selected = inputs.pop("reuse_artifacts") if mode.get("release_candidate") else ""
+            inputs.setdefault("reuse_artifacts", "")
+            needs = preflight(release_artifacts=selected)
             build_env = {}
-            for key in ("BUILD_RUST", "BUILD_WEB"):
+            for key in ("BUILD_RUST", "BUILD_WEB", "BUILD_SMOKE"):
                 expression = re.search(rf"^      {key}: (.+)$", self.jobs["build"], re.M)[1]
-                build_env[key] = str(self.evaluate(expression, inputs, preflight())).lower()
-            self.assertEqual(build_env, {"BUILD_RUST": "false", "BUILD_WEB": "false"})
+                build_env[key] = str(self.evaluate(expression, inputs, needs)).lower()
+            self.assertEqual(build_env, {"BUILD_RUST": "false", "BUILD_WEB": "false", "BUILD_SMOKE": "false"})
+            build_env["CI_REUSE_ARTIFACTS"] = inputs["reuse_artifacts"] or selected
             steps = re.split(r"^      - ", self.jobs["build"], flags=re.M)[1:]
             active = []
             for step in steps:
                 condition = re.search(r"^        if: (.+)$", step, re.M)
-                if not condition or self.evaluate(condition[1], inputs, preflight(), SimpleNamespace(**build_env)):
+                if not condition or self.evaluate(condition[1], inputs, needs, SimpleNamespace(**build_env)):
                     active.append(step.splitlines()[0].split("@")[0])
             self.assertEqual(active, ["name: Validate dispatch mode", "uses: actions/checkout", "name: Reuse verified CI artifacts"])
-        self.assertIn("CI_REUSE_ARTIFACTS: ${{ inputs.reuse_artifacts }}", self.workflow)
-        self.assertIn("REUSE_ARTIFACTS: ${{ inputs.reuse_artifacts }}", self.jobs["build"])
+        for name in ("build", "test", "next_engine", "teletext", "hydration"):
+            self.assertIn("CI_REUSE_ARTIFACTS: ${{ inputs.reuse_artifacts || needs.preflight.outputs.release_artifacts }}",
+                          self.jobs[name])
+        self.assertIn("REUSE_ARTIFACTS: ${{ env.CI_REUSE_ARTIFACTS }}", self.jobs["build"])
 
     def test_shared_build_queue_preserves_waiters_and_isolates_reuse_and_hosted_jobs(self):
         def key(run, attempt, runner="", pool="", reuse="", job="build"):
@@ -1979,7 +2115,7 @@ class FocusedAuditSelection(unittest.TestCase):
             self.assertEqual(self.evaluate(expr, dict(runner=runner), SimpleNamespace()), expected)
 
     def test_reuse_has_no_download_fallback_and_has_an_honest_job_name(self):
-        self.assertIn("name: ${{ inputs.reuse_artifacts && 'Verify reused CI artifacts' || 'Build CI artifacts' }}",
+        self.assertIn("name: ${{ (inputs.reuse_artifacts || needs.preflight.outputs.release_artifacts) && 'Verify reused CI artifacts' || 'Build CI artifacts' }}",
                       self.jobs["build"])
         for job in ("test", "next_engine", "teletext", "hydration"):
             download = self.jobs[job].split("uses: actions/download-artifact@", 1)[1]
@@ -1987,7 +2123,7 @@ class FocusedAuditSelection(unittest.TestCase):
             for reference in ("", '{"explicit":"reference"}'):
                 for hit in ("true", "false", ""):
                     expression = condition.replace("steps.local_artifact.outputs.hit", repr(hit))
-                    enabled = self.evaluate(expression, {"reuse_artifacts": reference}, SimpleNamespace())
+                    enabled = self.evaluate(expression, {}, preflight(), Outputs(CI_REUSE_ARTIFACTS=reference))
                     self.assertEqual(enabled, not reference and hit != "true", (job, reference, hit))
 
     def test_browser_case_set_keeps_distinct_recovery_concurrency(self):
