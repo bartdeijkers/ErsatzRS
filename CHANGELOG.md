@@ -34,6 +34,9 @@ release section when tagging a release.
 - Rescanning a remote stream now restores a missing media version and file
   link when the provider returns the item again. Scheduled programmes keep
   their original identity. Health flags published streams missing this link.
+- Classic schedules now resume the same shuffled order when extending the
+  guide or restarting. This prevents a film from playing twice in a row or
+  being skipped when a shuffle cycle spans multiple builds.
 
 ## [1.7.0] - 2026-12-23
 

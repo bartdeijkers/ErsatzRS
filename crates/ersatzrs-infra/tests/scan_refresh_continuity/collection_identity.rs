@@ -1,6 +1,66 @@
 use super::*;
 
 #[tokio::test]
+async fn classic_flat_shuffle_continues_the_same_cycle_after_sqlite_restart() {
+    assert_flat_shuffle_continuation(false).await;
+}
+
+#[tokio::test]
+async fn classic_flat_shuffle_upgrades_from_the_matching_horizon_checkpoint() {
+    assert_flat_shuffle_continuation(true).await;
+}
+
+async fn assert_flat_shuffle_continuation(legacy: bool) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("flat-shuffle.sqlite");
+    let pool = open_database(&path, true).await;
+    seed_acceptance_fixture(&pool).await;
+    pool.execute(
+        r#"INSERT INTO "Collection" ("Id", "Name", "UseCustomPlaybackOrder")
+               VALUES (91, 'Movies', 0);
+           INSERT INTO "CollectionItem" ("CollectionId", "MediaItemId")
+               VALUES (91, 101), (91, 102), (91, 201);
+           UPDATE "ProgramScheduleItem" SET "CollectionType"='Collection',
+               "CollectionId"=91, "PlaylistId"=NULL, "PlaybackOrder"='Shuffle',
+               "PreferredAudioLanguageCode"='nld', "PreferredSubtitleLanguageCode"='eng'
+               WHERE "Id"=401;"#,
+    )
+    .await
+    .unwrap();
+
+    // Split just after the first film of the second cycle. Reapplying its seed
+    // to the repository order would select that film again on the next draw.
+    let start = common::fixed_time();
+    let split = start + Duration::minutes(40);
+    let finish = start + Duration::minutes(100);
+    build_filler_window(&pool, PlayoutBuildMode::Reset, start, finish, true).await;
+    let uninterrupted = playlist_timeline(&pool).await;
+    assert_eq!(uninterrupted.len(), 10);
+    assert!(uninterrupted.windows(2).all(|pair| pair[0].0 != pair[1].0));
+    build_filler_window(&pool, PlayoutBuildMode::Reset, start, split, true).await;
+    assert_eq!(playlist_timeline(&pool).await, uninterrupted[..4]);
+    if legacy {
+        // Simulate an older server retaining only the dated snapshot.
+        pool.execute(r#"UPDATE "PlayoutAnchor" SET "Context" = NULL WHERE "PlayoutId" = 901"#)
+            .await
+            .unwrap();
+    } else {
+        // Prove Continue can also resume independently of dated Refresh rows.
+        pool.execute(r#"DELETE FROM "PlayoutClassicCheckpoint" WHERE "PlayoutId" = 901"#)
+            .await
+            .unwrap();
+    }
+    pool.close().await;
+
+    let pool = open_database(&path, false).await;
+    build_filler_window(&pool, PlayoutBuildMode::Continue, split, finish, true).await;
+    let resumed = playlist_timeline(&pool).await;
+    assert_ne!(resumed[3].0, resumed[4].0, "repeated the film at the join");
+    assert_eq!(resumed, uninterrupted);
+    pool.close().await;
+}
+
+#[tokio::test]
 async fn classic_long_playlist_progress_survives_three_weeks_then_restart_refresh() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("long-playlist.sqlite");
