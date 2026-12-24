@@ -37,6 +37,9 @@ release section when tagging a release.
 - Classic schedules now resume the same shuffled order when extending the
   guide or restarting. This prevents a film from playing twice in a row or
   being skipped when a shuffle cycle spans multiple builds.
+- Emptying the trash or deleting a selected video or other media entry now
+  preserves the playback file shared with a Remote Stream that is still in
+  the library.
 
 ## [1.7.0] - 2026-12-23
 

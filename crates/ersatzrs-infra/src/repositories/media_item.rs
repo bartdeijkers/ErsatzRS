@@ -78,21 +78,55 @@ impl MediaItemRepository for SqliteMediaItemRepository {
         if ids.is_empty() {
             return Ok(0);
         }
-        let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-        let sql = format!(r#"DELETE FROM "MediaItem" WHERE "Id" IN ({placeholders})"#);
-        let mut query = sqlx::query(crate::db::assert_sql_safe(&sql));
-        for id in ids {
-            query = query.bind(*id);
-        }
-        Ok(query.execute(&self.0).await.repository()?.rows_affected())
+        self.delete_media_items(Some(ids)).await
     }
 
     async fn empty_trash_admin(&self) -> Result<u64> {
-        Ok(sqlx::query(r#"DELETE FROM "MediaItem" WHERE "State" = 1"#)
-            .execute(&self.0)
+        self.delete_media_items(None).await
+    }
+}
+
+impl SqliteMediaItemRepository {
+    async fn delete_media_items(&self, ids: Option<&[EntityId]>) -> Result<u64> {
+        let predicate = match ids {
+            Some(ids) => format!(r#""Id" IN ({})"#, vec!["?"; ids.len()].join(",")),
+            None => r#""State" = 1"#.to_owned(),
+        };
+        let bind_ids = |sql: String| {
+            let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
+            for id in ids.unwrap_or_default() {
+                query = query.bind(*id);
+            }
+            query
+        };
+        let mut tx = crate::db::begin_write(&self.0).await.repository()?;
+        // A projected item shares its Remote Stream's version. Detach just
+        // the selected projection before the subtype's delete cascade reaches
+        // the version and its file. Deleting the source still cascades.
+        for column in [
+            "MovieId",
+            "EpisodeId",
+            "MusicVideoId",
+            "OtherVideoId",
+            "SongId",
+            "ImageId",
+        ] {
+            bind_ids(format!(
+                r#"UPDATE "MediaVersion" SET "{column}" = NULL
+                   WHERE "RemoteStreamId" IS NOT NULL
+                     AND "{column}" IN (SELECT "Id" FROM "MediaItem" WHERE {predicate})"#
+            ))
+            .execute(&mut *tx)
+            .await
+            .repository()?;
+        }
+        let deleted = bind_ids(format!(r#"DELETE FROM "MediaItem" WHERE {predicate}"#))
+            .execute(&mut *tx)
             .await
             .repository()?
-            .rows_affected())
+            .rows_affected();
+        tx.commit().await.repository()?;
+        Ok(deleted)
     }
 }
 
@@ -107,4 +141,100 @@ fn map_media_item(row: &DbRow) -> Result<MediaItem> {
         sub_kind: row.try_get("SubKind").repository()?,
         parent_media_item_id: row.try_get("ParentMediaItemId").repository()?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::{sqlite::SqlitePoolOptions, Executor as _};
+
+    async fn trash_fixture() -> SqliteMediaItemRepository {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("../../migrations").run(&pool).await.unwrap();
+        pool.execute(
+            r#"PRAGMA foreign_keys = ON;
+               INSERT INTO "MediaSource" ("Id") VALUES (1);
+               INSERT INTO "Library" ("Id", "MediaKind", "MediaSourceId") VALUES (1, 7, 1);
+               INSERT INTO "LibraryPath" ("Id", "LibraryId") VALUES (1, 1);
+               INSERT INTO "MediaItem" ("Id", "LibraryPathId", "State") VALUES
+                   (1, 1, 0), (2, 1, 0), (3, 1, 0), (4, 1, 0),
+                   (11, 1, 1), (12, 1, 1), (13, 1, 0), (14, 1, 1);
+               INSERT INTO "RemoteStream" ("Id") VALUES (1), (2), (3);
+               INSERT INTO "Artist" ("Id") VALUES (4);
+               INSERT INTO "MusicVideo" ("Id", "ArtistId") VALUES (11, 4);
+               INSERT INTO "OtherVideo" ("Id") VALUES (12), (13), (14);
+               INSERT INTO "MediaVersion" ("Id", "RemoteStreamId", "MusicVideoId", "OtherVideoId",
+                   "DateAdded", "DateUpdated", "Duration", "Height", "Width", "VideoScanKind")
+               VALUES
+                   (21, 1, 11, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, '00:02:00', 0, 0, 0),
+                   (22, 2, NULL, 12, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, '00:03:00', 0, 0, 0),
+                   (23, 3, NULL, 13, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, '00:04:00', 0, 0, 0),
+                   (24, NULL, NULL, 14, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, '00:05:00', 0, 0, 0);
+               INSERT INTO "MediaFile" ("MediaVersionId", "Path", "PathHash") VALUES
+                   (21, 'music.yml', 1), (22, 'short.yml', 2),
+                   (23, 'other.yml', 3), (24, 'local.mkv', 4);"#,
+        )
+        .await
+        .unwrap();
+        SqliteMediaItemRepository(pool)
+    }
+
+    async fn playback_links(
+        repo: &SqliteMediaItemRepository,
+    ) -> Vec<(i64, Option<i64>, Option<i64>)> {
+        sqlx::query_as(
+            r#"SELECT "v"."Id", "v"."RemoteStreamId", COALESCE("v"."MusicVideoId", "v"."OtherVideoId")
+               FROM "MediaVersion" AS "v"
+               JOIN "MediaFile" AS "f" ON "f"."MediaVersionId" = "v"."Id"
+               ORDER BY "v"."Id""#,
+        )
+        .fetch_all(&repo.0)
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn trash_preserves_shared_playback_links_and_removes_local_versions() {
+        let repo = trash_fixture().await;
+        assert_eq!(repo.delete_admin(&[11]).await.unwrap(), 1);
+        assert_eq!(
+            playback_links(&repo).await,
+            [
+                (21, Some(1), None),
+                (22, Some(2), Some(12)),
+                (23, Some(3), Some(13)),
+                (24, None, Some(14)),
+            ]
+        );
+        assert_eq!(repo.empty_trash_admin().await.unwrap(), 2);
+        assert_eq!(
+            playback_links(&repo).await,
+            [
+                (21, Some(1), None),
+                (22, Some(2), None),
+                (23, Some(3), Some(13))
+            ]
+        );
+        assert_eq!(repo.delete_admin(&[3, 13]).await.unwrap(), 2);
+        assert_eq!(playback_links(&repo).await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn failed_trash_delete_rolls_back_projection_detach() {
+        let repo = trash_fixture().await;
+        let before = playback_links(&repo).await;
+        repo.0
+            .execute(
+                r#"CREATE TRIGGER "RejectDelete" BEFORE DELETE ON "MediaItem"
+               BEGIN SELECT RAISE(ABORT, 'delete blocked'); END;"#,
+            )
+            .await
+            .unwrap();
+        assert!(repo.empty_trash_admin().await.is_err());
+        assert_eq!(playback_links(&repo).await, before);
+    }
 }
