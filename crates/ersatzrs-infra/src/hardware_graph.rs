@@ -23,8 +23,8 @@ use crate::runtime_identity::PersistedRuntimeIdentity;
 pub const CONFIG_KEY_HARDWARE_GRAPH_DENIALS: &str = "ffmpeg.hardware.graph_denials";
 
 // Increment when probe semantics change, even if the FFmpeg binary is unchanged.
-// Revision 1 replaces the unsupported Vulkan-to-CUDA hwmap with playback's upload.
-const GRAPH_PROBE_REVISION: u32 = 1;
+// Revision 2 matches the Dolby Vision probes' CUDA input to NVDEC P010 output.
+const GRAPH_PROBE_REVISION: u32 = 2;
 
 /// Upper bound for one functional probe.
 ///
@@ -1225,7 +1225,7 @@ mod tests {
             GraphFailureKind::HardwareMap,
         ));
         let encoded = encode_hardware_graph_state("/opt/ffmpeg", &previous).expect("encode");
-        for revision in [None, Some(0), Some(GRAPH_PROBE_REVISION + 1)] {
+        for revision in [None, Some(0), Some(1), Some(GRAPH_PROBE_REVISION + 1)] {
             let mut value: serde_json::Value = serde_json::from_str(&encoded).expect("state");
             let object = value.as_object_mut().expect("object");
             match revision {

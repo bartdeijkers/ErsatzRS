@@ -117,8 +117,10 @@ impl HardwareGraphOperation {
         match self {
             Self::NvencDolbyVisionProfile5Sdr => {
                 args.extend(NVENC_PROFILE5_DEVICE_PREFIX.iter().map(|v| (*v).to_owned()));
+                // Match NVDEC Main 10 surfaces. hwdownload cannot convert a
+                // planar CUDA upload to the P010 required by both graphs.
                 let filter = format!(
-                    "format=yuv420p10le,hwupload_cuda=device=0,{}",
+                    "format=p010le,hwupload_cuda=device=0,{}",
                     crate::dolby_vision_profile_5_sdr_filter(crate::FrameSize::new(256, 144))
                 );
                 args.extend(
@@ -136,7 +138,7 @@ impl HardwareGraphOperation {
             Self::NvencDolbyVisionProfile5Hdr10 => {
                 args.extend(NVENC_PROFILE5_DEVICE_PREFIX.iter().map(|v| (*v).to_owned()));
                 let filter = format!(
-                    "format=yuv420p10le,hwupload_cuda=device=0,{}",
+                    "format=p010le,hwupload_cuda=device=0,{}",
                     crate::dolby_vision_profile_5_hdr10_filter(crate::FrameSize::new(256, 144))
                 );
                 args.extend(
@@ -574,9 +576,10 @@ mod tests {
             assert!(graph.contains("-init_hw_device cuda=nv:0"), "{graph}");
             assert!(graph.contains("-init_hw_device vulkan=vk@nv"), "{graph}");
             assert!(graph.contains("-filter_hw_device vk"), "{graph}");
-            assert!(graph.contains("hwupload_cuda=device=0"), "{graph}");
             assert!(
-                graph.contains("hwdownload,format=p010le,hwupload"),
+                graph.contains(
+                    "-vf format=p010le,hwupload_cuda=device=0,hwdownload,format=p010le,hwupload"
+                ),
                 "{graph}"
             );
             assert!(graph.contains("apply_dolbyvision=true"), "{graph}");
