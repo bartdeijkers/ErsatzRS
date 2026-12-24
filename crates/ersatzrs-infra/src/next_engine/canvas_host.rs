@@ -243,16 +243,7 @@ impl NextHost {
             if binding.item == 0 && binding.session != Some(instance) {
                 return Err(unavailable());
             }
-            let channel = make_repositories(self.pool.clone())
-                .channel
-                .get_with_profile(binding.channel)
-                .await?;
-            if channel.streaming_engine != StreamingEngine::Next {
-                return Err(unavailable());
-            }
-            let media = self
-                .scheduled_canvas_media(&channel, binding, &fallback)
-                .await?;
+            let (channel, media) = self.scheduled_occurrence(binding, &fallback).await?;
             if !binding.matches(channel.id, &media, Utc::now()) {
                 return Err(unavailable());
             }
@@ -276,12 +267,24 @@ impl NextHost {
             transfers,
         })
     }
-    async fn scheduled_canvas_media(
+
+    async fn next_channel(&self, id: i64) -> Result<Channel> {
+        let channel = make_repositories(self.pool.clone())
+            .channel
+            .get_with_profile(id)
+            .await?;
+        if channel.streaming_engine != StreamingEngine::Next {
+            return Err(unavailable());
+        }
+        Ok(channel)
+    }
+
+    async fn scheduled_occurrence(
         &self,
-        channel: &Channel,
         binding: &CanvasBinding,
         fallback: &tokio::sync::Mutex<Option<super::fallback::Occurrence>>,
-    ) -> Result<ScheduledMedia> {
+    ) -> Result<(Channel, ScheduledMedia)> {
+        let mut channel = self.next_channel(binding.channel).await?;
         if binding.item == 0 {
             let item = fallback
                 .lock()
@@ -289,17 +292,41 @@ impl NextHost {
                 .as_ref()
                 .map(|occurrence| occurrence.item.clone())
                 .ok_or_else(unavailable)?;
-            return schedule::bind_media(&self.pool, item).await;
+            return Ok((channel, schedule::bind_media(&self.pool, item).await?));
         }
-        let snapshot = schedule::read_locked(
-            &self.pool,
-            &self.locker,
-            channel,
-            binding.start,
-            binding.finish,
-        )
-        .await?
-        .ok_or_else(unavailable)?;
+        // A build can briefly exclude readers between two canvas chunks.
+        // None means no stable snapshot yet. An empty committed schedule is
+        // definitive and must go through the exact occurrence check below.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(4);
+        let mut delay = std::time::Duration::from_millis(50);
+        let mut waited = false;
+        let snapshot = loop {
+            if let Some(snapshot) = schedule::read_locked(
+                &self.pool,
+                &self.locker,
+                &channel,
+                binding.start,
+                binding.finish,
+            )
+            .await?
+            {
+                break snapshot;
+            }
+            if tokio::time::Instant::now() + delay > deadline || binding.expires <= Utc::now() {
+                return Err(unavailable());
+            }
+            waited = true;
+            tokio::time::sleep(delay).await;
+            delay = (delay * 2).min(std::time::Duration::from_millis(250));
+        };
+        if waited {
+            // Playout locks protect the source items, not edits to the target
+            // channel. Revalidate the projection before serving either callback.
+            channel = self.next_channel(binding.channel).await?;
+            if ChannelPlayoutContext::for_channel(&channel) != snapshot.context {
+                return Err(unavailable());
+            }
+        }
         let mut matches = snapshot
             .items
             .iter()
@@ -308,7 +335,7 @@ impl NextHost {
         if matches.next().is_some() {
             return Err(unavailable());
         }
-        Ok(media)
+        Ok((channel, media))
     }
 }
 

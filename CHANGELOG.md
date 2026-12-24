@@ -25,6 +25,11 @@ release section when tagging a release.
 - Dolby Vision Profile 5 checks now use the same 10-bit frame layout as
   NVIDIA decoding. ErsatzRS retests previously rejected SDR and HDR10 paths
   and enables them only when the hardware checks pass.
+- Next channels with graphics now wait briefly for a playout rebuild to finish
+  before requesting the next overlay. This avoids switching to fallback video
+  when the scheduled programme is still valid. If the streaming engine, mirror
+  source or time offset changes during that wait, Next discards requests for
+  overlays and song backgrounds tied to the old schedule.
 
 ## [1.7.0] - 2026-12-23
 

@@ -100,6 +100,51 @@ async fn canvas_region_stays_fixed_after_profile_shrink_and_rejects_invalid_boun
 }
 
 #[tokio::test]
+async fn canvas_waits_for_playout_build_and_rechecks_the_committed_item() {
+    use ersatzrs_core::locking::PlayoutLockGuard;
+    use std::time::Duration;
+
+    let (host, instance, binding, _root) = fixture().await;
+    let timing = canvas_timing();
+    for changed in [false, true] {
+        let writer = PlayoutLockGuard::try_acquire(&host.locker, 1).unwrap();
+        let request = host.canvas_session(instance, &binding, &timing);
+        tokio::pin!(request);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), &mut request)
+                .await
+                .is_err(),
+            "a temporary writer must neither admit nor reject the canvas"
+        );
+        if changed {
+            sqlx::query(r#"DELETE FROM "PlayoutItem" WHERE "Id" = ?"#)
+                .bind(binding.item)
+                .execute(&host.pool)
+                .await
+                .unwrap();
+        }
+        drop(writer);
+        let result = tokio::time::timeout(Duration::from_secs(2), request)
+            .await
+            .expect("resume after the build releases its lock");
+        assert_eq!(result.is_ok(), !changed);
+    }
+}
+
+#[tokio::test]
+async fn canvas_fails_closed_when_the_playout_remains_busy() {
+    let (host, instance, binding, _root) = fixture().await;
+    let _writer = ersatzrs_core::locking::PlayoutLockGuard::try_acquire(&host.locker, 1).unwrap();
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(6),
+        host.canvas_session(instance, &binding, &canvas_timing()),
+    )
+    .await
+    .expect("busy canvas reads must leave time for the HTTP deadline");
+    assert!(result.is_err());
+}
+
+#[tokio::test]
 async fn canvas_session_requires_current_item_and_exact_active_process() {
     let (host, instance, binding, _root) = fixture().await;
     let first = host
@@ -142,9 +187,8 @@ async fn canvas_session_requires_current_item_and_exact_active_process() {
         .is_err());
 }
 
-#[tokio::test]
-async fn canvas_session_reads_mirror_timeline_without_accepting_source_times() {
-    let (host, instance, binding, _root) = fixture().await;
+async fn mirror_fixture() -> (NextHost, Uuid, CanvasBinding, Channel, tempfile::TempDir) {
+    let (host, instance, binding, root) = fixture().await;
     let channel = make_repositories(host.pool.clone())
         .channel
         .get_with_profile(1)
@@ -173,6 +217,83 @@ async fn canvas_session_reads_mirror_timeline_without_accepting_source_times() {
     shifted.channel = 2;
     shifted.start += TimeDelta::hours(1);
     shifted.finish += TimeDelta::hours(1);
+    (host, instance, shifted, mirror, root)
+}
+
+async fn retry_after_mirror_edit(edit: impl FnOnce(&mut Channel)) -> Result<CanvasSession> {
+    use ersatzrs_core::locking::PlayoutLockGuard;
+    use std::time::Duration;
+
+    let (host, instance, binding, mut mirror, _root) = mirror_fixture().await;
+    let channels = make_repositories(host.pool.clone()).channel;
+    channels
+        .upsert(&Channel {
+            id: 3,
+            number: "3".into(),
+            name: "Other source".into(),
+            ffmpeg_profile_id: mirror.ffmpeg_profile_id,
+            ..Channel::default()
+        })
+        .await
+        .unwrap();
+    let timing = canvas_timing();
+    let writer = PlayoutLockGuard::try_acquire(&host.locker, 1).unwrap();
+    let request = host.canvas_session(instance, &binding, &timing);
+    tokio::pin!(request);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut request)
+            .await
+            .is_err()
+    );
+
+    edit(&mut mirror);
+    channels.upsert(&mirror).await.unwrap();
+    drop(writer);
+
+    tokio::time::timeout(Duration::from_secs(2), request)
+        .await
+        .expect("resume after the source build")
+}
+
+#[tokio::test]
+async fn canvas_retry_rejects_a_changed_mirror_offset() {
+    assert!(
+        retry_after_mirror_edit(|channel| channel.playout_offset = Some(TimeDelta::hours(2)))
+            .await
+            .is_err(),
+        "the old mirror timeline must no longer authorize this canvas"
+    );
+}
+
+#[tokio::test]
+async fn canvas_retry_rejects_a_changed_mirror_source() {
+    assert!(
+        retry_after_mirror_edit(|channel| channel.mirror_source_channel_id = Some(3))
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn canvas_retry_rejects_a_changed_engine() {
+    assert!(
+        retry_after_mirror_edit(|channel| channel.streaming_engine = StreamingEngine::Legacy)
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn canvas_retry_uses_the_current_channel_for_an_unchanged_timeline() {
+    let session = retry_after_mirror_edit(|channel| channel.name = "Renamed mirror".into())
+        .await
+        .unwrap();
+    assert_eq!(session.channel.name, "Renamed mirror");
+}
+
+#[tokio::test]
+async fn canvas_session_reads_mirror_timeline_without_accepting_source_times() {
+    let (host, instance, mut shifted, _mirror, _root) = mirror_fixture().await;
     let session = host
         .canvas_session(instance, &shifted, &canvas_timing())
         .await
