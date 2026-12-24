@@ -45,6 +45,7 @@ pub struct AddonMediaListMatchReport {
 pub(crate) enum DetailMergeOutcome {
     Applied,
     DeferredForPublication,
+    Requeued,
 }
 
 #[derive(Clone, Copy)]
@@ -743,7 +744,6 @@ impl AddonMediaListSynchronizer {
         let image_urls = encode_image_urls(&item.additional_image_urls)?;
         let now = encode_datetime(Utc::now());
         let mut tx = crate::db::begin_write(&self.pool).await.repository()?;
-        let mut draft_detail = false;
         if let Some((expected_item_id, lease_owner)) = detail_fence {
             if expected_item_id != item_id {
                 return Err(RepositoryError::Conflict(
@@ -773,25 +773,6 @@ impl AddonMediaListSynchronizer {
                     "the detail lease changed before merge".to_owned(),
                 ));
             }
-            let (purpose, context): (i32, Option<String>) = sqlx::query_as(
-                r#"SELECT "OptionPurpose", "OptionContextJson" FROM "AddonMediaListDetailJob"
-                   WHERE "AddonMediaListItemId"=? AND "AddonMediaListId"=?"#,
-            )
-            .bind(item_id)
-            .bind(list_id)
-            .fetch_one(&mut *tx)
-            .await
-            .repository()?;
-            crate::addon_media_list_detail_options::validate(
-                &mut tx,
-                list_id,
-                item_id,
-                purpose,
-                context.as_deref(),
-            )
-            .await?;
-            draft_detail = purpose == 1;
-            review_required |= published && draft_detail;
         }
         // Enqueue pins the draft before staging writes its journal. Check both
         // under the detail write transaction so a provider result cannot
@@ -826,6 +807,40 @@ impl AddonMediaListSynchronizer {
         if publication_active {
             tx.rollback().await.repository()?;
             return Ok(DetailMergeOutcome::DeferredForPublication);
+        }
+        let mut draft_detail = false;
+        if let Some((_, lease_owner)) = detail_fence {
+            let (purpose, context): (i32, Option<String>) = sqlx::query_as(
+                r#"SELECT "OptionPurpose", "OptionContextJson" FROM "AddonMediaListDetailJob"
+                   WHERE "AddonMediaListItemId"=? AND "AddonMediaListId"=?"#,
+            )
+            .bind(item_id)
+            .bind(list_id)
+            .fetch_one(&mut *tx)
+            .await
+            .repository()?;
+            let action = crate::addon_media_list_detail_options::checkpoint_action(
+                &mut tx,
+                list_id,
+                item_id,
+                purpose,
+                context.as_deref(),
+            )
+            .await?;
+            if action == crate::addon_media_list_detail_options::CheckpointAction::Refetch {
+                crate::addon_media_list_import::requeue_changed_detail(
+                    &mut tx,
+                    list_id,
+                    item_id,
+                    lease_owner,
+                    &now,
+                )
+                .await?;
+                tx.commit().await.repository()?;
+                return Ok(DetailMergeOutcome::Requeued);
+            }
+            draft_detail = purpose == 1;
+            review_required |= published && draft_detail;
         }
         if published && !draft_detail && !automatic {
             sqlx::query(

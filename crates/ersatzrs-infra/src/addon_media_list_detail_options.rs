@@ -72,18 +72,63 @@ pub(crate) async fn validate(
     expected: Option<&str>,
 ) -> Result<()> {
     let current = capture(tx, list_id, item_id, purpose).await?;
-    match expected {
-        Some(expected) if expected == current => Ok(()),
-        Some(expected)
-            if decode(expected)?["schema_id"].is_null()
-                && decode(&current)?["schema_id"].is_null() =>
-        {
-            Ok(())
-        }
-        // Preserve legacy no-schema checkpoint replay, never adopt new defaults.
-        None if decode(&current)?["schema_id"].is_null() => Ok(()),
-        _ => Err(changed()),
+    if expected == Some(current.as_str()) || legacy_context(expected, &current)? {
+        return Ok(());
     }
+    Err(changed())
+}
+
+// Preserve legacy no-schema checkpoint replay, never adopt new defaults.
+fn legacy_context(expected: Option<&str>, current: &str) -> Result<bool> {
+    Ok(decode(current)?["schema_id"].is_null()
+        && expected
+            .map(decode)
+            .transpose()?
+            .is_none_or(|old| old["schema_id"].is_null()))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CheckpointAction {
+    Apply,
+    Refetch,
+}
+
+/// A publication may advance between the provider call and checkpoint replay.
+/// Only the revision numbers may change. Keep the distinction between draft
+/// and published inputs, including the schema, source and item overrides.
+pub(crate) async fn checkpoint_action(
+    tx: &mut sqlx::Transaction<'_, Db>,
+    list_id: i64,
+    item_id: i64,
+    purpose: i32,
+    expected: Option<&str>,
+) -> Result<CheckpointAction> {
+    let current = capture(tx, list_id, item_id, purpose).await?;
+    if expected == Some(current.as_str()) || legacy_context(expected, &current)? {
+        return Ok(CheckpointAction::Apply);
+    }
+    let mut current = decode(&current)?;
+    let expected = decode(expected.ok_or_else(changed)?)?;
+    let previous = expected["current_publication"]
+        .as_i64()
+        .ok_or_else(changed)?;
+    let revision = current["current_publication"]
+        .as_i64()
+        .ok_or_else(changed)?;
+    if revision <= previous {
+        return Err(changed());
+    }
+    current["current_publication"] = expected["current_publication"].clone();
+    if current["published_revision"].as_i64() == Some(revision)
+        && expected["published_revision"].as_i64() == Some(previous)
+    {
+        current["published_revision"] = expected["published_revision"].clone();
+    }
+    Ok(if current == expected {
+        CheckpointAction::Apply
+    } else {
+        CheckpointAction::Refetch
+    })
 }
 
 pub(crate) async fn resolve(
