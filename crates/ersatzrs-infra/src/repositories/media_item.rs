@@ -2,11 +2,10 @@ use crate::db::DbRow;
 use crate::repositories::SqlxResultExt as _;
 use async_trait::async_trait;
 use ersatzrs_core::repositories::{MediaItemRepository, Result};
-use ersatzrs_domain::{EntityId, MediaItem};
+use ersatzrs_domain::{EntityId, MediaItem, MediaItemState};
 use sqlx::{Pool, Row};
 
-use super::common::upsert_sql;
-use super::common::{decode_enum_column, encode_enum, not_found};
+use super::common::{decode_enum_column, decode_message, encode_enum, not_found, upsert_sql};
 
 #[derive(Clone)]
 pub struct SqliteMediaItemRepository(pub Pool<crate::db::Db>);
@@ -75,24 +74,95 @@ impl MediaItemRepository for SqliteMediaItemRepository {
     }
 
     async fn delete_admin(&self, ids: &[EntityId]) -> Result<u64> {
-        if ids.is_empty() {
-            return Ok(0);
-        }
-        let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-        let sql = format!(r#"DELETE FROM "MediaItem" WHERE "Id" IN ({placeholders})"#);
-        let mut query = sqlx::query(crate::db::assert_sql_safe(&sql));
-        for id in ids {
-            query = query.bind(*id);
-        }
-        Ok(query.execute(&self.0).await.repository()?.rows_affected())
+        self.delete_media_items(Deletion::Explicit(ids)).await
+    }
+
+    async fn delete_selected_trash_admin(&self, ids: &[EntityId]) -> Result<u64> {
+        self.delete_media_items(Deletion::SelectedTrash(ids)).await
     }
 
     async fn empty_trash_admin(&self) -> Result<u64> {
-        Ok(sqlx::query(r#"DELETE FROM "MediaItem" WHERE "State" = 1"#)
-            .execute(&self.0)
+        self.delete_media_items(Deletion::AllTrash).await
+    }
+}
+
+enum Deletion<'a> {
+    Explicit(&'a [EntityId]),
+    SelectedTrash(&'a [EntityId]),
+    AllTrash,
+}
+
+impl SqliteMediaItemRepository {
+    async fn delete_media_items(&self, deletion: Deletion<'_>) -> Result<u64> {
+        if matches!(
+            deletion,
+            Deletion::Explicit([]) | Deletion::SelectedTrash([])
+        ) {
+            return Ok(0);
+        }
+        let encode_ids = |ids: &[EntityId]| {
+            serde_json::to_string(ids)
+                .map_err(|error| decode_message("media deletion IDs", &error.to_string()))
+        };
+        // Resolve trash membership once under BEGIN IMMEDIATE. A scan may
+        // have recovered an item after selection but cannot change the set
+        // between detaching shared versions and deleting their projections.
+        let mut tx = crate::db::begin_write(&self.0).await.repository()?;
+        let missing = encode_enum(MediaItemState::FileNotFound);
+        let targets: String = match deletion {
+            Deletion::Explicit(ids) => encode_ids(ids)?,
+            Deletion::SelectedTrash(ids) => sqlx::query_scalar(
+                r#"SELECT json_group_array("Id") FROM "MediaItem"
+                   WHERE "State" = ? AND "Id" IN (SELECT "value" FROM json_each(?))"#,
+            )
+            .bind(missing)
+            .bind(encode_ids(ids)?)
+            .fetch_one(&mut *tx)
             .await
-            .repository()?
-            .rows_affected())
+            .repository()?,
+            Deletion::AllTrash => sqlx::query_scalar(
+                r#"SELECT json_group_array("Id") FROM "MediaItem" WHERE "State" = ?"#,
+            )
+            .bind(missing)
+            .fetch_one(&mut *tx)
+            .await
+            .repository()?,
+        };
+        if targets == "[]" {
+            tx.commit().await.repository()?;
+            return Ok(0);
+        }
+
+        // Bind the same ID set for every subtype without a per-ID variable
+        // limit. Explicit removal of a Remote Stream still cascades to its file.
+        for column in [
+            "MovieId",
+            "EpisodeId",
+            "MusicVideoId",
+            "OtherVideoId",
+            "SongId",
+            "ImageId",
+        ] {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                r#"UPDATE "MediaVersion" SET "{column}" = NULL
+                   WHERE "RemoteStreamId" IS NOT NULL
+                     AND "{column}" IN (SELECT "value" FROM json_each(?))"#
+            )))
+            .bind(&targets)
+            .execute(&mut *tx)
+            .await
+            .repository()?;
+        }
+        let deleted = sqlx::query(
+            r#"DELETE FROM "MediaItem" WHERE "Id" IN (SELECT "value" FROM json_each(?))"#,
+        )
+        .bind(&targets)
+        .execute(&mut *tx)
+        .await
+        .repository()?
+        .rows_affected();
+        tx.commit().await.repository()?;
+        Ok(deleted)
     }
 }
 
@@ -107,4 +177,194 @@ fn map_media_item(row: &DbRow) -> Result<MediaItem> {
         sub_kind: row.try_get("SubKind").repository()?,
         parent_media_item_id: row.try_get("ParentMediaItemId").repository()?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::{sqlite::SqlitePoolOptions, Executor as _};
+
+    async fn trash_fixture() -> SqliteMediaItemRepository {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("../../migrations").run(&pool).await.unwrap();
+        pool.execute(
+            r#"PRAGMA foreign_keys = ON;
+               INSERT INTO "MediaSource" ("Id") VALUES (1);
+               INSERT INTO "Library" ("Id", "MediaKind", "MediaSourceId") VALUES (1, 7, 1);
+               INSERT INTO "LibraryPath" ("Id", "LibraryId") VALUES (1, 1);
+               INSERT INTO "MediaItem" ("Id", "LibraryPathId", "State") VALUES
+                   (1, 1, 0), (2, 1, 0), (3, 1, 0), (4, 1, 0),
+                   (11, 1, 1), (12, 1, 1), (13, 1, 0), (14, 1, 1);
+               INSERT INTO "RemoteStream" ("Id") VALUES (1), (2), (3);
+               INSERT INTO "Artist" ("Id") VALUES (4);
+               INSERT INTO "MusicVideo" ("Id", "ArtistId") VALUES (11, 4);
+               INSERT INTO "OtherVideo" ("Id") VALUES (12), (13), (14);
+               INSERT INTO "MediaVersion" ("Id", "RemoteStreamId", "MusicVideoId", "OtherVideoId",
+                   "DateAdded", "DateUpdated", "Duration", "Height", "Width", "VideoScanKind")
+               VALUES
+                   (21, 1, 11, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, '00:02:00', 0, 0, 0),
+                   (22, 2, NULL, 12, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, '00:03:00', 0, 0, 0),
+                   (23, 3, NULL, 13, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, '00:04:00', 0, 0, 0),
+                   (24, NULL, NULL, 14, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, '00:05:00', 0, 0, 0);
+               INSERT INTO "MediaFile" ("MediaVersionId", "Path", "PathHash") VALUES
+                   (21, 'music.yml', 1), (22, 'short.yml', 2),
+                   (23, 'other.yml', 3), (24, 'local.mkv', 4);"#,
+        )
+        .await
+        .unwrap();
+        SqliteMediaItemRepository(pool)
+    }
+
+    async fn playback_links(
+        repo: &SqliteMediaItemRepository,
+    ) -> Vec<(i64, Option<i64>, Option<i64>)> {
+        sqlx::query_as(
+            r#"SELECT "v"."Id", "v"."RemoteStreamId", COALESCE("v"."MusicVideoId", "v"."OtherVideoId")
+               FROM "MediaVersion" AS "v"
+               JOIN "MediaFile" AS "f" ON "f"."MediaVersionId" = "v"."Id"
+               ORDER BY "v"."Id""#,
+        )
+        .fetch_all(&repo.0)
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn selected_trash_rechecks_recovered_sources_and_projections() {
+        let repo = trash_fixture().await;
+        repo.0
+            .execute(r#"UPDATE "MediaItem" SET "State" = 1 WHERE "Id" = 1"#)
+            .await
+            .unwrap();
+        let selection: Vec<i64> =
+            sqlx::query_scalar(r#"SELECT "Id" FROM "MediaItem" WHERE "State" = 1 ORDER BY "Id""#)
+                .fetch_all(&repo.0)
+                .await
+                .unwrap();
+        assert_eq!(selection, [1, 11, 12, 14]);
+
+        // The scanner recovers the owner and its video before confirmation.
+        repo.0
+            .execute(r#"UPDATE "MediaItem" SET "State" = 0 WHERE "Id" IN (1, 11)"#)
+            .await
+            .unwrap();
+        assert_eq!(
+            repo.delete_selected_trash_admin(&selection).await.unwrap(),
+            2
+        );
+        assert_eq!(
+            playback_links(&repo).await,
+            [
+                (21, Some(1), Some(11)),
+                (22, Some(2), None),
+                (23, Some(3), Some(13)),
+            ]
+        );
+        assert_eq!(
+            repo.delete_selected_trash_admin(&selection).await.unwrap(),
+            0
+        );
+    }
+
+    #[tokio::test]
+    async fn empty_trash_does_not_rescan_the_library_for_each_subtype() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+
+        let repo = trash_fixture().await;
+        repo.0
+            .execute(
+                r#"WITH RECURSIVE items(id) AS (
+                       VALUES (100) UNION ALL SELECT id + 1 FROM items WHERE id < 20100
+                   ) INSERT INTO "MediaItem" ("Id", "LibraryPathId", "State")
+                     SELECT id, 1, 0 FROM items"#,
+            )
+            .await
+            .unwrap();
+
+        // Compare SQLite VM work against one scan on the same connection.
+        // This avoids relying on the machine's speed or wall-clock timings.
+        let ticks = Arc::new(AtomicUsize::new(0));
+        let counter = ticks.clone();
+        let mut connection = repo.0.acquire().await.unwrap();
+        connection
+            .lock_handle()
+            .await
+            .unwrap()
+            .set_progress_handler(100, move || {
+                counter.fetch_add(1, Ordering::Relaxed);
+                true
+            });
+        let count: i64 =
+            sqlx::query_scalar(r#"SELECT COUNT(*) FROM "MediaItem" WHERE "State" = 1"#)
+                .fetch_one(&mut *connection)
+                .await
+                .unwrap();
+        assert_eq!(count, 3);
+        let scan = ticks.swap(0, Ordering::Relaxed);
+        drop(connection);
+        assert_eq!(repo.empty_trash_admin().await.unwrap(), 3);
+        let total = ticks.load(Ordering::Relaxed);
+        assert!(
+            total < 2 * scan,
+            "empty trash took {total} ticks, one scan took {scan}"
+        );
+    }
+
+    #[tokio::test]
+    async fn trash_preserves_shared_playback_links_and_removes_local_versions() {
+        let repo = trash_fixture().await;
+        assert_eq!(repo.delete_selected_trash_admin(&[]).await.unwrap(), 0);
+        assert_eq!(
+            repo.delete_selected_trash_admin(&[11, 11, 999])
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            playback_links(&repo).await,
+            [
+                (21, Some(1), None),
+                (22, Some(2), Some(12)),
+                (23, Some(3), Some(13)),
+                (24, None, Some(14)),
+            ]
+        );
+        assert_eq!(repo.empty_trash_admin().await.unwrap(), 2);
+        assert_eq!(
+            playback_links(&repo).await,
+            [
+                (21, Some(1), None),
+                (22, Some(2), None),
+                (23, Some(3), Some(13))
+            ]
+        );
+        assert_eq!(repo.empty_trash_admin().await.unwrap(), 0);
+        // Explicit source removal still cascades even for an active owner.
+        assert_eq!(repo.delete_admin(&[3, 13]).await.unwrap(), 2);
+        assert_eq!(playback_links(&repo).await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn failed_trash_delete_rolls_back_projection_detach() {
+        let repo = trash_fixture().await;
+        let before = playback_links(&repo).await;
+        repo.0
+            .execute(
+                r#"CREATE TRIGGER "RejectDelete" BEFORE DELETE ON "MediaItem"
+               BEGIN SELECT RAISE(ABORT, 'delete blocked'); END;"#,
+            )
+            .await
+            .unwrap();
+        assert!(repo.delete_selected_trash_admin(&[11]).await.is_err());
+        assert_eq!(playback_links(&repo).await, before);
+        assert!(repo.empty_trash_admin().await.is_err());
+        assert_eq!(playback_links(&repo).await, before);
+    }
 }
