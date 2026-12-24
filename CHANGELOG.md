@@ -32,7 +32,9 @@ release section when tagging a release.
   overlays and song backgrounds tied to the old schedule.
 - Add-on lists now hold incoming metadata updates while a saved revision is
   queued for publication. Background updates can no longer invalidate that
-  revision between queueing and publication.
+  revision between queueing and publication. After publication, the detail
+  worker reuses saved results when provider inputs are unchanged and requests
+  fresh details when options change, respecting the provider's waiting period.
 
 ## [1.7.0] - 2026-12-23
 
