@@ -28,6 +28,9 @@ release section when tagging a release.
 - Next channels with graphics now wait briefly for a playout rebuild to finish
   before requesting the next overlay. This avoids switching to fallback video
   when the scheduled programme is still valid.
+- Add-on lists now hold incoming metadata updates while a saved revision is
+  queued for publication. Background updates can no longer invalidate that
+  revision between queueing and publication.
 
 ## [1.7.0] - 2026-12-23
 

@@ -793,11 +793,28 @@ impl AddonMediaListSynchronizer {
             draft_detail = purpose == 1;
             review_required |= published && draft_detail;
         }
-        let publication_checkpoint = sqlx::query_as::<_, (i32, Option<String>)>(
-            r#"SELECT "ReviewState", "PublicationJournalJson"
+        // Enqueue pins the draft before staging writes its journal. Check both
+        // under the detail write transaction so a provider result cannot
+        // invalidate the revision between those two steps.
+        let publication_active: bool = sqlx::query_scalar(
+            r#"SELECT "ReviewState" = ?
+                   OR COALESCE(TRIM("PublicationJournalJson"), '') <> ''
+                   OR EXISTS (
+                       SELECT 1 FROM "AddonMediaListPublicationJob" AS "job"
+                       JOIN "ManagedLibraryOperation" AS "operation"
+                         ON "operation"."Id" = "job"."OperationId"
+                       WHERE "job"."AddonMediaListId" = "AddonMediaList"."Id"
+                         AND "operation"."State" IN (?, ?, ?)
+                   )
                FROM "AddonMediaList"
                WHERE "Id" = ?"#,
         )
+        .bind(encode_enum(
+            ersatzrs_domain::AddonMediaListReviewState::Publishing,
+        ))
+        .bind(encode_enum(ManagedLibraryOperationState::Queued))
+        .bind(encode_enum(ManagedLibraryOperationState::Running))
+        .bind(encode_enum(ManagedLibraryOperationState::WaitingToRetry))
         .bind(list_id)
         .fetch_optional(&mut *tx)
         .await
@@ -806,13 +823,7 @@ impl AddonMediaListSynchronizer {
             kind: "add-on media list",
             id: list_id,
         })?;
-        if publication_checkpoint.0
-            == encode_enum(ersatzrs_domain::AddonMediaListReviewState::Publishing)
-            || publication_checkpoint
-                .1
-                .as_deref()
-                .is_some_and(|journal| !journal.trim().is_empty())
-        {
+        if publication_active {
             tx.rollback().await.repository()?;
             return Ok(DetailMergeOutcome::DeferredForPublication);
         }
@@ -4655,6 +4666,95 @@ mod generated_playlist_refresh_tests {
             .expect("seed generated playlist item");
     }
 
+    fn changed_provider_detail() -> EnumeratedAddonMediaListItem {
+        EnumeratedAddonMediaListItem {
+            availability_reason_code: None,
+            provider_id: "provider-one".to_owned(),
+            rank: 0,
+            display_title: "Changed provider title".to_owned(),
+            title: "Changed provider title".to_owned(),
+            year: Some(2026),
+            season: None,
+            episode: None,
+            kind: AddonMediaListItemKind::RemoteStream,
+            guids: Vec::new(),
+            source_url: Some("https://example.invalid/media/1".to_owned()),
+            availability: AddonMediaListItemAvailability::Available,
+            availability_reason: None,
+            content_kind: ersatzrs_domain::AddonMediaListContentKind::Auto,
+            collection_role: ersatzrs_domain::AddonMediaListItemRole::Auto,
+            duration_seconds: Some(600),
+            liveness: RemoteStreamLiveness::Live,
+            parent_provider_id: None,
+            fragment_start_seconds: None,
+            fragment_end_seconds: None,
+            additional_image_urls: vec!["https://example.invalid/poster.jpg".to_owned()],
+            metadata: ersatzrs_core::repositories::AddonMediaListNfoMetadata {
+                title: "Changed provider title".to_owned(),
+                ..Default::default()
+            },
+        }
+    }
+
+    #[tokio::test]
+    async fn detail_merge_respects_a_queued_revision_before_the_journal_exists() {
+        use ersatzrs_domain::AddonMediaListPublicationEnqueueTrigger;
+
+        let pool = pool().await;
+        seed_generated_list(&pool).await;
+        sqlx::query(
+            r#"UPDATE "AddonMediaList" SET "RefreshPublicationPolicy" = 2,
+               "DraftRevision" = 2, "PublishedRevision" = 1 WHERE "Id" = ?"#,
+        )
+        .bind(LIST_ID)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mut tx = crate::db::begin_write(&pool).await.unwrap();
+        let queued = crate::repositories::managed_library_operation::enqueue_publication_in_tx(
+            &mut tx,
+            LIST_ID,
+            LIBRARY_ID,
+            2,
+            2,
+            AddonMediaListPublicationEnqueueTrigger::AutomaticRefresh,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let sync = AddonMediaListSynchronizer::new(pool.clone());
+        let item = changed_provider_detail();
+        for state in [
+            ManagedLibraryOperationState::Queued,
+            ManagedLibraryOperationState::Running,
+            ManagedLibraryOperationState::WaitingToRetry,
+            ManagedLibraryOperationState::Failed,
+        ] {
+            sqlx::query(r#"UPDATE "ManagedLibraryOperation" SET "State" = ? WHERE "Id" = ?"#)
+                .bind(encode_enum(state))
+                .bind(queued.operation.id)
+                .execute(&pool)
+                .await
+                .unwrap();
+            let result = sync.merge_detail_item(LIST_ID, &item).await.unwrap();
+            let revision: i32 = sqlx::query_scalar(
+                r#"SELECT "DraftRevision" FROM "AddonMediaList" WHERE "Id" = ?"#,
+            )
+            .bind(LIST_ID)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            if state == ManagedLibraryOperationState::Failed {
+                assert_eq!(result, DetailMergeOutcome::Applied);
+                assert_eq!(revision, 3);
+            } else {
+                assert_eq!(result, DetailMergeOutcome::DeferredForPublication);
+                assert_eq!(revision, queued.job.saved_revision);
+            }
+        }
+    }
+
     #[tokio::test]
     async fn detail_merge_defers_after_commit_while_publication_cleanup_is_pending() {
         let pool = pool().await;
@@ -4675,36 +4775,7 @@ mod generated_playlist_refresh_tests {
         .expect("checkpoint committed publication before cleanup");
 
         let outcome = AddonMediaListSynchronizer::new(pool.clone())
-            .merge_detail_item(
-                LIST_ID,
-                &EnumeratedAddonMediaListItem {
-                    availability_reason_code: None,
-                    provider_id: "provider-one".to_owned(),
-                    rank: 0,
-                    display_title: "Changed provider title".to_owned(),
-                    title: "Changed provider title".to_owned(),
-                    year: Some(2026),
-                    season: None,
-                    episode: None,
-                    kind: AddonMediaListItemKind::RemoteStream,
-                    guids: Vec::new(),
-                    source_url: Some("https://example.invalid/media/1".to_owned()),
-                    availability: AddonMediaListItemAvailability::Available,
-                    availability_reason: None,
-                    content_kind: ersatzrs_domain::AddonMediaListContentKind::Auto,
-                    collection_role: ersatzrs_domain::AddonMediaListItemRole::Auto,
-                    duration_seconds: Some(600),
-                    liveness: RemoteStreamLiveness::Live,
-                    parent_provider_id: None,
-                    fragment_start_seconds: None,
-                    fragment_end_seconds: None,
-                    additional_image_urls: vec!["https://example.invalid/poster.jpg".to_owned()],
-                    metadata: ersatzrs_core::repositories::AddonMediaListNfoMetadata {
-                        title: "Changed provider title".to_owned(),
-                        ..Default::default()
-                    },
-                },
-            )
+            .merge_detail_item(LIST_ID, &changed_provider_detail())
             .await
             .expect("defer detail merge during publication cleanup");
 
