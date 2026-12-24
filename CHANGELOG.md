@@ -27,16 +27,23 @@ release section when tagging a release.
   and enables them only when the hardware checks pass.
 - Next channels with graphics now wait briefly for a playout rebuild to finish
   before requesting the next overlay. This avoids switching to fallback video
-  when the scheduled programme is still valid.
+  when the scheduled programme is still valid. If the streaming engine, mirror
+  source or time offset changes during that wait, Next discards requests for
+  overlays and song backgrounds tied to the old schedule.
 - Add-on lists now hold incoming metadata updates while a saved revision is
   queued for publication. Background updates can no longer invalidate that
-  revision between queueing and publication.
+  revision between queueing and publication. After publication, the detail
+  worker reuses saved results when provider inputs are unchanged and requests
+  fresh details when options change, respecting the provider's waiting period.
 - Rescanning a remote stream now restores a missing media version and file
   link when the provider returns the item again. Scheduled programmes keep
-  their original identity. Health flags published streams missing this link.
-- Classic schedules now resume the same shuffled order when extending the
-  guide or restarting. This prevents a film from playing twice in a row or
-  being skipped when a shuffle cycle spans multiple builds.
+  their original identity. Health now lists missing playback links alongside
+  invalid stream definitions and shows up to five affected streams. A saved
+  local replacement only covers a missing link when playback uses it.
+- Classic schedules now resume Shuffle, Shuffle in Order and Multi-Episode
+  Shuffle across restarts and guide extensions without repeating or skipping
+  a film at the join. Inactive alternate schedules share their saved order
+  across programme checkpoints within each day.
 - Emptying the trash or deleting a selected video or other media entry now
   preserves the playback file shared with a Remote Stream that is still in
   the library.

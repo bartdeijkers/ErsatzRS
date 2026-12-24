@@ -208,6 +208,36 @@ fn classic_preserving_refresh_keeps_rolls_and_reconciles_changed_shuffle_members
 }
 
 #[test]
+fn classic_shuffle_in_order_keeps_artist_groups_and_track_choices_on_continue() {
+    let mut original = request(PlayoutMode::One, PlaybackOrder::ShuffleInOrder, false);
+    let media = original
+        .reference_data
+        .media_by_key
+        .values_mut()
+        .next()
+        .unwrap();
+    for (index, item) in media.iter_mut().enumerate() {
+        item.artist_id = Some(item.id % 3);
+        item.preferred_audio_language_code =
+            Some(if index % 2 == 0 { "nld" } else { "eng" }.to_owned());
+    }
+    let full = ClassicSchedulingEngine.schedule(original.clone()).unwrap();
+    let mut first = original.clone();
+    first.finish = first.start + Duration::minutes(45);
+    let partial = ClassicSchedulingEngine.schedule(first).unwrap();
+    let mut next = published_request(&original, &partial);
+    next.mode = PlayoutBuildMode::Continue;
+    next.reference_data.preservation = PlayoutPreservation::EngineDefault;
+    next.start = partial.anchor.as_ref().unwrap().next_start;
+    let resumed = ClassicSchedulingEngine.schedule(next).unwrap();
+    assert_eq!(
+        resumed.added_items,
+        full.added_items[partial.added_items.len()..]
+    );
+    assert_eq!(resumed.anchor, full.anchor);
+}
+
+#[test]
 fn classic_preserving_refresh_matches_uninterrupted_rotation_at_programme_boundaries() {
     for mode in [
         PlayoutMode::One,
@@ -218,6 +248,7 @@ fn classic_preserving_refresh_matches_uninterrupted_rotation_at_programme_bounda
         for order in [
             PlaybackOrder::Chronological,
             PlaybackOrder::Shuffle,
+            PlaybackOrder::ShuffleInOrder,
             PlaybackOrder::Random,
             PlaybackOrder::RandomRotation,
         ] {
