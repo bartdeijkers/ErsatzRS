@@ -31,6 +31,7 @@ use crate::addon_media_list_archive::{
     prepare_import_archive, remove_relative_archive, SealedImportArchive, MAX_IMPORT_ARCHIVE_BYTES,
     MAX_IMPORT_ARCHIVE_ENTRIES,
 };
+use crate::addon_media_list_detail_options::{checkpoint_action, CheckpointAction};
 use crate::addon_media_list_sync::{
     AddonMediaListRemoteSynchronizer, AddonMediaListSynchronizer, DetailMergeOutcome,
 };
@@ -3142,6 +3143,7 @@ impl AddonMediaListImportCoordinator {
                 };
                 self.finish_checkpointed_detail(&job, state).await?;
             }
+            Ok(DetailMergeOutcome::Requeued) => {}
             Ok(DetailMergeOutcome::DeferredForPublication) => {
                 self.defer_checkpointed_detail_for_publication(&job).await?;
             }
@@ -3412,7 +3414,7 @@ impl AddonMediaListImportCoordinator {
         let lease_owner = job.lease_owner.as_deref().ok_or_else(|| {
             RepositoryError::Conflict("the provider detail lease is missing".to_owned())
         })?;
-        crate::addon_media_list_detail_options::validate(
+        let action = checkpoint_action(
             &mut tx,
             job.list_id,
             job.item_id,
@@ -3420,6 +3422,13 @@ impl AddonMediaListImportCoordinator {
             job.option_context.as_deref(),
         )
         .await?;
+        if action == CheckpointAction::Refetch {
+            requeue_changed_detail(&mut tx, job.list_id, job.item_id, lease_owner, &now_text)
+                .await?;
+            update_host_cooldown(&mut tx, &job.provider_host, &now_text, &next, delay).await?;
+            tx.commit().await.repository()?;
+            return Ok(());
+        }
         let updated = sqlx::query(
             r#"UPDATE "AddonMediaListDetailJob"
                SET "State" = ?, "AttemptCount" = ?, "Outcome" = ?,
@@ -3683,6 +3692,42 @@ impl AddonMediaListImportCoordinator {
             diagnostic: job.try_get("Diagnostic").repository()?,
         }))
     }
+}
+
+// Keep the original request, purpose, priority, retry budget and host cooldown.
+// The normal claim path captures the new options before contacting the provider.
+pub(super) async fn requeue_changed_detail(
+    tx: &mut sqlx::Transaction<'_, crate::db::Db>,
+    list_id: EntityId,
+    item_id: EntityId,
+    lease_owner: &str,
+    now: &str,
+) -> Result<()> {
+    let updated = sqlx::query(
+        r#"UPDATE "AddonMediaListDetailJob"
+           SET "State" = ?, "ResultRecordJson" = NULL, "Outcome" = NULL,
+               "AttemptCount" = "AttemptCount" + CASE WHEN "ResultRecordJson" IS NULL THEN 1 ELSE 0 END,
+               "OptionContextJson" = NULL, "Diagnostic" = NULL,
+               "LeaseOwner" = NULL, "LeaseExpiresAt" = NULL, "UpdatedAt" = ?
+           WHERE "AddonMediaListItemId" = ? AND "AddonMediaListId" = ?
+             AND "State" = ? AND "LeaseOwner" = ? AND "LeaseExpiresAt" > ?"#,
+    )
+    .bind(encode_enum(AddonMediaListDetailState::Queued))
+    .bind(now)
+    .bind(item_id)
+    .bind(list_id)
+    .bind(encode_enum(AddonMediaListDetailState::Running))
+    .bind(lease_owner)
+    .bind(now)
+    .execute(&mut **tx)
+    .await
+    .repository()?;
+    if updated.rows_affected() != 1 {
+        return Err(RepositoryError::Conflict(
+            "the detail lease changed before requeue".to_owned(),
+        ));
+    }
+    update_detail_progress(tx, list_id, now).await
 }
 
 async fn update_detail_progress(
@@ -7033,6 +7078,142 @@ mod tests {
                 states,
                 vec![encode_enum(AddonMediaListDetailState::Complete); 2]
             );
+        }
+
+        async fn retain_detail_revision(pool: &DbPool, list_id: i64, revision: i32) {
+            let draft: i32 = sqlx::query_scalar(
+                r#"UPDATE "AddonMediaList" SET "PublishedRevision"=?, "ReviewState"=2
+                   WHERE "Id"=? RETURNING "DraftRevision""#,
+            )
+            .bind(revision)
+            .bind(list_id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            SqliteAddonMediaListRepository(pool.clone())
+                .retain_published_revision(
+                    list_id,
+                    revision,
+                    draft,
+                    Utc::now(),
+                    &[],
+                    &ersatzrs_core::repositories::AddonMediaListRevisionArtifacts::default(),
+                )
+                .await
+                .unwrap();
+        }
+
+        #[tokio::test]
+        async fn deferred_detail_after_publication_reuses_only_unchanged_inputs() {
+            check_detail_publication(false, false).await;
+            check_detail_publication(true, false).await;
+        }
+
+        #[tokio::test]
+        async fn publication_during_provider_call_rechecks_inputs_before_checkpoint() {
+            check_detail_publication(false, true).await;
+            check_detail_publication(true, true).await;
+        }
+
+        async fn check_detail_publication(changed: bool, in_flight: bool) {
+            let (_temporary, pool, coordinator, list_id, item_id) = detail_option_fixture().await;
+            sqlx::query(r#"UPDATE "AddonMediaListItem" SET "Published"=1 WHERE "Id"=?"#)
+                .bind(item_id)
+                .execute(&pool)
+                .await
+                .unwrap();
+            retain_detail_revision(&pool, list_id, 1).await;
+            coordinator
+                .request_item_details(list_id, item_id)
+                .await
+                .unwrap();
+            let job = coordinator.claim_detail_job().await.unwrap().unwrap();
+            // Use a fixed future deadline so a slow machine cannot exhaust the cooldown.
+            sqlx::query(
+                r#"UPDATE "AddonProviderHostCooldown" SET "NextEligibleAt"='2099-01-01T00:00:00Z'"#,
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            let record = item_record("episode:1", 0, "Checkpoint plot");
+            let checkpoint = || {
+                coordinator.checkpoint_detail_result(
+                    &job,
+                    MediaListEnrichOutcomeKind::Complete,
+                    None,
+                    &record,
+                )
+            };
+            if !in_flight {
+                checkpoint().await.unwrap();
+                sqlx::query(r#"UPDATE "AddonMediaList" SET "ReviewState"=3 WHERE "Id"=?"#)
+                    .bind(list_id)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+                assert!(coordinator.apply_one_checkpointed_detail().await.unwrap());
+                assert!(!coordinator.apply_one_checkpointed_detail().await.unwrap());
+            }
+            if changed {
+                sqlx::query(
+                    r#"UPDATE "AddonMediaList" SET "DraftOptionValuesJson"='{"enabled":false}',
+                        "DraftRevision"="DraftRevision"+1 WHERE "Id"=?"#,
+                )
+                .bind(list_id)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+            retain_detail_revision(&pool, list_id, 2).await;
+            if in_flight {
+                checkpoint().await.unwrap();
+            } else {
+                sqlx::query(
+                    r#"UPDATE "AddonMediaListDetailJob" SET "LeaseExpiresAt"=NULL
+                    WHERE "AddonMediaListItemId"=?"#,
+                )
+                .bind(item_id)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+            let restarted = AddonMediaListImportCoordinator::new(pool.clone());
+            assert_eq!(
+                restarted.apply_one_checkpointed_detail().await.unwrap(),
+                !(changed && in_flight)
+            );
+            let (state, plot, result, priority, attempts): (
+                i32,
+                String,
+                Option<String>,
+                bool,
+                i32,
+            ) = sqlx::query_as(
+                r#"SELECT "d"."State", json_extract("i"."ProviderMetadataJson", '$.plot'),
+                        "d"."ResultRecordJson", "d"."ManualPriority", "d"."AttemptCount"
+                        FROM "AddonMediaListDetailJob" AS "d" JOIN "AddonMediaListItem" AS "i"
+                          ON "i"."Id"="d"."AddonMediaListItemId" WHERE "i"."Id"=?"#,
+            )
+            .bind(item_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(attempts, 1);
+            if changed {
+                assert_eq!(state, encode_enum(AddonMediaListDetailState::Queued));
+                assert_eq!(plot, "Overview plot");
+                assert!(result.is_none() && priority);
+                assert!(restarted.claim_detail_job().await.unwrap().is_none());
+                sqlx::query(r#"UPDATE "AddonProviderHostCooldown" SET "NextEligibleAt"='2000-01-01T00:00:00Z'"#)
+                        .execute(&pool).await.unwrap();
+                let fresh = restarted.claim_detail_job().await.unwrap().unwrap();
+                assert_ne!(fresh.option_context, job.option_context);
+                restarted.resolve_detail_options(&fresh).await.unwrap();
+            } else {
+                assert_eq!(state, encode_enum(AddonMediaListDetailState::Complete));
+                assert_eq!(plot, "Checkpoint plot");
+            }
+            assert!(!restarted.apply_one_checkpointed_detail().await.unwrap());
         }
 
         #[tokio::test]
