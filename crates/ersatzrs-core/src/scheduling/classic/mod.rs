@@ -2,6 +2,8 @@ mod clock;
 #[cfg(test)]
 mod duration_tests;
 mod fill_groups;
+mod inactive_shuffle;
+use inactive_shuffle::InactiveShuffle;
 #[cfg(test)]
 mod fixed_start_tests;
 pub(super) mod grouped;
@@ -214,7 +216,8 @@ pub fn audit_classic_refresh_checkpoint(
             "duplicate checkpoint rows exist at the selected seam".to_owned(),
         );
     }
-    let Ok(context) = serde_json::from_str::<ClassicCheckpointContext>(&checkpoint.context) else {
+    let Ok(mut context) = serde_json::from_str::<ClassicCheckpointContext>(&checkpoint.context)
+    else {
         return fail(
             Some(checkpoint.checkpoint_date),
             0,
@@ -236,6 +239,13 @@ pub fn audit_classic_refresh_checkpoint(
             Some(checkpoint.checkpoint_date),
             context.sources.len(),
             "checkpoint date and scheduler continuation time do not match".to_owned(),
+        );
+    }
+    if !context.resolve_inactive(reference_data, playout_id) {
+        return fail(
+            Some(checkpoint.checkpoint_date),
+            context.sources.len(),
+            "inactive shuffle snapshot is missing or inconsistent".to_owned(),
         );
     }
     let source_keys = context.sources.keys().cloned().collect::<BTreeSet<_>>();
@@ -633,6 +643,9 @@ impl PlayoutSchedulingEngine for ClassicSchedulingEngine {
         context.load_rerun_history();
         context.apply_existing_collection_anchors();
         context.restore_checkpoint_sources();
+        context.retained_shuffle_sources.retain(|key, _| {
+            !context.media.contains_key(key) && !context.playlists.contains_key(key)
+        });
         context.schedule();
         if let Some(error) = context.error.take() {
             return Err(error);
@@ -661,6 +674,8 @@ struct ClassicCheckpointContext {
     smart_shuffle: SchedulingSmartShuffleState,
     random_rotation_cycle_predecessors: BTreeMap<String, EntityId>,
     sources: BTreeMap<String, ClassicCheckpointSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    inactive_shuffle: Option<InactiveShuffle>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -673,7 +688,7 @@ struct ClassicCheckpointSource {
     playlist: Option<ClassicPlaylistCheckpoint>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub(super) struct ClassicMediaCheckpoint {
     playback_order: PlaybackOrder,
@@ -683,10 +698,10 @@ pub(super) struct ClassicMediaCheckpoint {
 
 // A later cycle shuffles the previous permutation. Seed and cursor alone
 // cannot reconstruct that order from a freshly loaded collection.
-fn retain_shuffle_order(media: &MediaEnumerator) -> bool {
+fn retain_shuffle_order(order: PlaybackOrder) -> bool {
     matches!(
-        media.playback_order,
-        PlaybackOrder::Shuffle | PlaybackOrder::MultiEpisodeShuffle
+        order,
+        PlaybackOrder::Shuffle | PlaybackOrder::ShuffleInOrder | PlaybackOrder::MultiEpisodeShuffle
     )
 }
 
@@ -800,6 +815,7 @@ struct ClassicContext {
     playlists: BTreeMap<String, PlaylistEnumerator>,
     retained_playlist_sources: BTreeMap<String, ClassicPlaylistCheckpoint>,
     retained_shuffle_sources: BTreeMap<String, ClassicMediaCheckpoint>,
+    inactive_shuffle_at: Option<DateTime<Utc>>,
     media_states: BTreeMap<String, CollectionEnumeratorState>,
     collection_anchors: Vec<PlayoutProgramScheduleAnchor>,
     filler_media: BTreeMap<EntityId, MediaEnumerator>,
@@ -876,12 +892,12 @@ impl ClassicContext {
         let mut playlists = BTreeMap::new();
         let mut media_states = BTreeMap::new();
         let mut random_draw_states = BTreeMap::new();
-        let collection_anchors = retained_collection_anchors(&request);
-        let restored_checkpoint = (request.mode == PlayoutBuildMode::Refresh)
+        let mut collection_anchors = retained_collection_anchors(&request);
+        let mut restored_checkpoint = (request.mode == PlayoutBuildMode::Refresh)
             .then(|| selected_refresh_checkpoint(&request))
             .flatten()
             .map(|(_, context)| context);
-        let anchor_context = match request.mode {
+        let mut anchor_context = match request.mode {
             PlayoutBuildMode::Continue => request
                 .playout
                 .anchor
@@ -910,6 +926,15 @@ impl ClassicContext {
             }
             PlayoutBuildMode::Reset => ClassicAnchorContext::default(),
         };
+        if let Some(InactiveShuffle::Snapshot(sources)) = restored_checkpoint
+            .as_mut()
+            .and_then(|checkpoint| checkpoint.inactive_shuffle.take())
+        {
+            for (key, source) in sources {
+                collection_anchors.push(source.anchor);
+                anchor_context.grouped_sources.insert(key, source.media);
+            }
+        }
         let random_count_state = anchor_context.random_count_state.or_else(|| {
             uses_random_count(&request.reference_data).then(|| seed_to_u64(request.playout.seed))
         });
@@ -1174,6 +1199,7 @@ impl ClassicContext {
             restored_checkpoint,
             generated_dated_anchors: Vec::new(),
             retained_shuffle_sources: anchor_context.grouped_sources,
+            inactive_shuffle_at: None,
             generated_checkpoints: Vec::new(),
             error: None,
             result: SchedulingResult {
@@ -1243,7 +1269,7 @@ impl ClassicContext {
                     }
                 }
                 if self.request.mode == PlayoutBuildMode::Continue
-                    && retain_shuffle_order(enumerator)
+                    && retain_shuffle_order(enumerator.playback_order)
                 {
                     let saved = self.retained_shuffle_sources.get(&key).or_else(|| {
                         if enumerator.groups.is_some() {
@@ -2552,8 +2578,12 @@ impl ClassicContext {
             next_guide_group: self.state.next_guide_group,
             context: (self.request.reference_data.has_active_smart_shuffle()
                 || !self.random_rotation_cycle_predecessors.is_empty()
-                || !self.retained_shuffle_sources.is_empty()
-                || (for_continue && self.media.values().any(retain_shuffle_order))
+                || (for_continue && !self.retained_shuffle_sources.is_empty())
+                || (for_continue
+                    && self
+                        .media
+                        .values()
+                        .any(|m| retain_shuffle_order(m.playback_order)))
                 || !self.playlists.is_empty()
                 || !self.retained_playlist_sources.is_empty()
                 || !self.filler_media.is_empty()
@@ -2565,17 +2595,13 @@ impl ClassicContext {
                         .iter()
                         .map(|(key, playlist)| (key.clone(), playlist_checkpoint(playlist))),
                 );
-                // Dated checkpoints already include every active source. Keep
-                // inactive alternates without cloning the active order per row.
-                let mut grouped_sources = self
-                    .retained_shuffle_sources
-                    .iter()
-                    .filter(|(key, _)| !self.media.contains_key(*key))
-                    .map(|(key, saved)| (key.clone(), saved.clone()))
-                    .collect::<BTreeMap<_, _>>();
+                // Continue remains self-contained. Dated snapshots share inactive
+                // orders separately and already include all active sources.
+                let mut grouped_sources = BTreeMap::new();
                 if for_continue {
+                    grouped_sources.clone_from(&self.retained_shuffle_sources);
                     for (key, media) in &self.media {
-                        if retain_shuffle_order(media) {
+                        if retain_shuffle_order(media.playback_order) {
                             grouped_sources.insert(key.clone(), media_checkpoint(media));
                         }
                     }
@@ -2658,6 +2684,7 @@ impl ClassicContext {
             smart_shuffle: self.persisted_smart_shuffle_state(),
             random_rotation_cycle_predecessors: self.random_rotation_cycle_predecessors.clone(),
             sources: self.checkpoint_sources(),
+            inactive_shuffle: self.inactive_checkpoint(checkpoint_date),
         };
         self.generated_checkpoints.push(PlayoutClassicCheckpoint {
             playout_id: self.request.playout.id,
@@ -3328,11 +3355,18 @@ fn retained_collection_anchors(request: &SchedulingRequest) -> Vec<PlayoutProgra
 // can supply a flat order only at the very same horizon and cursor.
 fn continuation_checkpoint(request: &SchedulingRequest) -> Option<ClassicCheckpointContext> {
     let horizon = request.playout.anchor.as_ref()?.next_start;
-    let mut matching = request
-        .reference_data
+    unique_checkpoint(&request.reference_data, request.playout.id, horizon)
+}
+
+fn unique_checkpoint(
+    data: &SchedulingReferenceData,
+    playout_id: EntityId,
+    horizon: DateTime<Utc>,
+) -> Option<ClassicCheckpointContext> {
+    let mut matching = data
         .existing_classic_checkpoints
         .iter()
-        .filter(|row| row.playout_id == request.playout.id && row.checkpoint_date == horizon);
+        .filter(|row| row.playout_id == playout_id && row.checkpoint_date == horizon);
     let row = matching.next()?;
     if matching.next().is_some() {
         return None;
@@ -3367,6 +3401,11 @@ fn selected_refresh_checkpoint(
                 .then_some((checkpoint.checkpoint_date, context))
         })
         .min_by_key(|(checkpoint_date, _)| *checkpoint_date)
+        .and_then(|(date, mut saved)| {
+            saved
+                .resolve_inactive(&request.reference_data, request.playout.id)
+                .then_some((date, saved))
+        })
 }
 
 fn retained_continue_anchors(request: &SchedulingRequest) -> Vec<PlayoutProgramScheduleAnchor> {

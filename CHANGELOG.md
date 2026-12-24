@@ -40,9 +40,10 @@ release section when tagging a release.
   their original identity. Health now lists missing playback links alongside
   invalid stream definitions and shows up to five affected streams. A saved
   local replacement only covers a missing link when playback uses it.
-- Classic schedules now resume the same shuffled order when extending the
-  guide or restarting. This prevents a film from playing twice in a row or
-  being skipped when a shuffle cycle spans multiple builds.
+- Classic schedules now resume Shuffle, Shuffle in Order and Multi-Episode
+  Shuffle across restarts and guide extensions without repeating or skipping
+  a film at the join. Inactive alternate schedules share their saved order
+  across programme checkpoints within each day.
 
 ## [1.7.0] - 2026-12-23
 

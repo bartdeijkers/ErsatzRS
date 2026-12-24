@@ -194,3 +194,19 @@ If its requested subset is empty, the source can play any current member.
 Only successfully placed first runs add history. Continue and Refresh keep
 it across ordinary guide pruning. Explicit Reset replaces the active
 collections' history atomically with the new timeline.
+
+### 2026-12-24 addendum: shuffled order across guide extensions
+
+Classic reshuffles the preceding cycle. Applying the same seed to repository
+order can therefore repeat or skip an item after a restart. The version 2
+`grouped_sources` map also retains flat Shuffle, Shuffle in Order and
+Multi-Episode Shuffle permutations. Continue can recover a missing flat
+permutation from a unique matching dated checkpoint at the same horizon.
+Other legacy anchors keep their seed and cursor behavior.
+
+An inactive alternate keeps its cursor and permutation together in the first
+dated checkpoint of its run each UTC day. Later checkpoints may point directly
+to that snapshot while the inactive state is unchanged. The day boundary
+matches checkpoint retention. Refresh and Classic Playout State health verify
+the reference within the same playout before using it. Continue retains a
+self-contained horizon so it works without historical rows.

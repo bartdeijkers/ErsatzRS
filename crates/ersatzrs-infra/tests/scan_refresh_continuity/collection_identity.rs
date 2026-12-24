@@ -2,15 +2,22 @@ use super::*;
 
 #[tokio::test]
 async fn classic_flat_shuffle_continues_the_same_cycle_after_sqlite_restart() {
-    assert_flat_shuffle_continuation(false).await;
+    assert_flat_shuffle_continuation("Shuffle", false).await;
 }
 
 #[tokio::test]
 async fn classic_flat_shuffle_upgrades_from_the_matching_horizon_checkpoint() {
-    assert_flat_shuffle_continuation(true).await;
+    assert_flat_shuffle_continuation("Shuffle", true).await;
 }
 
-async fn assert_flat_shuffle_continuation(legacy: bool) {
+#[tokio::test]
+async fn classic_shuffle_in_order_survives_restart_and_upgrade() {
+    for legacy in [false, true] {
+        assert_flat_shuffle_continuation("ShuffleInOrder", legacy).await;
+    }
+}
+
+async fn assert_flat_shuffle_continuation(order: &str, legacy: bool) {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("flat-shuffle.sqlite");
     let pool = open_database(&path, true).await;
@@ -21,12 +28,18 @@ async fn assert_flat_shuffle_continuation(legacy: bool) {
            INSERT INTO "CollectionItem" ("CollectionId", "MediaItemId")
                VALUES (91, 101), (91, 102), (91, 201);
            UPDATE "ProgramScheduleItem" SET "CollectionType"='Collection',
-               "CollectionId"=91, "PlaylistId"=NULL, "PlaybackOrder"='Shuffle',
+               "CollectionId"=91, "PlaylistId"=NULL,
                "PreferredAudioLanguageCode"='nld', "PreferredSubtitleLanguageCode"='eng'
                WHERE "Id"=401;"#,
     )
     .await
     .unwrap();
+
+    sqlx::query(r#"UPDATE "ProgramScheduleItem" SET "PlaybackOrder"=? WHERE "Id"=401"#)
+        .bind(order)
+        .execute(&pool)
+        .await
+        .unwrap();
 
     // Split just after the first film of the second cycle. Reapplying its seed
     // to the repository order would select that film again on the next draw.
@@ -58,6 +71,125 @@ async fn assert_flat_shuffle_continuation(legacy: bool) {
     assert_ne!(resumed[3].0, resumed[4].0, "repeated the film at the join");
     assert_eq!(resumed, uninterrupted);
     pool.close().await;
+}
+
+#[tokio::test]
+async fn classic_inactive_shuffle_is_stored_once_and_resumes_after_refresh() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("alternate.sqlite");
+    let pool = open_database(&path, true).await;
+    seed_acceptance_fixture(&pool).await;
+    pool.execute(r#"INSERT INTO "Collection" ("Id","Name","UseCustomPlaybackOrder") VALUES (91,'Movies',0);
+        INSERT INTO "CollectionItem" ("CollectionId","MediaItemId") VALUES (91,101),(91,102),(91,201);
+        UPDATE "ProgramScheduleItem" SET "CollectionType"='Collection',"CollectionId"=91,
+            "PlaylistId"=NULL,"PlaybackOrder"='Shuffle' WHERE "Id"=401;
+        INSERT INTO "ProgramScheduleAlternate" ("PlayoutId","ProgramScheduleId","Index","DaysOfWeek",
+            "LimitToDateRange","StartMonth","StartDay","EndMonth","EndDay")
+            VALUES (901,302,0,'["Thursday"]',0,1,1,12,31);"#).await.unwrap();
+    let start = common::fixed_time() + Duration::hours(13) + Duration::minutes(20);
+    let midnight = start + Duration::minutes(40);
+    let end = midnight + Duration::hours(1);
+    let oracle = build_filler_window(
+        &pool,
+        PlayoutBuildMode::Reset,
+        start,
+        midnight + Duration::minutes(30),
+        false,
+    )
+    .await;
+    build_filler_window(&pool, PlayoutBuildMode::Reset, start, midnight, true).await;
+    let split = midnight + Duration::minutes(30);
+    build_filler_window(&pool, PlayoutBuildMode::Continue, midnight, split, true).await;
+    build_filler_window(&pool, PlayoutBuildMode::Continue, split, end, true).await;
+    let contexts: Vec<String> = sqlx::query_scalar(
+        r#"SELECT "Context" FROM "PlayoutClassicCheckpoint" WHERE "PlayoutId"=901 ORDER BY "CheckpointDate""#
+    ).fetch_all(&pool).await.unwrap();
+    assert_eq!(contexts.len(), 7);
+    // The alternate only contains movie 201. Movie 101 belongs exclusively to
+    // the inactive shuffle. Its full identity must occur in just one snapshot.
+    assert_eq!(
+        contexts
+            .iter()
+            .filter(|row| row.replace('\\', "").contains(r#""MediaItemId":101"#))
+            .count(),
+        1
+    );
+    pool.close().await;
+    let pool = open_database(&path, false).await;
+    refresh_inside_alternate(&pool, midnight, end).await;
+    pool.execute(r#"DELETE FROM "ProgramScheduleAlternate" WHERE "PlayoutId"=901"#)
+        .await
+        .unwrap();
+    let resumed = build_filler_window(
+        &pool,
+        PlayoutBuildMode::Continue,
+        end,
+        end + Duration::minutes(30),
+        true,
+    )
+    .await;
+    let ids = |items: &[ersatzrs_domain::PlayoutItem]| {
+        items
+            .iter()
+            .map(|item| item.media_item_id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&resumed.added_items), ids(&oracle.added_items[4..]));
+    pool.close().await;
+}
+
+async fn refresh_inside_alternate(
+    pool: &SqlitePool,
+    midnight: DateTime<Utc>,
+    finish: DateTime<Utc>,
+) {
+    use ersatzrs_core::scheduling::{audit_classic_refresh_checkpoint, PlayoutPreservation};
+
+    let start = midnight + Duration::minutes(15);
+    let repositories = make_repositories(pool.clone());
+    let playout = repositories
+        .playout
+        .get_with_anchor(RELATED_PLAYOUT_ID)
+        .await
+        .unwrap();
+    let mut reference_data = repositories
+        .scheduling
+        .classic_reference_data(RELATED_PLAYOUT_ID, start, Duration::zero())
+        .await
+        .unwrap();
+    reference_data.preservation = PlayoutPreservation::KeepCurrent;
+    let request = SchedulingRequest {
+        playout: playout.clone(),
+        start,
+        finish,
+        mode: PlayoutBuildMode::Refresh,
+        reference_data,
+    };
+    let mut broken = request.clone();
+    broken
+        .reference_data
+        .existing_classic_checkpoints
+        .retain(|c| c.checkpoint_date != midnight);
+    let audit = audit_classic_refresh_checkpoint(&broken.reference_data, RELATED_PLAYOUT_ID, start);
+    assert!(
+        audit
+            .diagnostic
+            .as_deref()
+            .is_some_and(|s| s.contains("inactive shuffle")),
+        "{audit:?}"
+    );
+    assert!(PlayoutBuilder::default().build(broken).is_err());
+
+    let result = PlayoutBuilder::default().build(request).unwrap();
+    assert_eq!(
+        result.retain_through,
+        Some(midnight + Duration::minutes(20))
+    );
+    repositories
+        .playout
+        .apply_build_result(&result, &playout, Duration::zero())
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
