@@ -13,6 +13,13 @@ release section when tagging a release.
 
 ## [Unreleased]
 
+### Changed
+
+- Self-hosted release CI can automatically reuse verified builds and full-scope
+  checks from the merged PR. A skipped Teletext matrix now leaves Level 1.5
+  pending while other eligible results remain reusable. CI builds from scratch
+  when it cannot verify the required artifacts during selection.
+
 ## [1.7.0] - 2026-12-23
 
 ### Added

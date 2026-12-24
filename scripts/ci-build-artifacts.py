@@ -307,20 +307,17 @@ def resume_artifacts_guard(log, references, execution_sha):
             raise ValueError("completed CI check artifact provenance differs")
 
 
-def resume_published_artifacts_guard(run, producer, log, references, source_sha=None):
+def resume_publications(run, producer, log, source_sha):
     """Bind ordinary self-hosted output to its successful publication steps."""
-    source_sha = source_sha or run['head_sha']
+    publications = {}
     repository_id = run.get('repository', {}).get('id')
     attempt = run.get('run_attempt')
     if (type(repository_id) is not int or repository_id <= 0
             or type(attempt) is not int or attempt <= 0
             or not {'self-hosted', 'Linux', 'X64'} <= set(producer.get('labels', []))):
         raise ValueError('completed CI check needs a self-hosted artifact publisher')
-    plain = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', log)
-    plain = re.sub(r'^\ufeff?\d{4}-\d\d-\d\dT\S+ ', '', plain, flags=re.M)
-    groups = re.split(r'^##\[group\]Run ', plain, flags=re.M)
+    groups = re.split(r'^##\[group\]Run ', resume_log_text(log), flags=re.M)
     for kind, label in (('rust', 'Rust'), ('web', 'web')):
-        reference = reuse_reference(references, kind)
         step = [row for row in producer.get('steps', [])
                 if row.get('name') == f'Publish local {label} artifact']
         key = f"{repository_id}-{source_sha}-{run['id']}-{attempt}-{kind}"
@@ -329,9 +326,17 @@ def resume_published_artifacts_guard(run, producer, log, references, source_sha=
         publish = [group for group in groups if group.startswith(prefix)]
         if (len(step) != 1 or step[0].get('status') != 'completed'
                 or step[0].get('conclusion') != 'success' or len(publish) != 1
-                or reference['source_sha'] != source_sha or reference['cache_key'] != key
                 or re.findall(r'^  CI_ARTIFACT_KEY: (\S+)$', publish[0], re.M) != [key]
-                or re.findall(r'^digest=([0-9a-f]{64})$', publish[0], re.M) != [reference['sha256']]):
+                or len(digests := re.findall(r'^digest=([0-9a-f]{64})$', publish[0], re.M)) != 1):
+            raise ValueError('completed CI check artifact publisher provenance differs')
+        publications[kind] = dict(source_sha=source_sha, cache_key=key, sha256=digests[0])
+    return publications
+
+
+def resume_published_artifacts_guard(run, producer, log, references, source_sha=None):
+    for kind, published in resume_publications(run, producer, log, source_sha or run['head_sha']).items():
+        reference = reuse_reference(references, kind)
+        if any(reference[key] != value for key, value in published.items()):
             raise ValueError('completed CI check artifact publisher provenance differs')
 
 
@@ -465,6 +470,13 @@ def resume_plan(run, jobs, repository, sha, old_workflow, new_workflow,
                     if name in by_name and by_name[name].get("conclusion") == "skipped")
     producers = set(by_name) & {'Build CI artifacts', 'Verify reused CI artifacts'}
     if pr:
+        # GitHub keeps the literal matrix expression when the entire PR job
+        # was skipped. It is an inventory entry, never evidence for Level 1.5.
+        placeholder = "Teletext ${{ matrix.level }}"
+        if (placeholder in by_name and by_name[placeholder].get("conclusion") == "skipped"
+                and by_name[placeholder].get("run_attempt") == run.get("run_attempt")
+                and "Teletext 1.5" not in by_name):
+            required.add(placeholder)
         inventory_ok = (producers == {"Build CI artifacts"}
                         and {"Preflight", "CI ok"} <= set(by_name)
                         and set(by_name) <= required | producers | {"Playwright E2E (smoke, chromium)"}
@@ -638,6 +650,93 @@ def resume_checks(run, jobs, repository, sha, references, producer_log, browser_
                        source(sha, "scripts/ci-build-artifacts.py"), changes,
                        references, producer_log, browser_logs, pr_source=pr_source, job_logs=job_logs,
                        browser_specs=resume_browser_inventory() if pr_source else None)
+
+
+def resume_api(repository, path, *, log=False):
+    command = ["gh", "api", f"repos/{repository}/actions/{path}"]
+    if log and "--allow-escape-sequences" in subprocess.check_output(["gh", "api", "--help"], text=True):
+        command.append("--allow-escape-sequences")
+    output = subprocess.check_output(command, text=True)
+    return output if log else json.loads(output)
+
+
+def resume_release_references(run, producer, log):
+    """Use the actual PR merge from both publication steps, never the PR head."""
+    keys = resume_job_env_values(resume_log_text(log), "CI_ARTIFACT_KEY")
+    sources = {match[1] for key in keys if (match := re.fullmatch(
+        r"[0-9]+-([0-9a-f]{40})-[0-9]+-[0-9]+-(?:rust|web)", key))}
+    if len(sources) != 1:
+        raise ValueError("ambiguous PR artifact source")
+    publications = resume_publications(run, producer, log, sources.pop())
+    compiler = subprocess.check_output(["rustc", "--version"], text=True,
+                                       env=dict(os.environ, RUSTUP_AUTO_INSTALL="0")).strip()
+    # Admit only the self-hosted build profile. Restore compares every field
+    # against the immutable build.json before using any executable.
+    flags = dict(RUSTFLAGS="", CARGO_PROFILE_TEST_DEBUG="0",
+                 LEPTOS_OUTPUT_NAME="ersatzrs-web", LEPTOS_HASH_FILES="false")
+    return json.dumps({kind: dict(row, toolchain=compiler, build_flags=flags)
+                       for kind, row in publications.items()}, separators=(",", ":"))
+
+
+def resume_run_evidence(repository, sha, run, references=None):
+    """Share the exact same proof checks between explicit and automatic reuse."""
+    jobs = resume_api(repository, f"runs/{run['id']}/jobs?per_page=100&filter=latest")
+    producer, = [row for row in jobs["jobs"]
+                 if row["name"] in ("Build CI artifacts", "Verify reused CI artifacts")]
+    producer_log = resume_api(repository, f"jobs/{producer['id']}/logs", log=True)
+    if references is None:
+        references = resume_release_references(run, producer, producer_log)
+    browser_logs, job_logs = {}, {}
+    is_pr = run["event"] == "pull_request"
+    for row in jobs["jobs"]:
+        name = row["name"]
+        if is_pr:
+            if row["conclusion"] != "success" or (name not in ("Test", "Next engine")
+                                                  and not name.startswith("Playwright E2E (")):
+                continue
+        elif name not in ("Playwright E2E (general, chromium)", "Playwright E2E (general, firefox)"):
+            continue
+        with suppress(subprocess.CalledProcessError):
+            logs = job_logs if is_pr else browser_logs
+            logs[name] = resume_api(repository, f"jobs/{row['id']}/logs", log=True)
+    proof = resume_checks(run, jobs, repository, sha, references, producer_log, browser_logs,
+                          job_logs=job_logs)
+    return proof, references
+
+
+def resume_release(repository, sha, cache):
+    """Choose a verified same-tree PR before scheduling any release CI skips."""
+    unavailable = (OSError, ValueError, KeyError, TypeError, tarfile.TarError, EOFError,
+                   subprocess.CalledProcessError)
+    parents = subprocess.check_output(["git", "show", "-s", "--format=%P", sha], text=True).split()
+    if len(parents) != 2:
+        return None
+    head = parents[1]
+    try:
+        runs = resume_api(repository, "workflows/ci.yml/runs?event=pull_request&status=success"
+                          f"&head_sha={head}&per_page=100")["workflow_runs"]
+    except unavailable:
+        print("PR lookup unavailable. Using a fresh release CI build.", file=sys.stderr)
+        return None
+    for run in runs:
+        if (run.get("event") != "pull_request" or run.get("head_sha") != head
+                or (run.get("head_repository") or {}).get("full_name") != repository
+                or run.get("status") != "completed" or run.get("conclusion") != "success"
+                or run.get("path") != ".github/workflows/ci.yml"):
+            continue
+        try:
+            proof, references = resume_run_evidence(repository, sha, run)
+            # Verify both products before emitting even one skip. After this
+            # decision the provider and every consumer still fail closed.
+            with tempfile.TemporaryDirectory(prefix="ci-release-") as directory:
+                for kind in ("web", "rust"):
+                    reference = reuse_reference(references, kind)
+                    reuse_local(Path(directory) / f"{kind}.tar.gz", sha, kind, reference,
+                                cache, full_workspace=(kind == "rust"))
+            return proof, references
+        except unavailable as error:
+            print(f"PR run {run['id']} cannot supply release CI evidence: {error}", file=sys.stderr)
+    return None
 
 
 def workspace_test_targets(metadata):
@@ -885,6 +984,10 @@ def fetch_local(archive: Path, expected_digest: str, key: str, cache: Path) -> b
                 temporary.unlink()
 
 
+def local_cache():
+    return Path(os.environ.get("CI_LOCAL_ARTIFACT_CACHE") or Path.home() / ".cache/ersatzrs/ci-artifacts")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("pack", "restore", "verify", "publish-local", "fetch-local", "reuse"))
@@ -926,8 +1029,7 @@ def main():
     reference = reuse_reference(reuse, args.kind) if reuse else None
     if reference and args.mode in ("pack", "publish-local"):
         parser.error("reuse cannot build or publish a replacement artifact")
-    cache = Path(os.environ.get("CI_LOCAL_ARTIFACT_CACHE", "")) if os.environ.get(
-        "CI_LOCAL_ARTIFACT_CACHE") else Path.home() / ".cache/ersatzrs/ci-artifacts"
+    cache = local_cache()
     if args.mode == "reuse":
         if reference is None:
             parser.error("reuse requires explicit CI_REUSE_ARTIFACTS references")

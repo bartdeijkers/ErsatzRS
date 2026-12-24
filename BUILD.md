@@ -551,9 +551,31 @@ For a reuse run, count successful checks recorded in the full gate's
 provenance must identify the release SHA and cover any required check counted
 from the earlier run.
 If a previous full run already passed for the exact release SHA, use that
-run as the evidence. If only the artifacts are available from earlier CI, pass
-both immutable Rust and web references to a [full reuse run](#reuse-verified-artifacts-for-ci-recovery)
-on a branch at the release SHA:
+run as the evidence. Otherwise, set `candidate_branch` to the branch at the
+release commit and select automatic release verification on the self-hosted
+runner.
+
+```bash
+gh workflow run ci.yml --ref "$candidate_branch" -f runner=self-hosted -f release_candidate=true
+```
+
+For a two-parent merge, Preflight looks for successful same-repository PR runs
+of `ci.yml` at the second parent. It recovers the tested merge SHA, local
+cache keys and SHA-256 values from the original publication steps. Both the
+Rust archive (full workspace and smoke server) and the matching web bundle
+must verify on the runner. Only proven full-scope jobs from the same tree and
+attempt can be credited. For example, Chromium smoke coverage and a skipped
+Teletext matrix leave all four browser combinations and Teletext 1.5 pending.
+
+If no eligible pair is available, the same dispatch builds fresh artifacts and
+runs the full gate. After selection, a missing or changed archive fails the
+run. Keep the cache available until all consumers finish. Omit
+`release_candidate` for a fresh run or for explicit recovery. Release
+selection cannot be combined with a target reset, a focused run, Next
+candidate qualification or manual recovery inputs.
+
+For [explicit recovery](#reuse-verified-artifacts-for-ci-recovery), pass the
+immutable references and the completed run ID on a branch at the release SHA.
 
 ```bash
 gh workflow run ci.yml --ref "$candidate_branch" -f runner=self-hosted \

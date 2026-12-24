@@ -91,9 +91,11 @@ Update `CHANGELOG.md` and any release notes in the same commit if the release
 requires them.
 
 Push that commit and satisfy the mandatory
-[release-candidate CI gate](../../BUILD.md#release-candidate-ci-gate). Do not
-create the tag until the exact candidate SHA has a completed, successful CI
-run.
+[release-candidate CI gate](../../BUILD.md#release-candidate-ci-gate).
+If the exact SHA still needs full CI, select `release_candidate=true` in the
+self-hosted `ci.yml` dispatch. It automatically checks for reusable PR builds
+and successful checks. Verify the resulting full gate against the exact
+candidate SHA before tagging.
 
 ## Push the release tag
 
