@@ -63,7 +63,11 @@ async function saveUi(
   await form.locator('button[type="submit"]').click();
   expect((await saved).status()).toBe(303);
   await navigated;
-  await page.waitForLoadState('domcontentloaded');
+  // The redirected settings page can load a new font subset for the selected
+  // language. Navigating away mid-download produces a Firefox console error.
+  await page.waitForLoadState('load');
+  // Poll synchronously in the page so this also works with JavaScript disabled.
+  await expect.poll(() => page.evaluate(() => document.fonts.status)).toBe('loaded');
   if (javaScriptEnabled) await hydrated(page);
   await expect.poll(() => setting(database, 'pages.language')).toBe(language);
   await expect.poll(() => setting(database, 'pages.is_dark_mode')).toBe(dark ? 'True' : 'False');
