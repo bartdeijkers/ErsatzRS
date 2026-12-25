@@ -180,8 +180,9 @@ TS handoff, use only a supported provider with two bounded items. ADR 0092
 withdraws the original service. See mpeg-ts-channel-streaming for the gap.
 
 The Classic scheduling, initial schema and IPTV pool issues from the
-2026-12-21 review are closed. Scanner persistence remains a separate
-feature gap. Use progress gaps for individual items.
+2026-12-21 review are closed. The standalone scanner now delegates provider
+scans to infrastructure. Local and Remote Stream playlist writes remain in
+the scanner library. See the scanner parity record for the remaining work.
 '''
 
 # Preserved historical handoffs; excluded from progress next.

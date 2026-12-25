@@ -76,7 +76,11 @@ Rules:
   [docs/reference/web-crate-structure.md](docs/reference/web-crate-structure.md):
   `host` for runtime, `transport` for IPTV/HDHomeRun-style protocols, `api` for
   plain axum admin APIs, and `admin` for the Leptos UI.
-- `ersatzrs-scanner` owns scanner CLI concerns.
+- `ersatzrs-scanner` owns scanner CLI concerns. Its entry point wires up
+  repositories and delegates provider library scans to the same managed
+  infrastructure adapters as the web host. Architecture lint checks for direct
+  SQL and database row decoding in production code in `main.rs`. Local and
+  playlist persistence remain tracked in the scanner parity record.
 - `ersatzrs-core` owns the storage-neutral playout scheduling traits,
   policies, engines (Block, Classic, Scripted, YAML, External JSON) and their
   dispatch in `playout_builder.rs` (ADR 0051).

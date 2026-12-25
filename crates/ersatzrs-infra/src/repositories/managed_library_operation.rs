@@ -2949,11 +2949,12 @@ pub async fn claim_is_current(
     let count = sqlx::query_scalar::<_, i64>(
         r#"SELECT COUNT(*) FROM "ManagedLibraryLease"
            WHERE "OperationId" = ? AND "OwnerToken" = ? AND "LeaseOwner" = ?
-             AND "LeaseExpiresAt" > ?"#,
+             AND "LibraryId" = ? AND "LeaseExpiresAt" > ?"#,
     )
     .bind(lease_operation_id)
     .bind(&claim.operation.owner_token)
     .bind(&claim.lease_owner)
+    .bind(claim.operation.library_id)
     .bind(now)
     .fetch_one(&mut **tx)
     .await

@@ -1064,7 +1064,7 @@ async fn export(root: &Path) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires exact published Next036 and FFmpeg v2.0.6; isolated scan/schedule/decoded HLS handoff"]
+#[ignore = "requires the repository-pinned Next worker and published FFmpeg 9; isolated scan/schedule/decoded HLS handoff"]
 async fn local_scanned_content_duration_bounds_native_and_next_handoff() {
     let _ = tracing_subscriber::fmt()
         .with_test_writer()
@@ -1072,7 +1072,19 @@ async fn local_scanned_content_duration_bounds_native_and_next_handoff() {
         .try_init();
     let tools = Tools::load();
     let root = tempfile::tempdir().unwrap();
-    let pool = test_db().await;
+    // Native shutdown can retire the only connection. Keep the scanned
+    // schedule available when Next opens its connection for the second build.
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(root.path().join("handoff.db"))
+                .create_if_missing(true)
+                .foreign_keys(true),
+        )
+        .await
+        .unwrap();
+    sqlx::migrate!("../../migrations").run(&pool).await.unwrap();
     // Keep the composed native/Next proof off the caller's polling stack.
     let proof = Box::pin(
         AssertUnwindSafe(async {
@@ -1105,7 +1117,7 @@ async fn local_scanned_content_duration_bounds_native_and_next_handoff() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires published FFmpeg v2.0.6; genuine scanned video-only native HLS/silent-audio handoff"]
+#[ignore = "requires published FFmpeg 9; genuine scanned video-only native HLS/silent-audio handoff"]
 async fn native_video_only_scanned_duration_synthesizes_silent_audio_and_handoff() {
     let _ = tracing_subscriber::fmt()
         .with_test_writer()

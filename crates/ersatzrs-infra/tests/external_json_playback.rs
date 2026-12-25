@@ -293,6 +293,21 @@ async fn external_json_plex_preconditions_have_distinct_redacted_errors() {
         resolve(&pool, occurrence()).await.err().unwrap(),
         ExternalPlaybackError::MissingToken
     );
+    // A legacy token cannot identify the intended server in a multi-server
+    // setup. Report the missing credential without attempting a remote fetch.
+    pool.execute(
+        r#"INSERT INTO "MediaSource" ("Id") VALUES (11);
+           INSERT INTO "PlexMediaSource" ("Id", "ServerName", "ClientIdentifier")
+               VALUES (11, 'Second Plex', 'second-plex');
+           INSERT INTO "ConfigElement" ("Key", "Value")
+               VALUES ('plex.current_server_auth_token', 'synthetic-global');"#,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        resolve(&pool, occurrence()).await.err().unwrap(),
+        ExternalPlaybackError::MissingToken
+    );
     synthetic_token(&pool).await;
     for key in [
         "https://example.invalid/library/parts/1",

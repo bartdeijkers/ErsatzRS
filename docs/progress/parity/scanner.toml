@@ -2,7 +2,7 @@ feature    = 'Scanner'
 etv_source = '`$ERSATZTV_SRC/ErsatzTV.Scanner/`'
 rs_target  = '`crates/ersatzrs-scanner`'
 status     = 'In progress'
-adr        = ['0057', '0060', '0062', '0108', '0137']
+adr        = ['0057', '0060', '0062', '0080', '0108', '0137']
 
 summary    = '''
 Rows290 and295 accept DateAdded backfill and stable Jellyfin track IDs with
@@ -42,17 +42,11 @@ data drops `FileNotFound`/`Unavailable` items when `playout.skip_missing_items`
 is enabled, mirroring `PlayoutBuilder`'s `PlayoutSkipMissingItems` gate
 (default off; `RemoteOnly` stays eligible).
 
-The 2026-06-19 hardening slice closed the remaining scanner debts. Music-video
-NFO parsing now mirrors ErsatzTV's fragment-level `XmlReader` behavior by
-extracting the first `<musicvideo>` element from real-world fragment streams
-before deserialization, while truly invalid NFO still falls back to filename
-metadata. Local scanner writes now retry SQLite `BUSY`/`LOCKED` failures with
-bounded backoff, preserving real errors while letting concurrent web/scanner
-writers serialize instead of aborting immediately. The media-server
-`Unavailable` branch is regression-covered for providers that do not support
-remote streaming; the pinned ErsatzTV baseline confirms every concrete
-Plex/Jellyfin/Emby scanner currently overrides `ServerSupportsRemoteStreaming`
-to `true`, so no additional provider path is missing at the baseline.
+Since 2026-06-19, music video NFO parsing reads the first <musicvideo>
+fragment as in ErsatzTV and falls back to filenames for invalid input.
+Local writes retry SQLite BUSY/LOCKED with bounded backoff. All three
+providers support remote streaming at the pinned baseline. Tests also
+cover Unavailable for providers without remote streaming.
 
 Remote Stream scanning parses the complete upstream YAML contract, persists
 both source forms and metadata, probes URL or script output, writes playback
@@ -64,8 +58,8 @@ ADR 0062 adds uniform local facets, complete Other Video NFO persistence,
 song/image sidecars, FFprobe tag aliases, and Plex Other Video scanning with
 ETags, reconciliation, remote playback, people, GUIDs, artwork, and streams.
 
-Reopened 2026-09-02: scan persistence still crosses the documented
-infrastructure boundary.
+Standalone provider scans use the web host's managed adapters. Local and
+playlist persistence remains open since 2026-09-02.
 
 Jellyfin and Emby library pages accept numeric or quoted record counts and
 production years in PascalCase and camelCase web responses (row 301).
@@ -75,5 +69,33 @@ production years in PascalCase and camelCase web responses (row 301).
 id          = 'scanner-owns-persistence-implementation'
 description = 'P2: Move local and playlist scan persistence behind infrastructure-owned repository ports so `ersatzrs-scanner` owns scan discovery and execution rather than SQL, transactions, database rows, and schema knowledge.'
 discovered  = '2026-09-02'
-evidence    = '`crates/ersatzrs-scanner/src/lib.rs`, `library_folder.rs`, `local_television.rs`, `remote_stream_playlist.rs`, and the production CLI path import SQLx and infrastructure database types and execute production reads and writes. Closure requires storage-neutral scanner inputs/outcomes, infrastructure repository implementations for scan persistence and transaction boundaries, preserved retry/atomicity semantics, and focused local, provider, Remote Stream playlist, SQLite, and MySQL regressions; alternatively, an explicit ADR must redefine and enforce the scanner as an infrastructure adapter.'
+evidence    = '''
+Provider CLI source map (2026-12-25). ErsatzTV.Scanner/Worker.cs delegates
+to Application/{Plex,Jellyfin,Emby}/Commands/Synchronize*LibraryByIdHandler.cs.
+These handlers resolve the library and credentials and dispatch by media kind
+with the deep scan option. The Rust CLI in ersatzrs-scanner/src/main.rs uses
+the corresponding ersatzrs-infra provider sync_library_by_id_with_managed_claim
+entry points for connection lookup, library writes and scripted refresh work.
+The CLI has no admin UI. Local probe configuration uses ConfigRepository.
+
+On Linux x64, 304 focused scanner and infrastructure tests passed. Review
+also verified server-specific credentials, single-server fallback, rejection
+of empty results after lease loss and rollback if the lease expires while
+publishing the scripted revision. The CLI suite now covers 13 cases.
+All 31 architecture tests and 28 opt-in scanner cases passed, including
+HDR and subtitle repairs, Teletext and decoded handoff with FFmpeg 9.1 and
+Next 0.2.12. All eight local Teletext tests passed again after lease changes. The two data repair tests
+defer only the migration being verified on an otherwise current schema.
+
+The CLI composes adapters with the database pool. Its production entry point
+no longer issues queries or decodes rows. The remaining SQL and transaction
+ownership is in the scanner library, including lib.rs, library_folder.rs,
+local_television.rs, local_date_added.rs, local_scan_claim.rs, local_teletext.rs
+and remote_stream_playlist.rs. Move these operations behind infrastructure
+repositories with storage-neutral inputs and outcomes. Preserve scan lease
+checks, atomicity and SQLite busy retries. Verify local, provider and Remote
+Stream playlist regressions on SQLite, the sole backend under ADR 0080.
+The recorded alternative requires an explicit ADR defining and enforcing
+the scanner as an infrastructure adapter.
+'''
 resolved    = false

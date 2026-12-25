@@ -185,7 +185,9 @@ async fn local_movie_scan_enriches_sidecars_artwork_and_is_idempotent() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(artwork_only.get::<i32, _>("MetadataKind"), 0);
+    // Every Sunflower fixture carries an embedded Animation genre.
+    // Artwork and malformed NFO must not override that metadata source.
+    assert_eq!(artwork_only.get::<i32, _>("MetadataKind"), 3);
     assert_eq!(
         count_for_metadata(&pool, "Artwork", artwork_only_id).await,
         2
@@ -198,7 +200,16 @@ async fn local_movie_scan_enriches_sidecars_artwork_and_is_idempotent() {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(malformed.get::<i32, _>("MetadataKind"), 0);
+    assert_eq!(malformed.get::<i32, _>("MetadataKind"), 3);
+    for id in [artwork_only_id, malformed_id] {
+        let genres: Vec<String> =
+            sqlx::query_scalar(r#"SELECT "Name" FROM "Genre" WHERE "MovieMetadataId" = ?"#)
+                .bind(id)
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(genres, ["Animation"]);
+    }
     assert!(malformed.get::<Option<String>, _>("Plot").is_none());
     assert_eq!(count(&pool, "MovieMetadata").await, 3);
 }

@@ -1,35 +1,20 @@
 use anyhow::Context;
 use clap::{Parser, ValueEnum};
 use ersatzrs_core::repositories::{
-    EmbyConnectionConfig, JellyfinConnectionConfig, ManagedLibraryOperationRepository,
+    ConfigRepository, ManagedLibraryOperationClaim, ManagedLibraryOperationRepository,
     ManagedLibraryScanSpec,
 };
 use ersatzrs_domain::{ManagedLibraryOperationKind, ManagedLibraryOperationState, MediaSourceKind};
 use ersatzrs_infra::db;
 use ersatzrs_infra::db::DbPool;
-use ersatzrs_infra::emby::{sync_emby_movie_library, sync_emby_show_library, EmbyService};
 use ersatzrs_infra::ffprobe::LocalProbeCleanupScope;
-use ersatzrs_infra::jellyfin::{
-    sync_jellyfin_movie_library, sync_jellyfin_show_library, JellyfinService,
+use ersatzrs_infra::repositories::{
+    SqliteConfigRepository, SqliteManagedLibraryOperationRepository,
 };
-use ersatzrs_infra::plex::{
-    sync_plex_collection_library, sync_plex_movie_library, sync_plex_other_video_library,
-    sync_plex_show_library, PlexConnectionConfig, PlexService,
-};
-use ersatzrs_infra::repositories::SqliteManagedLibraryOperationRepository;
+use ersatzrs_infra::{emby, jellyfin, plex};
 use ersatzrs_scanner::{scan_local_library, LocalScanConfig};
-use sqlx::Row;
 use std::future::Future;
 use tracing::info;
-
-const PLEX_SERVER_AUTH_TOKEN_PREFIX: &str = "plex.server_auth_token.";
-const PLEX_CURRENT_SERVER_AUTH_TOKEN_KEY: &str = "plex.current_server_auth_token";
-const JELLYFIN_AUTHORIZATION_HEADER_PREFIX: &str = "jellyfin.authorization_header.";
-const JELLYFIN_API_KEY_PREFIX: &str = "jellyfin.api_key.";
-const JELLYFIN_CURRENT_AUTHORIZATION_HEADER_KEY: &str = "jellyfin.current_authorization_header";
-const JELLYFIN_CURRENT_SERVER_API_KEY_KEY: &str = "jellyfin.current_server_api_key";
-const EMBY_API_KEY_PREFIX: &str = "emby.api_key.";
-const EMBY_CURRENT_SERVER_API_KEY_KEY: &str = "emby.current_server_api_key";
 
 #[derive(Debug, Parser)]
 #[command(about = "Run one ErsatzRS media library scan")]
@@ -54,6 +39,17 @@ enum Provider {
     Emby,
 }
 
+impl Provider {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Local => "local",
+            Self::Plex => "plex",
+            Self::Jellyfin => "jellyfin",
+            Self::Emby => "emby",
+        }
+    }
+}
+
 #[tokio::main]
 #[allow(clippy::disallowed_methods)]
 async fn main() -> anyhow::Result<()> {
@@ -63,15 +59,16 @@ async fn main() -> anyhow::Result<()> {
         .context("initialize database")?;
     init_logging(&startup.pool).await;
 
-    let pool = startup.pool;
+    run_scanner(&startup.pool, &args).await
+}
 
+async fn run_scanner(pool: &DbPool, args: &Args) -> anyhow::Result<()> {
     if args.dry_run {
-        match args.provider {
-            Provider::Local => scan_local(&pool, &args, None).await?,
-            Provider::Jellyfin => scan_jellyfin(&pool, &args).await?,
-            Provider::Plex => scan_plex(&pool, &args).await?,
-            Provider::Emby => scan_emby(&pool, &args).await?,
-        }
+        info!(
+            library_id = args.library_id,
+            provider = args.provider.label(),
+            "dry run"
+        );
         return Ok(());
     }
 
@@ -134,14 +131,7 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
-    let scan = async {
-        match args.provider {
-            Provider::Local => scan_local(&pool, &args, Some(&claim)).await,
-            Provider::Jellyfin => scan_jellyfin(&pool, &args).await,
-            Provider::Plex => scan_plex(&pool, &args).await,
-            Provider::Emby => scan_emby(&pool, &args).await,
-        }
-    };
+    let scan = scan_claimed_library(pool, args, &claim);
     let result = Box::pin(run_while_lease_current(scan, heartbeat)).await;
     let result = match result? {
         ForegroundScanOutcome::Finished(result) => result,
@@ -234,22 +224,60 @@ async fn init_logging(pool: &DbPool) {
         .init();
 }
 
+async fn scan_claimed_library(
+    pool: &DbPool,
+    args: &Args,
+    claim: &ManagedLibraryOperationClaim,
+) -> anyhow::Result<()> {
+    let count = match args.provider {
+        Provider::Local => return scan_local(pool, args, claim).await,
+        Provider::Jellyfin => {
+            jellyfin::sync_library_by_id_with_managed_claim(
+                pool,
+                args.library_id,
+                args.deep_scan,
+                None,
+                Some(claim),
+            )
+            .await?
+        }
+        Provider::Plex => {
+            plex::sync_library_by_id_with_managed_claim(
+                pool,
+                args.library_id,
+                args.deep_scan,
+                None,
+                Some(claim),
+            )
+            .await?
+        }
+        Provider::Emby => {
+            emby::sync_library_by_id_with_managed_claim(
+                pool,
+                args.library_id,
+                args.deep_scan,
+                None,
+                Some(claim),
+            )
+            .await?
+        }
+    };
+    info!(count, provider = args.provider.label(), "scan complete");
+    Ok(())
+}
+
 async fn scan_local(
     pool: &DbPool,
     args: &Args,
-    managed_claim: Option<&ersatzrs_core::repositories::ManagedLibraryOperationClaim>,
+    managed_claim: &ManagedLibraryOperationClaim,
 ) -> anyhow::Result<()> {
-    if args.dry_run {
-        info!(library_id = args.library_id, provider = "local", "dry run");
-        return Ok(());
-    }
     let report = scan_local_library(
         pool,
         &LocalScanConfig {
             deep_scan: args.deep_scan,
             library_id: args.library_id,
             ffprobe_path: resolve_ffprobe_path(pool, args).await?,
-            managed_claim: managed_claim.cloned(),
+            managed_claim: Some(managed_claim.clone()),
         },
     )
     .await?;
@@ -258,325 +286,6 @@ async fn scan_local(
     }
     info!(scanned_files = report.scanned_files, "local scan complete");
     Ok(())
-}
-
-async fn scan_jellyfin(pool: &DbPool, args: &Args) -> anyhow::Result<()> {
-    if args.dry_run {
-        info!(
-            library_id = args.library_id,
-            provider = "jellyfin",
-            "dry run"
-        );
-        return Ok(());
-    }
-    let config = load_jellyfin_config(pool, args.library_id).await?;
-    let media_source_id = load_library_media_source_id(pool, args.library_id).await?;
-    let parent_id =
-        load_provider_library_key(pool, "JellyfinLibrary", "ItemId", args.library_id).await?;
-    let kind = load_library_media_kind(pool, args.library_id).await?;
-    let service = JellyfinService::new();
-    let count = if kind == 2 {
-        sync_jellyfin_show_library(
-            pool,
-            &service,
-            &config,
-            media_source_id,
-            args.library_id,
-            &parent_id,
-            args.deep_scan,
-        )
-        .await?
-    } else {
-        sync_jellyfin_movie_library(
-            pool,
-            &service,
-            &config,
-            media_source_id,
-            args.library_id,
-            &parent_id,
-            args.deep_scan,
-        )
-        .await?
-    };
-    info!(count, provider = "jellyfin", "scan complete");
-    Ok(())
-}
-
-async fn scan_plex(pool: &DbPool, args: &Args) -> anyhow::Result<()> {
-    if args.dry_run {
-        info!(library_id = args.library_id, provider = "plex", "dry run");
-        return Ok(());
-    }
-    let media_source_id = load_library_media_source_id(pool, args.library_id).await?;
-    let missing: bool = sqlx::query_scalar(
-        r#"SELECT EXISTS(SELECT 1 FROM "PlexMediaSource"
-           WHERE "Id" = ? AND "MissingSince" IS NOT NULL)"#,
-    )
-    .bind(media_source_id)
-    .fetch_one(pool)
-    .await?;
-    if missing {
-        info!(
-            media_source_id,
-            "Plex scan skipped because the server is missing"
-        );
-        return Ok(());
-    }
-    let config = load_plex_config(pool, args.library_id).await?;
-    let library_key =
-        load_provider_library_key(pool, "PlexLibrary", "Key", args.library_id).await?;
-    let kind = load_library_media_kind(pool, args.library_id).await?;
-    let service = PlexService::new();
-    let count = match kind {
-        1 => {
-            sync_plex_movie_library(
-                pool,
-                &service,
-                &config,
-                media_source_id,
-                args.library_id,
-                &library_key,
-                args.deep_scan,
-            )
-            .await?
-        }
-        2 => {
-            let count = sync_plex_show_library(
-                pool,
-                &service,
-                &config,
-                media_source_id,
-                args.library_id,
-                &library_key,
-                args.deep_scan,
-            )
-            .await?;
-            ersatzrs_infra::plex::sync_plex_networks(pool, &service, &config, args.library_id)
-                .await?;
-            count
-        }
-        4 => {
-            sync_plex_other_video_library(
-                pool,
-                &service,
-                &config,
-                media_source_id,
-                args.library_id,
-                &library_key,
-                args.deep_scan,
-            )
-            .await?
-        }
-        _ => {
-            sync_plex_collection_library(pool, &service, &config, media_source_id, &library_key)
-                .await?
-        }
-    };
-    info!(count, provider = "plex", "scan complete");
-    Ok(())
-}
-
-async fn scan_emby(pool: &DbPool, args: &Args) -> anyhow::Result<()> {
-    if args.dry_run {
-        info!(library_id = args.library_id, provider = "emby", "dry run");
-        return Ok(());
-    }
-    let config = load_emby_config(pool, args.library_id).await?;
-    let media_source_id = load_library_media_source_id(pool, args.library_id).await?;
-    let parent_id =
-        load_provider_library_key(pool, "EmbyLibrary", "ItemId", args.library_id).await?;
-    let kind = load_library_media_kind(pool, args.library_id).await?;
-    let service = EmbyService::new();
-    let count = if kind == 2 {
-        sync_emby_show_library(
-            pool,
-            &service,
-            &config,
-            media_source_id,
-            args.library_id,
-            &parent_id,
-            args.deep_scan,
-        )
-        .await?
-    } else {
-        sync_emby_movie_library(
-            pool,
-            &service,
-            &config,
-            media_source_id,
-            args.library_id,
-            &parent_id,
-            args.deep_scan,
-        )
-        .await?
-    };
-    info!(count, provider = "emby", "scan complete");
-    Ok(())
-}
-
-async fn load_library_media_source_id(pool: &DbPool, library_id: i64) -> anyhow::Result<i64> {
-    sqlx::query(r#"SELECT "MediaSourceId" FROM "Library" WHERE "Id" = ?"#)
-        .bind(library_id)
-        .fetch_optional(pool)
-        .await?
-        .map(|row| row.get("MediaSourceId"))
-        .context("library not found")
-}
-
-async fn load_library_media_kind(pool: &DbPool, library_id: i64) -> anyhow::Result<i64> {
-    sqlx::query(r#"SELECT "MediaKind" FROM "Library" WHERE "Id" = ?"#)
-        .bind(library_id)
-        .fetch_optional(pool)
-        .await?
-        .map(|row| row.get("MediaKind"))
-        .context("library not found")
-}
-
-async fn load_provider_library_key(
-    pool: &DbPool,
-    table: &str,
-    column: &str,
-    library_id: i64,
-) -> anyhow::Result<String> {
-    let sql = format!(r#"SELECT "{column}" AS "Value" FROM "{table}" WHERE "Id" = ?"#);
-    sqlx::query(ersatzrs_infra::db::assert_sql_safe(&sql))
-        .bind(library_id)
-        .fetch_optional(pool)
-        .await?
-        .and_then(|row| row.get::<Option<String>, _>("Value"))
-        .context("provider library row not found")
-}
-
-async fn load_jellyfin_config(
-    pool: &DbPool,
-    library_id: i64,
-) -> anyhow::Result<JellyfinConnectionConfig> {
-    let media_source_id = load_library_media_source_id(pool, library_id).await?;
-    let address = load_connection_address(
-        pool,
-        "JellyfinConnection",
-        "JellyfinMediaSourceId",
-        media_source_id,
-    )
-    .await?;
-    let authorization_header = format_jellyfin_authorization_header(
-        load_first_config_value(
-            pool,
-            &[
-                format!("{JELLYFIN_AUTHORIZATION_HEADER_PREFIX}{address}"),
-                JELLYFIN_CURRENT_AUTHORIZATION_HEADER_KEY.to_owned(),
-                format!("{JELLYFIN_API_KEY_PREFIX}{address}"),
-                JELLYFIN_CURRENT_SERVER_API_KEY_KEY.to_owned(),
-            ],
-            "jellyfin credential",
-        )
-        .await?,
-    );
-    Ok(JellyfinConnectionConfig {
-        address,
-        authorization_header,
-    })
-}
-
-async fn load_emby_config(pool: &DbPool, library_id: i64) -> anyhow::Result<EmbyConnectionConfig> {
-    let media_source_id = load_library_media_source_id(pool, library_id).await?;
-    let address =
-        load_connection_address(pool, "EmbyConnection", "EmbyMediaSourceId", media_source_id)
-            .await?;
-    let api_key = load_first_config_value(
-        pool,
-        &[
-            format!("{EMBY_API_KEY_PREFIX}{address}"),
-            EMBY_CURRENT_SERVER_API_KEY_KEY.to_owned(),
-        ],
-        "emby api key",
-    )
-    .await?;
-    Ok(EmbyConnectionConfig { address, api_key })
-}
-
-async fn load_plex_config(pool: &DbPool, library_id: i64) -> anyhow::Result<PlexConnectionConfig> {
-    let media_source_id = load_library_media_source_id(pool, library_id).await?;
-    let row = sqlx::query(
-        r#"SELECT "PlexConnection"."Uri" AS "Uri",
-                  "PlexMediaSource"."ClientIdentifier" AS "ClientIdentifier"
-           FROM "PlexConnection"
-           JOIN "PlexMediaSource" ON "PlexMediaSource"."Id" = "PlexConnection"."PlexMediaSourceId"
-           WHERE "PlexConnection"."PlexMediaSourceId" = ?
-             AND "PlexConnection"."IsActive" = 1
-           ORDER BY "PlexConnection"."Id"
-           LIMIT 1"#,
-    )
-    .bind(media_source_id)
-    .fetch_optional(pool)
-    .await?
-    .context("active Plex connection not found")?;
-    let uri = row
-        .get::<Option<String>, _>("Uri")
-        .context("active Plex connection uri not found")?;
-    let client_identifier = row
-        .get::<Option<String>, _>("ClientIdentifier")
-        .context("plex media source client identifier not found")?;
-    let token = load_first_config_value(
-        pool,
-        &[
-            format!("{PLEX_SERVER_AUTH_TOKEN_PREFIX}{client_identifier}"),
-            PLEX_CURRENT_SERVER_AUTH_TOKEN_KEY.to_owned(),
-        ],
-        "plex server auth token",
-    )
-    .await?;
-    Ok(PlexConnectionConfig { uri, token })
-}
-
-async fn load_first_config_value(
-    pool: &DbPool,
-    keys: &[String],
-    description: &str,
-) -> anyhow::Result<String> {
-    for key in keys {
-        let value = sqlx::query_scalar::<_, String>(
-            r#"SELECT "Value" FROM "ConfigElement" WHERE "Key" = ?"#,
-        )
-        .bind(key)
-        .fetch_optional(pool)
-        .await?;
-
-        if let Some(value) = value.filter(|candidate| !candidate.is_empty()) {
-            return Ok(value);
-        }
-    }
-
-    Err(anyhow::anyhow!("{description} not found in ConfigElement"))
-}
-
-fn format_jellyfin_authorization_header(value: String) -> String {
-    if value.contains("Token=") || value.starts_with("MediaBrowser ") {
-        value
-    } else {
-        format!("MediaBrowser Token=\"{value}\"")
-    }
-}
-
-async fn load_connection_address(
-    pool: &DbPool,
-    table: &str,
-    media_source_column: &str,
-    media_source_id: i64,
-) -> anyhow::Result<String> {
-    let sql = format!(
-        r#"SELECT "Address" AS "Address"
-           FROM "{table}"
-           WHERE "{media_source_column}" = ?
-           ORDER BY "Id"
-           LIMIT 1"#
-    );
-    sqlx::query(ersatzrs_infra::db::assert_sql_safe(&sql))
-        .bind(media_source_id)
-        .fetch_optional(pool)
-        .await?
-        .and_then(|row| row.get::<Option<String>, _>("Address"))
-        .context("provider connection not found")
 }
 
 /// Resolve the `ffprobe` path for a scan using the ADR 0008 runtime manager.
@@ -592,20 +301,19 @@ async fn resolve_ffprobe_path(pool: &DbPool, args: &Args) -> anyhow::Result<Stri
         return Ok(explicit.to_owned());
     }
 
-    let ffmpeg_config = load_first_config_value(
-        pool,
-        &[ersatzrs_domain::CONFIG_KEY_FFMPEG_PATH.to_owned()],
-        "ffmpeg path",
-    )
-    .await
-    .ok();
-    let ffprobe_config = load_first_config_value(
-        pool,
-        &[ersatzrs_domain::CONFIG_KEY_FFPROBE_PATH.to_owned()],
-        "ffprobe path",
-    )
-    .await
-    .ok();
+    let config = SqliteConfigRepository(pool.clone());
+    let ffmpeg_config = config
+        .get(ersatzrs_domain::CONFIG_KEY_FFMPEG_PATH)
+        .await
+        .ok()
+        .flatten()
+        .filter(|value| !value.is_empty());
+    let ffprobe_config = config
+        .get(ersatzrs_domain::CONFIG_KEY_FFPROBE_PATH)
+        .await
+        .ok()
+        .flatten()
+        .filter(|value| !value.is_empty());
 
     let manager = ersatzrs_ffmpeg::FfmpegRuntimeManagerConfig::from_env(
         ersatzrs_infra::file_system_layout::ffmpeg_runtime_folder(),
@@ -626,10 +334,7 @@ async fn resolve_ffprobe_path(pool: &DbPool, args: &Args) -> anyhow::Result<Stri
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        run_while_lease_current, scan_emby, scan_jellyfin, scan_plex, Args, ForegroundScanOutcome,
-        Provider, PLEX_SERVER_AUTH_TOKEN_PREFIX,
-    };
+    use super::{run_scanner, run_while_lease_current, Args, ForegroundScanOutcome, Provider};
     use httpmock::{prelude::*, Mock};
     use serde_json::json;
     use sqlx::sqlite::SqlitePoolOptions;
@@ -751,7 +456,7 @@ mod tests {
         .await
         .expect("seed plex library");
         sqlx::query(r#"REPLACE INTO "ConfigElement" ("Key", "Value") VALUES (?, ?)"#)
-            .bind(format!("{PLEX_SERVER_AUTH_TOKEN_PREFIX}client-1"))
+            .bind("plex.server_auth_token.client-1")
             .bind("db-token")
             .execute(pool)
             .await
@@ -909,7 +614,7 @@ mod tests {
     async fn jellyfin_dry_run_returns_before_loading_credentials() {
         let pool = test_db().await;
 
-        scan_jellyfin(&pool, &dry_run_args(Provider::Jellyfin))
+        run_scanner(&pool, &dry_run_args(Provider::Jellyfin))
             .await
             .expect("jellyfin dry run should short-circuit");
     }
@@ -918,7 +623,7 @@ mod tests {
     async fn plex_dry_run_returns_before_loading_credentials() {
         let pool = test_db().await;
 
-        scan_plex(&pool, &dry_run_args(Provider::Plex))
+        run_scanner(&pool, &dry_run_args(Provider::Plex))
             .await
             .expect("plex dry run should short-circuit");
     }
@@ -927,7 +632,7 @@ mod tests {
     async fn emby_dry_run_returns_before_loading_credentials() {
         let pool = test_db().await;
 
-        scan_emby(&pool, &dry_run_args(Provider::Emby))
+        run_scanner(&pool, &dry_run_args(Provider::Emby))
             .await
             .expect("emby dry run should short-circuit");
     }
@@ -942,7 +647,7 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        scan_plex(&pool, &plex_scan_args()).await.unwrap();
+        run_scanner(&pool, &plex_scan_args()).await.unwrap();
         plex_page.assert_calls_async(0).await;
         let preference: i64 =
             sqlx::query_scalar(r#"SELECT "ShouldSyncItems" FROM "PlexLibrary" WHERE "Id" = 5"#)
@@ -950,6 +655,7 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(preference, 1);
+        assert_eq!(scripted_revision(&pool).await, None);
     }
 
     #[tokio::test]
@@ -962,7 +668,7 @@ mod tests {
 
         std::env::set_var("PLEX_TOKEN", "env-token-should-not-be-used");
 
-        scan_plex(&pool, &plex_scan_args())
+        run_scanner(&pool, &plex_scan_args())
             .await
             .expect("scan plex library");
 
@@ -981,5 +687,225 @@ mod tests {
             .expect("count media files")
             .get("Count");
         assert_eq!(file_count, 1);
+        assert_eq!(scripted_revision(&pool).await, Some(1));
+    }
+
+    async fn released_plex_claim(pool: &SqlitePool) -> super::ManagedLibraryOperationClaim {
+        use super::{
+            ManagedLibraryOperationKind, ManagedLibraryOperationRepository, ManagedLibraryScanSpec,
+            MediaSourceKind, SqliteManagedLibraryOperationRepository,
+        };
+
+        let args = plex_scan_args();
+        let operations = SqliteManagedLibraryOperationRepository(pool.clone());
+        let op = operations
+            .enqueue_scan(
+                ManagedLibraryOperationKind::ManualScan,
+                args.library_id,
+                ManagedLibraryScanSpec {
+                    provider: MediaSourceKind::Plex,
+                    show_id: None,
+                    deep_scan: false,
+                },
+                false,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let claim = operations
+            .claim_operation(op.id, ersatzrs_time::Utc::now())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(operations.complete_operation(&claim).await.unwrap());
+
+        claim
+    }
+
+    #[tokio::test]
+    async fn empty_plex_page_cannot_publish_after_lease_release() {
+        let server = MockServer::start_async().await;
+        let page = server
+            .mock_async(|when, then| {
+                when.method(GET).path("/library/sections/library-key/all");
+                then.status(200)
+                    .json_body(json!({"MediaContainer":{"totalSize":0,"Metadata":[]}}));
+            })
+            .await;
+        let pool = test_db().await;
+        seed_plex_scan_db(&pool, &server.base_url()).await;
+        let claim = released_plex_claim(&pool).await;
+        let result = super::scan_claimed_library(&pool, &plex_scan_args(), &claim).await;
+        page.assert_async().await;
+        assert_eq!(scripted_revision(&pool).await, None);
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn lease_loss_during_publication_rolls_back_the_scripted_revision() {
+        let server = MockServer::start_async().await;
+        let page = mock_plex_scan_page(&server).await;
+        let pool = test_db().await;
+        seed_plex_scan_db(&pool, &server.base_url()).await;
+        // A single configured server may still use the legacy credential.
+        // Expire the lease after reconciliation but before the receipt commits.
+        pool.execute(
+            r#"UPDATE "ConfigElement" SET "Key"='plex.current_server_auth_token'
+                WHERE "Key"='plex.server_auth_token.client-1';
+            CREATE TRIGGER expire_scan AFTER INSERT ON "ScriptedLibraryRevision"
+            BEGIN
+                UPDATE "ManagedLibraryLease" SET "LeaseExpiresAt" = '2000-01-01 00:00:00'
+                    WHERE "LibraryId" = NEW."LibraryId";
+            END;"#,
+        )
+        .await
+        .unwrap();
+        let error = run_scanner(&pool, &plex_scan_args()).await.unwrap_err();
+        page.assert_async().await;
+        assert!(
+            error
+                .to_string()
+                .contains("scan claim is no longer current"),
+            "{error}"
+        );
+        assert_eq!(scripted_revision(&pool).await, None);
+    }
+
+    #[tokio::test]
+    async fn plex_does_not_send_a_global_token_to_one_of_multiple_sources() {
+        let server = MockServer::start_async().await;
+        let page = server
+            .mock_async(|when, then| {
+                when.method(GET);
+                then.status(200)
+                    .json_body(json!({"MediaContainer":{"totalSize":0,"Metadata":[]}}));
+            })
+            .await;
+        let pool = test_db().await;
+        seed_plex_scan_db(&pool, &server.base_url()).await;
+        pool.execute(
+            r#"INSERT INTO "MediaSource" ("Id") VALUES (11);
+            INSERT INTO "PlexMediaSource" ("Id","ClientIdentifier") VALUES (11,'client-2');
+            UPDATE "ConfigElement" SET "Key"='plex.current_server_auth_token'
+                WHERE "Key"='plex.server_auth_token.client-1';"#,
+        )
+        .await
+        .unwrap();
+        let result = run_scanner(&pool, &plex_scan_args()).await;
+        page.assert_calls_async(0).await;
+        assert!(result.is_err());
+        assert_eq!(scripted_revision(&pool).await, None);
+    }
+
+    #[tokio::test]
+    async fn released_plex_claim_cannot_write_media_or_advance_scripted_revision() {
+        use super::scan_claimed_library;
+        let server = MockServer::start_async().await;
+        let page = mock_plex_scan_page(&server).await;
+        let pool = test_db().await;
+        seed_plex_scan_db(&pool, &server.base_url()).await;
+        let args = plex_scan_args();
+        let claim = released_plex_claim(&pool).await;
+
+        let error = scan_claimed_library(&pool, &args, &claim)
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("scan claim is no longer current"),
+            "{error}"
+        );
+        page.assert_async().await;
+        let files: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM "MediaFile""#)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(files, 0);
+        assert_eq!(scripted_revision(&pool).await, None);
+    }
+
+    #[tokio::test]
+    async fn jellyfin_and_emby_scan_configured_library_with_scoped_credentials() {
+        for (provider, name, auth, value) in [
+            (
+                Provider::Jellyfin,
+                "Jellyfin",
+                "Authorization",
+                r#"MediaBrowser Token="fixture-key""#,
+            ),
+            (Provider::Emby, "Emby", "X-Emby-Token", "fixture-key"),
+        ] {
+            let server = MockServer::start_async().await;
+            let movies = server
+                .mock_async(|when, then| {
+                    when.method(GET)
+                        .path("/Items")
+                        .query_param("parentId", "movie-library")
+                        .query_param("includeItemTypes", "Movie")
+                        .header(auth, value);
+                    then.status(200)
+                        .json_body(json!({"Items": [], "TotalRecordCount": 0}));
+                })
+                .await;
+            let pool = test_db().await;
+            pool.execute(
+                r#"INSERT INTO "MediaSource" ("Id") VALUES (10);
+                INSERT INTO "Library" ("Id","Name","MediaKind","MediaSourceId")
+                    VALUES (5,'Movies',1,10);"#,
+            )
+            .await
+            .unwrap();
+            let (seed, connection) = match provider {
+                Provider::Jellyfin => (
+                    r#"INSERT INTO "JellyfinMediaSource" ("Id","ServerName") VALUES (10,'Test');
+                       INSERT INTO "JellyfinLibrary" ("Id","ItemId","ShouldSyncItems")
+                           VALUES (5,'movie-library',1);"#,
+                    r#"INSERT INTO "JellyfinConnection" ("Address","JellyfinMediaSourceId") VALUES (?,10)"#,
+                ),
+                Provider::Emby => (
+                    r#"INSERT INTO "EmbyMediaSource" ("Id","ServerName") VALUES (10,'Test');
+                       INSERT INTO "EmbyLibrary" ("Id","ItemId","ShouldSyncItems")
+                           VALUES (5,'movie-library',1);"#,
+                    r#"INSERT INTO "EmbyConnection" ("Address","EmbyMediaSourceId") VALUES (?,10)"#,
+                ),
+                _ => unreachable!(),
+            };
+            pool.execute(seed).await.unwrap();
+            sqlx::query(connection)
+                .bind(server.base_url())
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query(r#"INSERT INTO "ConfigElement" ("Key","Value") VALUES (?, 'fixture-key'), (?, 'wrong-global')"#)
+                .bind(format!("{}.api_key.{}", name.to_lowercase(), server.base_url()))
+                .bind(format!("{}.current_server_api_key", name.to_lowercase()))
+                .execute(&pool).await.unwrap();
+
+            if matches!(provider, Provider::Jellyfin) {
+                pool.execute(r#"INSERT INTO "ConfigElement" ("Key","Value")
+                    VALUES ('jellyfin.current_authorization_header','MediaBrowser Token="wrong-global"')"#)
+                    .await.unwrap();
+            }
+            let args = Args {
+                provider,
+                library_id: 5,
+                dry_run: false,
+                deep_scan: true,
+                ffprobe_path: None,
+            };
+            run_scanner(&pool, &args).await.unwrap();
+            movies.assert_async().await;
+            assert_eq!(scripted_revision(&pool).await, Some(1));
+        }
+    }
+
+    async fn scripted_revision(pool: &SqlitePool) -> Option<i64> {
+        sqlx::query_scalar(
+            r#"SELECT "Revision" FROM "ScriptedLibraryRevision" WHERE "LibraryId" = 5"#,
+        )
+        .fetch_optional(pool)
+        .await
+        .unwrap()
     }
 }
