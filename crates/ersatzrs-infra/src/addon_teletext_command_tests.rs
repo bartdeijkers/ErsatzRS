@@ -347,12 +347,8 @@ mod unix {
                 command(temp.path(), "printf '%s\\n' \"$$\" > \"$1\"; exec sleep 30");
             supplied.args.push(ready.to_string_lossy().into_owned());
             let (cancel, cancelled) = oneshot::channel();
-            let deadline = Instant::now()
-                + if timeout {
-                    Duration::from_millis(300)
-                } else {
-                    Duration::from_secs(10)
-                };
+            let budget = Duration::from_secs(10);
+            let deadline = Instant::now() + budget;
             let invocation = tokio::spawn(run_with_deadline(
                 supplied,
                 request_bytes(),
@@ -366,7 +362,13 @@ mod unix {
                 .trim()
                 .parse()
                 .unwrap();
-            if !timeout {
+            if timeout {
+                // Let the real shell publish its PID before expiring the deadline.
+                // Resume wall time for the managed process and pipe cleanup.
+                tokio::time::pause();
+                tokio::time::advance(budget).await;
+                tokio::time::resume();
+            } else {
                 cancel.send(()).unwrap();
             }
             let result = invocation.await.unwrap();
