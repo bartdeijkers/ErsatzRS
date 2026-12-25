@@ -30,7 +30,9 @@ release section when tagging a release.
   library revision to scripted playouts.
 - Provider scans prefer server-specific credentials. If you have multiple
   servers of the same provider, configure credentials for each one. The
-  scanner uses a legacy global credential only for a single server.
+  scanner uses a legacy global credential only for a single server. External
+  JSON playback also reports a missing Plex token when a global token
+  cannot be used for the selected server.
 - Dolby Vision Profile 5 checks now use the same 10-bit frame layout as
   NVIDIA decoding. ErsatzRS retests previously rejected SDR and HDR10 paths
   and enables them only when the hardware checks pass.

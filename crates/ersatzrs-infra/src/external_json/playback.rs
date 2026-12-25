@@ -316,7 +316,7 @@ async fn prepare(
         .await
         .map_err(|error| match error {
             ersatzrs_core::repositories::RepositoryError::Decode {
-                kind: "plex config",
+                kind: "plex config" | "media provider",
                 ..
             } => ExternalPlaybackError::MissingToken,
             _ => ExternalPlaybackError::Database,
