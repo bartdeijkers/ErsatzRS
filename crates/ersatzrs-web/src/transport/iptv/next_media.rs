@@ -6,24 +6,21 @@ use axum::{
     http::{header, HeaderMap, Method, StatusCode},
     response::{IntoResponse, Response},
 };
-use ersatzrs_infra::{
-    db::DbPool,
-    next_engine::{
-        media::{MediaRelay, ACCESS_HEADER, SESSION_HEADER, SOURCE_BINDING_HEADER},
-        DynamicItemRequest, SourceRuntimeSupport, SourceVideoCutSupport,
-    },
+use ersatzrs_infra::next_engine::{
+    media::{MediaRelay, ACCESS_HEADER, SESSION_HEADER, SOURCE_BINDING_HEADER},
+    DynamicItemRequest, SourceRuntimeSupport, SourceVideoCutSupport,
 };
 use futures_util::TryStreamExt as _;
 use tokio::io::{AsyncRead, AsyncReadExt as _};
 
-use crate::host::state::AppState;
+use crate::host::{playback::NativePlayback, state::AppState};
 
 pub async fn get_media(
     State(state): State<AppState>,
     Path(binding): Path<(i64, i64, i64)>,
     headers: HeaderMap,
 ) -> Response {
-    serve(&state.next_engine.media, &state.pool, binding, &headers).await
+    serve(&state.next_engine.media, &state.playback, binding, &headers).await
 }
 
 /// Local caption grants need no forwarded headers when libass opens the URL.
@@ -83,9 +80,10 @@ pub async fn get_external_media(
     else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    match relay
+    match state
+        .playback
         .open_external(
-            &state.pool,
+            relay,
             source,
             expires,
             &binding.part,
@@ -347,7 +345,7 @@ async fn serve_fallback(
 
 async fn serve(
     relay: &MediaRelay,
-    pool: &DbPool,
+    playback: &NativePlayback,
     binding: (i64, i64, i64),
     headers: &HeaderMap,
 ) -> Response {
@@ -372,7 +370,7 @@ async fn serve(
     else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    let Ok(upstream) = relay.open_bound(pool, binding, range, expected).await else {
+    let Ok(upstream) = playback.open_bound(relay, binding, range, expected).await else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     relay_response(upstream)
@@ -709,10 +707,13 @@ mod tests {
             .connect_lazy("sqlite::memory:")
             .unwrap();
         pool.close().await;
+        let playback = NativePlayback::new(pool);
         let relay = MediaRelay::new();
         let mut headers = HeaderMap::new();
         assert_eq!(
-            serve(&relay, &pool, (10, 100, 1), &headers).await.status(),
+            serve(&relay, &playback, (10, 100, 1), &headers)
+                .await
+                .status(),
             StatusCode::UNAUTHORIZED
         );
         // Untrusted source headers cannot bypass capability authentication.
@@ -721,7 +722,9 @@ mod tests {
             header::HeaderValue::from_bytes(&[0xff]).unwrap(),
         );
         assert_eq!(
-            serve(&relay, &pool, (10, 100, 1), &headers).await.status(),
+            serve(&relay, &playback, (10, 100, 1), &headers)
+                .await
+                .status(),
             StatusCode::UNAUTHORIZED
         );
         relay.configure("127.0.0.1:8409".parse().unwrap()).unwrap();
@@ -749,12 +752,16 @@ mod tests {
             grant[0].split_once(": ").unwrap().1.parse().unwrap(),
         );
         assert_eq!(
-            serve(&relay, &pool, (10, 100, 1), &headers).await.status(),
+            serve(&relay, &playback, (10, 100, 1), &headers)
+                .await
+                .status(),
             StatusCode::BAD_REQUEST
         );
         headers.insert(ACCESS_HEADER, "invalid".parse().unwrap());
         assert_eq!(
-            serve(&relay, &pool, (10, 100, 1), &headers).await.status(),
+            serve(&relay, &playback, (10, 100, 1), &headers)
+                .await
+                .status(),
             StatusCode::UNAUTHORIZED
         );
     }

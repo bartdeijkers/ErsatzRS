@@ -395,7 +395,7 @@ async fn uncertain_cleanup_retry(branch: u8, invoked: Arc<AtomicBool>) -> Stream
         source_caption: None,
         ordinary_caption_fallback: None,
         song: None,
-        pool,
+        playback: crate::host::playback::NativePlayback::new(pool),
         shared_ffmpeg_runtime: Arc::new(RwLock::new(FfmpegRuntimeReport::for_tests())),
         runtime_capabilities: FfmpegCapabilityReport::default(),
         acceleration: ersatzrs_domain::HardwareAccelerationKind::Nvenc,

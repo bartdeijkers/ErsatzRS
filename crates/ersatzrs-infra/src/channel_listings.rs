@@ -2,24 +2,41 @@
 
 use std::collections::HashMap;
 
-use crate::db::DbPool;
-use crate::db::DbRow;
+use crate::db::{DbPool, DbRow};
+use crate::repositories::{SqliteChannelRepository, SqlxResultExt as _};
+pub use ersatzrs_core::repositories::ChannelStreamingSpec;
+use ersatzrs_core::repositories::{ChannelListingRepository, Result as RepositoryResult};
+use ersatzrs_core::xmltv::XmltvProgramme;
 use ersatzrs_domain::{FFmpegProfileAudioFormat, FFmpegProfileVideoFormat};
+use ersatzrs_time::{DateTime, Utc};
 use sqlx::Row;
 
-/// Streaming specs for the multi-variant HLS playlist and `tvc-stream-*codec`
-/// tags on the channels M3U.
-///
-/// Ports the subset of `GetChannelStreamingSpecsHandler` that the playlist
-/// endpoints consume: video/audio format, output resolution, and bitrate.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChannelStreamingSpec {
-    pub video_format: FFmpegProfileVideoFormat,
-    pub audio_format: FFmpegProfileAudioFormat,
-    pub width: i32,
-    pub height: i32,
-    pub video_bitrate: i32,
-    pub audio_bitrate: i32,
+#[async_trait::async_trait]
+impl ChannelListingRepository for SqliteChannelRepository {
+    async fn streaming_specs(&self) -> RepositoryResult<HashMap<i64, ChannelStreamingSpec>> {
+        load_all_specs(&self.0).await.repository()
+    }
+
+    async fn streaming_spec(
+        &self,
+        channel_id: i64,
+    ) -> RepositoryResult<Option<ChannelStreamingSpec>> {
+        load_spec(&self.0, channel_id).await.repository()
+    }
+
+    async fn logo_paths(&self) -> RepositoryResult<HashMap<i64, String>> {
+        load_channel_logo_paths(&self.0).await.repository()
+    }
+
+    async fn programmes(
+        &self,
+        start: DateTime<Utc>,
+        finish: DateTime<Utc>,
+    ) -> RepositoryResult<Vec<XmltvProgramme>> {
+        crate::xmltv::load_xmltv_programmes(&self.0, start, finish)
+            .await
+            .repository()
+    }
 }
 
 const SELECT_SPECS_SQL: &str = r#"

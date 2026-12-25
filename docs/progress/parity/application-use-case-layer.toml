@@ -1,7 +1,7 @@
 feature    = 'Application use-case layer and orchestration boundary'
 etv_source = '`$ERSATZTV_SRC/ErsatzTV.Application/`, including Channels, Libraries, MediaCollections, Playouts, Scheduling, Streaming, and Troubleshooting handlers'
 rs_target  = '`crates/ersatzrs-app`, `crates/ersatzrs-core`, `crates/ersatzrs-infra`, `crates/ersatzrs-scheduler`, `crates/ersatzrs-web`'
-status     = 'In progress'
+status     = 'Ported'
 adr        = ['0051']
 summary    = '''
 Phase 7B provides documented command, query, application-error, port,
@@ -23,30 +23,17 @@ media-source gates. The original public imports, Leptos endpoints, serialized
 YAML, scheduler output, provider requests and persistence, SSR/WASM boundary,
 and visible admin behavior remain unchanged.
 
-The core PlayoutRepository now returns a typed active playback result for
-direct IPTV, HLS and preview. Infrastructure owns the lookup, validation and
-mirror offset. Transport still resolves the runtime provider after the read.
-ARCHITECTURE.md records the scheduling engines in core and durable work in
-the scheduler. HLS, M3U and XMLTV obtain channel listing metadata
-from infrastructure. Architecture lint now follows production modules from
-transport/mod.rs including HDHomeRun and IPTV. It rejects direct SQL and
-row decoding patterns and enforces exact pool-use counts per file. Existing
-pool references for runtime services remain visible in the baseline. This
-guard does not complete their migration.
-'''
+The core PlayoutRepository returns the validated active playback item and
+mirror offset for direct IPTV, HLS and preview. RemoteStreamResolver resolves
+only active remote items. ChannelListingRepository supplies XMLTV programmes,
+channel logos and HLS/M3U specifications. The host binds NativePlayback for
+profile, track, provider and overlay operations, HLS workers, transcode
+capacity, hardware retries and teletext. Workers retain their binding
+throughout retries without exposing a pool to transport.
 
-[[debt]]
-id = 'transport-runtime-pool-dependencies'
-adr = '0051'
-description = 'Move the remaining IPTV runtime database dependencies behind typed ports so transport handlers can serve guides, playlists and streams without a raw pool.'
-discovered = '2026-12-21'
-evidence = '''
-At 2fe400f42, .architecture-lint-baseline.toml allows 77 raw_transport_pool
-references across 13 files. For example, transport/iptv/guide.rs passes
-state.pool to programme and logo lookups and stream.rs uses it for profile
-and track selection. The admin/API extraction (p7b-05), active playout query
-and direct SQL lint are complete. Close when the transport allowance is empty,
-architecture-lint passes and affected guide, playlist, playback and track
-selection regressions pass. Scanner persistence has its own owner.
+Architecture lint follows production modules from transport/mod.rs including
+HDHomeRun and IPTV. Direct SQL, persisted row decoding and raw pool access
+have zero allowance. See transport-runtime-pool-dependencies in the debt
+archive for regression and playback evidence. Scanner persistence remains
+separate.
 '''
-resolved = false

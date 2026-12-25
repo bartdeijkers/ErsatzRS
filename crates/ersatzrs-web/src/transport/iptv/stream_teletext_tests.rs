@@ -56,9 +56,11 @@ fn hardware_retry(rebuild: StreamRetryBuilder) -> StreamDenialRetry {
         source_caption: None,
         ordinary_caption_fallback: None,
         song: None,
-        pool: sqlx::sqlite::SqlitePoolOptions::new()
-            .connect_lazy("sqlite::memory:")
-            .unwrap(),
+        playback: NativePlayback::new(
+            sqlx::sqlite::SqlitePoolOptions::new()
+                .connect_lazy("sqlite::memory:")
+                .unwrap(),
+        ),
         shared_ffmpeg_runtime: Arc::new(RwLock::new(FfmpegRuntimeReport::for_tests())),
         runtime_capabilities: FfmpegCapabilityReport::default(),
         acceleration: ersatzrs_domain::HardwareAccelerationKind::Nvenc,

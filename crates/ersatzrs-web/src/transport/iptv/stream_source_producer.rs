@@ -3,14 +3,13 @@
 use ersatzrs_core::repositories::Result;
 use ersatzrs_ffmpeg::{FfmpegCommand, InputFile, SourceTeletextInputPlan};
 use ersatzrs_infra::{
-    db::DbPool,
     playback::{transient::TransientPlaybackTracks, PlaybackSubtitle},
     published_interval_source::RetainedIntervalPlayback,
     remote_stream::{PreparedNativeCaptionPlayback, PreparedRemoteStreamInput, RemoteStreamError},
 };
 
 pub(super) use ersatzrs_infra::remote_stream::{
-    native_live_caption_command as live_command, native_live_caption_policy as selection_policy,
+    native_live_caption_policy as selection_policy,
     pinned_native_caption_subtitle as pinned_subtitle,
 };
 
@@ -45,21 +44,17 @@ impl PreparedSourcePlayback {
     }
     pub(super) async fn streaming_tracks(
         &self,
-        pool: &DbPool,
+        runtime: &crate::host::playback::NativePlayback,
         channel_id: i64,
         capabilities: &ersatzrs_ffmpeg::FfmpegCapabilityReport,
     ) -> Result<Option<TransientPlaybackTracks>> {
         let Self::Streaming(playback) = self else {
             return Ok(None);
         };
-        ersatzrs_infra::remote_stream::native_live_caption_tracks(
-            playback,
-            pool,
-            channel_id,
-            capabilities,
-        )
-        .await
-        .map(Some)
+        runtime
+            .live_tracks(playback, channel_id, capabilities)
+            .await
+            .map(Some)
     }
 
     pub(super) fn subtitle_input(

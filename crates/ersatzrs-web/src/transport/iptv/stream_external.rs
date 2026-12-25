@@ -19,7 +19,9 @@ pub(super) async fn load(
     now: DateTime<Utc>,
     deadline: tokio::time::Instant,
 ) -> ersatzrs_core::repositories::Result<Option<ActivePlayoutItem>> {
-    let occurrence = match external::select(&state.pool, channel_id, now)
+    let occurrence = match state
+        .playback
+        .external_occurrence(channel_id, now)
         .await
         .map_err(|error| {
             if matches!(
@@ -38,7 +40,7 @@ pub(super) async fn load(
         external::ExternalPlayoutSelection::NotConfigured => {
             return load_active_media_path(
                 &state.repositories.playout,
-                &state.pool,
+                &state.playback,
                 channel_id,
                 now,
             )
@@ -47,18 +49,9 @@ pub(super) async fn load(
         external::ExternalPlayoutSelection::Unavailable => return Ok(None),
         external::ExternalPlayoutSelection::Item(item) => *item,
     };
-    let pool = state.pool.clone();
+    let playback = state.playback.clone();
     let (cancel, cancellation) = tokio::sync::oneshot::channel();
-    let worker = tokio::spawn(async move {
-        external::resolve(
-            &pool,
-            occurrence,
-            &ersatzrs_infra::ffprobe::FfprobeExtractor::new(ersatzrs_ffmpeg::ffprobe_path()),
-            deadline,
-            cancellation,
-        )
-        .await
-    });
+    let worker = tokio::spawn(playback.resolve_external(occurrence, deadline, cancellation));
     let media = worker
         .await
         .map_err(|_| failure("external preparation worker failed"))?
@@ -107,9 +100,7 @@ pub(super) async fn load(
     }))
 }
 
-pub(super) use ersatzrs_infra::external_json::native::{
-    decoration_item, policy, prepare_subtitle, subtitle_input,
-};
+pub(super) use ersatzrs_infra::external_json::native::{decoration_item, subtitle_input};
 
 #[cfg(test)]
 #[path = "stream_external_tests.rs"]

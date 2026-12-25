@@ -86,16 +86,15 @@ impl NativeBackend {
         }
         let prepared = if guide_base {
             let guide = self.context.guide.as_ref().ok_or(ReadFailure)?;
-            crate::host::teletext_guide_generations::prepare_accepted_guide_teletext_generation(
-                &self.context.application,
-                &guide.pool,
-                self.context.channel_id,
-                self.context.budget,
-                self.context.encoding.clone(),
-                guide.limits,
-                deadline.min(*boundary).into_std(),
-            )
-            .await
+            guide
+                .prepare_base(
+                    &self.context.application,
+                    self.context.channel_id,
+                    self.context.budget,
+                    self.context.encoding.clone(),
+                    deadline.min(*boundary).into_std(),
+                )
+                .await
         } else {
             prepare_accepted_teletext_generation(
                 &self.context.application,

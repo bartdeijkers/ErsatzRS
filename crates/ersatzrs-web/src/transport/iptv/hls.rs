@@ -9,6 +9,7 @@ use axum::{
 use ersatzrs_core::hls::{
     HlsAdmissionStatus, HlsSessionHandle, HlsSessionRegistry, HlsStartupReadiness,
 };
+use ersatzrs_core::repositories::ChannelListingRepository as _;
 use ersatzrs_core::repositories::{ChannelRepository, ConfigRepository};
 use ersatzrs_domain::{
     Channel, ChannelIdleBehavior, FFmpegProfileAudioFormat, FFmpegProfileVideoFormat, StreamingMode,
@@ -21,8 +22,8 @@ use ersatzrs_infra::{
         ALL_STREAMS_IN_USE_SLATE_MESSAGE,
     },
     transcode_capacity::{
-        load_active_transcode_limit, try_reserve_existing_hls_wrapper_capacity,
-        ActiveTranscodeReservation, DEFAULT_ACTIVE_TRANSCODE_LIMIT,
+        try_reserve_existing_hls_wrapper_capacity, ActiveTranscodeReservation,
+        DEFAULT_ACTIVE_TRANSCODE_LIMIT,
     },
 };
 use ersatzrs_time::{DateTime, NaiveDateTime, Utc};
@@ -146,7 +147,7 @@ pub(crate) async fn try_admit_segmenter_wrapper_before(
     path_replacements: Vec<ersatzrs_core::path_replacement::PathReplacement>,
     deadline: std::time::Instant,
 ) -> Option<ActiveTranscodeReservation> {
-    let limit = startup_read(deadline, load_active_transcode_limit(&state.pool))
+    let limit = startup_read(deadline, state.playback.transcode_limit())
         .await
         .ok()?
         .unwrap_or(DEFAULT_ACTIVE_TRANSCODE_LIMIT);
@@ -448,18 +449,19 @@ async fn ensure_segmenter_worker_with_admission(
     };
     if state.hls_sessions.try_insert(worker.clone()).await {
         if let Some((wrapper, producer)) = pair {
-            worker.start_with_initial_reservation(
-                state.pool.clone(),
+            state.playback.start_hls(
+                worker,
                 Arc::clone(&state.hls_sessions),
                 segmenter_timeout,
-                producer,
+                Some(producer),
             );
             return Some(wrapper);
         }
-        worker.start(
-            state.pool.clone(),
+        state.playback.start_hls(
+            worker,
             Arc::clone(&state.hls_sessions),
             segmenter_timeout,
+            None,
         );
     } else {
         // Another viewer owns the published session. Neither unused lease may
@@ -924,10 +926,11 @@ async fn ensure_preview_worker_running(
     }
     worker.initialize_startup(deadline, minimum_segments);
     if state.preview_hls_sessions.try_insert(worker.clone()).await {
-        worker.start(
-            state.pool.clone(),
+        state.playback.start_hls(
+            worker,
             Arc::clone(&state.preview_hls_sessions),
             idle_timeout,
+            None,
         );
     } else if let Some(existing) = state.preview_hls_sessions.try_get(&channel.number).await {
         existing.touch();
@@ -943,7 +946,7 @@ async fn serve_hls_direct_playlist(
 ) -> Response {
     let active = match stream::load_active_media_path(
         &state.repositories.playout,
-        &state.pool,
+        &state.playback,
         channel_id,
         Utc::now(),
     )
@@ -1213,12 +1216,7 @@ async fn serve_hls_segmenter_playlist(
 ) -> Response {
     // ADR 0106: retain AV1 through native fMP4, never MPEG-TS segments.
     let output_format = if channel.streaming_engine == ersatzrs_domain::StreamingEngine::Legacy {
-        match tokio::time::timeout_at(
-            deadline.into(),
-            ersatzrs_infra::playback::load_channel_playback_profile(&state.pool, channel.id),
-        )
-        .await
-        {
+        match tokio::time::timeout_at(deadline.into(), state.playback.profile(channel.id)).await {
             Ok(Ok(Some(profile))) if ersatzrs_ffmpeg::profile_encodes_av1(&profile.profile) => {
                 OutputFormat::HlsMp4
             }
@@ -1232,7 +1230,10 @@ async fn serve_hls_segmenter_playlist(
     let scheme = request_scheme(headers);
     let host = request_host(headers);
     let spec = match startup_read(deadline, async {
-        streaming_specs::load_spec(&state.pool, channel.id)
+        state
+            .repositories
+            .channel
+            .streaming_spec(channel.id)
             .await
             .map_err(|_| {
                 ersatzrs_core::repositories::RepositoryError::unavailable(
@@ -1420,7 +1421,10 @@ pub async fn get_preview_master_playlist(
         Err(response) => return response,
     };
     let mut spec = match startup_read(deadline, async {
-        streaming_specs::load_spec(&state.pool, channel.id)
+        state
+            .repositories
+            .channel
+            .streaming_spec(channel.id)
             .await
             .map_err(|_| {
                 ersatzrs_core::repositories::RepositoryError::unavailable(
@@ -3008,8 +3012,7 @@ captions.vtt
         assert!(!text.contains("access_token="));
     }
 
-    #[tokio::test]
-    async fn next_engine_routes_serve_tokenless_hybrid_hls_and_reject_native_playback() {
+    async fn next_channel_state() -> AppState {
         use ersatzrs_core::repositories::FfmpegProfileRepository;
         use ersatzrs_domain::{FFmpegProfile, StreamingEngine};
         let state = AppState::for_tests(false);
@@ -3043,10 +3046,48 @@ captions.vtt
                     ersatzrs_domain::NextEngineTextSubtitleMode::Convert,
                 streaming_mode: StreamingMode::HttpLiveStreamingSegmenter,
                 is_enabled: true,
+                show_in_epg: true,
                 ..Default::default()
             })
             .await
             .unwrap();
+        state
+    }
+
+    #[tokio::test]
+    async fn listings_and_playback_use_the_bound_channel_without_host_pool_access() {
+        use crate::transport::iptv::{guide, playlist};
+
+        let mut state = next_channel_state().await;
+        // Only the injected services retain the fixture database. This also
+        // catches optional listing reads silently falling back to empty tags.
+        state.pool = sqlx::SqlitePool::connect_lazy("sqlite::memory:").unwrap();
+        state.pool.close().await;
+
+        let m3u = playlist::get_channels_m3u(State(state.clone()), HeaderMap::new()).await;
+        assert_eq!(m3u.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(m3u.into_body(), 65_536).await.unwrap();
+        let text = std::str::from_utf8(&body).unwrap();
+        assert!(text.contains(r#"tvg-name="Synthetic""#));
+        assert!(text.contains(r#"tvc-stream-vcodec="h264""#));
+        assert!(text.contains(r#"tvc-stream-acodec="aac""#));
+
+        let xml = guide::get_xmltv_xml(State(state.clone()), HeaderMap::new()).await;
+        assert_eq!(xml.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(xml.into_body(), 65_536).await.unwrap();
+        assert!(std::str::from_utf8(&body).unwrap().contains("Synthetic"));
+
+        let profile = state.playback.profile(1).await.unwrap().unwrap();
+        assert_eq!(
+            (profile.resolution.width, profile.resolution.height),
+            (320, 180)
+        );
+        assert!(state.playback.profile(2).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn next_engine_routes_serve_tokenless_hybrid_hls_and_reject_native_playback() {
+        let state = next_channel_state().await;
         let worker = FakeHandle::new("1");
         worker.set_playlist("#EXTM3U\n#EXTINF:4.0,\nnext-segment.ts\n");
         *worker.readiness.lock().unwrap() = HlsStartupReadiness::Ready;

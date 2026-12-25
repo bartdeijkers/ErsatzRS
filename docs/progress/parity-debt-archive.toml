@@ -8,6 +8,38 @@
 
 [[debt]]
 feature = 'application-use-case-layer'
+id = 'transport-runtime-pool-dependencies'
+adr = '0051'
+description = 'Move the remaining IPTV runtime database dependencies behind typed ports so transport handlers can serve guides, playlists and streams without a raw pool.'
+discovered = '2026-12-21'
+evidence = '''
+At 2fe400f42, .architecture-lint-baseline.toml allows 77 raw_transport_pool
+references across 13 files. For example, transport/iptv/guide.rs passes
+state.pool to programme and logo lookups and stream.rs uses it for profile
+and track selection. The admin/API extraction (p7b-05), active playout query
+and direct SQL lint are complete. Close when the transport allowance is empty,
+architecture-lint passes and affected guide, playlist, playback and track
+selection regressions pass. Scanner persistence has its own owner.
+'''
+resolved = true
+resolution = '''
+2026-12-25 — The core listing port and host playback services replaced all
+77 production pool references in 13 IPTV files. The unchanged architecture
+lint reports zero raw transport accesses. The web regression closes the
+host pool after binding and checks XMLTV, M3U codec tags and profile resolution.
+A rejecting resolver guards local, absent and malformed playout cases.
+
+Linux x64, working tree based on 39fb42acf. All 506 selected web tests,
+104 playback, audio and capacity unit tests and 68 channel, XMLTV, external
+JSON and subtitle integration tests passed. Native and Next 0.2.12 smoke
+checks covered MPEG-TS, HLS, preview, Dutch audio and both burned and
+converted subtitles. With ErsatzRS-ffmpeg 2.1.0, the four-route TSDuck
+gate passed all 93 checks. VBR PCR jitter was informational, including
+six HLS Direct samples over 8 ms. No continuity or timestamp jumps occurred.
+'''
+
+[[debt]]
+feature = 'application-use-case-layer'
 id          = 'architecture-lint-omits-transport-adapters'
 description = 'P2: Extend architecture-lint coverage to transport adapters so raw SQL, persisted-row decoding, and raw pool access cannot re-enter IPTV or HDHomeRun code without failing the architecture gate.'
 discovered  = '2026-09-02'

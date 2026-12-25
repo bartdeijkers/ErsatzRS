@@ -26,10 +26,7 @@ use crate::host::{
         reload_accepted_effective_teletext_generation, AcceptedEffectiveTeletextOutputCandidate,
     },
     teletext_generations::{reload_accepted_teletext_generation, AcceptedTeletextOutputCandidate},
-    teletext_guide_generations::{
-        reload_accepted_effective_guide_teletext_generation,
-        reload_accepted_guide_teletext_generation, GuideOutputQualification,
-    },
+    teletext_guide_generations::GuideOutputQualification,
     teletext_guide_refresh_native::{
         reload_current_guide_refresh, reload_guide_refresh_seed, GuideRefreshReloadContext,
         NativeGuideRuntimeOutput,
@@ -44,35 +41,7 @@ pub(crate) use cached_admission::begin_cached_confirmation as begin_current_guid
 mod guide_identity;
 pub(super) use guide_identity::GuideOutputIdentity;
 
-/// Explicit version-3 runtime source checking, owned by one response context.
-/// Absence keeps the historical static contract and never guesses source bounds.
-#[derive(Clone)]
-pub(crate) struct GuideRuntime {
-    pub(crate) pool: ersatzrs_infra::db::DbPool,
-    pub(crate) limits: TeletextGuideSourceCheckLimits,
-    pub(crate) refresh: bool,
-}
-
-impl GuideRuntime {
-    fn reload_context<'a>(
-        &'a self,
-        application: &'a ApplicationServices,
-        budget: TeletextDesignDocumentBudget,
-        encoding: TeletextChannelDocumentEncodingPolicy,
-        deadline: Instant,
-        hold: ersatzrs_core::locking::TeletextWorkHold,
-    ) -> GuideRefreshReloadContext<'a> {
-        GuideRefreshReloadContext {
-            application,
-            pool: &self.pool,
-            budget,
-            encoding,
-            limits: self.limits,
-            deadline,
-            hold,
-        }
-    }
-}
+pub(crate) use crate::host::teletext_guide_refresh_native::GuideRuntime;
 
 pub(crate) struct GuideTeletextOutputCandidate {
     native: Arc<NativeGuideRuntimeOutput>,
@@ -880,16 +849,9 @@ async fn load_historical_selected_output(
         });
         let recovered = if guide_role {
             let guide = guide.ok_or(SelectedTeletextReadFailure)?;
-            reload_accepted_effective_guide_teletext_generation(
-                application,
-                &guide.pool,
-                channel_id,
-                budget,
-                encoding,
-                guide.limits,
-                deadline,
-            )
-            .await
+            guide
+                .reload_effective(application, channel_id, budget, encoding, deadline)
+                .await
         } else {
             reload_accepted_effective_teletext_generation(
                 application,
@@ -912,16 +874,9 @@ async fn load_historical_selected_output(
             .is_some_and(|g| g.artifact_version == TELETEXT_GUIDE_GENERATION_ARTIFACT_VERSION);
         let recovered = if guide_role {
             let guide = guide.ok_or(SelectedTeletextReadFailure)?;
-            reload_accepted_guide_teletext_generation(
-                application,
-                &guide.pool,
-                channel_id,
-                budget,
-                encoding,
-                guide.limits,
-                deadline,
-            )
-            .await
+            guide
+                .reload_base(application, channel_id, budget, encoding, deadline)
+                .await
         } else {
             reload_accepted_teletext_generation(application, channel_id, budget, encoding, deadline)
                 .await
