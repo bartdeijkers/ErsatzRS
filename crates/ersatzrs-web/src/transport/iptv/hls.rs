@@ -3059,6 +3059,13 @@ captions.vtt
         use crate::transport::iptv::{guide, playlist};
 
         let mut state = next_channel_state().await;
+        sqlx::query(
+            "INSERT INTO Artwork(ChannelId,ArtworkKind,Path,DateAdded,DateUpdated)
+             VALUES (1,2,'listing.png','2026','2026')",
+        )
+        .execute(&state.pool)
+        .await
+        .unwrap();
         // Only the injected services retain the fixture database. This also
         // catches optional listing reads silently falling back to empty tags.
         state.pool = sqlx::SqlitePool::connect_lazy("sqlite::memory:").unwrap();
@@ -3069,13 +3076,26 @@ captions.vtt
         let body = axum::body::to_bytes(m3u.into_body(), 65_536).await.unwrap();
         let text = std::str::from_utf8(&body).unwrap();
         assert!(text.contains(r#"tvg-name="Synthetic""#));
+        assert!(text.contains(r#"/iptv/logos/listing.png""#));
         assert!(text.contains(r#"tvc-stream-vcodec="h264""#));
         assert!(text.contains(r#"tvc-stream-acodec="aac""#));
 
         let xml = guide::get_xmltv_xml(State(state.clone()), HeaderMap::new()).await;
         assert_eq!(xml.status(), StatusCode::OK);
         let body = axum::body::to_bytes(xml.into_body(), 65_536).await.unwrap();
-        assert!(std::str::from_utf8(&body).unwrap().contains("Synthetic"));
+        let guide = roxmltree::Document::parse(std::str::from_utf8(&body).unwrap()).unwrap();
+        let channel = guide
+            .descendants()
+            .find(|node| node.has_tag_name("channel"))
+            .unwrap();
+        assert!(channel
+            .children()
+            .any(|node| node.has_tag_name("display-name")
+                && node.text().is_some_and(|name| name.contains("Synthetic"))));
+        assert!(channel.children().any(|node| node.has_tag_name("icon")
+            && node
+                .attribute("src")
+                .is_some_and(|src| src.ends_with("/iptv/logos/listing.png"))));
 
         let profile = state.playback.profile(1).await.unwrap().unwrap();
         assert_eq!(
