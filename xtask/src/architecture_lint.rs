@@ -94,6 +94,8 @@ fn run_inner(opts: &Opts) -> Result<()> {
     check_core_crate(workspace)?;
     check_addon_contract_distribution(workspace)?;
     check_scan_orchestration_boundary(workspace)?;
+    let cli = read_workspace_source(workspace, "crates/ersatzrs-scanner/src/main.rs")?;
+    check_scanner_cli(&cli)?;
     check_write_transaction_begins(workspace)?;
     check_provider_availability_vocabulary_boundary(workspace)?;
     check_official_addon_id_boundary(workspace)?;
@@ -531,6 +533,18 @@ fn check_core_crate(workspace: &Path) -> Result<()> {
         );
     }
 
+    Ok(())
+}
+
+// The CLI wires the pool into adapters. Provider queries and database row
+// decoding belong in infrastructure. Test fixtures can seed SQLite directly.
+fn check_scanner_cli(source: &str) -> Result<()> {
+    let syntax = syn::parse_file(source).context("parse scanner CLI")?;
+    let mut visitor = AdminDebtVisitor::new(SqlxImports::from_file(&syntax));
+    visitor.visit_file(&syntax);
+    if visitor.direct_admin_sql > 0 || visitor.raw_row_access {
+        anyhow::bail!("scanner CLI must delegate queries and row decoding to infrastructure");
+    }
     Ok(())
 }
 
@@ -1898,6 +1912,24 @@ mod tests {
             maintenance
         )
         .is_empty());
+    }
+
+    #[test]
+    fn scanner_cli_allows_pool_wiring_and_test_sql_only() {
+        check_scanner_cli(
+            r#"
+            fn wire(pool: DbPool) { SqliteConfigRepository(pool); }
+            #[cfg(test)]
+            mod tests { fn seed() { sqlx::query("SELECT 1"); } }
+        "#,
+        )
+        .unwrap();
+        assert!(check_scanner_cli(
+            r#"use sqlx::query_scalar as load;
+            fn read() { load("SELECT 1"); }"#
+        )
+        .is_err());
+        assert!(check_scanner_cli(r#"fn read(row: DbRow) { row.try_get("Id"); }"#).is_err());
     }
 
     #[test]

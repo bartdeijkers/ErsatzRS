@@ -1016,6 +1016,7 @@ async fn sync_plex_movie_library_with_managed_claim(
             .await?;
     }
 
+    crate::media_server::check_reconciliation_claim(pool, library_id, managed_claim).await?;
     finalize_plex_movie_library_sync(
         pool,
         media_source_id,
@@ -1252,6 +1253,7 @@ async fn sync_plex_other_video_library_with_managed_claim(
                 .await?;
         }
     }
+    crate::media_server::check_reconciliation_claim(pool, library_id, managed_claim).await?;
     crate::media_server::flag_missing_media_server_items(
         pool,
         "PlexOtherVideo",
@@ -1420,6 +1422,7 @@ async fn sync_plex_show_library_with_managed_claim(
             .await?;
     }
 
+    crate::media_server::check_reconciliation_claim(pool, library_id, managed_claim).await?;
     // Trash shows/seasons/episodes no longer present on the server.
     for (table, present) in [
         ("PlexShow", &present_shows),
@@ -3355,6 +3358,10 @@ pub async fn sync_library_by_id_with_managed_claim(
     let media_source_id: i64 = row.try_get("MediaSourceId").unwrap_or(0);
 
     if plex_source_is_missing(pool, media_source_id).await? {
+        tracing::info!(
+            media_source_id,
+            "Plex scan skipped because the server is missing"
+        );
         return Ok(0);
     }
 
@@ -3450,7 +3457,7 @@ pub async fn sync_library_by_id_with_managed_claim(
             .await
         }
     }?;
-    crate::scripted_dependencies::record_successful_scan(pool, library_id).await?;
+    crate::scripted_dependencies::record_scan_with_claim(pool, library_id, managed_claim).await?;
     Ok(synced)
 }
 
@@ -3558,7 +3565,7 @@ pub async fn sync_plex_show_by_id_with_managed_claim(
     if let Some(sink) = progress {
         sink.report(1.0);
     }
-    crate::scripted_dependencies::record_successful_scan(pool, library_id).await?;
+    crate::scripted_dependencies::record_scan_with_claim(pool, library_id, managed_claim).await?;
     Ok(synced)
 }
 
@@ -3735,26 +3742,19 @@ pub async fn sync_collections_for_media_source(
 }
 
 pub(crate) async fn load_plex_token(pool: &DbPool, client_identifier: &str) -> Result<String> {
-    for key in &[
-        format!("{PLEX_SERVER_AUTH_TOKEN_PREFIX}{client_identifier}"),
-        PLEX_CURRENT_SERVER_AUTH_TOKEN_KEY.to_owned(),
-    ] {
-        if let Some(v) = sqlx::query_scalar::<_, String>(
-            r#"SELECT "Value" FROM "ConfigElement" WHERE "Key" = ?"#,
-        )
-        .bind(key)
-        .fetch_optional(pool)
-        .await
-        .repository()?
-        .filter(|v| !v.is_empty())
-        {
-            return Ok(v);
-        }
-    }
-    Err(RepositoryError::Decode {
-        kind: "plex config",
-        value: "auth token not found".into(),
-    })
+    crate::media_server::scan_credential(
+        pool,
+        ersatzrs_core::repositories::RemoteMediaSourceKind::Plex,
+        &[format!(
+            "{PLEX_SERVER_AUTH_TOKEN_PREFIX}{client_identifier}"
+        )],
+        &[PLEX_CURRENT_SERVER_AUTH_TOKEN_KEY],
+        RepositoryError::Decode {
+            kind: "plex config",
+            value: "auth token not found".into(),
+        },
+    )
+    .await
 }
 
 #[allow(clippy::needless_pass_by_value)]

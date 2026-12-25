@@ -554,6 +554,27 @@ pub(crate) async fn flag_media_items(
     Ok(())
 }
 
+// Empty and entirely unchanged pages bypass each leaf's write check.
+// Recheck after the last remote read before reconciling missing items.
+pub(crate) async fn check_reconciliation_claim(
+    pool: &DbPool,
+    library_id: i64,
+    claim: Option<&ersatzrs_core::repositories::ManagedLibraryOperationClaim>,
+) -> ersatzrs_core::repositories::Result<()> {
+    let Some(claim) = claim else { return Ok(()) };
+    // Read-only transaction, closed before the separate reconciliation writes.
+    let mut tx = pool.begin().await.repository()?;
+    let current = claim.operation.library_id == library_id
+        && crate::repositories::claim_is_current(&mut tx, claim).await?;
+    tx.rollback().await.repository()?;
+    if !current {
+        return Err(ersatzrs_core::repositories::RepositoryError::Conflict(
+            "provider scan claim is no longer current".into(),
+        ));
+    }
+    Ok(())
+}
+
 // The administration contract also supports one legacy global credential.
 // Never apply that fallback to one of several configured servers. In particular,
 // a global Jellyfin Authorization value must not override a source-specific key.
@@ -563,18 +584,50 @@ pub(crate) async fn scoped_credential(
     keys: &[String],
     legacy: String,
 ) -> ersatzrs_core::repositories::Result<String> {
+    if let Some(value) = first_credential(pool, keys).await? {
+        return Ok(value);
+    }
+    require_single_source(pool, kind).await?;
+    Ok(legacy)
+}
+
+pub(crate) async fn scan_credential(
+    pool: &DbPool,
+    kind: ersatzrs_core::repositories::RemoteMediaSourceKind,
+    scoped: &[String],
+    legacy: &[&str],
+    missing: ersatzrs_core::repositories::RepositoryError,
+) -> ersatzrs_core::repositories::Result<String> {
+    if let Some(value) = first_credential(pool, scoped).await? {
+        return Ok(value);
+    }
+    require_single_source(pool, kind).await?;
+    first_credential(pool, legacy).await?.ok_or(missing)
+}
+
+async fn first_credential(
+    pool: &DbPool,
+    keys: &[impl AsRef<str> + Sync],
+) -> ersatzrs_core::repositories::Result<Option<String>> {
     for key in keys {
         if let Some(value) = sqlx::query_scalar::<_, String>(
             r#"SELECT "Value" FROM "ConfigElement" WHERE "Key" = ? AND "Value" <> ''"#,
         )
-        .bind(key)
+        .bind(key.as_ref())
         .fetch_optional(pool)
         .await
         .repository()?
         {
-            return Ok(value);
+            return Ok(Some(value));
         }
     }
+    Ok(None)
+}
+
+async fn require_single_source(
+    pool: &DbPool,
+    kind: ersatzrs_core::repositories::RemoteMediaSourceKind,
+) -> ersatzrs_core::repositories::Result<()> {
     let query = match kind {
         ersatzrs_core::repositories::RemoteMediaSourceKind::Plex => {
             r#"SELECT COUNT(*) FROM "PlexMediaSource""#
@@ -591,7 +644,7 @@ pub(crate) async fn scoped_credential(
         .await
         .repository()?;
     if count == 1 {
-        Ok(legacy)
+        Ok(())
     } else {
         Err(ersatzrs_core::repositories::RepositoryError::Decode {
             kind: "media provider",

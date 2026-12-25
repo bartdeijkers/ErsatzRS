@@ -25,6 +25,12 @@ release section when tagging a release.
 
 ### Fixed
 
+- Standalone Plex, Jellyfin and Emby scans now use the same managed scans as
+  the web host. A scan that loses its lease cannot publish a successful
+  library revision to scripted playouts.
+- Provider scans prefer server-specific credentials. If you have multiple
+  servers of the same provider, configure credentials for each one. The
+  scanner uses a legacy global credential only for a single server.
 - Dolby Vision Profile 5 checks now use the same 10-bit frame layout as
   NVIDIA decoding. ErsatzRS retests previously rejected SDR and HDR10 paths
   and enables them only when the hardware checks pass.

@@ -1185,7 +1185,9 @@ async fn hdr_metadata_upgrade_reenters_unchanged_local_scan() {
     sqlx::migrate::Migrator::with_migrations(
         migrations
             .iter()
-            .filter(|m| m.version < 202_609_282_140)
+            // Defer only the data repair under test. The current scanner
+            // also needs later schema additions such as scripted refreshes.
+            .filter(|m| m.version != 202_609_282_140)
             .cloned()
             .collect(),
     )
@@ -1328,7 +1330,9 @@ async fn subtitle_collision_upgrade_reenters_scan_and_restores_language_selectio
     sqlx::migrate::Migrator::with_migrations(
         migrations
             .iter()
-            .filter(|m| m.version < 202_609_241_530)
+            // Defer only the data repair under test. The current scanner
+            // also needs later schema additions such as scripted refreshes.
+            .filter(|m| m.version != 202_609_241_530)
             .cloned()
             .collect(),
     )

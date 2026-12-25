@@ -17,6 +17,14 @@ use std::collections::BTreeMap;
 /// # Errors
 /// Returns an error if the successful-scan receipt cannot be committed.
 pub async fn record_successful_scan(pool: &DbPool, library_id: EntityId) -> Result<()> {
+    record_scan_with_claim(pool, library_id, None).await
+}
+
+pub(crate) async fn record_scan_with_claim(
+    pool: &DbPool,
+    library_id: EntityId,
+    claim: Option<&ersatzrs_core::repositories::ManagedLibraryOperationClaim>,
+) -> Result<()> {
     let mut tx = begin_write(pool).await.repository()?;
     let now = encode_datetime(Utc::now());
     sqlx::query(r#"INSERT INTO "ScriptedLibraryRevision" ("LibraryId", "Revision", "UpdatedAt") VALUES (?, 1, ?)
@@ -29,6 +37,17 @@ pub async fn record_successful_scan(pool: &DbPool, library_id: EntityId) -> Resu
         ON CONFLICT("LibraryId", "PlayoutId") DO UPDATE SET "Revision" = excluded."Revision""#)
         .bind(&now).bind(library_id).bind(PlayoutScheduleKind::Scripted as i32)
         .execute(&mut *tx).await.repository()?;
+    // Lease loss during reconciliation must roll back both the revision
+    // and its queued work, even if no media rows needed an update.
+    if let Some(claim) = claim {
+        if library_id != claim.operation.library_id
+            || !crate::repositories::claim_is_current(&mut tx, claim).await?
+        {
+            return Err(RepositoryError::Conflict(
+                "provider scan claim is no longer current".into(),
+            ));
+        }
+    }
     tx.commit().await.repository()?;
     Ok(())
 }

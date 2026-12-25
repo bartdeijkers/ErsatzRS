@@ -159,6 +159,7 @@ where
         }
     }
 
+    crate::media_server::check_reconciliation_claim(pool, library_id, managed_claim).await?;
     // Trash movies no longer present on the server, then flag those still on
     // the server whose local file is missing (RemoteOnly — Jellyfin supports
     // remote streaming).
@@ -334,6 +335,7 @@ where
         }
     }
 
+    crate::media_server::check_reconciliation_claim(pool, library_id, managed_claim).await?;
     // Trash shows/seasons/episodes no longer present on the server.
     for (table, present) in [
         ("JellyfinShow", &present_shows),
@@ -592,7 +594,7 @@ pub async fn sync_jellyfin_show_by_id_with_managed_claim(
     if let Some(sink) = progress {
         sink.report(1.0);
     }
-    crate::scripted_dependencies::record_successful_scan(pool, library_id).await?;
+    crate::scripted_dependencies::record_scan_with_claim(pool, library_id, managed_claim).await?;
     Ok(synced)
 }
 
@@ -962,7 +964,7 @@ pub async fn sync_library_by_id_with_managed_claim(
         )
         .await
     }?;
-    crate::scripted_dependencies::record_successful_scan(pool, library_id).await?;
+    crate::scripted_dependencies::record_scan_with_claim(pool, library_id, managed_claim).await?;
     Ok(synced)
 }
 
@@ -1042,27 +1044,21 @@ pub async fn sync_collections_for_media_source(
 }
 
 async fn load_jellyfin_api_key(pool: &DbPool, address: &str) -> Result<String> {
-    let keys = [
-        format!("jellyfin.authorization_header.{address}"),
-        "jellyfin.current_authorization_header".to_owned(),
-        format!("jellyfin.api_key.{address}"),
-        "jellyfin.current_server_api_key".to_owned(),
-    ];
-    for key in &keys {
-        if let Some(v) = sqlx::query_scalar::<_, String>(
-            r#"SELECT "Value" FROM "ConfigElement" WHERE "Key" = ?"#,
-        )
-        .bind(key)
-        .fetch_optional(pool)
-        .await
-        .repository()?
-        .filter(|v| !v.is_empty())
-        {
-            return Ok(v);
-        }
-    }
-    Err(RepositoryError::Decode {
-        kind: "jellyfin config",
-        value: "api key not found".into(),
-    })
+    crate::media_server::scan_credential(
+        pool,
+        ersatzrs_core::repositories::RemoteMediaSourceKind::Jellyfin,
+        &[
+            format!("jellyfin.authorization_header.{address}"),
+            format!("jellyfin.api_key.{address}"),
+        ],
+        &[
+            "jellyfin.current_authorization_header",
+            "jellyfin.current_server_api_key",
+        ],
+        RepositoryError::Decode {
+            kind: "jellyfin config",
+            value: "api key not found".into(),
+        },
+    )
+    .await
 }
