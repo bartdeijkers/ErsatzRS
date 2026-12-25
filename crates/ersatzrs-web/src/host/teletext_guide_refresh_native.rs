@@ -298,12 +298,119 @@ pub(crate) async fn prepare_current_guide_refresh(
 #[derive(Clone)]
 pub(crate) struct GuideRefreshReloadContext<'a> {
     pub(crate) application: &'a ApplicationServices,
-    pub(crate) pool: &'a DbPool,
+    pool: &'a DbPool,
     pub(crate) budget: TeletextDesignDocumentBudget,
     pub(crate) encoding: TeletextChannelDocumentEncodingPolicy,
     pub(crate) limits: TeletextGuideSourceCheckLimits,
     pub(crate) deadline: Instant,
     pub(crate) hold: TeletextWorkHold,
+}
+
+/// Explicit version-3 runtime source checking, owned by one response context.
+/// Absence keeps the historical static contract and never guesses source bounds.
+#[derive(Clone)]
+pub(crate) struct GuideRuntime {
+    pool: ersatzrs_infra::db::DbPool,
+    pub(crate) limits: TeletextGuideSourceCheckLimits,
+    pub(crate) refresh: bool,
+}
+
+impl GuideRuntime {
+    pub(crate) fn new(pool: DbPool, limits: TeletextGuideSourceCheckLimits, refresh: bool) -> Self {
+        Self {
+            pool,
+            limits,
+            refresh,
+        }
+    }
+
+    pub(crate) fn reload_context<'a>(
+        &'a self,
+        application: &'a ApplicationServices,
+        budget: TeletextDesignDocumentBudget,
+        encoding: TeletextChannelDocumentEncodingPolicy,
+        deadline: Instant,
+        hold: ersatzrs_core::locking::TeletextWorkHold,
+    ) -> GuideRefreshReloadContext<'a> {
+        GuideRefreshReloadContext {
+            application,
+            pool: &self.pool,
+            budget,
+            encoding,
+            limits: self.limits,
+            deadline,
+            hold,
+        }
+    }
+
+    pub(crate) async fn reload_effective(
+        &self,
+        application: &ApplicationServices,
+        channel_id: i64,
+        budget: TeletextDesignDocumentBudget,
+        encoding: TeletextChannelDocumentEncodingPolicy,
+        deadline: Instant,
+    ) -> Result<
+        Option<super::teletext_effective_generations::AcceptedEffectiveTeletextOutputCandidate>,
+        super::teletext_generations::NativeTeletextGenerationError,
+    > {
+        super::teletext_guide_generations::reload_accepted_effective_guide_teletext_generation(
+            application,
+            &self.pool,
+            channel_id,
+            budget,
+            encoding,
+            self.limits,
+            deadline,
+        )
+        .await
+    }
+
+    pub(crate) async fn reload_base(
+        &self,
+        application: &ApplicationServices,
+        channel_id: i64,
+        budget: TeletextDesignDocumentBudget,
+        encoding: TeletextChannelDocumentEncodingPolicy,
+        deadline: Instant,
+    ) -> Result<
+        Option<super::teletext_generations::AcceptedTeletextOutputCandidate>,
+        super::teletext_generations::NativeTeletextGenerationError,
+    > {
+        super::teletext_guide_generations::reload_accepted_guide_teletext_generation(
+            application,
+            &self.pool,
+            channel_id,
+            budget,
+            encoding,
+            self.limits,
+            deadline,
+        )
+        .await
+    }
+
+    pub(crate) async fn prepare_base(
+        &self,
+        application: &ApplicationServices,
+        channel_id: i64,
+        budget: TeletextDesignDocumentBudget,
+        encoding: TeletextChannelDocumentEncodingPolicy,
+        deadline: Instant,
+    ) -> Result<
+        Option<super::teletext_generations::PreparedTeletextOutputCandidate>,
+        super::teletext_generations::NativeTeletextGenerationError,
+    > {
+        super::teletext_guide_generations::prepare_accepted_guide_teletext_generation(
+            application,
+            &self.pool,
+            channel_id,
+            budget,
+            encoding,
+            self.limits,
+            deadline,
+        )
+        .await
+    }
 }
 
 /// Read only the privately framed configuration on an identity-cache miss.

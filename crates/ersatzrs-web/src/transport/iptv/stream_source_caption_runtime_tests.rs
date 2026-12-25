@@ -831,7 +831,7 @@ fn source_caption_denial_context(
         source_caption: Some(consumer),
         ordinary_caption_fallback: Some(ordinary),
         song: None,
-        pool: state.pool.clone(),
+        playback: state.playback.clone(),
         shared_ffmpeg_runtime: std::sync::Arc::clone(&state.ffmpeg_runtime),
         runtime_capabilities: ersatzrs_ffmpeg::FfmpegCapabilityReport::default(),
         acceleration: ersatzrs_domain::HardwareAccelerationKind::None,

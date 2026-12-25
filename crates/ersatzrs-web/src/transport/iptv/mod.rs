@@ -103,11 +103,7 @@ async fn validate_profile_output(
     format: ersatzrs_ffmpeg::OutputFormat,
     deadline: tokio::time::Instant,
 ) -> Result<(), Response> {
-    let profile = tokio::time::timeout_at(
-        deadline,
-        ersatzrs_infra::playback::load_channel_playback_profile(&state.pool, channel_id),
-    )
-    .await;
+    let profile = tokio::time::timeout_at(deadline, state.playback.profile(channel_id)).await;
     match profile {
         Ok(Ok(Some(profile))) => {
             if ersatzrs_ffmpeg::profile_encodes_av1(&profile.profile) {

@@ -10,6 +10,7 @@ use axum::{
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
 };
+use ersatzrs_core::repositories::ChannelListingRepository as _;
 use ersatzrs_core::repositories::{ChannelRepository, ConfigRepository};
 use ersatzrs_core::xmltv::{IconSizeHint, XmltvProgramme, XmltvTimeZone};
 use ersatzrs_domain::{Channel, CONFIG_KEY_XMLTV_DAYS_TO_BUILD, CONFIG_KEY_XMLTV_TIME_ZONE};
@@ -25,7 +26,6 @@ use crate::host::state::AppState;
 use crate::transport::iptv::hls::{request_host, request_scheme};
 use crate::transport::iptv::identifier::{channel_identifier, parse_channel_number};
 use crate::transport::iptv::playlist::channel_logo_url;
-use ersatzrs_infra::channel_listings::load_channel_logo_paths;
 
 const DEFAULT_GUIDE_WINDOW_DAYS: i64 = 2;
 
@@ -43,16 +43,15 @@ pub async fn get_xmltv_xml(State(state): State<AppState>, headers: HeaderMap) ->
 
     let now = Utc::now();
     let horizon = now + Duration::days(days_to_build);
-    let programmes =
-        match ersatzrs_infra::xmltv::load_xmltv_programmes(&state.pool, now, horizon).await {
-            Ok(programmes) => programmes,
-            Err(error) => {
-                tracing::error!(%error, "failed to load playout items for xmltv guide");
-                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-            }
-        };
+    let programmes = match state.repositories.channel.programmes(now, horizon).await {
+        Ok(programmes) => programmes,
+        Err(error) => {
+            tracing::error!(%error, "failed to load playout items for xmltv guide");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
 
-    let logo_paths = match load_channel_logo_paths(&state.pool).await {
+    let logo_paths = match state.repositories.channel.logo_paths().await {
         Ok(paths) => paths,
         Err(error) => {
             tracing::warn!(%error, "failed to load channel logo paths; using generated logos");

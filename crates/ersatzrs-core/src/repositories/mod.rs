@@ -8,6 +8,7 @@ mod admin_settings;
 mod artwork;
 mod block;
 mod channel;
+mod channel_listings;
 mod collection;
 mod config;
 mod deco;
@@ -101,6 +102,7 @@ pub use channel::{
     ChannelSelectOption, ChannelValidationError, ChannelValidationRow, ChannelValidationState,
     ChannelWatchProgramme, ChannelWatchState, EpgPreviewChannelState,
 };
+pub use channel_listings::{ChannelListingRepository, ChannelStreamingSpec};
 pub use collection::{
     CollectionAdminRow, CollectionDetailAdmin, CollectionItemCardAdmin, CollectionMemberAdmin,
     CollectionRepository, MediaItemSuggestionAdmin, MultiCollectionAdmin, MultiCollectionAdminRow,

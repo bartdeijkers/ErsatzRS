@@ -6,7 +6,7 @@ Accepted (2026-07-21; revised 2026-08-11)
 
 ## Implementation
 
-Partial (2026-09-02) — the Phase 7B foundation in `ersatzrs-app` exposes documented
+Implemented (2026-12-25) — the Phase 7B foundation in `ersatzrs-app` exposes documented
 command, query, application-error, port, and operation-coordination modules.
 Core repository errors are storage-neutral, infrastructure maps concrete SQLx
 failures at its boundary, and the native web composition root constructs
@@ -40,9 +40,16 @@ admin SQL constructors, raw admin-pool consumers, error-to-default loaders,
 and row-decode defaults. The active IPTV query and persisted
 row decoding now live in the playout repository. IPTV, HLS and preview use
 the same storage-neutral selection. The architecture overview places the
-playout engines in core and the durable worker in the scheduler. Transport adapters now
-participate in the ratchet. Existing raw pool references are tracked per
-file until their owning runtime services can move behind ports.
+playout engines in core and the durable worker in the scheduler.
+
+The host binds IPTV playback services when it constructs `AppState`.
+The core `ChannelListingRepository` supplies XMLTV programmes, logos and
+HLS/M3U stream specifications. Each read retains its own error handling.
+`RemoteStreamResolver` runs only after the playout
+repository has validated an active remote item. The native playback adapter
+keeps FFmpeg, provider and worker types outside the application crate.
+Retries and background workers retain the same storage binding. Transport
+handlers cannot obtain a pool from these interfaces.
 
 ## Context
 
@@ -117,8 +124,8 @@ and as part of `cargo xtask parity-check`. The gate:
 Transport coverage starts at `transport/mod.rs` and follows production
 module declarations, including explicit path attributes. Test-only module
 declarations exclude their fixture subtrees. Direct SQL and persisted-row
-read patterns have zero allowance. The `raw_transport_pool` table tracks
-existing pool accesses under paths relative to the transport root.
+read patterns have zero allowance. The `raw_transport_pool` table is empty.
+Any production pool access in IPTV or HDHomeRun fails the check.
 The admin and API budgets are independent.
 
 The baseline-aware source-pattern rules use exact per-file counts in

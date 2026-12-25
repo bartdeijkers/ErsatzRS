@@ -15,6 +15,9 @@ release section when tagging a release.
 
 ### Changed
 
+- IPTV now reads guides, playlists and playback settings through typed
+  interfaces. Architecture checks reject any direct database pool access
+  in production IPTV and HDHomeRun handlers.
 - Self-hosted release CI can automatically reuse verified builds and full-scope
   checks from the merged PR. A skipped Teletext matrix now leaves Level 1.5
   pending while other eligible results remain reusable. CI builds from scratch

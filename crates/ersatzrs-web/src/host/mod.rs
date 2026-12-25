@@ -13,6 +13,7 @@ mod health_document;
 pub(crate) mod jukebox;
 pub(crate) mod listeners;
 pub mod media_sources;
+pub(crate) mod playback;
 pub mod preparation_worker;
 pub mod remote_stream_playlists;
 pub mod router;

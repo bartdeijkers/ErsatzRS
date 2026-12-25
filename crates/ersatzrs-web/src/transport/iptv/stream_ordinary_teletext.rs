@@ -131,11 +131,9 @@ pub(in crate::transport::iptv) fn guide_runtime(
     state: &AppState,
     policy: &NativeTeletextRuntimePolicy,
 ) -> Option<GuideRuntime> {
-    policy.guide_limits.map(|limits| GuideRuntime {
-        pool: state.pool.clone(),
-        limits,
-        refresh: policy.guide_refresh,
-    })
+    policy
+        .guide_limits
+        .map(|limits| state.playback.guide(limits, policy.guide_refresh))
 }
 
 async fn configured_policy(

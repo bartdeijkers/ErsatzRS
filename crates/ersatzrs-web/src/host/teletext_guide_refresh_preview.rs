@@ -50,11 +50,7 @@ impl super::state::AppState {
         if !policy.guide_refresh {
             return None;
         }
-        let runtime = iptv::GuideRuntime {
-            pool: self.pool.clone(),
-            limits: policy.guide_limits?,
-            refresh: true,
-        };
+        let runtime = iptv::GuideRuntime::new(self.pool.clone(), policy.guide_limits?, true);
         let now = ersatzrs_time::Utc::now();
         let deadline = Instant::now().checked_add(policy.recovery_timeout)?;
         let observed = iptv::observe_selected_teletext_output_with_guide(
@@ -167,11 +163,11 @@ async fn preview_current_guide<T: Send + 'static>(
             return Err(unavailable());
         }
         let (runtime, authoring, deadline) = configuration(application, started, deadline).await?;
-        let guide = crate::transport::iptv::GuideRuntime {
-            pool: pool.clone(),
-            limits: runtime.guide_limits.ok_or_else(unavailable)?,
-            refresh: true,
-        };
+        let guide = crate::transport::iptv::GuideRuntime::new(
+            pool.clone(),
+            runtime.guide_limits.ok_or_else(unavailable)?,
+            true,
+        );
         let maximum = runtime.design.max_serialized_bytes;
         let cadence = runtime
             .live_updates

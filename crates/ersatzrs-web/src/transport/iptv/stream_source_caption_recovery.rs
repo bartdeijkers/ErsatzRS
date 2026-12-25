@@ -29,8 +29,7 @@ pub(super) async fn prepare(
 ) -> ersatzrs_core::repositories::Result<OrdinaryCaption> {
     let selected = tokio::time::timeout_at(
         context.deadline,
-        ersatzrs_infra::playback::source_teletext::select_native_playback_subtitle_for_version(
-            &context.state.pool,
+        context.state.playback.native_subtitle(
             context.active.media_item_id,
             context.active.media_version_id,
             context.languages,
@@ -210,12 +209,14 @@ mod tests {
         FfmpegCommand::new_with_executable(executable, Vec::new(), vec!["-an".into()])
     }
 
-    fn context() -> StreamDenialRetry {
+    async fn context() -> StreamDenialRetry {
+        let pool = DbPool::connect_lazy("sqlite::memory:").expect("lazy pool");
+        pool.close().await;
         StreamDenialRetry {
             source_caption: None,
             ordinary_caption_fallback: Some(command("obsolete-initial-capabilities")),
             song: None,
-            pool: DbPool::connect_lazy("sqlite::memory:").expect("lazy pool"),
+            playback: crate::host::playback::NativePlayback::new(pool),
             shared_ffmpeg_runtime: Arc::new(RwLock::new(FfmpegRuntimeReport::for_tests())),
             runtime_capabilities: FfmpegCapabilityReport::default(),
             acceleration: ersatzrs_domain::HardwareAccelerationKind::None,
@@ -228,8 +229,7 @@ mod tests {
 
     #[tokio::test]
     async fn rejected_source_hardware_retry_uses_fresh_ordinary_command_without_sql() {
-        let mut context = context();
-        context.pool.close().await;
+        let mut context = context().await;
         let attempt = StreamRetryAttempt {
             source_caption_plan: None,
             source_caption_request: None,
@@ -252,8 +252,7 @@ mod tests {
 
     #[tokio::test]
     async fn ordinary_hardware_retry_retains_primary_command_without_sql() {
-        let mut context = context();
-        context.pool.close().await;
+        let mut context = context().await;
         let attempt = StreamRetryAttempt {
             source_caption_plan: None,
             source_caption_request: None,

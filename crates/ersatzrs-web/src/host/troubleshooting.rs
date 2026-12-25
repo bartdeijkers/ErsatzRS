@@ -518,7 +518,7 @@ async fn start_channel_playback_preview(
     let start_time = requested_preview_start(query.start.as_deref())?;
     let active = stream::load_active_media_path(
         &state.repositories.playout,
-        &state.pool,
+        &super::playback::NativePlayback::new(state.pool.clone()),
         channel.id,
         start_time,
     )

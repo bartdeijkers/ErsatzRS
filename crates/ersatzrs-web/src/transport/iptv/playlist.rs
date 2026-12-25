@@ -8,14 +8,13 @@ use axum::{
 };
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
+use ersatzrs_core::repositories::ChannelListingRepository as _;
 use ersatzrs_core::repositories::ChannelRepository;
 use ersatzrs_domain::{Channel, FFmpegProfileAudioFormat, FFmpegProfileVideoFormat, StreamingMode};
 
-use ersatzrs_infra::channel_listings::load_channel_logo_paths;
-
 use crate::host::state::AppState;
 use crate::transport::iptv::identifier::{channel_identifier, parse_channel_number};
-use crate::transport::iptv::streaming_specs::{self, ChannelStreamingSpec};
+use crate::transport::iptv::streaming_specs::ChannelStreamingSpec;
 
 pub async fn get_channels_m3u(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let channels = match state.repositories.channel.list_enabled().await {
@@ -26,14 +25,14 @@ pub async fn get_channels_m3u(State(state): State<AppState>, headers: HeaderMap)
         }
     };
 
-    let specs = match streaming_specs::load_all_specs(&state.pool).await {
+    let specs = match state.repositories.channel.streaming_specs().await {
         Ok(specs) => specs,
         Err(error) => {
             tracing::warn!(%error, "failed to load channel streaming specs; continuing without codec tags");
             HashMap::new()
         }
     };
-    let logo_paths = match load_channel_logo_paths(&state.pool).await {
+    let logo_paths = match state.repositories.channel.logo_paths().await {
         Ok(paths) => paths,
         Err(error) => {
             tracing::warn!(%error, "failed to load channel logo paths; using generated logos");

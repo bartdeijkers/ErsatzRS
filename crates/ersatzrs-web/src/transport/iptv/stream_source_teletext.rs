@@ -6,7 +6,7 @@ use ersatzrs_core::repositories::{RepositoryError, Result};
 use ersatzrs_domain::{
     ChannelSubtitleMode, HardwareAccelerationKind, SourceTeletextCaptionDelivery, StreamingMode,
 };
-use ersatzrs_infra::playback::source_teletext::runtime::{self, RuntimeSelectionContext};
+use ersatzrs_infra::playback::source_teletext::runtime;
 use tokio::time::Instant;
 
 pub(super) use ersatzrs_infra::playback::source_teletext::runtime::{
@@ -40,28 +40,29 @@ pub(super) async fn select(context: SelectionContext<'_>) -> Result<Option<Selec
     let locker = context.state.application.operations().entity_locker();
     let delivery = tokio::time::timeout_at(
         context.deadline,
-        ersatzrs_infra::source_teletext_delivery::load_channel_source_teletext_delivery(
-            &context.state.pool,
-            context.output_channel_id,
-        ),
+        context
+            .state
+            .playback
+            .caption_delivery(context.output_channel_id),
     )
     .await
     .map_err(|_| unavailable())??;
-    let result = Box::pin(runtime::select(RuntimeSelectionContext {
-        pool: &context.state.pool,
-        locker: &locker,
-        media_item_id: Some(context.active.media_item_id),
-        media_version_id: Some(context.active.media_version_id),
-        media_file_id: context.active.media_file_id,
-        original_path: &context.active.media_path,
-        resolved_path: context.resolved,
-        languages: context.languages,
-        subtitle_mode: context.subtitle_mode,
-        source_teletext_delivery: delivery,
-        streaming_mode: context.streaming_mode,
-        playback_interval: context.playback_interval,
-        deadline: context.deadline,
-    }))
+    let result = Box::pin(context.state.playback.source_captions(
+        crate::host::playback::SourceCaptions {
+            locker: &locker,
+            media_item_id: Some(context.active.media_item_id),
+            media_version_id: Some(context.active.media_version_id),
+            media_file_id: context.active.media_file_id,
+            original_path: &context.active.media_path,
+            resolved_path: context.resolved,
+            languages: context.languages,
+            subtitle_mode: context.subtitle_mode,
+            source_teletext_delivery: delivery,
+            streaming_mode: context.streaming_mode,
+            playback_interval: context.playback_interval,
+            deadline: context.deadline,
+        },
+    ))
     .await;
     tracing::debug!(
         channel_id = context.output_channel_id,
