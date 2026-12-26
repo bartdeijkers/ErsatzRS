@@ -9,8 +9,19 @@ pub(super) fn configure(request: &mut ersatzrs_ffmpeg::PipelineRequest, owned_fi
     }
 }
 
-pub(super) fn completed_duration(raw: &str, written: u64) -> Option<Duration> {
-    if written == 0 || raw.lines().last()? != "progress=end" {
+pub(super) struct TerminalReport {
+    bytes: u64,
+    duration: Duration,
+}
+
+impl TerminalReport {
+    pub(super) fn completed_duration(&self, written: u64) -> Option<Duration> {
+        (written > 0 && written == self.bytes).then_some(self.duration)
+    }
+}
+
+pub(super) fn parse(raw: &str) -> Option<TerminalReport> {
+    if raw.lines().last()? != "progress=end" {
         return None;
     }
     let start = raw.rfind("\nbitrate=").map_or(0, |index| index + 1);
@@ -52,11 +63,13 @@ pub(super) fn completed_duration(raw: &str, written: u64) -> Option<Duration> {
         seen |= flag;
     }
     let micros = micros?;
-    (bytes == Some(written)
-        && micros > 0
-        && legacy_micros == Some(micros)
-        && display == Some(micros))
-    .then_some(Duration::from_micros(micros))
+    let bytes = bytes?;
+    (micros > 0 && legacy_micros == Some(micros) && display == Some(micros)).then_some(
+        TerminalReport {
+            bytes,
+            duration: Duration::from_micros(micros),
+        },
+    )
 }
 
 fn decimal(value: &str) -> Option<u64> {
@@ -83,6 +96,10 @@ fn display_microseconds(value: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn completed_duration(raw: &str, written: u64) -> Option<Duration> {
+        parse(raw)?.completed_duration(written)
+    }
 
     const REPORT: &str = "frame=1500\nfps=0.00\nstream_0_0_q=-1.0\nbitrate=4949.6kbits/s\ntotal_size=37141468\nout_time_us=60032000\nout_time_ms=60032000\nout_time=00:01:00.032000\ndup_frames=0\ndrop_frames=0\nspeed=1600x\nprogress=end";
 
