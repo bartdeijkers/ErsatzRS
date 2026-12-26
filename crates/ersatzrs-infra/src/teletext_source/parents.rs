@@ -139,22 +139,15 @@ fn single_kind(row: &crate::db::DbRow, names: [&str; 4]) -> Result<MediaSourceKi
     kind.ok_or_else(|| invalid("missing source kind"))
 }
 
-pub(super) async fn validate_claim(
-    tx: &mut Transaction<'_, Db>,
+pub(super) fn validate_claim(
     claim: &ManagedLibraryOperationClaim,
     context: &Context,
+    lease_library: i64,
 ) -> Result<()> {
     if context.library_id != claim.operation.library_id {
         return Err(invalid("claim library association"));
     }
-    // The actual lease owns the library; a caller-supplied DTO is insufficient.
-    // A publication child scan uses the existing parent lease identity.
-    let library: Option<i64> = sqlx::query_scalar(
-        r#"SELECT "LibraryId" FROM "ManagedLibraryLease" WHERE "OperationId"=? AND "OwnerToken"=? AND "LeaseOwner"=?"#,
-    ).bind(claim.operation.parent_operation_id.unwrap_or(claim.operation.id))
-        .bind(&claim.operation.owner_token).bind(&claim.lease_owner)
-        .fetch_optional(&mut **tx).await.map_err(|_| storage())?;
-    if library != Some(context.library_id) {
+    if context.library_id != lease_library {
         return Err(invalid("lease library association"));
     }
     Ok(())

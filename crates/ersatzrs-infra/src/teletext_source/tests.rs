@@ -368,7 +368,9 @@ async fn source_teletext_unbound_reports_require_actual_claim_library() {
     let mut bad = claim.clone();
     bad.operation.library_id = 99;
     let mut tx = begin_write(&pool).await.unwrap();
-    assert!(replace(&mut tx, &bad, parents(), &report).await.is_err());
+    assert!(matches!(replace(&mut tx, &bad, parents(), &report).await,
+        Err(RepositoryError::Validation { message, .. }) if message == "claim library association"
+    ));
     tx.rollback().await.unwrap();
     sqlx::query(r#"INSERT INTO "Library" ("Id","Name","MediaKind","MediaSourceId") VALUES (22,'Other',1,11)"#).execute(&pool).await.unwrap();
     sqlx::query(r#"UPDATE "ManagedLibraryLease" SET "LibraryId"=22"#)
@@ -376,7 +378,9 @@ async fn source_teletext_unbound_reports_require_actual_claim_library() {
         .await
         .unwrap();
     let mut tx = begin_write(&pool).await.unwrap();
-    assert!(replace(&mut tx, &claim, parents(), &report).await.is_err());
+    assert!(matches!(replace(&mut tx, &claim, parents(), &report).await,
+        Err(RepositoryError::Validation { message, .. }) if message == "lease library association"
+    ));
     tx.rollback().await.unwrap();
 }
 

@@ -2941,25 +2941,32 @@ pub async fn claim_is_current(
     tx: &mut sqlx::Transaction<'_, crate::db::Db>,
     claim: &ManagedLibraryOperationClaim,
 ) -> Result<bool> {
+    Ok(current_claim_library(tx, claim).await? == Some(claim.operation.library_id))
+}
+
+/// Return the library of the live lease so callers can distinguish an expired
+/// owner from an invalid library association. Each operation has at most one lease.
+pub(crate) async fn current_claim_library(
+    tx: &mut sqlx::Transaction<'_, crate::db::Db>,
+    claim: &ManagedLibraryOperationClaim,
+) -> Result<Option<i64>> {
     let now = encode_datetime(Utc::now());
     let lease_operation_id = claim
         .operation
         .parent_operation_id
         .unwrap_or(claim.operation.id);
-    let count = sqlx::query_scalar::<_, i64>(
-        r#"SELECT COUNT(*) FROM "ManagedLibraryLease"
+    sqlx::query_scalar::<_, i64>(
+        r#"SELECT "LibraryId" FROM "ManagedLibraryLease"
            WHERE "OperationId" = ? AND "OwnerToken" = ? AND "LeaseOwner" = ?
-             AND "LibraryId" = ? AND "LeaseExpiresAt" > ?"#,
+             AND "LeaseExpiresAt" > ?"#,
     )
     .bind(lease_operation_id)
     .bind(&claim.operation.owner_token)
     .bind(&claim.lease_owner)
-    .bind(claim.operation.library_id)
     .bind(now)
-    .fetch_one(&mut **tx)
+    .fetch_optional(&mut **tx)
     .await
-    .repository()?;
-    Ok(count == 1)
+    .repository()
 }
 
 async fn finish_operation(

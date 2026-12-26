@@ -29,7 +29,8 @@ release section when tagging a release.
   the web host. A scan that loses its lease cannot trigger a scripted
   playout refresh. Local scans, including Remote Stream playlists, also
   leave the library's last scan time unchanged on lease loss so the next
-  scheduled scan stays due.
+  scheduled scan stays due. Teletext metadata writes report a library
+  mismatch explicitly while expired scan rights still leave metadata untouched.
 - Provider scans prefer server-specific credentials. If you have multiple
   servers of the same provider, configure credentials for each one. The
   scanner uses a legacy global credential only for a single server. External
