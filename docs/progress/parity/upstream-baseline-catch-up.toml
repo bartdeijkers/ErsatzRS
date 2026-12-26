@@ -2,7 +2,7 @@ feature    = 'Upstream ErsatzTV baseline catch-up'
 etv_source = '$ERSATZTV_SRC at the accepted pin in docs/automation/parity-baseline.md'
 rs_target  = 'plans/upstream-catch-up.md; docs/automation/parity-baseline.md'
 status     = 'In progress'
-adr        = ['0005', '0008', '0063', '0095', '0096', '0097', '0098', '0099', '0100', '0101', '0102', '0103', '0104', '0105', '0106', '0116', '0117', '0125', '0128', '0129', '0130', '0131', '0135', '0136', '0137']
+adr        = ['0005', '0008', '0063', '0095', '0096', '0097', '0098', '0099', '0100', '0101', '0102', '0103', '0104', '0105', '0106', '0116', '0117', '0125', '0128', '0129', '0130', '0131', '0135', '0136', '0137', '0154']
 summary    = """
 Next encoder Health and FFV1 canvas verification are complete on Linux x64 (reliability-parity-01).
 UCU-00–16 and the continuation are accepted through row296. Milestone
@@ -54,13 +54,13 @@ decoded graphics/song/AV1 behavior, scheduling continuity, providers, health,
 troubleshooting, machine routes and localized admin acceptance. Rows209 onward
 remain outside UCU-09; completed evidence is retained in the owning milestones.
 
-UCU-02 owns bounded JavaScript audio selection, deterministic chapter expressions
-and rows23–30 decoded/browser evidence. ADR0099 retains converted HLS text;
-ADR0100 embedded-text limitations remain explicitly refused. Earlier milestones
-own Remote Stream/add-on source, caption and normal/preview lifecycle proof,
-Classic/Plex continuity and NVIDIA overlay evidence. AMD live/hardware and
-approved ARM/macOS application acceptance remain unverified. See milestones for exact per-row counts,
-source/runtime identities, failed history and acceptance receipts.
+UCU-02 covers JavaScript audio selectors, deterministic chapters and
+decoded/browser evidence for rows 23–30. ADR 0099 keeps converted text
+on HLS. ADR 0154 handles live and one-shot text with one source open.
+Unsupported selections retain ADR 0100 refusals. Earlier milestones cover
+Remote Stream/add-on sources, captions, preview and normal lifecycle,
+Classic/Plex continuity and NVIDIA overlays. AMD live/hardware and approved
+ARM/macOS application acceptance remain unverified. See milestone evidence.
 """
 
 [[debt]]
@@ -78,14 +78,6 @@ discovered = '2026-10-07'
 adr = '0117'
 evidence = 'Unpatched0362692 fails the static-WebP regression while the published six-platform next-0362692-ersatzrs.1 snapshot passes required available Linux/Windows compatibility. The active source/patch manifest records the exact correction hash, reviewed upstream revision, failing regression and retirement condition. UCU-09 retains synthetic comparison evidence and executable hashes.'
 resolved = false
-
-[[debt]]
-id          = 'ucu-next-live-remote-subtitles'
-description = 'Track accepted official Next alpha limitations for live embedded text Burn/Convert and ordinary one-shot producer embedded text without an independent source-bound caption artifact.'
-discovered  = '2026-09-23'
-resolved    = false
-adr         = '0100'
-evidence    = 'Maintainer accepted keeping the official Next build with explicit refusal of these text subtitle cases on 2026-09-23. Official main f6350a0 contains no correction beyond bundled f2a981b. No silent caption omission, engine fallback, producer reopen or source-unbound cache reuse is allowed. UCU-04 owns source findings and failure evidence. This exception does not waive image subtitles, external sidecar timing or HTTP lifecycle acceptance. Debt remains open pending a rendered upstream or separately accepted adapter correction.'
 
 [[debt]]
 id          = 'ucu-arm-macos-application-acceptance'

@@ -121,6 +121,7 @@ impl Origin {
 }
 
 pub(crate) struct RetainedContext {
+    pub(super) direct_live: bool,
     pub(super) origin: Origin,
     pub media: ScheduledMedia,
     pub previous_audio: Vec<ersatzrs_ffmpeg::SourceAudioStream>,
@@ -236,16 +237,15 @@ pub(super) async fn project_publishable_for_origin(
     audio: selection::AudioDirective,
     origin: Origin,
 ) -> Result<super::dynamic_projection::Snapshot> {
-    let binding = load_binding(pool, media.remote_stream_id.ok_or_else(unavailable)?).await?;
-    if binding.script.is_some() {
-        return Err(unavailable());
-    }
+    // A provider can be installed or removed between SQL reads. Bind routing,
+    // URL validation and the callback descriptor to the same source revision.
+    let binding = load_binding(pool, remote_owner(media)?).await?;
     let managed = binding.addon_id.is_some() || binding.list_id.is_some();
     if !managed {
         crate::remote_stream::resolve_remote_stream(
             &crate::remote_stream::RemoteStreamDefinition {
-                url: binding.url,
-                duration: binding.duration,
+                url: binding.url.clone(),
+                duration: binding.duration.clone(),
                 liveness: Some(
                     crate::remote_stream::decode_persisted_liveness(
                         binding.liveness,
@@ -260,13 +260,22 @@ pub(super) async fn project_publishable_for_origin(
         )
         .map_err(|_| unavailable())?;
     }
-    let snapshot =
-        project_for_origin(pool, channel, media, resolution, audio, origin.clone()).await?;
-    validate_live_subtitles(&snapshot)?;
-    validate_producer_subtitles(&snapshot, managed)?;
-    let producer = managed && !snapshot.prepared && !snapshot.retained;
+    let snapshot = project_bound(
+        pool,
+        channel,
+        media,
+        resolution,
+        audio,
+        origin.clone(),
+        &binding,
+    )
+    .await?;
+    let windows = requires_windows(&snapshot, managed)?;
+    let direct_live = !managed && windows;
+    let producer = direct_live || (managed && !snapshot.prepared && !snapshot.retained);
     let mut owned_remote = if snapshot.retained || producer {
         Some(RetainedContext {
+            direct_live,
             origin: origin.clone(),
             previous_audio: playback::load_source_audio_streams(pool, media.media_version_id)
                 .await?,
@@ -297,47 +306,28 @@ pub(super) async fn project_publishable_for_origin(
     })
 }
 
-fn validate_producer_subtitles(snapshot: &Snapshot, managed: bool) -> Result<()> {
-    if managed
-        && !snapshot.prepared
-        && !snapshot.retained
-        && snapshot
-            .projection
-            .selected_subtitle
-            .as_ref()
-            .is_some_and(|subtitle| {
-                subtitle.subtitle_kind == crate::metadata::subtitle_kind::EMBEDDED
-                    && !subtitle.is_image()
-            })
-    {
-        return Err(RepositoryError::unavailable(
-            "Next producer subtitles",
-            "selected embedded text subtitles require an independent source/version-bound artifact",
-        ));
+fn requires_windows(snapshot: &Snapshot, managed: bool) -> Result<bool> {
+    let live = snapshot.liveness == RemoteStreamLiveness::Live
+        || super::live_subtitles::is_live(&snapshot.projection.item);
+    let producer = managed && !snapshot.prepared && !snapshot.retained;
+    if !(live || producer) || !super::remote_text::selected(&snapshot.projection) {
+        return Ok(false);
     }
-    Ok(())
-}
-
-fn validate_live_subtitles(snapshot: &Snapshot) -> Result<()> {
-    // ADR 0100: never extract an entire live multiplexed source for captions.
-    let unsupported = snapshot
+    let subtitle = snapshot
         .projection
         .selected_subtitle
         .as_ref()
-        .is_some_and(|subtitle| {
-            !subtitle.is_image()
-                && subtitle.subtitle_kind == crate::metadata::subtitle_kind::EMBEDDED
-        });
-    if (snapshot.liveness == RemoteStreamLiveness::Live
-        || super::live_subtitles::is_live(&snapshot.projection.item))
-        && unsupported
+        .ok_or_else(unavailable)?;
+    if snapshot.prepared
+        || snapshot.retained
+        || !matches!(
+            subtitle.codec.as_deref(),
+            Some("subrip" | "srt" | "webvtt" | "vtt" | "ass" | "ssa" | "mov_text" | "text")
+        )
     {
-        return Err(RepositoryError::unavailable(
-            "Next live subtitles",
-            "selected live embedded text subtitles cannot be streamed by the official Next engine",
-        ));
+        return Err(super::remote_text::unavailable());
     }
-    Ok(())
+    Ok(true)
 }
 
 #[derive(sqlx::FromRow, Serialize)]
@@ -425,13 +415,24 @@ pub(super) async fn project_for_origin(
     audio: selection::AudioDirective,
     origin: Origin,
 ) -> Result<Snapshot> {
-    let remote_id = remote_owner(media)?;
-    let binding = load_binding(pool, remote_id).await?;
+    let binding = load_binding(pool, remote_owner(media)?).await?;
+    project_bound(pool, channel, media, resolution, audio, origin, &binding).await
+}
+
+async fn project_bound(
+    pool: &DbPool,
+    channel: &Channel,
+    media: &ScheduledMedia,
+    resolution: &Resolution,
+    audio: selection::AudioDirective,
+    origin: Origin,
+    binding: &Binding,
+) -> Result<Snapshot> {
     if binding.script.is_some() {
         return Err(unavailable());
     }
-    let (publication, liveness, prepared, retained) = publication_binding(pool, &binding).await?;
-    let source = selection_source(&binding, media, liveness, prepared)?;
+    let (publication, liveness, prepared, retained) = publication_binding(pool, binding).await?;
+    let source = selection_source(binding, media, liveness, prepared)?;
     let mut projection = project_selection(
         pool, channel, media, source, resolution, audio, &origin, prepared,
     )
@@ -473,7 +474,7 @@ pub(super) async fn project_for_origin(
         &graphics,
     )
     .await?;
-    let material = fingerprint_material(pool, media, &binding, publication).await?;
+    let material = fingerprint_material(pool, media, binding, publication).await?;
     let preferences = crate::ffmpeg_config::playback_language_preferences(pool).await?;
     let script = crate::audio_script::script_identity(pool, media.item.media_item_id).await?;
     let descriptor_material = json!({

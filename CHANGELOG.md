@@ -25,6 +25,11 @@ release section when tagging a release.
 
 ### Fixed
 
+- **Next playback** can burn selected embedded text into live Remote Streams
+  and one-shot add-on programmes or offer it as HLS WebVTT. Playback waits
+  for the first keyframe interval and opens the source once. Text formatting
+  may change during conversion to SubRip.
+
 - Legacy MPEG-TS playback preserves the opening of the next finite programme
   after a Remote Stream add-on plays its full slot. It skips expired slots
   and waits for live programmes to start. It can start loading the next

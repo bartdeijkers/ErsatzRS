@@ -15,6 +15,7 @@ use super::{
     host::{NextHost, NextStart},
     protocol,
     remote_projection::ProducerContext,
+    remote_text::{text_input, Input as TextInput},
     retained_host::{install_fresh_tracks, PendingClaim},
     session_transfers::{PreparedTransferMedia, TransferBinding},
 };
@@ -87,6 +88,33 @@ impl AutomaticAudio {
     }
 }
 
+enum ProducerCaption {
+    Embedded(crate::playback::PlaybackSubtitle),
+    Generated(protocol::Track),
+    Sidecar(Option<protocol::Track>),
+}
+
+fn embedded_text(
+    projection: &super::selection::DeferredProjection,
+) -> Result<crate::playback::PlaybackSubtitle> {
+    let mut selected = projection
+        .selected_subtitle
+        .as_ref()
+        .filter(|selected| {
+            selected.subtitle_kind == crate::metadata::subtitle_kind::EMBEDDED
+                && !selected.is_image()
+        })
+        .cloned()
+        .ok_or_else(unavailable)?;
+    // The catalogue can use file extensions. The fresh prefix uses FFprobe names.
+    match selected.codec.as_deref() {
+        Some("srt") => selected.codec = Some("subrip".into()),
+        Some("vtt") => selected.codec = Some("webvtt".into()),
+        _ => {}
+    }
+    Ok(selected)
+}
+
 impl NextHost {
     #[allow(
         clippy::too_many_arguments,
@@ -103,10 +131,71 @@ impl NextHost {
         deadline: Instant,
         single_use: bool,
     ) -> Result<protocol::PlayoutItem> {
-        let (image, subtitle) =
+        let (image, sidecar) =
             producer_subtitles(&before.projection, &context.media.path, now, deadline).await?;
         let generated = context.origin.credits_at(&before.projection, now)?;
-        let subtitle = subtitle.or(generated.clone());
+        let caption = if let Some(selected) = image {
+            ProducerCaption::Embedded(selected)
+        } else if let Some(track) = generated {
+            ProducerCaption::Generated(track)
+        } else {
+            ProducerCaption::Sidecar(sidecar)
+        };
+        self.publish_producer(
+            &before, &context, request, instance, audio, now, deadline, caption, single_use, Ok,
+        )
+        .await
+    }
+
+    /// Hand one authenticated transfer to the host adapter with global indexes
+    /// from that exact producer's prefix. The remaining seek stays on the source.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The adapter must use the same session, selection and deadline as Next."
+    )]
+    pub(super) async fn open_text_producer(
+        &self,
+        before: &Snapshot,
+        context: &ProducerContext,
+        request: &NextStart,
+        instance: uuid::Uuid,
+        audio: Option<usize>,
+        now: DateTime<Utc>,
+        deadline: Instant,
+    ) -> Result<TextInput> {
+        self.publish_producer(
+            before,
+            context,
+            request,
+            instance,
+            audio,
+            now,
+            deadline,
+            ProducerCaption::Embedded(embedded_text(&before.projection)?),
+            // The adapter consumes the original stream. No Next packet-start hint is needed.
+            false,
+            text_input,
+        )
+        .await
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Both consumers share one preparation, selection and cancellation boundary."
+    )]
+    async fn publish_producer<T>(
+        &self,
+        before: &Snapshot,
+        context: &ProducerContext,
+        request: &NextStart,
+        instance: uuid::Uuid,
+        audio: Option<usize>,
+        now: DateTime<Utc>,
+        deadline: Instant,
+        caption: ProducerCaption,
+        single_use: bool,
+        publish: fn(protocol::PlayoutItem) -> Result<T>,
+    ) -> Result<T> {
         let seek = (context.media.item.in_point + (now - context.media.item.start))
             .to_std()
             .map_err(|_| unavailable())?;
@@ -117,7 +206,7 @@ impl NextHost {
             .get(&instance)
             .map(|context| context.transfers.clone())
             .ok_or_else(unavailable)?;
-        let binding = producer_binding(&before, &context);
+        let binding = producer_binding(before, context);
         let preparation_deadline = deadline - std::time::Duration::from_secs(6);
         let preparation = ProducerPreparation {
             pool: self.pool.clone(),
@@ -153,30 +242,30 @@ impl NextHost {
                 remaining_seek,
                 single_use.then_some(starts),
             )?;
-            let subtitle = if let Some(selected) = image.as_ref() {
-                Some(producer_images::project(
-                    selected,
+            let subtitle = match caption {
+                ProducerCaption::Embedded(selected) => Some(embedded_tracks::project(
+                    &selected,
                     &ready.probe,
                     source.clone(),
-                )?)
-            } else if let Some(generated) = generated.as_ref() {
-                super::live_subtitles::prepare_generated_for_source(
-                    &self.burn_cache,
-                    generated,
-                    &source,
-                    &before.identity.descriptor,
-                    before.projection.item.finish,
-                    deadline,
-                )
-                .await?
-            } else {
-                subtitle
+                )?),
+                ProducerCaption::Generated(generated) => {
+                    super::live_subtitles::prepare_generated_for_source(
+                        &self.burn_cache,
+                        &generated,
+                        &source,
+                        &before.identity.descriptor,
+                        before.projection.item.finish,
+                        deadline,
+                    )
+                    .await?
+                }
+                ProducerCaption::Sidecar(sidecar) => sidecar,
             };
             let automatic = self
-                .validate_producer_publication(&before, &context, request, instance, audio)
+                .validate_producer_publication(before, context, request, instance, audio)
                 .await?;
             let mut item = install_fresh_tracks(
-                before.projection.item,
+                before.projection.item.clone(),
                 &ready.probe,
                 &context.previous_audio,
                 audio,
@@ -189,7 +278,7 @@ impl NextHost {
                 choice.apply(tracks, &ready.probe, source)?;
             }
             tracks.subtitle = subtitle;
-            Ok(item)
+            publish(item)
         }
         .await;
         if result.is_err() {
@@ -202,7 +291,7 @@ impl NextHost {
         }
         result
     }
-    async fn validate_producer_publication(
+    pub(super) async fn validate_producer_publication(
         &self,
         before: &Snapshot,
         context: &ProducerContext,
@@ -322,7 +411,7 @@ async fn producer_subtitle(
     if selected.subtitle_kind == crate::metadata::subtitle_kind::EMBEDDED {
         return Err(RepositoryError::unavailable(
             "Next producer subtitles",
-            "selected embedded text subtitles require an independent source/version-bound artifact",
+            "selected embedded text must use the single-read producer adapter",
         ));
     }
     let input = crate::playback::subtitle_input_for_stream(
@@ -614,6 +703,75 @@ mod tests {
         }
     }
 
+    #[test]
+    fn text_adapter_uses_one_fresh_selection_and_never_maps_generated_silence_as_stream_zero() {
+        let mut projection = projection("unavailable-cache.srt");
+        assert!(embedded_text(&projection).is_err());
+        let selected = projection.selected_subtitle.as_mut().unwrap();
+        selected.subtitle_kind = crate::metadata::subtitle_kind::EMBEDDED;
+        selected.is_extracted = true;
+        selected.codec = Some("srt".into());
+        let selected = embedded_text(&projection).unwrap();
+        let mut probe = super::super::probe_hint::tests::metadata();
+        let mut subtitle = ersatzrs_domain::MediaStream {
+            index: 29,
+            kind: ersatzrs_domain::MediaStreamKind::Subtitle,
+            codec: Some("subrip".into()),
+            default: true,
+            language: Some("nl".into()),
+            ..Default::default()
+        };
+        probe.streams.push(subtitle.clone());
+        let source = protocol::Source::Http {
+            uri: "http://example.test/transfer".into(),
+            in_point_ms: Some(1234),
+            out_point_ms: None,
+            headers: Vec::new(),
+            is_live: Some(false),
+            probe_hint: None,
+            user_agent: None,
+            keep_alive: None,
+            reconnect: Some(false),
+            reconnect_delay_max: None,
+            timeout_us: None,
+        };
+        let mut item = install_fresh_tracks(
+            projection.item.clone(),
+            &probe,
+            &[],
+            None,
+            source.clone(),
+            None,
+            projection.item.start,
+        )
+        .unwrap();
+        item.tracks.as_mut().unwrap().subtitle =
+            Some(embedded_tracks::project(&selected, &probe, source.clone()).unwrap());
+        let (input, video, audio, caption) = text_input(item.clone()).unwrap();
+        assert_eq!((video, audio, caption), (17, None, 29));
+        assert!(matches!(
+            input,
+            protocol::Source::Http {
+                in_point_ms: Some(1234),
+                ..
+            }
+        ));
+        AutomaticAudio {
+            language: None,
+            title: None,
+        }
+        .apply(item.tracks.as_mut().unwrap(), &probe, source.clone())
+        .unwrap();
+        assert_eq!(text_input(item).unwrap().2, Some(23));
+
+        subtitle.index = 30;
+        probe.streams.push(subtitle);
+        assert!(embedded_tracks::project(&selected, &probe, source.clone()).is_err());
+        probe.streams.pop();
+        probe.streams.last_mut().unwrap().language = Some("eng".into());
+        assert!(embedded_tracks::project(&selected, &probe, source).is_err());
+    }
+
     #[tokio::test]
     async fn embedded_images_use_fresh_streams_while_embedded_text_cache_is_refused() {
         let mut projection = projection("unavailable-cache.srt");
@@ -625,9 +783,9 @@ mod tests {
         let Err(error) = producer_subtitles(&projection, "media.mkv", now, deadline).await else {
             panic!("unbound embedded text cache must be refused");
         };
-        assert!(error.to_string().contains(
-            "selected embedded text subtitles require an independent source/version-bound artifact"
-        ));
+        assert!(error
+            .to_string()
+            .contains("selected embedded text must use the single-read producer adapter"));
         projection.selected_subtitle.as_mut().unwrap().codec = Some("hdmv_pgs_subtitle".into());
         let (image, sidecar) = producer_subtitles(&projection, "media.mkv", now, deadline)
             .await
@@ -740,4 +898,4 @@ mod tests {
 }
 
 #[path = "producer_images.rs"]
-mod producer_images;
+pub(super) mod embedded_tracks;

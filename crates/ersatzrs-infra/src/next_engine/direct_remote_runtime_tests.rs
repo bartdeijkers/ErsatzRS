@@ -199,7 +199,7 @@ async fn fixture_child_direct_remote() {
     );
 }
 
-async fn configure(pool: &crate::db::DbPool, uri: &str, live: bool) {
+pub(super) async fn configure(pool: &crate::db::DbPool, uri: &str, live: bool) {
     sqlx::raw_sql(r#"
         INSERT INTO "RemoteStream" ("Id","Url","Liveness","IsLive") VALUES (10,'https://example.test/replaced',1,0);
         UPDATE "MediaVersion" SET "MovieId"=NULL,"RemoteStreamId"=10 WHERE "Id"=100;

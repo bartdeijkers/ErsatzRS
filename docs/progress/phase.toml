@@ -173,7 +173,8 @@ backup, rollback, quarantine and expanded administration, not defers them.
 
 next_steps = '''
 No open 1.6.0 qualification or publication steps remain.
-Preserve the ADR 0100 limits on embedded text subtitles.
+Use ADR 0154 for live and one-shot embedded text. Preserve ADR 0100 refusals
+when the selected source cannot supply a valid timed window.
 Keep the independent CI milestone, platform deferrals and experimental
 Level 2.5 boundary. ADR 0151 is proposed. Legacy MPEG-TS now preserves
 the opening and meets delivery checks across two finite add-on programmes.
@@ -389,9 +390,6 @@ Bucket B:
 - ucu-next-image-patch-retirement (parity/upstream-baseline-catch-up.toml): Await an upstream Next
   candidate correcting image playback. Close after unpatched static/animated WebP and GIF seek,
   repetition and boundary handoff pass and patch0002 is independently retired.
-- ucu-next-live-remote-subtitles (parity/upstream-baseline-catch-up.toml): Await an upstream Next
-  correction or separately approved adapter. Close with rendered live embedded-text Burn/Convert and
-  one-shot producer proof using source-bound captions; retain explicit refusal until then.
 - ucu-arm-macos-application-acceptance (parity/upstream-baseline-catch-up.toml): Missing native ARM
   hardware; macOS also requires explicit maintainer resumption. Close with exact-candidate native
   application Next playback, audio-selector and chapter-expression fixtures on each retained target;

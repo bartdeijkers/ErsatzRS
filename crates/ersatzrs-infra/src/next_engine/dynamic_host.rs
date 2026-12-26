@@ -278,6 +278,12 @@ impl NextHost {
             .await;
         }
         if let Some(producer) = before.producer_remote.take() {
+            if super::remote_text::selected(&before.projection) {
+                return Box::pin(self.resolve_remote_text(
+                    before, producer, &request, instance, audio, now, deadline,
+                ))
+                .await;
+            }
             return Box::pin(self.resolve_producer(
                 before,
                 producer,
