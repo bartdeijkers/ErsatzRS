@@ -1120,23 +1120,14 @@ async fn serve_channel_stream_admitted_inner(
     let retained_teletext = interval_admission
         .as_ref()
         .and_then(|admission| admission.teletext.clone());
-    let now = if let Some(cursor) = cursor {
-        cursor
-    } else if legacy_item.is_some() {
-        Box::pin(legacy_source_playback_time(
-            state,
-            channel.id,
-            legacy_item.as_ref(),
-            startup_deadline,
-        ))
-        .await
-    } else {
-        Utc::now()
-    };
-    let active = tokio::time::timeout_at(
-        startup_deadline,
-        external::load(state, channel.id, now, startup_deadline),
-    )
+    let active = tokio::time::timeout_at(startup_deadline, async {
+        if let (None, Some(item)) = (cursor, legacy_item.as_ref()) {
+            return Box::pin(load_legacy_item(state, channel.id, item, startup_deadline)).await;
+        }
+        let now = cursor.unwrap_or_else(Utc::now);
+        let active = external::load(state, channel.id, now, startup_deadline).await?;
+        Ok(active.map(|path| (now, path)))
+    })
     .await;
     let Ok(active) = active else {
         tracing::warn!(
@@ -1145,8 +1136,8 @@ async fn serve_channel_stream_admitted_inner(
         );
         return StatusCode::SERVICE_UNAVAILABLE.into();
     };
-    let active = match active {
-        Ok(Some(path)) => path,
+    let (now, active) = match active {
+        Ok(Some(selection)) => selection,
         Ok(None) => {
             tracing::info!(
                 channel_number = %channel.number,
@@ -2644,8 +2635,7 @@ async fn serve_channel_stream_admitted_inner(
         && effective_streaming_mode == StreamingMode::TransportStream
         && !retained_stream
         && remaining_duration.is_some()
-        && active.remote_stream.is_none()
-        && active.external.is_none()
+        && active.supports_legacy_wrapper_pacing()
         && song.is_none();
     let jukebox_playback = active.jukebox_request_id.and_then(|_| {
         let expected = remaining_duration?;
@@ -4724,6 +4714,36 @@ pub(crate) struct ActivePlayoutItem {
 }
 
 impl ActivePlayoutItem {
+    // A finite add-on pipe has the same bounded backpressure as a file. Pacing
+    // both FFmpeg processes loses the overlap and can skip the next opening.
+    // Leave live, unclassified and externally scheduled sources on their clocks.
+    fn supports_legacy_wrapper_pacing(&self) -> bool {
+        self.external.is_none()
+            && self.remote_stream.as_ref().is_none_or(|stream| {
+                stream.liveness == ersatzrs_domain::RemoteStreamLiveness::Finite
+                    && matches!(stream.source, RemoteStreamSource::Addon(_))
+            })
+    }
+
+    // On a fresh tune the wall clock can put the end of the remaining slot
+    // between audio samples. Whole milliseconds are exact at 48 kHz and on
+    // the 90 kHz TS clock. Adjust the initial seek by less than a millisecond
+    // inside this slot, keeping the exact finish and strict EOF proof.
+    fn legacy_tune_time(&self, wall: DateTime<Utc>) -> DateTime<Utc> {
+        if self.remote_stream.is_none() || !self.supports_legacy_wrapper_pacing() {
+            return wall;
+        }
+        let Some(finish) = parse_sqlite_utc_timestamp(&self.playout_finish) else {
+            return wall;
+        };
+        let millis = (finish - wall).num_milliseconds();
+        if millis > 0 {
+            finish - ersatzrs_time::Duration::milliseconds(millis)
+        } else {
+            wall
+        }
+    }
+
     fn program_duration(&self) -> Option<std::time::Duration> {
         let start = parse_sqlite_utc_timestamp(&self.playout_start)?;
         let finish = parse_sqlite_utc_timestamp(&self.playout_finish)?;
@@ -4758,32 +4778,56 @@ impl ActivePlayoutItem {
     }
 }
 
-async fn legacy_source_playback_time(
+// A delayed provider can leave the wrapper behind the schedule. Keep the
+// opening of a finite successor only while its slot is still current. Live
+// sources cannot seek back, and must never be opened ahead of the boundary.
+fn legacy_successor_uses_boundary(active: &ActivePlayoutItem, wall: DateTime<Utc>) -> bool {
+    parse_sqlite_utc_timestamp(&active.playout_finish).is_some_and(|finish| wall < finish)
+        && active
+            .remote_stream
+            .as_ref()
+            .is_none_or(|stream| stream.liveness == ersatzrs_domain::RemoteStreamLiveness::Finite)
+}
+
+async fn load_legacy_item(
     state: &AppState,
     channel_id: i64,
-    item: Option<&LegacyWrapperItemGuard>,
+    item: &LegacyWrapperItemGuard,
     deadline: tokio::time::Instant,
-) -> DateTime<Utc> {
-    if let Some(cursor) = item.and_then(LegacyWrapperItemGuard::predecessor) {
-        let previous = tokio::time::timeout_at(
-            deadline,
-            external::load(state, channel_id, cursor.selected_at, deadline),
-        )
-        .await;
-        if let Ok(Ok(Some(previous))) = previous {
-            if legacy_cursor_matches(cursor, &previous) {
-                return cursor.finish;
+) -> Result<Option<(DateTime<Utc>, ActivePlayoutItem)>, RepositoryError> {
+    if let Some(cursor) = item.predecessor() {
+        let previous = external::load(state, channel_id, cursor.selected_at, deadline).await;
+        if matches!(previous, Ok(Some(ref path)) if legacy_cursor_matches(cursor, path)) {
+            let next = external::load(state, channel_id, cursor.finish, deadline).await?;
+            let wall = Utc::now();
+            if let Some(active) = next {
+                if legacy_successor_uses_boundary(&active, wall) {
+                    return Ok(Some((cursor.finish, active)));
+                }
+            }
+            // Re-read the schedule after waiting. The surrounding startup
+            // deadline and wrapper cancellation both bound this wait.
+            if let Ok(delay) = (cursor.finish - wall).to_std() {
+                let cancel = item.cancellation();
+                tokio::select! {
+                    biased;
+                    () = cancel.cancelled() => return Ok(None),
+                    () = tokio::time::sleep(delay) => {}
+                }
             }
         }
     }
-    Utc::now()
+    let now = Utc::now();
+    let active = external::load(state, channel_id, now, deadline).await?;
+    Ok(active.map(|path| (path.legacy_tune_time(now), path)))
 }
 
 fn legacy_cursor_matches(
     cursor: &super::legacy_wrapper_admission::LegacyWrapperPlaybackCursor,
     active: &ActivePlayoutItem,
 ) -> bool {
-    active.playout_item_id == cursor.item_id
+    active.supports_legacy_wrapper_pacing()
+        && active.playout_item_id == cursor.item_id
         && parse_sqlite_utc_timestamp(&active.playout_start) == Some(cursor.start)
         && parse_sqlite_utc_timestamp(&active.playout_finish) == Some(cursor.finish)
 }
@@ -5821,6 +5865,7 @@ impl DirectStreamOutcome {
 
 #[derive(Default)]
 struct DirectStreamFailure {
+    terminal_report: Option<completion_progress::TerminalReport>,
     redacted_stderr: String,
     graph_failure: Option<ersatzrs_ffmpeg::GraphFailureKind>,
     decode_denial: Option<ersatzrs_ffmpeg::HardwareDecodeDenial>,
@@ -5859,6 +5904,9 @@ fn classify_stream_stderr(
     source: Option<&SourceVideoStream>,
 ) -> DirectStreamFailure {
     DirectStreamFailure {
+        // Remote diagnostics collapse whitespace or hide the entire message.
+        // Keep only numeric progress before redaction, never raw provider text.
+        terminal_report: completion_progress::parse(raw),
         redacted_stderr: remote_stream.map_or_else(
             || raw.to_owned(),
             |stream| redact_remote_stream_output(raw, stream),
@@ -7398,7 +7446,7 @@ async fn supervise_stream_process_with_retry_context<W: StreamEpochWrite>(
             let reported = generated_progress
                 .then(|| {
                     written_bytes.and_then(|bytes| {
-                        completion_progress::completed_duration(&stderr.redacted_stderr, bytes)
+                        stderr.terminal_report.as_ref()?.completed_duration(bytes)
                     })
                 })
                 .flatten();
@@ -9206,6 +9254,134 @@ mod tests {
             subtitle_stream_index: None,
             remote_stream: None,
         }
+    }
+
+    fn finite_addon_stream() -> ResolvedRemoteStream {
+        ResolvedRemoteStream {
+            source: RemoteStreamSource::Addon(ersatzrs_infra::remote_stream::RemoteStreamCommand {
+                tool_paths: vec![],
+                program: "provider".into(),
+                args: vec![],
+                working_directory: PathBuf::new(),
+                environment: std::collections::BTreeMap::from([(
+                    "ERSATZRS_ADDON_SECRET_FILE_TOKEN".into(),
+                    "private-setting".into(),
+                )]),
+            }),
+            liveness: ersatzrs_domain::RemoteStreamLiveness::Finite,
+            is_live: false,
+            configured_duration: None,
+            fallback_query: None,
+            uses_addon: true,
+        }
+    }
+
+    #[test]
+    fn legacy_wrapper_paces_local_files_and_only_finite_addon_streams() {
+        use ersatzrs_domain::RemoteStreamLiveness;
+
+        let mut active = active_playout_item(
+            "2026-11-13 12:00:00",
+            "2026-11-13 12:00:15",
+            Duration::ZERO,
+            Duration::from_secs(15),
+        );
+        assert!(active.supports_legacy_wrapper_pacing());
+        let mut remote = finite_addon_stream();
+        for liveness in [
+            RemoteStreamLiveness::Finite,
+            RemoteStreamLiveness::Live,
+            RemoteStreamLiveness::Unknown,
+        ] {
+            remote.liveness = liveness;
+            remote.is_live = liveness == RemoteStreamLiveness::Live;
+            active.remote_stream = Some(remote.clone());
+            assert_eq!(
+                active.supports_legacy_wrapper_pacing(),
+                liveness == RemoteStreamLiveness::Finite
+            );
+        }
+        remote.source = RemoteStreamSource::Url("https://example.test/stream".into());
+        remote.uses_addon = false;
+        remote.liveness = RemoteStreamLiveness::Finite;
+        active.remote_stream = Some(remote);
+        assert!(!active.supports_legacy_wrapper_pacing());
+    }
+
+    #[test]
+    fn legacy_addon_completion_survives_redaction_and_checks_forwarded_bytes() {
+        let remote = finite_addon_stream();
+        let report = classify_stream_stderr(
+            "private-setting
+bitrate=2000kbits/s
+total_size=18800
+out_time_us=16000000
+out_time_ms=16000000
+out_time=00:00:16.000000
+progress=end",
+            Some(&remote),
+            None,
+            ersatzrs_domain::HardwareAccelerationKind::None,
+            None,
+        );
+        assert!(!report.to_string().contains("private-setting"));
+        assert!(!report.to_string().contains("progress=end"));
+        let progress = report.terminal_report.unwrap();
+        assert_eq!(
+            progress.completed_duration(18_800),
+            Some(Duration::from_secs(16))
+        );
+        assert_eq!(progress.completed_duration(18_799), None);
+    }
+
+    #[test]
+    fn legacy_tune_aligns_only_the_initial_finite_addon_seek_to_the_slot_end() {
+        let mut active = active_playout_item(
+            "2026-11-13 12:00:00",
+            "2026-11-13 12:00:18.1234567",
+            Duration::ZERO,
+            Duration::from_secs(19),
+        );
+        let finish = parse_sqlite_utc_timestamp(&active.playout_finish).unwrap();
+        let wall = finish - ersatzrs_time::Duration::nanoseconds(16_684_585_138);
+        assert_eq!(active.legacy_tune_time(wall), wall);
+        active.remote_stream = Some(finite_addon_stream());
+        let tuned = active.legacy_tune_time(wall);
+        assert_eq!(
+            active.remaining_duration(tuned),
+            Some(Duration::from_millis(16_684))
+        );
+        assert_eq!(active.legacy_tune_time(tuned), tuned);
+        let tail = finish - ersatzrs_time::Duration::nanoseconds(500_000);
+        assert_eq!(active.legacy_tune_time(tail), tail);
+        let live = active.remote_stream.as_mut().unwrap();
+        live.liveness = ersatzrs_domain::RemoteStreamLiveness::Live;
+        live.is_live = true;
+        assert_eq!(active.legacy_tune_time(wall), wall);
+    }
+
+    #[test]
+    fn legacy_boundary_preserves_finite_openings_but_never_replays_expired_or_live_slots() {
+        use ersatzrs_domain::RemoteStreamLiveness;
+        let mut active = active_playout_item(
+            "2026-11-13 12:00:00",
+            "2026-11-13 12:00:15",
+            Duration::ZERO,
+            Duration::from_secs(15),
+        );
+        let start = parse_sqlite_utc_timestamp(&active.playout_start).unwrap();
+        let finish = parse_sqlite_utc_timestamp(&active.playout_finish).unwrap();
+        let delayed = start + ersatzrs_time::Duration::seconds(7);
+        let early = start - ersatzrs_time::Duration::seconds(2);
+        active.remote_stream = Some(finite_addon_stream());
+        assert!(legacy_successor_uses_boundary(&active, early));
+        assert!(legacy_successor_uses_boundary(&active, delayed));
+        assert!(!legacy_successor_uses_boundary(&active, finish));
+        let stream = active.remote_stream.as_mut().unwrap();
+        stream.liveness = RemoteStreamLiveness::Live;
+        stream.is_live = true;
+        assert!(!legacy_successor_uses_boundary(&active, early));
+        assert!(!legacy_successor_uses_boundary(&active, delayed));
     }
 
     #[test]

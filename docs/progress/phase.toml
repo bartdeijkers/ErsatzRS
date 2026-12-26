@@ -175,9 +175,10 @@ next_steps = '''
 No open 1.6.0 qualification or publication steps remain.
 Preserve the ADR 0100 limits on embedded text subtitles.
 Keep the independent CI milestone, platform deferrals and experimental
-Level 2.5 boundary. ADR 0151 is proposed. For the remaining explicit legacy
-TS handoff, use only a supported provider with two bounded items. ADR 0092
-withdraws the original service. See mpeg-ts-channel-streaming for the gap.
+Level 2.5 boundary. ADR 0151 is proposed. The explicit legacy TS handoff now
+survives EOF and retains the next opening on two finite add-on programmes.
+See mpeg-ts-channel-streaming for the remaining delivery delay while the
+next provider stream opens. ADR 0092 still excludes the withdrawn service.
 
 The Classic scheduling, initial schema, IPTV pool and scanner persistence
 issues from the 2026-12-21 review are closed. Both scanner entry points use

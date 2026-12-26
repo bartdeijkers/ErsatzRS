@@ -7,6 +7,81 @@
 # it. When a debt is resolved, move its entry here (see the update-parity skill).
 
 [[debt]]
+feature     = 'mpeg-ts-channel-streaming'
+id          = 'ffmpeg9-legacy-concat-remote-stream-eof'
+description = 'An accelerated two-item provider proof showed explicit `mode=ts-legacy` exiting at the first chunked EOF. Per-entry persistent HTTP handling fixes the same failure on local synthetic media. The original source in d8b57747f is withdrawn under ADR 0092. Do not retry it. Confirmation on two bounded items from a supported provider remains unproven. Normal Hybrid playback continues using the stable segmenter wrapper.'
+discovered  = '2026-08-17'
+evidence    = 'Original bounded provider proof reported EIO and Illegal seek after file 0. Hybrid crossed two items with 307,772 packets and zero faults. UCU-05 reproduced legacy EIO/ENOSYS using local synthetic media. Per-entry multiple_requests=1 fixes the isolated chunked HTTP fixture and yields a 20.497-second real-server legacy capture with 141,215 packets and zero transport faults. Focused concat tests and the reviewed snapshot pass (da26145b). 2026-12-18 Linux x64 nextest 44e51d64-8ce5-4d3e-b183-12a1a5691d9e passed three real FFmpeg legacy HTTP wrapper trials, including two distinct programmes with eng/nld audio PIDs 257/259 and eng caption PID 258, a shorter second opening and a long first entry. The isolated host also passed smoke and 93 four-route TSDuck checks with VBR jitter informational. The withdrawn scenario has no passing result.'
+resolved    = true
+resolution  = '''
+2026-12-26 Linux x64, FFmpeg n9.1-ErsatzRS-2.1.0, official Internet Archive
+0.3.1 (catalog v0.15.2). The explicit legacy concat connection survived the
+first chunked EOF with two distinct finite provider items. The withdrawn
+service remains excluded by ADR 0092.
+
+On a disposable host, schedule two public-domain silent H.264/AAC items from
+one add-on list for 25 s and 38 s, starting about one second into the first.
+Use scripts/e2e/tsduck-playback-gate.sh url with a single 45 s capture of
+/iptv/channel/701.ts?mode=ts-legacy. Compare center-cropped 32x24 grayscale
+frames at 5 Hz against independent add-on playback by normalized correlation.
+The originals were streamed through the add-on during the trial.
+
+On 5dba0bb80 the wrapper survived EOF but the first match in item two was
+5.4 s into that source. The encoder and wrapper both paced input and the next
+request used wall time. The owned wrapper now paces finite add-on pipes
+and uses the revalidated boundary only after successful EOF and full
+duration reporting.
+The initial pacing fix (SHA-256 e1c0173cb2a90546a0f1d046b8d49085c73733fe75d6f7d6ccc187ae1b754355)
+delivered 288,666 packets with zero continuity errors or PTS/DTS/PCR jumps.
+114 and 95 frames matched the respective sources at correlation >= 0.95.
+Item two matched from 0.2 s, with no EIO or illegal seek. Delivery timing
+remains distinct from EOF and programme identity. The first corrected run
+passed 21 of 22 checks (41.86 s in 45 s, below the required 95%).
+See legacy-finite-addon-handoff-delivery for the remaining delay.
+
+Nextest cf7f8da2-6ce7-4d6a-b2c2-d21a85aef59b passed 85 legacy-filtered
+web tests. Smoke and all 93 local TSDuck checks passed on the four ordinary
+routes. VBR jitter remains informational.
+
+Review found that the diagnostic sanitizer flattened progress records.
+A source frame match alone cannot prove which seek the provider received.
+The reviewed host (SHA-256 5ae68143e36a197c2a8775aebf09c88b035b8b68e1430f11f67655186256fcb0)
+retains only the parsed numbers before diagnostic redaction, checks them
+against forwarded bytes and aligns a fresh finite add-on tune to whole
+milliseconds remaining without rounding a completion report up.
+
+With a six-second startup delay on a synthetic 18 s first item, the original
+candidate requested the second source 4.303 s in. After review the producer
+reported 16.086 s for the 16.086 s remainder and the next seek was zero.
+Decoded frames changed from red to blue. With a one-second intervening slot
+the report covered 16.300 s, the expired blue item never opened and the
+green item started at its current position (4.118 s).
+
+The same reviewed host passed 88 focused web tests (nextest f0cdde7e),
+three real FFmpeg legacy HTTP wrapper trials (5541f9d1), smoke and 93
+local TSDuck checks. The Internet Archive repeat reported 23.280 s for
+the 23.280 s first remainder and selected the scheduled second opening
+despite a callback 5.432 s late. Timing remains open under
+legacy-finite-addon-handoff-delivery in the live parity record.
+'''
+
+[[debt]]
+feature     = 'mpeg-ts-channel-streaming'
+id          = 'native-hybrid-selectable-source-tracks'
+description = 'Retain both selectable AC-3 tracks and embedded DVB teletext subtitle page 888 for two five-minute local airings on native MPEG-TS Hybrid with the seeded 1080p SDR profile.'
+discovered  = '2026-11-27'
+evidence    = 'The packaged baseline lost the second track and page in segment zero. The Windows candidate retained both audio PIDs and page 888 in the first and last sampled HLS segments and all 6,003 received PMTs. One libVLC session presented all 15,000 frames and all 120 subtitle boundaries on time, with 59 audible track changes. See docs/testresults_playback/202611271156_channel-one-test-results.md.'
+resolved    = true
+
+[[debt]]
+feature     = 'mpeg-ts-channel-streaming'
+id          = 'native-hybrid-ac3-frame-cadence-and-vlc-switching'
+description = 'Preserve the AC-3 frame cadence across native HLS encoder handoffs and meet the documented PCM silence and switch-latency limits on the real VLC output.'
+discovered  = '2026-11-27'
+evidence    = 'The 15:54 Windows run passed two complete channel 1 airings with the maintainer-approved allowance of up to 2 s silence during a verified VLC selection. All 59 switches met the revised limit (maximum silence 1.818 s), with zero missing PCM outside those intervals. Both transmitted AC-3 PIDs retained cadence, all 15,000 video frames and 120 subtitle boundaries passed, and all 421 receiver A/V windows decoded (largest absolute offset 12.444 ms). Historical runs retain their original limits. See docs/testresults_playback/202611271554_channel-one-test-results.md.'
+resolved    = true
+
+[[debt]]
 feature     = 'scanner'
 id          = 'scanner-owns-persistence-implementation'
 description = 'P2: Move local and playlist scan persistence behind infrastructure-owned repository ports so `ersatzrs-scanner` owns scan discovery and execution rather than SQL, transactions, database rows, and schema knowledge.'
