@@ -705,8 +705,8 @@ while packet delivery waits. Raw lookahead and immutable pending output share
 capacity; lookahead also fits the existing holding-age budget after delivery
 delay and sink lateness. This prevents downstream pipe backpressure from
 starving the realtime concat wrapper without relaxing its delivery fences.
-No extra task, source opening or arrival-age reset is introduced; EOF sealing
-follows pending flush/acknowledgement.
+This final-output lookahead adds no task, source opening or arrival-age reset.
+EOF sealing follows pending flush/acknowledgement.
 The existing transcode registry now provides atomic reservation of two distinct
 MPEG-TS leases for a wrapper and its first encoder. Failure retains neither;
 independent release and uncertain-process quarantine remain unchanged. Native
@@ -719,6 +719,25 @@ rendering and hardware-retry preparation/spawn. Cleanup uncertainty retains
 admission/assets and reports terminal failure. Limit one rejects legacy output
 before opening a source or process; localized Health guidance applies only to
 enabled native channels whose configured default is legacy MPEG-TS.
+
+A finite provider can take longer to connect than the two-second concat burst.
+For an owned finite item with a known end, the wrapper may prepare one adjacent
+finite add-on transfer up to 12 seconds before the boundary. This covers the
+observed 5–8.4 second connection delay. The managed transfer shares the wrapper
+lease and holds only the first bounded read under pipe backpressure. It starts
+no channel encoder. Live, unclassified, external and jukebox successors are
+excluded. The callback still requires verified predecessor completion, a fresh
+schedule and source match, and independent encoder admission. It selects tracks
+normally and applies the source offset exactly once under ADR 0057.
+
+An unclaimed transfer expires at the earlier of the successor's end and
+20 seconds after the boundary. Abandonment, incomplete playback or a changed
+selection discards the transfer. Source discovery bounds the first-read wait
+and rechecks the schedule after the attempt. A failed transfer can fall back
+to an ordinary open only for the fresh selection. Cleanup uncertainty retains
+capacity. These bounds do not
+guarantee uninterrupted playback for arbitrary provider delays or short slots.
+
 The Linux-hosted production-route fixture now passes with the exact Linux x64
 FFmpeg candidate, Windows FFmpeg through interop and ARM64/ARMv7 FFmpeg under
 QEMU. It proves owner-bound admission, token rejection and pre-first-item/active-

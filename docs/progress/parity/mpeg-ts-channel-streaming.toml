@@ -1,8 +1,8 @@
 feature    = 'MPEG-TS channel streaming'
 etv_source = '`$ERSATZTV_SRC/ErsatzTV/Controllers/IptvController.cs` (ts branch), `$ERSATZTV_SRC/ErsatzTV.Core/FFmpeg/FFmpegStreamSelector.cs`, `$ERSATZTV_SRC/ErsatzTV.Core/FFmpeg/FFmpegLibraryProcessService.cs`'
 rs_target  = '`crates/ersatzrs-web/src/transport/iptv/stream.rs`, `crates/ersatzrs-infra/src/playback.rs`, `crates/ersatzrs-ffmpeg`'
-status     = 'In progress'
-adr        = ['0092', '0135']
+status     = 'Ported'
+adr        = ['0057', '0092', '0121', '0135']
 summary    = '''
 Native playback checks the remaining item against the normalized output or source frame rate and advances past a sub-frame interval before encoding (row 299).
 Row 302 retires streaming JWTs. A configured legacy signing key disables IPTV and HDHomeRun until removed. Generated stream and guide URLs omit access tokens.
@@ -59,44 +59,9 @@ Legacy HTTP retained English and Dutch audio and English page 888.
 See reliability-parity-01. VBR jitter remains informational.
 
 Legacy concat uses persistent HTTP per entry and paces finite add-on
-pipes. Full completion and schedule revalidation preserve the next opening.
+pipes. It can prepare one adjacent finite add-on up to 12 s early. Full
+completion and a fresh schedule and producer match preserve the next opening.
 Expired slots are skipped and live sources wait for their start. See archived
-ffmpeg9-legacy-concat-remote-stream-eof for the Internet Archive proof,
-initial seek precision and delayed-source tests.
+ffmpeg9-legacy-concat-remote-stream-eof and legacy-finite-addon-handoff-delivery
+for Internet Archive, delayed opening, cancellation and schedule-change proof.
 '''
-
-[[debt]]
-id          = 'legacy-finite-addon-handoff-delivery'
-description = '''
-The legacy wrapper continues into the correct programme but can stall while
-the next finite add-on opens. Meet the existing real-time delivery checks
-across a supported two-item handoff while preserving the opening, admission,
-cancellation, bounded buffering and live-source timing.
-'''
-discovered  = '2026-12-26'
-evidence    = '''
-See ffmpeg9-legacy-concat-remote-stream-eof in the debt archive for the
-45 s Internet Archive fixture. The first three pacing trials showed the opening
-of item two. During compilation the second capture delivered 38.12 s,
-262,872 packets and six low-rate intervals. The capture stopped growing
-for about 8.4 s while the next pipe opened. Independent add-on playback
-took about 5 s to produce the first packet of each item.
-
-With compilation stopped and the same host digest verified, item two opened
-after item one finished. The capture paused for about 7 s. 112 and 85 frames
-matched the two sources, including item two at 0.2 s. 273,071 packets had
-zero continuity errors or PTS/DTS/PCR jumps. 20 of 22 checks passed. Only
-39.60 s arrived in 45 s (88%, minimum 95%), with two low-delivery intervals
-(none allowed). The provider delay exceeds the two-second legacy burst in
-ADR 0121.
-
-The reviewed host passed 21 of 22 Internet Archive checks. The 45 s capture
-contained 279,055 packets with zero continuity faults, timestamp jumps or
-low-delivery intervals. Media time was 40.48 s (89% by the gate, minimum
-95%). The scheduled second opening was preserved. The controlled delay
-test in the archive verifies the initial seek and expired-slot behavior.
-Next, measure a delay on the second producer and close the delivery gap
-without opening live sources early, increasing encoder capacity or relaxing
-the existing timing gates. ADR 0092 remains in force.
-'''
-resolved    = false

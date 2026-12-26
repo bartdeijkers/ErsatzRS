@@ -46,6 +46,7 @@ fn check_prepared_startup(
 pub struct PreparedRemoteStreamInput {
     pub(super) native_caption_binding: Option<Box<super::prepared_teletext::NativeCaptionBinding>>,
     playback_capacity: Option<super::source_caption::SourceCaptionRetention>,
+    producer_seek: Option<String>,
     producer: Option<ManagedAddonChild>,
     stdout: Option<ChildStdout>,
     stderr_task: Option<JoinHandle<String>>,
@@ -157,6 +158,30 @@ impl PreparedRemoteStreamInput {
         .await
     }
 
+    /// Prepare a finite programme at its scheduled in-point. As in ordinary
+    /// playback, only a producer declaring seek support consumes the offset.
+    ///
+    /// # Errors
+    /// Returns the same bounded startup and cleanup errors as `start_without_request`.
+    pub async fn start_finite_playback(
+        command: &RemoteStreamCommand,
+        offset: std::time::Duration,
+        context: RemoteStreamSpawnContext,
+        deadline: tokio::time::Instant,
+        cancellation: oneshot::Receiver<()>,
+    ) -> Result<Self, RemoteStreamError> {
+        let (resolved, _) =
+            command.with_playback_seek(ersatzrs_domain::RemoteStreamLiveness::Finite, offset);
+        // The callback needs no probe. Start forwarding on the first read,
+        // even if a low-rate producer has not filled the probe buffer yet.
+        let mut input =
+            Self::start_inner(&resolved, None, context, deadline, cancellation, None, 1).await?;
+        if command.accepts_seek() && !offset.is_zero() {
+            input.producer_seek = Some(ersatzrs_ffmpeg::format_time_limit(offset));
+        }
+        Ok(input)
+    }
+
     pub(super) async fn start_caption_prefix(
         command: &RemoteStreamCommand,
         context: RemoteStreamSpawnContext,
@@ -251,6 +276,7 @@ impl PreparedRemoteStreamInput {
         let mut input = Self {
             native_caption_binding: None,
             playback_capacity: None,
+            producer_seek: None,
             producer: Some(producer),
             stdout,
             stderr_task,
@@ -591,8 +617,19 @@ pub async fn spawn_ffmpeg_with_prepared_remote_input(
         prepared.cancel().await?;
         return Err(RemoteStreamError::PreparedCaptionUnavailable);
     }
+    let mut arguments;
+    let consumer_arguments = if let Some(seek) = prepared.producer_seek.as_deref() {
+        arguments = command.arguments.clone();
+        if super::take_remote_stream_output_seek(&mut arguments).as_deref() != Some(seek) {
+            prepared.cancel().await?;
+            return Err(RemoteStreamError::PreparedProducerFailed);
+        }
+        &arguments
+    } else {
+        &command.arguments
+    };
     let consumer =
-        spawn_remote_stream_consumer(command, &command.arguments, working_directory, true);
+        spawn_remote_stream_consumer(command, consumer_arguments, working_directory, true);
     let (mut consumer, filter_graph_file) = match consumer {
         Ok(consumer) => consumer,
         Err(error) => {
@@ -624,6 +661,7 @@ pub async fn spawn_ffmpeg_with_prepared_remote_input(
     };
     let result = Arc::new(AtomicU8::new(0));
     diagnostics.context = context;
+    diagnostics.effective_seek = prepared.producer_seek.take();
     diagnostics.prepared = Some(PreparedProducerReplay {
         prefix: std::mem::take(&mut prepared.prefix),
         exited: prepared.exited,
@@ -921,6 +959,88 @@ mod tests {
                 environment: Vec::new(),
             },
         )
+    }
+
+    // POSIX shell fixture holding stdout open after its first byte.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn prepared_input_finite_handoff_does_not_wait_for_a_probe_buffer() {
+        let (producer, _) = commands("printf x; exec sleep 30");
+        let (_sender, receiver) = oneshot::channel();
+        let prepared = PreparedRemoteStreamInput::start_finite_playback(
+            &producer,
+            Duration::ZERO,
+            RemoteStreamSpawnContext::probe(),
+            tokio::time::Instant::now() + Duration::from_secs(5),
+            receiver,
+        )
+        .await
+        .unwrap();
+        assert_eq!(prepared.prefix(), b"x");
+        prepared.cancel().await.unwrap();
+    }
+
+    // POSIX shell fixtures report the actual producer and consumer arguments.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn prepared_input_applies_the_finite_seek_once_and_rejects_mismatches() {
+        let offset = Duration::from_millis(1250);
+        let seek = ersatzrs_ffmpeg::format_time_limit(offset);
+        for (supported, mismatch) in [(true, false), (true, true), (false, false)] {
+            let (mut producer, mut consumer) = commands(r#"printf 'p%s' "$SEEK""#);
+            if supported {
+                producer.environment.insert("SEEK".into(), "{seek}".into());
+            }
+            consumer.arguments = vec![
+                "-c".into(),
+                r#"cat; printf '|%s' "$*""#.into(),
+                "consumer".into(),
+                "-i".into(),
+                "pipe:0".into(),
+                "-ss".into(),
+                if mismatch { "5".into() } else { seek.clone() },
+            ];
+            let (_sender, receiver) = oneshot::channel();
+            let prepared = PreparedRemoteStreamInput::start_finite_playback(
+                &producer,
+                offset,
+                RemoteStreamSpawnContext::probe(),
+                tokio::time::Instant::now() + Duration::from_secs(10),
+                receiver,
+            )
+            .await
+            .unwrap();
+            let result = spawn_ffmpeg_with_prepared_remote_input(
+                &consumer,
+                None,
+                prepared,
+                RemoteStreamSpawnContext::probe(),
+            )
+            .await;
+            if mismatch {
+                assert!(matches!(
+                    result,
+                    Err(RemoteStreamError::PreparedProducerFailed)
+                ));
+                continue;
+            }
+            let mut process = result.unwrap();
+            let mut actual = String::new();
+            process
+                .stdout
+                .take()
+                .unwrap()
+                .read_to_string(&mut actual)
+                .await
+                .unwrap();
+            assert!(process.wait().await.unwrap().success());
+            let expected = if supported {
+                format!("p{seek}|-i pipe:0")
+            } else {
+                format!("p|-i pipe:0 -ss {seek}")
+            };
+            assert_eq!(actual, expected);
+        }
     }
 
     #[cfg(unix)]
