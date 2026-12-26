@@ -27,8 +27,9 @@ release section when tagging a release.
 
 - Legacy MPEG-TS playback preserves the opening of the next finite programme
   after a Remote Stream add-on plays its full slot. It skips expired slots
-  and waits for live programmes to start. A slow provider can still cause
-  a pause while the next stream opens.
+  and waits for live programmes to start. It can start loading the next
+  finite add-on stream up to 12 seconds early to avoid a pause while the
+  provider connects. It checks the schedule again before playing that stream.
 - Standalone Plex, Jellyfin and Emby scans now use the same managed scans as
   the web host. A scan that loses its lease cannot trigger a scripted
   playout refresh. Local scans, including Remote Stream playlists, also

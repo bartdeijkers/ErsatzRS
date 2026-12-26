@@ -1,8 +1,8 @@
 //! Bounded ownership for an already-admitted legacy MPEG-TS wrapper.
 //!
 //! Tokens identify one wrapper and never grant channel-wide capacity
-//! exemptions. Registration borrows the wrapper lease and owns only the
-//! distinct unused first encoder lease. Supervisors retain extracted leases
+//! exemptions. Registration shares the wrapper lease with its pending transfer
+//! and owns the unused first encoder lease. Supervisors retain extracted leases
 //! until process cleanup finishes, including after registry cancellation.
 
 use std::collections::HashMap;
@@ -11,6 +11,7 @@ use std::sync::{
     Arc, Mutex, MutexGuard, Weak,
 };
 
+use super::stream::legacy_prefetch::PendingInput;
 use ersatzrs_infra::transcode_capacity::ActiveTranscodeReservation;
 use ersatzrs_time::{DateTime, Utc};
 use tokio::sync::Notify;
@@ -93,6 +94,8 @@ impl LegacyWrapperRegistry {
                 first_encoder: Some(first_encoder),
                 in_flight: None,
                 completed_playout: None,
+                wrapper_capacity: Some(wrapper.clone()),
+                pending_input: None,
             }),
             cancel_signal: Arc::new(Notify::new()),
             startup_changed: Notify::new(),
@@ -145,6 +148,10 @@ struct WrapperInner {
     first_encoder: Option<ActiveTranscodeReservation>,
     in_flight: Option<Arc<ItemCancellation>>,
     completed_playout: Option<Arc<LegacyWrapperPlaybackCursor>>,
+    // The transfer shares the existing wrapper lease, never the encoder
+    // slot that has to be released before the next callback.
+    wrapper_capacity: Option<ActiveTranscodeReservation>,
+    pending_input: Option<PendingInput>,
 }
 
 /// Server-selected finite interval, committed only after actual producer cleanup.
@@ -196,7 +203,7 @@ impl WrapperState {
     }
 
     fn close_matching(&self, expected: Option<&Arc<ItemCancellation>>) {
-        let (unused_encoder, item) = {
+        let (unused_encoder, item, capacity, pending) = {
             let mut inner = lock(&self.inner);
             if inner.closed
                 || expected.is_some_and(|expected| {
@@ -211,11 +218,16 @@ impl WrapperState {
             // Identity comparison and fencing share the same critical
             // section. A completed item's old body cannot close a successor.
             inner.closed = true;
-            (inner.first_encoder.take(), inner.in_flight.clone())
+            (
+                inner.first_encoder.take(),
+                inner.in_flight.clone(),
+                inner.wrapper_capacity.take(),
+                inner.pending_input.take(),
+            )
         };
         // Capacity release acquires another registry mutex. It must happen
         // outside this mutex and never free a process-owned reservation.
-        drop(unused_encoder);
+        drop((unused_encoder, capacity, pending));
         if let Some(item) = item {
             item.cancel();
         }
@@ -383,6 +395,21 @@ impl LegacyWrapperItemGuard {
         self.selected = Some(Arc::new(cursor));
     }
 
+    pub(super) fn take_pending_input(&self) -> Option<PendingInput> {
+        lock(&self.state.inner).pending_input.take()
+    }
+
+    pub(super) fn prepare_successor(
+        &self,
+        start: impl FnOnce(&LegacyWrapperPlaybackCursor, ActiveTranscodeReservation) -> PendingInput,
+    ) {
+        let Some(cursor) = &self.selected else { return };
+        let mut inner = lock(&self.state.inner);
+        if let Some(capacity) = inner.wrapper_capacity.clone() {
+            inner.pending_input = Some(start(cursor, capacity));
+        }
+    }
+
     /// Fence startup abandonment or premature body drop only while this item
     /// still owns the permit. After completion this is permanently harmless,
     /// including when another item has already begun on the same wrapper.
@@ -420,6 +447,11 @@ impl LegacyWrapperItemGuard {
             inner.in_flight = None;
             if !inner.closed {
                 inner.completed_playout = self.selected.take();
+                if inner.completed_playout.is_none() {
+                    let pending = inner.pending_input.take();
+                    drop(inner);
+                    drop(pending);
+                }
             }
         }
         self.completed = true;
@@ -527,6 +559,37 @@ mod tests {
             Duration::from_secs(6),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn legacy_prefetch_survives_only_qualified_completion_and_closes_with_its_wrapper() {
+        capacity_test(|| {
+            for progress in [None, Some(5), Some(6)] {
+                let registry = Arc::new(LegacyWrapperRegistry::new(1));
+                let (owner, _wrapper) = owner(&registry, "one");
+                let request = registry.lookup(owner.id(), "one").unwrap();
+                let (mut item, encoder) = request.begin_item().unwrap();
+                item.bind_playout(playback_cursor());
+                let (pending, closed) = PendingInput::observe_drop();
+                item.prepare_successor(|_, _| pending);
+                assert_eq!(active_transcode_snapshot(16).active, 2);
+                drop(encoder);
+                item.complete(progress.map(Duration::from_secs));
+                let (next, _encoder) = request.begin_item().unwrap();
+                assert_eq!(next.predecessor().is_some(), progress == Some(6));
+                assert_eq!(
+                    lock(&request.state.inner).pending_input.is_some(),
+                    progress == Some(6)
+                );
+                drop(owner);
+                runtime().block_on(async {
+                    tokio::time::timeout(Duration::from_secs(1), closed)
+                        .await
+                        .unwrap();
+                });
+                assert!(next.cancellation().is_cancelled());
+            }
+        });
     }
 
     #[test]

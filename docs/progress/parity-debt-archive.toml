@@ -8,6 +8,105 @@
 
 [[debt]]
 feature     = 'mpeg-ts-channel-streaming'
+id          = 'legacy-finite-addon-handoff-delivery'
+description = '''
+The legacy wrapper continues into the correct programme but can stall while
+the next finite add-on opens. Meet the existing real-time delivery checks
+across a supported two-item handoff while preserving the opening, admission,
+cancellation, bounded buffering and live-source timing.
+'''
+discovered  = '2026-12-26'
+evidence    = '''
+See ffmpeg9-legacy-concat-remote-stream-eof in the debt archive for the
+45 s Internet Archive fixture. The first three pacing trials showed the opening
+of item two. During compilation the second capture delivered 38.12 s,
+262,872 packets and six low-rate intervals. The capture stopped growing
+for about 8.4 s while the next pipe opened. Independent add-on playback
+took about 5 s to produce the first packet of each item.
+
+With compilation stopped and the same host digest verified, item two opened
+after item one finished. The capture paused for about 7 s. 112 and 85 frames
+matched the two sources, including item two at 0.2 s. 273,071 packets had
+zero continuity errors or PTS/DTS/PCR jumps. 20 of 22 checks passed. Only
+39.60 s arrived in 45 s (88%, minimum 95%), with two low-delivery intervals
+(none allowed). The provider delay exceeds the two-second legacy burst in
+ADR 0121.
+
+The reviewed host passed 21 of 22 Internet Archive checks. The 45 s capture
+contained 279,055 packets with zero continuity faults, timestamp jumps or
+low-delivery intervals. Media time was 40.48 s (89% by the gate, minimum
+95%). The scheduled second opening was preserved. The controlled delay
+test in the archive verifies the initial seek and expired-slot behavior.
+Next, measure a delay on the second producer and close the delivery gap
+without opening live sources early, increasing encoder capacity or relaxing
+the existing timing gates. ADR 0092 remains in force.
+'''
+resolved    = true
+resolution  = '''
+2026-12-26 Linux x64. IptvController.GetTransportStreamVideo and
+ConcatInputFormat map to the owned wrapper in stream.rs and
+legacy_wrapper_admission.rs. The playout repository supplies the scheduled
+source. stream_legacy_prefetch.rs uses PreparedRemoteStreamInput for the pipe.
+
+Explicit legacy concat can open one contiguous finite
+add-on transfer in the last 12 s of a finite item. The callback keeps normal
+encoder admission. A bounded first read, source revalidation and cancellation
+are scoped to one wrapper under ADRs 0057 and 0121. No change to 1x pacing,
+the 2 s burst, delivery thresholds or the two-slot transcode limit.
+
+Use the 45 s URL trial in ffmpeg9-legacy-concat-remote-stream-eof with a
+synthetic finite add-on supplying red then blue 480x360, 30 fps video and
+silent stereo AAC. Delay the second producer by 7 s before its first byte.
+On 965bc992b the second producer started about one second before the
+boundary. Only 39.12 s arrived (86%) with six low-delivery intervals.
+With preparation it started once, about 12 s before the boundary at seek
+zero. Decoding at 1 Hz showed red then blue. Changing the scheduled source
+after blue started yielded only red then green and passed all 22 checks.
+Disconnecting 15 s into a separate run left neither producer running after
+two seconds.
+
+The initial Internet Archive trial delivered 46.46 s and 320,365 packets.
+Of 232 sampled frames, 117 and 113 matched the two independently opened
+sources at correlation >= 0.95. The second matched from 0.2 s. The callback
+selected the scheduled opening although wall time was 4.8 s later.
+
+The first-read host (SHA-256 2f8514821a6d96bed54e89a1ee9ff576316d952363b23354699b057b224a8074)
+forwards from the first read without waiting for a full probe prefix.
+Both 45 s URL trials passed all 22 checks with no low-delivery intervals,
+continuity errors or PTS/DTS/PCR jumps. The controlled delay delivered
+46.60 s (321,369 packets). The official Internet Archive 0.3.1 trial
+delivered 46.98 s (323,949 packets). The first producer reported the
+full 22.789 s remainder. The callback used the scheduled boundary despite
+4.34 s wall delay. Of 235 samples, 113 and 120 matched the respective
+sources, including item two at 0.2 s. Disconnecting after 20 s in the
+controlled trial left no producer or prepared directory after two seconds.
+
+Nextest 058582bb passed 16 prepared-input tests, including offset ownership
+and first-read handoff. Nextest 140ccc97 passed 90 web tests and a01eaa48
+passed three real FFmpeg legacy wrapper tests including captioned output.
+The host passed smoke and 93 four-route TSDuck checks. This evidence covers
+the supported finite sources and measured delay. Short slots and longer
+provider delays can still stall. ADR 0092 remains in force.
+
+Review reproduced an expired-slot retry. Use the same synthetic source
+with 25, 1 and 42 s slots and a 16 s delay on blue. The first-read host
+started blue twice when its slot expired during startup. Delivery fell to
+27.76 s (61%) with 14 low-delivery intervals. Source discovery now bounds
+the wait and selects again after a transfer attempt, including failure.
+
+The reviewed host (SHA-256 b16d1f8e2a695d90e5aca41b2a440d2a4d73b743326ee5d74397b44b3e8bd75c)
+opened blue once, cancelled it and selected green 9 ms into its slot.
+Only red and green were decoded. Delivery reached 44.94 s (99%).
+The 7 s delay delivered 46.98 s and Internet Archive delivered 47.00 s.
+All three trials passed 22 checks each with zero low-delivery intervals.
+The Internet Archive callback retained the opening despite 5 s wall delay.
+Of 235 samples, 117 and 116 matched the two sources including the second
+at 0.2 s. Nextest 5bae76b8 passed 90 web tests and 4972ac35 passed the
+three real FFmpeg wrapper tests.
+'''
+
+[[debt]]
+feature     = 'mpeg-ts-channel-streaming'
 id          = 'ffmpeg9-legacy-concat-remote-stream-eof'
 description = 'An accelerated two-item provider proof showed explicit `mode=ts-legacy` exiting at the first chunked EOF. Per-entry persistent HTTP handling fixes the same failure on local synthetic media. The original source in d8b57747f is withdrawn under ADR 0092. Do not retry it. Confirmation on two bounded items from a supported provider remains unproven. Normal Hybrid playback continues using the stable segmenter wrapper.'
 discovered  = '2026-08-17'
@@ -61,8 +160,8 @@ The same reviewed host passed 88 focused web tests (nextest f0cdde7e),
 three real FFmpeg legacy HTTP wrapper trials (5541f9d1), smoke and 93
 local TSDuck checks. The Internet Archive repeat reported 23.280 s for
 the 23.280 s first remainder and selected the scheduled second opening
-despite a callback 5.432 s late. Timing remains open under
-legacy-finite-addon-handoff-delivery in the live parity record.
+despite a callback 5.432 s late. See legacy-finite-addon-handoff-delivery
+in this archive for the subsequent timing fix.
 '''
 
 [[debt]]

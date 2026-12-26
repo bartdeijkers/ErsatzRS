@@ -42,6 +42,9 @@ mod wrapper_teletext_runtime_tests;
 #[path = "stream_wrapper_admission_runtime_tests.rs"]
 mod wrapper_admission_runtime_tests;
 
+#[path = "stream_legacy_prefetch.rs"]
+pub(super) mod legacy_prefetch;
+
 #[cfg(test)]
 #[path = "stream_wrapper_startup_tests.rs"]
 mod wrapper_startup_tests;
@@ -1120,9 +1123,38 @@ async fn serve_channel_stream_admitted_inner(
     let retained_teletext = interval_admission
         .as_ref()
         .and_then(|admission| admission.teletext.clone());
+    let mut prefetched = None;
     let active = tokio::time::timeout_at(startup_deadline, async {
         if let (None, Some(item)) = (cursor, legacy_item.as_ref()) {
-            return Box::pin(load_legacy_item(state, channel.id, item, startup_deadline)).await;
+            let select = || load_legacy_item(state, channel.id, item, startup_deadline);
+            let selected = Box::pin(select()).await?;
+            let Some((at, source)) = &selected else {
+                return Ok(None);
+            };
+            let Some(offer) = item
+                .take_pending_input()
+                .filter(|_| {
+                    item.predecessor()
+                        .is_some_and(|cursor| cursor.finish == *at)
+                })
+                .and_then(|pending| pending.matching_offer(source, *at))
+            else {
+                return Ok(selected);
+            };
+            let cancellation = item.cancellation();
+            let input = offer.claim(cancellation.clone()).await;
+            if cancellation.is_cancelled() || tokio::time::Instant::now() >= startup_deadline {
+                return Ok(None);
+            }
+            // Even a failed first read can outlast the slot. Select again
+            // before building tracks or falling back to an ordinary open.
+            let fresh = Box::pin(select()).await?;
+            if fresh.as_ref().is_some_and(|(now, active)| {
+                now == at && legacy_prefetch::matches(source, active, *now, Utc::now())
+            }) {
+                prefetched = input;
+            }
+            return Ok(fresh);
         }
         let now = cursor.unwrap_or_else(Utc::now);
         let active = external::load(state, channel.id, now, startup_deadline).await?;
@@ -3223,6 +3255,20 @@ async fn serve_channel_stream_admitted_inner(
         .await;
         return StatusCode::SERVICE_UNAVAILABLE.into();
     }
+    let prepared_input = prepared_playback
+        .map(PreparedSourcePlayback::into_prepared)
+        .or_else(|| prefetched.filter(|_| wrapper_paces_finite_item));
+    if let Some(item) = &legacy_item {
+        item.prepare_successor(|cursor, capacity| {
+            legacy_prefetch::PendingInput::schedule(
+                state.clone(),
+                channel.id,
+                channel.number.clone(),
+                cursor,
+                capacity,
+            )
+        });
+    }
     match spawn_stream_body_with_lifetime(
         &command,
         graphics_cleanup_dirs,
@@ -3232,7 +3278,7 @@ async fn serve_channel_stream_admitted_inner(
         capacity_reservation,
         (!streaming_source).then_some(retry),
         remote_stream,
-        prepared_playback.map(PreparedSourcePlayback::into_prepared),
+        prepared_input,
         external_subtitle_owner,
         retained_output
             .as_ref()
@@ -9274,6 +9320,51 @@ mod tests {
             fallback_query: None,
             uses_addon: true,
         }
+    }
+
+    #[test]
+    fn legacy_prefetch_requires_the_same_unexpired_finite_addon_at_the_boundary() {
+        let mut source = active_playout_item(
+            "2026-11-13 12:00:00",
+            "2026-11-13 12:00:15",
+            Duration::from_secs(2),
+            Duration::from_secs(17),
+        );
+        source.remote_stream = Some(finite_addon_stream());
+        let at = parse_sqlite_utc_timestamp(&source.playout_start).unwrap();
+        let finish = parse_sqlite_utc_timestamp(&source.playout_finish).unwrap();
+        let matches =
+            |selected: &ActivePlayoutItem| legacy_prefetch::matches(&source, selected, at, at);
+        assert!(matches(&source));
+        assert!(!legacy_prefetch::matches(&source, &source, finish, at));
+        assert!(!legacy_prefetch::matches(&source, &source, at, finish));
+        let mut changed = source.clone();
+        changed.playout_item_id += 1;
+        assert!(!matches(&changed));
+        changed = source.clone();
+        changed.media_version_id += 1;
+        assert!(!matches(&changed));
+        changed = source.clone();
+        changed.in_point = Duration::ZERO;
+        assert!(!matches(&changed));
+        changed = source.clone();
+        let RemoteStreamSource::Addon(command) =
+            &mut changed.remote_stream.as_mut().unwrap().source
+        else {
+            unreachable!()
+        };
+        command.environment.clear();
+        assert!(!matches(&changed));
+        for liveness in [
+            ersatzrs_domain::RemoteStreamLiveness::Unknown,
+            ersatzrs_domain::RemoteStreamLiveness::Live,
+        ] {
+            changed = source.clone();
+            changed.remote_stream.as_mut().unwrap().liveness = liveness;
+            assert!(!legacy_prefetch::matches(&changed, &changed, at, at));
+        }
+        changed.remote_stream = None;
+        assert!(!legacy_prefetch::matches(&changed, &changed, at, at));
     }
 
     #[test]
