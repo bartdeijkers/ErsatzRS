@@ -21,7 +21,7 @@ use crate::{
 mod publication;
 mod refresh;
 pub(crate) use publication::{PublicationFence, PUBLICATION_OPERATION};
-pub(crate) use refresh::record_scan_with_claim;
+pub(crate) use refresh::{record_scan_with_claim, stage_scan_result};
 pub use refresh::{record_successful_scan, resolve_pending};
 
 #[derive(Serialize)]

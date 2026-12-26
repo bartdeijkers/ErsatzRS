@@ -94,8 +94,7 @@ fn run_inner(opts: &Opts) -> Result<()> {
     check_core_crate(workspace)?;
     check_addon_contract_distribution(workspace)?;
     check_scan_orchestration_boundary(workspace)?;
-    let cli = read_workspace_source(workspace, "crates/ersatzrs-scanner/src/main.rs")?;
-    check_scanner_cli(&cli)?;
+    check_scanner_boundary(workspace)?;
     check_write_transaction_begins(workspace)?;
     check_provider_availability_vocabulary_boundary(workspace)?;
     check_official_addon_id_boundary(workspace)?;
@@ -536,14 +535,46 @@ fn check_core_crate(workspace: &Path) -> Result<()> {
     Ok(())
 }
 
-// The CLI wires the pool into adapters. Provider queries and database row
-// decoding belong in infrastructure. Test fixtures can seed SQLite directly.
-fn check_scanner_cli(source: &str) -> Result<()> {
-    let syntax = syn::parse_file(source).context("parse scanner CLI")?;
+// Composition roots may pass a pool to adapters. Only fixtures may use SQLx.
+fn check_scanner_boundary(workspace: &Path) -> Result<()> {
+    let source = read_workspace_source(workspace, "crates/ersatzrs-scanner/Cargo.toml")?;
+    let root = read_workspace_source(workspace, "Cargo.toml")?;
+    check_scanner_dependencies(toml::from_str(&source)?, &toml::from_str(&root)?)?;
+    for entry in walkdir::WalkDir::new(workspace.join("crates/ersatzrs-scanner/src")) {
+        let entry = entry.context("walk scanner source tree")?;
+        let path = entry.path();
+        if path.extension().is_none_or(|ext| ext != "rs")
+            || path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name == "tests.rs" || name.ends_with("_tests.rs"))
+        {
+            continue;
+        }
+        check_scanner_source(&fs::read_to_string(path)?)
+            .with_context(|| format!("check {}", path.display()))?;
+    }
+    Ok(())
+}
+
+fn check_scanner_dependencies(mut manifest: toml::Value, workspace: &toml::Value) -> Result<()> {
+    if let Some(table) = manifest.as_table_mut() {
+        table.remove("dev-dependencies");
+    }
+    if resolve_dependencies(&manifest, workspace).contains("sqlx") {
+        anyhow::bail!("scanner SQLx dependency is restricted to tests");
+    }
+    Ok(())
+}
+
+fn check_scanner_source(source: &str) -> Result<()> {
+    let syntax = syn::parse_file(source).context("parse scanner source")?;
     let mut visitor = AdminDebtVisitor::new(SqlxImports::from_file(&syntax));
     visitor.visit_file(&syntax);
-    if visitor.direct_admin_sql > 0 || visitor.raw_row_access {
-        anyhow::bail!("scanner CLI must delegate queries and row decoding to infrastructure");
+    if visitor.direct_admin_sql > 0 || visitor.raw_row_access || visitor.transaction_access {
+        anyhow::bail!(
+            "scanner must delegate queries, transactions and row decoding to infrastructure"
+        );
     }
     Ok(())
 }
@@ -1003,6 +1034,7 @@ struct AdminDebtVisitor {
     server_error_to_default: usize,
     row_decode_default: usize,
     raw_row_access: bool,
+    transaction_access: bool,
     imports: SqlxImports,
 }
 
@@ -1014,6 +1046,7 @@ impl AdminDebtVisitor {
             server_error_to_default: 0,
             row_decode_default: 0,
             raw_row_access: false,
+            transaction_access: false,
             imports,
         }
     }
@@ -1051,6 +1084,16 @@ impl<'ast> Visit<'ast> for AdminDebtVisitor {
     }
 
     fn visit_expr_call(&mut self, expression: &'ast syn::ExprCall) {
+        if let syn::Expr::Path(path) = expression.func.as_ref() {
+            if path
+                .path
+                .segments
+                .last()
+                .is_some_and(|segment| segment.ident == "begin_write")
+            {
+                self.transaction_access = true;
+            }
+        }
         if is_sqlx_query_expression(&expression.func, &self.imports)
             || is_sqlx_executor_function(&expression.func, &self.imports)
         {
@@ -1092,6 +1135,12 @@ impl<'ast> Visit<'ast> for AdminDebtVisitor {
     }
 
     fn visit_expr_method_call(&mut self, expression: &'ast syn::ExprMethodCall) {
+        if matches!(
+            expression.method.to_string().as_str(),
+            "begin" | "begin_with" | "transaction"
+        ) {
+            self.transaction_access = true;
+        }
         if is_raw_executor_sql_call(expression, &self.imports) {
             self.direct_admin_sql += 1;
         }
@@ -1915,8 +1964,29 @@ mod tests {
     }
 
     #[test]
-    fn scanner_cli_allows_pool_wiring_and_test_sql_only() {
-        check_scanner_cli(
+    fn scanner_rejects_production_sqlx_even_under_an_alias() {
+        let workspace = toml::from_str(
+            "[workspace.dependencies]
+driver = { package='sqlx', version='1' }",
+        )
+        .unwrap();
+        let tests = toml::from_str(
+            "[dev-dependencies]
+sqlx.workspace=true",
+        )
+        .unwrap();
+        check_scanner_dependencies(tests, &workspace).unwrap();
+        let production = toml::from_str(
+            "[dependencies]
+driver.workspace=true",
+        )
+        .unwrap();
+        assert!(check_scanner_dependencies(production, &workspace).is_err());
+    }
+
+    #[test]
+    fn scanner_allows_pool_wiring_and_test_sql_only() {
+        check_scanner_source(
             r#"
             fn wire(pool: DbPool) { SqliteConfigRepository(pool); }
             #[cfg(test)]
@@ -1924,12 +1994,14 @@ mod tests {
         "#,
         )
         .unwrap();
-        assert!(check_scanner_cli(
+        assert!(check_scanner_source(
             r#"use sqlx::query_scalar as load;
             fn read() { load("SELECT 1"); }"#
         )
         .is_err());
-        assert!(check_scanner_cli(r#"fn read(row: DbRow) { row.try_get("Id"); }"#).is_err());
+        assert!(check_scanner_source("fn write(pool: DbPool) { pool.begin(); }").is_err());
+        assert!(check_scanner_source("fn write(pool: DbPool) { db::begin_write(pool); }").is_err());
+        assert!(check_scanner_source(r#"fn read(row: DbRow) { row.try_get("Id"); }"#).is_err());
     }
 
     #[test]

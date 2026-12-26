@@ -12,9 +12,12 @@ use ersatzrs_infra::ffprobe::LocalProbeCleanupScope;
 use ersatzrs_infra::playback::source_teletext::runtime::{self, RuntimeSelectionContext};
 use ersatzrs_infra::repositories::SqliteManagedLibraryOperationRepository;
 use ersatzrs_infra::teletext_source;
-use ersatzrs_scanner::{scan_local_library, LocalScanConfig};
+mod support;
+
+use ersatzrs_scanner::LocalScanConfig;
 use ersatzrs_time::Utc;
 use sqlx::{sqlite::SqlitePoolOptions, Executor as _, SqlitePool};
+use support::scan_local_library;
 
 #[path = "local_teletext/missing_source.rs"]
 mod missing_source;

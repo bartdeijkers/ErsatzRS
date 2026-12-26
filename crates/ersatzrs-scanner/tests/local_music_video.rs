@@ -8,9 +8,12 @@
 use std::env;
 use std::path::{Path, PathBuf};
 
-use ersatzrs_scanner::{scan_local_library, LocalScanConfig};
+mod support;
+
+use ersatzrs_scanner::LocalScanConfig;
 use sqlx::sqlite::SqlitePoolOptions;
 use sqlx::{Executor, Row, SqlitePool};
+use support::scan_local_library;
 
 #[tokio::test]
 #[ignore = "requires ffprobe and the Big Buck Bunny fixture; use ./run.sh test with --run-ignored ignored-only"]

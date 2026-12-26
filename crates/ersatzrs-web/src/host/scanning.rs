@@ -58,9 +58,13 @@ impl NativeScanRuntime {
             deep_scan,
             managed_claim: managed_claim.cloned(),
         };
-        ersatzrs_scanner::scan_local_library_with_progress(&self.pool, &config, Some(progress))
-            .await
-            .map_err(scan_error)
+        ersatzrs_scanner::scan_local_library_with_progress(
+            &ersatzrs_infra::local_scan::SqliteLocalScanRepository::new(self.pool.clone()),
+            &config,
+            Some(progress),
+        )
+        .await
+        .map_err(scan_error)
     }
 
     async fn match_all_addon_media_lists(

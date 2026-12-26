@@ -272,7 +272,7 @@ async fn scan_local(
     managed_claim: &ManagedLibraryOperationClaim,
 ) -> anyhow::Result<()> {
     let report = scan_local_library(
-        pool,
+        &ersatzrs_infra::local_scan::SqliteLocalScanRepository::new(pool.clone()),
         &LocalScanConfig {
             deep_scan: args.deep_scan,
             library_id: args.library_id,

@@ -1,15 +1,15 @@
 //! The existing local scanner write fence, shared by metadata and teletext.
 
+use crate::db::Db;
+use crate::repositories::claim_is_current;
 use ersatzrs_core::repositories::{ManagedLibraryOperationClaim, RepositoryError};
-use ersatzrs_infra::db::Db;
-use ersatzrs_infra::repositories::claim_is_current;
 use sqlx::Transaction;
 
 pub(crate) async fn check(
     tx: &mut Transaction<'_, Db>,
     library_path_id: i64,
     claim: Option<&ManagedLibraryOperationClaim>,
-) -> crate::Result<()> {
+) -> crate::local_scan::Result<()> {
     let Some(claim) = claim else { return Ok(()) };
     let library_matches: bool = sqlx::query_scalar(
         r#"SELECT EXISTS(SELECT 1 FROM "LibraryPath" p

@@ -28,10 +28,10 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use ersatzrs_infra::db::{last_insert_id, Db, DbPool};
+use crate::db::{last_insert_id, Db, DbPool};
 use sqlx::{Row, Transaction};
 
-use crate::Result;
+use crate::local_scan::Result;
 
 #[cfg(windows)]
 pub(crate) fn case_insensitive_paths() -> bool {
@@ -68,7 +68,7 @@ async fn reconcile_folder_aliases(
     if !case_insensitive {
         return Ok(0);
     }
-    let mut tx = ersatzrs_infra::db::begin_write(pool).await?;
+    let mut tx = crate::db::begin_write(pool).await?;
     let folders = sqlx::query(
         r#"SELECT "Id", "Path" FROM "LibraryFolder"
            WHERE "LibraryPathId" = ? ORDER BY "Id" DESC"#,

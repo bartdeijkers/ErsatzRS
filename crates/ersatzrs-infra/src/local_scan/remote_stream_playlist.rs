@@ -10,6 +10,14 @@ use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
+use crate::addon_chapters::{fragment_guid, fragment_stream_url};
+use crate::addon_media_storage::{is_windows_reserved_name, portable_title_stem};
+use crate::addons::{
+    invoke_enabled_addon, load_installed_addon, AddonInvocation, AddonRuntimeContext,
+    InstalledAddon,
+};
+use crate::db::DbPool;
+use crate::remote_stream::RemoteStreamPerson;
 pub use ersatzrs_addon_contract::PlaylistEntry;
 use ersatzrs_addon_contract::{
     conform_remote_stream_item_output_for_capability, conform_remote_stream_list_output,
@@ -27,14 +35,6 @@ use ersatzrs_core::media_chapters::parse_chapter_input;
 use ersatzrs_domain::{
     AddonMediaListContentKind, AddonMediaListItemAvailability, RemoteStreamLiveness,
 };
-use ersatzrs_infra::addon_chapters::{fragment_guid, fragment_stream_url};
-use ersatzrs_infra::addon_media_storage::{is_windows_reserved_name, portable_title_stem};
-use ersatzrs_infra::addons::{
-    invoke_enabled_addon, load_installed_addon, AddonInvocation, AddonRuntimeContext,
-    InstalledAddon,
-};
-use ersatzrs_infra::db::DbPool;
-use ersatzrs_infra::remote_stream::RemoteStreamPerson;
 use ersatzrs_time::{DateTime, Utc};
 use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::Writer;
@@ -47,7 +47,7 @@ use thiserror::Error;
 const ENUMERATION_TIMEOUT: Duration = Duration::from_mins(2);
 const PLAYLIST_SIDECAR_VERSION: u32 = 4;
 #[cfg(test)]
-const MAX_ARTWORK_BYTES: usize = ersatzrs_infra::addon_artwork::MAX_ARTWORK_BYTES;
+const MAX_ARTWORK_BYTES: usize = crate::addon_artwork::MAX_ARTWORK_BYTES;
 
 /// Suffixes that distinguish playlist manifests from ordinary definitions.
 pub const MANIFEST_SUFFIXES: &[&str] = &[".playlist.yml", ".playlist.yaml"];
@@ -226,7 +226,7 @@ pub struct ManagedPlaylistArtwork {
 }
 
 // Serde's `skip_serializing_if` callback contract passes a shared reference.
-#[allow(clippy::trivially_copy_pass_by_ref)]
+#[allow(clippy::trivially_copy_pass_by_ref)] // Serde skip_serializing_if receives a reference.
 const fn is_false(value: &bool) -> bool {
     !*value
 }
@@ -423,7 +423,7 @@ pub struct PlaylistFileSync {
     pub definitions: Vec<ManagedPlaylistDefinition>,
     /// Previously owned definition paths that this synchronization trashed or
     /// renamed away. Queued discovery work for them is suppressed.
-    pub(crate) removed_definition_paths: Vec<PathBuf>,
+    pub removed_definition_paths: Vec<PathBuf>,
     pub changed: bool,
     pub membership_changed: bool,
     pub membership_delta: PlaylistMembershipDelta,
@@ -531,7 +531,7 @@ fn fresh_cached_playlist_sync(
                 PlaylistError::Enumeration(format!("managed entry '{}' has no NFO file", entry.id))
             })?;
         let nfo_path = folder.join(nfo_file);
-        ersatzrs_infra::addon_media_nfo::adopt_existing(&nfo_path, entry.nfo_sha256.as_deref())
+        crate::addon_media_nfo::adopt_existing(&nfo_path, entry.nfo_sha256.as_deref())
             .map_err(|error| PlaylistError::Enumeration(error.to_string()))?;
         let nfo_bytes = std::fs::read(&nfo_path).map_err(|error| {
             PlaylistError::Enumeration(format!("unable to read managed NFO: {error}"))
@@ -913,7 +913,7 @@ pub async fn sync_playlist_files(
 ///
 /// Returns an error when enumeration, generated-file staging, or sidecar-state
 /// preparation fails.
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines)] // Stage the ordered snapshot and its owned files before publishing the sidecar.
 pub async fn stage_playlist_files(
     pool: &DbPool,
     manifest_path: &Path,
@@ -1237,7 +1237,7 @@ pub async fn stage_playlist_files(
                 legacy_projected_metadata(manifest, entry, snapshot, item, previous_entry)
             })
             .transpose()?;
-        let nfo_bytes = ersatzrs_infra::addon_media_nfo::reconcile_generated_metadata(
+        let nfo_bytes = crate::addon_media_nfo::reconcile_generated_metadata(
             &nfo_path,
             item_nfo_root(entry),
             &generated_nfo,
@@ -1256,7 +1256,7 @@ pub async fn stage_playlist_files(
             entry,
             &path,
             previous_entry.map_or(&[], |previous| previous.subtitles.as_slice()),
-            &ersatzrs_infra::file_system_layout::addon_processed_media_folder(),
+            &crate::file_system_layout::addon_processed_media_folder(),
         )
         .await?;
         if !subtitles.is_empty() {
@@ -1747,7 +1747,7 @@ async fn publication_artifact_selection(
     };
     let mut fragment_windows = BTreeMap::new();
     let selected = if selection.is_publishing {
-        ersatzrs_infra::repositories::SqliteAddonMediaListRepository(pool.clone())
+        crate::repositories::SqliteAddonMediaListRepository(pool.clone())
             .publication_playback_selection(selection.list_id)
             .await
             .map_err(|error| PlaylistError::Enumeration(error.to_string()))?
@@ -1761,7 +1761,7 @@ async fn publication_artifact_selection(
         if revision <= 0 {
             return Ok(PublicationArtifactSelection::default());
         }
-        let snapshot = ersatzrs_infra::repositories::SqliteAddonMediaListRepository(pool.clone())
+        let snapshot = crate::repositories::SqliteAddonMediaListRepository(pool.clone())
             .revision_snapshot(selection.list_id, revision)
             .await
             .map_err(|error| PlaylistError::Enumeration(error.to_string()))?;
@@ -1933,7 +1933,7 @@ async fn materialize_selected_subtitles(
     let mut next = Vec::new();
     let mut languages = BTreeSet::new();
     for id in ids {
-        let artifact = ersatzrs_infra::addon_media_list_subtitles::read_verified_subtitle_artifact(
+        let artifact = crate::addon_media_list_subtitles::read_verified_subtitle_artifact(
             pool,
             owner.list_id,
             *id,
@@ -2056,7 +2056,7 @@ fn subtitle_programme_content(
     timeline.map_or_else(
         || Ok(content.to_owned()),
         |timeline| {
-            ersatzrs_infra::subtitles::map_srt_through_timeline(
+            crate::subtitles::map_srt_through_timeline(
                 content,
                 &timeline,
                 MAX_MANAGED_SUBTITLE_BYTES,
@@ -2287,7 +2287,7 @@ async fn adopt_external_metadata(
     path: &Path,
     bytes: &[u8],
 ) -> Result<()> {
-    let edits = ersatzrs_infra::addon_media_nfo::external_overrides(path)
+    let edits = crate::addon_media_nfo::external_overrides(path)
         .map_err(|error| PlaylistError::Enumeration(error.to_string()))?;
     if edits.is_empty() {
         return Ok(());
@@ -2326,7 +2326,7 @@ async fn adopt_external_metadata(
             "metadata changed while adopting external edits".into(),
         ));
     }
-    ersatzrs_infra::addon_media_nfo::acknowledge_external_overrides(path, &hex_hash(bytes))
+    crate::addon_media_nfo::acknowledge_external_overrides(path, &hex_hash(bytes))
         .map_err(|error| PlaylistError::Enumeration(error.to_string()))
 }
 
@@ -2347,7 +2347,7 @@ async fn previous_publication_metadata(
     let Some((id, revision)) = owner.filter(|(_, revision)| *revision > 0) else {
         return Ok(None);
     };
-    ersatzrs_infra::repositories::SqliteAddonMediaListRepository(pool.clone())
+    crate::repositories::SqliteAddonMediaListRepository(pool.clone())
         .revision_snapshot(id, revision)
         .await
         .map_err(|error| PlaylistError::Enumeration(error.to_string()))
@@ -2381,7 +2381,7 @@ fn legacy_projected_metadata(
     }
     let artwork = previous.map_or_else(BTreeMap::new, |previous| previous.artwork_roles.clone());
     let bytes = generated_reviewed_nfo_bytes(manifest, entry, &metadata, &artwork)?;
-    ersatzrs_infra::addon_media_nfo::parse(&bytes)
+    crate::addon_media_nfo::parse(&bytes)
         .map_err(|error| PlaylistError::Enumeration(error.to_string()))
 }
 
@@ -2514,13 +2514,16 @@ fn effective_chapter_input<'a>(
 
 /// Shared bounded item request. Callers apply different merge policies for
 /// interactive lists and package snapshots.
-pub(super) async fn request_item_metadata(
+///
+/// # Errors
+/// Returns the provider error if the bounded request fails.
+pub async fn request_item_metadata(
     pool: &DbPool,
     addon_id: &str,
     capability: &str,
     runtime: &AddonRuntimeContext,
     requested: &[String],
-) -> std::result::Result<Vec<u8>, ersatzrs_infra::addons::AddonError> {
+) -> std::result::Result<Vec<u8>, crate::addons::AddonError> {
     let environment = BTreeMap::from([(
         "ERSATZRS_REMOTE_STREAM_ITEM_IDS".to_owned(),
         requested.join("\n"),
@@ -2820,7 +2823,7 @@ fn write_generated_nfo(
     write_bytes_atomically(path, &bytes)
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines)] // Keep the ordered NFO fields and escaping in a single serialization pass.
 fn generated_nfo_bytes(
     manifest: &ValidatedPlaylistManifest,
     entry: &PlaylistEntry,
@@ -2979,7 +2982,7 @@ fn generated_nfo_bytes(
     let xml = std::str::from_utf8(&bytes).map_err(|error| {
         PlaylistError::Enumeration(format!("generated NFO is not UTF-8: {error}"))
     })?;
-    crate::nfo::parse_other_video_nfo_str(xml).map_err(|error| {
+    crate::local_scan::nfo::parse_other_video_nfo_str(xml).map_err(|error| {
         PlaylistError::Enumeration(format!("generated NFO failed validation: {error}"))
     })?;
     Ok(bytes)
@@ -3030,7 +3033,7 @@ fn generated_reviewed_nfo_bytes(
         true
     });
     published.artwork_urls.clear();
-    ersatzrs_infra::addon_media_nfo::serialize(root, &published)
+    crate::addon_media_nfo::serialize(root, &published)
         .map_err(|error| PlaylistError::Enumeration(error.to_string()))
 }
 
@@ -3453,7 +3456,7 @@ fn migrate_managed_entry_files(
     // NFO ownership (generated provenance and operator overrides) is keyed by
     // file name and must follow the document, or reconciliation would treat
     // the moved NFO as unknown.
-    ersatzrs_infra::addon_media_nfo::rename_record(
+    crate::addon_media_nfo::rename_record(
         &folder.join(&old_nfo),
         &folder.join(managed_nfo_file_name(file)),
     )
@@ -3526,10 +3529,10 @@ fn managed_nfo_file_name(definition_file: &str) -> String {
 }
 
 fn artwork_client() -> Result<Client> {
-    ersatzrs_infra::addon_artwork::client().map_err(PlaylistError::Enumeration)
+    crate::addon_artwork::client().map_err(PlaylistError::Enumeration)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // Ownership checks require the separate current and prior artwork inputs.
 async fn sync_managed_artwork_role(
     pool: &DbPool,
     manifest_path: &Path,
@@ -3548,7 +3551,7 @@ async fn sync_managed_artwork_role(
         return Ok(None);
     };
     let (canonical_source, bytes, extension) = if let Some(upload_id) =
-        ersatzrs_infra::addon_artwork::upload_id(source)
+        crate::addon_artwork::upload_id(source)
     {
         let (bytes, extension) =
             load_uploaded_item_artwork(pool, manifest_path, provider_id, role, upload_id).await?;
@@ -3664,10 +3667,9 @@ async fn load_uploaded_item_artwork(
             "selected artwork upload does not belong to this item and role".to_owned(),
         )
     })?;
-    let (_, extension) =
-        ersatzrs_infra::addon_artwork::validate_image(&row.1, &row.0).map_err(|error| {
-            PlaylistError::Enumeration(format!("uploaded artwork is invalid: {error}"))
-        })?;
+    let (_, extension) = crate::addon_artwork::validate_image(&row.1, &row.0).map_err(|error| {
+        PlaylistError::Enumeration(format!("uploaded artwork is invalid: {error}"))
+    })?;
     Ok((row.0, extension))
 }
 
@@ -3998,7 +4000,7 @@ async fn download_artwork(
     client: &Client,
     url: &str,
 ) -> std::result::Result<(Vec<u8>, &'static str), String> {
-    ersatzrs_infra::addon_artwork::download(client, url).await
+    crate::addon_artwork::download(client, url).await
 }
 
 fn move_to_managed_trash(folder: &Path, path: &Path, now: DateTime<Utc>) -> Result<()> {
@@ -4374,7 +4376,7 @@ create_playlist: true
     #[allow(clippy::too_many_lines)] // One fixture follows publication, replay and owned cleanup.
     async fn subtitle_staging_verifies_artifact_and_replays_or_removes_owned_sidecar() {
         let temporary = tempfile::tempdir().unwrap();
-        let pool = ersatzrs_infra::db::init(&format!(
+        let pool = crate::db::init(&format!(
             "sqlite:{}",
             temporary.path().join("subtitles.db").display()
         ))
@@ -4482,7 +4484,7 @@ create_playlist: true
     #[tokio::test]
     async fn staged_duration_uses_only_journal_selection_and_rejects_corruption() {
         let temporary = tempfile::tempdir().unwrap();
-        let pool = ersatzrs_infra::db::init(&format!(
+        let pool = crate::db::init(&format!(
             "sqlite:{}",
             temporary.path().join("duration.db").display()
         ))
@@ -4570,7 +4572,7 @@ create_playlist: true
         };
 
         let temporary = tempfile::tempdir().unwrap();
-        let pool = ersatzrs_infra::db::init(&format!(
+        let pool = crate::db::init(&format!(
             "sqlite:{}",
             temporary.path().join("streaming-duration.db").display()
         ))
@@ -4633,7 +4635,7 @@ create_playlist: true
             .await
             .is_err());
 
-        let repository = ersatzrs_infra::repositories::SqliteAddonMediaListRepository(pool.clone());
+        let repository = crate::repositories::SqliteAddonMediaListRepository(pool.clone());
         repository
             .retain_published_revision(
                 1,
@@ -4814,7 +4816,7 @@ create_playlist: true
             Some(playlist_entry_etag(definition_sha256, &nfo_sha256))
         );
         assert_eq!(
-            crate::nfo::parse_other_video_nfo(&nfo_path)
+            crate::local_scan::nfo::parse_other_video_nfo(&nfo_path)
                 .expect("effective NFO")
                 .title
                 .as_deref(),
@@ -4928,11 +4930,9 @@ create_playlist: true
         let nfo_path = temp.path().join("one.nfo");
         let previous_generated_nfo =
             generated_nfo_bytes(&previous_manifest, &entry).expect("previous generated NFO");
-        let previous_nfo = ersatzrs_infra::addon_media_nfo::reconcile_generated(
-            &nfo_path,
-            &previous_generated_nfo,
-        )
-        .expect("previous effective NFO");
+        let previous_nfo =
+            crate::addon_media_nfo::reconcile_generated(&nfo_path, &previous_generated_nfo)
+                .expect("previous effective NFO");
         let previous = membership_sidecar(vec![membership_entry_from_outputs(
             &entry,
             &previous_definition,
@@ -4941,7 +4941,7 @@ create_playlist: true
         let current_generated_nfo =
             generated_nfo_bytes(&current_manifest, &entry).expect("current generated NFO");
         let current_nfo =
-            ersatzrs_infra::addon_media_nfo::reconcile_generated(&nfo_path, &current_generated_nfo)
+            crate::addon_media_nfo::reconcile_generated(&nfo_path, &current_generated_nfo)
                 .expect("current effective NFO");
         let mut current = membership_sidecar(vec![membership_entry_from_outputs(
             &entry,
@@ -4975,11 +4975,9 @@ create_playlist: true
         let previous_generated_nfo =
             generated_reviewed_nfo_bytes(&manifest, &entry, &previous_metadata, &BTreeMap::new())
                 .expect("previous generated NFO");
-        let previous_nfo = ersatzrs_infra::addon_media_nfo::reconcile_generated(
-            &nfo_path,
-            &previous_generated_nfo,
-        )
-        .expect("previous effective NFO");
+        let previous_nfo =
+            crate::addon_media_nfo::reconcile_generated(&nfo_path, &previous_generated_nfo)
+                .expect("previous effective NFO");
         let previous = membership_sidecar(vec![membership_entry_from_outputs(
             &entry,
             &definition,
@@ -4990,7 +4988,7 @@ create_playlist: true
             generated_reviewed_nfo_bytes(&manifest, &entry, &previous_metadata, &BTreeMap::new())
                 .expect("current generated NFO");
         let current_nfo =
-            ersatzrs_infra::addon_media_nfo::reconcile_generated(&nfo_path, &current_generated_nfo)
+            crate::addon_media_nfo::reconcile_generated(&nfo_path, &current_generated_nfo)
                 .expect("current effective NFO");
         let current = membership_sidecar(vec![membership_entry_from_outputs(
             &entry,
@@ -5028,11 +5026,9 @@ create_playlist: true
         let nfo_path = temp.path().join("one.nfo");
         let previous_generated_nfo =
             generated_nfo_bytes(&previous_manifest, &entry).expect("previous generated NFO");
-        let previous_nfo = ersatzrs_infra::addon_media_nfo::reconcile_generated(
-            &nfo_path,
-            &previous_generated_nfo,
-        )
-        .expect("previous effective NFO");
+        let previous_nfo =
+            crate::addon_media_nfo::reconcile_generated(&nfo_path, &previous_generated_nfo)
+                .expect("previous effective NFO");
         let mut previous_entry =
             membership_entry_from_outputs(&entry, &previous_definition, &previous_nfo);
         previous_entry.provider_id = None;
@@ -5043,7 +5039,7 @@ create_playlist: true
         let current_generated_nfo =
             generated_nfo_bytes(&current_manifest, &entry).expect("current generated NFO");
         let current_nfo =
-            ersatzrs_infra::addon_media_nfo::reconcile_generated(&nfo_path, &current_generated_nfo)
+            crate::addon_media_nfo::reconcile_generated(&nfo_path, &current_generated_nfo)
                 .expect("current effective NFO");
         let mut current = membership_sidecar(vec![membership_entry_from_outputs(
             &entry,
@@ -5227,7 +5223,7 @@ create_playlist: true
             })
             .await;
         let temporary = tempfile::tempdir().unwrap();
-        let pool = ersatzrs_infra::db::init(&format!(
+        let pool = crate::db::init(&format!(
             "sqlite:{}",
             temporary.path().join("artwork.db").display()
         ))
@@ -5452,7 +5448,7 @@ create_playlist: true
             .expect("fixture package has a parent")
             .join("addons.db");
         let database_url = format!("sqlite:{}", database_path.display());
-        let pool = ersatzrs_infra::db::init(&database_url)
+        let pool = crate::db::init(&database_url)
             .await
             .expect("fixture database");
         #[cfg(unix)]
@@ -5481,7 +5477,7 @@ create_playlist: true
             "panels": []
         });
         let now = Utc::now().to_rfc3339();
-        let content_sha256 = ersatzrs_infra::addons::calculate_addon_content_sha256(root)
+        let content_sha256 = crate::addons::calculate_addon_content_sha256(root)
             .await
             .expect("hash fixture package");
         sqlx::query(
@@ -5505,7 +5501,7 @@ create_playlist: true
 
     #[cfg(unix)]
     async fn update_fixture_content_hash(pool: &DbPool, root: &Path) {
-        let content_sha256 = ersatzrs_infra::addons::calculate_addon_content_sha256(root)
+        let content_sha256 = crate::addons::calculate_addon_content_sha256(root)
             .await
             .expect("hash updated fixture package");
         sqlx::query(
@@ -5811,7 +5807,7 @@ create_playlist: true
             entry.liveness = Some(wire);
             let bytes = generated_definition_bytes(&manifest, &entry).expect("definition");
             let yaml = std::str::from_utf8(&bytes).expect("UTF-8 definition");
-            let parsed = ersatzrs_infra::remote_stream::parse_remote_stream_definition(yaml)
+            let parsed = crate::remote_stream::parse_remote_stream_definition(yaml)
                 .expect("generated definition must parse through production contract");
 
             assert_eq!(parsed.liveness, Some(expected));
@@ -6013,7 +6009,7 @@ create_playlist: true
     }
 
     #[test]
-    #[allow(clippy::too_many_lines)]
+    #[allow(clippy::too_many_lines)] // Use one shared metadata fixture to compare the generic NFO formats.
     fn generated_nfo_round_trips_every_generic_content_kind() {
         let temp = tempfile::TempDir::new().expect("temp dir");
         let manifest = parse_playlist_manifest(valid_yaml(), Path::new("Fixture.playlist.yml"))
@@ -6086,7 +6082,8 @@ create_playlist: true
             assert!(xml.contains("<runtime>3</runtime>"));
             assert!(xml.contains("<thumb>https://example.test/thumb.jpg</thumb>"));
 
-            let parsed = crate::nfo::parse_other_video_nfo(&path).expect("round-trip NFO");
+            let parsed =
+                crate::local_scan::nfo::parse_other_video_nfo(&path).expect("round-trip NFO");
             assert_eq!(parsed.title.as_deref(), Some("Example title"));
             assert_eq!(parsed.original_title.as_deref(), Some("Original example"));
             assert_eq!(parsed.sort_title.as_deref(), Some("Example, The"));
@@ -6284,7 +6281,7 @@ create_playlist: true
         std::fs::write(temp.path().join("entry.nfo"), b"different generation")
             .expect("replace NFO");
         assert!(managed_files_intact(temp.path(), &state));
-        assert!(ersatzrs_infra::addon_media_nfo::adopt_existing(
+        assert!(crate::addon_media_nfo::adopt_existing(
             &temp.path().join("entry.nfo"),
             state.entries[0].nfo_sha256.as_deref(),
         )
@@ -6297,7 +6294,7 @@ create_playlist: true
 
     #[cfg(unix)]
     #[tokio::test]
-    #[allow(clippy::too_many_lines)]
+    #[allow(clippy::too_many_lines)] // Verify cached and refreshed order against the original identities.
     async fn file_sync_preserves_identity_order_and_skips_fresh_enumeration() {
         use std::os::unix::fs::PermissionsExt as _;
 
@@ -6344,13 +6341,13 @@ create_playlist: true
         assert!(generated
             .starts_with("# Generated by ErsatzRS from a Remote Stream playlist manifest."));
         assert!(generated.contains("duration: 00:01:00"));
-        let parsed = ersatzrs_infra::remote_stream::parse_remote_stream_definition(&generated)
+        let parsed = crate::remote_stream::parse_remote_stream_definition(&generated)
             .expect("generated YAML");
         assert!(parsed.release_date.is_none());
         assert!(parsed.content_rating.is_none());
         assert!(parsed.genres.is_empty());
         let nfo_path = first.definitions[0].path.with_extension("nfo");
-        let nfo = crate::nfo::parse_other_video_nfo(&nfo_path).expect("generated NFO");
+        let nfo = crate::local_scan::nfo::parse_other_video_nfo(&nfo_path).expect("generated NFO");
         assert_eq!(
             nfo.release_datetime
                 .map(|value| value.to_rfc3339())
@@ -6370,12 +6367,11 @@ create_playlist: true
             first.state.entries[0].liveness,
             Some(RemoteStreamLiveness::Finite)
         );
-        let resolved = ersatzrs_infra::remote_stream::resolve_remote_stream_with_addons(
-            &pool, &parsed, &runtime,
-        )
-        .await
-        .expect("generated command");
-        let producer = ersatzrs_infra::remote_stream::remote_stream_producer(&resolved)
+        let resolved =
+            crate::remote_stream::resolve_remote_stream_with_addons(&pool, &parsed, &runtime)
+                .await
+                .expect("generated command");
+        let producer = crate::remote_stream::remote_stream_producer(&resolved)
             .expect("generated add-on producer");
         assert_eq!(
             producer
@@ -6395,7 +6391,7 @@ create_playlist: true
 
         std::fs::write(&script, "#!/bin/sh\necho addon-updated >&2\nexit 1\n")
             .expect("replace fixture");
-        let content_sha256 = ersatzrs_infra::addons::calculate_addon_content_sha256(&package_root)
+        let content_sha256 = crate::addons::calculate_addon_content_sha256(&package_root)
             .await
             .expect("hash updated package");
         sqlx::query(
@@ -6416,7 +6412,7 @@ create_playlist: true
 
     #[cfg(unix)]
     #[tokio::test]
-    #[allow(clippy::too_many_lines)]
+    #[allow(clippy::too_many_lines)] // Stage and replay the same snapshot with the provider unavailable.
     async fn staged_publication_replays_the_import_snapshot_without_addon_enumeration() {
         let temp = tempfile::TempDir::new().expect("temp dir");
         let package_root = temp.path().join("addon-package");
@@ -6512,7 +6508,7 @@ create_playlist: true
         .expect("save reviewed metadata override");
         std::fs::write(&script, "#!/bin/sh\necho must-not-run >&2\nexit 1\n")
             .expect("replace fixture with a failing provider");
-        let content_sha256 = ersatzrs_infra::addons::calculate_addon_content_sha256(&package_root)
+        let content_sha256 = crate::addons::calculate_addon_content_sha256(&package_root)
             .await
             .expect("hash updated package");
         sqlx::query(
@@ -6578,9 +6574,10 @@ create_playlist: true
                 .collect::<Vec<_>>(),
             ["one", "two"]
         );
-        let reviewed_nfo =
-            crate::nfo::parse_other_video_nfo(publishing.definitions[0].path.with_extension("nfo"))
-                .expect("reviewed NFO");
+        let reviewed_nfo = crate::local_scan::nfo::parse_other_video_nfo(
+            publishing.definitions[0].path.with_extension("nfo"),
+        )
+        .expect("reviewed NFO");
         assert_eq!(reviewed_nfo.title.as_deref(), Some("Operator One"));
         assert!(reviewed_nfo.tags.contains(&"edited".to_owned()));
         assert!(publishing.definitions[0].path.ends_with("One-one.yml"));
@@ -6711,7 +6708,7 @@ create_playlist: true
         std::fs::rename(folder.join(&entry.file), folder.join(&file)).expect("legacy yml");
         let old_nfo = folder.join(entry.nfo_file.as_deref().expect("nfo"));
         std::fs::rename(&old_nfo, folder.join(&nfo)).expect("legacy nfo");
-        ersatzrs_infra::addon_media_nfo::rename_record(&old_nfo, &folder.join(&nfo))
+        crate::addon_media_nfo::rename_record(&old_nfo, &folder.join(&nfo))
             .expect("legacy NFO record");
         entry.file.clone_from(&file);
         entry.nfo_file = Some(nfo.clone());
@@ -6762,7 +6759,7 @@ create_playlist: true
 
     #[cfg(unix)]
     #[tokio::test]
-    #[allow(clippy::too_many_lines)]
+    #[allow(clippy::too_many_lines)] // Keep the successive repairs and removal decisions on the same files.
     async fn file_sync_heals_missing_and_v1_pairs_and_honors_removal_policies() {
         let temp = tempfile::TempDir::new().expect("temp dir");
         let package_root = temp.path().join("addon-package");

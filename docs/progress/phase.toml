@@ -179,10 +179,9 @@ Level 2.5 boundary. ADR 0151 is proposed. For the remaining explicit legacy
 TS handoff, use only a supported provider with two bounded items. ADR 0092
 withdraws the original service. See mpeg-ts-channel-streaming for the gap.
 
-The Classic scheduling, initial schema and IPTV pool issues from the
-2026-12-21 review are closed. The standalone scanner now delegates provider
-scans to infrastructure. Local and Remote Stream playlist writes remain in
-the scanner library. See the scanner parity record for the remaining work.
+The Classic scheduling, initial schema, IPTV pool and scanner persistence
+issues from the 2026-12-21 review are closed. Both scanner entry points use
+infrastructure repositories for local, Remote Stream playlist and provider scans.
 '''
 
 # Preserved historical handoffs; excluded from progress next.

@@ -1259,11 +1259,6 @@ dependencies = [
  "ersatzrs-time",
  "futures-util",
  "httpmock",
- "md-5",
- "quick-xml",
- "regex",
- "reqwest",
- "serde",
  "serde_json",
  "sha2 0.11.3",
  "sqlx",
@@ -1272,7 +1267,6 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
- "yaml_serde",
 ]
 
 [[package]]

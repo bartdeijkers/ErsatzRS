@@ -21,25 +21,25 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::db::{Db, DbPool};
+use crate::ffprobe::{FfprobeExtractor, FfprobeMediaVersion};
+use crate::metadata::{
+    artwork_kind, replace_artwork, replace_guids, replace_metadata_languages, replace_people,
+    replace_strings, update_local_file_subtitles, ArtworkRef, PersonRef, SubtitleMetadataOwner,
+};
 use ersatzrs_core::metadata_facets::{
     normalize_content_ratings, normalize_language_codes, preferred_facet_values, union_facet_values,
 };
 use ersatzrs_core::repositories::ManagedLibraryOperationClaim;
 use ersatzrs_domain::ExtraVideoClassification;
-use ersatzrs_infra::db::{Db, DbPool};
-use ersatzrs_infra::ffprobe::{FfprobeExtractor, FfprobeMediaVersion};
-use ersatzrs_infra::metadata::{
-    artwork_kind, replace_artwork, replace_guids, replace_metadata_languages, replace_people,
-    replace_strings, update_local_file_subtitles, ArtworkRef, PersonRef, SubtitleMetadataOwner,
-};
 use ersatzrs_time::Utc;
 use sqlx::{Row, Transaction};
 use tracing::{info, warn};
 
-use crate::library_folder;
-use crate::local_teletext::{self, LocalTeletextWrite};
-use crate::nfo::{self, EpisodeNfo, NfoActor, NfoGuid, TvShowNfo};
-use crate::{
+use crate::local_scan::library_folder;
+use crate::local_scan::local_teletext::{self, LocalTeletextWrite};
+use crate::local_scan::nfo::{self, EpisodeNfo, NfoActor, NfoGuid, TvShowNfo};
+use crate::local_scan::{
     audio_stream_languages, encode_datetime, insert_media_item, insert_media_version_with_owner,
     path_hash, replace_chapters, replace_streams, update_media_version, upsert_local_extra_video,
     EmbeddedFacets, LocalLibraryPath, Result, ScannerError,
@@ -836,7 +836,7 @@ async fn find_or_create_target_season(
     Ok(season_id)
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines)] // All children of a merged show must move or roll back together.
 async fn reconcile_one_merged_show(
     pool: &DbPool,
     library_path_id: i64,
@@ -865,7 +865,7 @@ async fn reconcile_one_merged_show(
         ScannerError::Reconciliation("canonical folder has no identity".to_owned())
     })?;
 
-    let mut tx = ersatzrs_infra::db::begin_write(pool).await?;
+    let mut tx = crate::db::begin_write(pool).await?;
     let mut stats = ReconciliationStats::default();
     let mut target_shows = BTreeMap::from([(canonical_group, merged_show_id)]);
     for (group, descriptor) in identity_groups.iter().enumerate() {
@@ -1087,7 +1087,7 @@ async fn reconcile_merged_local_shows(
     // Read-only transaction: this only takes a consistent snapshot of the owned
     // episodes before reconciling them one show at a time. Keep the deferred
     // `begin()` here — `begin_write` would take the write lock and serialise
-    // readers that WAL otherwise runs concurrently. See `ersatzrs_infra::db::begin_write`.
+    // readers that WAL otherwise runs concurrently. See `crate::db::begin_write`.
     let mut tx = pool.begin().await?;
     let owned = load_owned_episodes(&mut tx, library_path.id).await?;
     tx.commit().await?;
@@ -1158,7 +1158,7 @@ async fn reconcile_merged_local_shows(
 }
 
 async fn cleanup_empty_local_television(pool: &DbPool, library_path_id: i64) -> Result<()> {
-    let mut tx = ersatzrs_infra::db::begin_write(pool).await?;
+    let mut tx = crate::db::begin_write(pool).await?;
     let empty_seasons: Vec<i64> = sqlx::query_scalar(
         r#"SELECT season."Id"
            FROM "Season" season
@@ -1213,7 +1213,7 @@ async fn cleanup_empty_local_television(pool: &DbPool, library_path_id: i64) -> 
 /// by the etag fast path (`count == skipped episodes`), so the progress sink
 /// still reaches 100% even though skipped episodes are not probed. Skipped
 /// episodes do not contribute to the returned count.
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines)] // Keep folder discovery, cache decisions and cleanup in scan order.
 pub(crate) async fn sync_local_show_library(
     pool: &DbPool,
     library_path: &LocalLibraryPath,
@@ -1319,7 +1319,7 @@ pub(crate) async fn sync_local_show_library(
             // when no source mtime changed; subsequent scans keep the fast path.
             let current_etag = format!(
                 "tv-discovery-v2:{}",
-                crate::folder_etag::folder_etag_with_subfolders(&season.folder)
+                crate::local_scan::folder_etag::folder_etag_with_subfolders(&season.folder)
             );
             // ErsatzTV row195: a deep scan refreshes even unchanged seasons.
             let etag_match = !deep_scan
@@ -1456,7 +1456,8 @@ pub(crate) async fn sync_local_show_library(
 
 /// Count how many episode files exist under a library root. Used by the
 /// progress sink so the fraction reflects the same units as the worker loop.
-pub(crate) fn count_episode_files(root: &str) -> usize {
+#[must_use]
+pub fn count_episode_files(root: &str) -> usize {
     collect_show_work(root)
         .iter()
         .map(|show| {
@@ -1491,7 +1492,7 @@ async fn sync_extra_video(
     Ok(())
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines)] // Keep the show identity decision and related metadata changes together.
 async fn upsert_show(
     pool: &DbPool,
     library_path: &LocalLibraryPath,
@@ -1509,7 +1510,7 @@ async fn upsert_show(
         (!values.is_empty()).then(|| values.join("/"))
     });
 
-    let mut tx = ersatzrs_infra::db::begin_write(pool).await?;
+    let mut tx = crate::db::begin_write(pool).await?;
     let existing_show_id = resolve_show_id(&mut tx, library_path.id, &descriptor.identity).await?;
     let existing = if let Some(show_id) = existing_show_id {
         sqlx::query(
@@ -1684,7 +1685,7 @@ async fn upsert_show(
     Ok(show_id)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // Pass independent show metadata fields directly to the insert.
 async fn insert_show_metadata(
     tx: &mut Transaction<'_, Db>,
     show_id: i64,
@@ -1722,7 +1723,7 @@ async fn insert_show_metadata(
     .bind(nfo.and_then(|n| n.tagline.clone()))
     .execute(&mut **tx)
     .await?;
-    Ok(ersatzrs_infra::db::last_insert_id(result))
+    Ok(crate::db::last_insert_id(result))
 }
 
 fn parse_year_from_folder_name(name: &str) -> Option<i32> {
@@ -1753,7 +1754,7 @@ async fn upsert_season(
     show_folder: &Path,
     season: &SeasonWork,
 ) -> Result<i64> {
-    let mut tx = ersatzrs_infra::db::begin_write(pool).await?;
+    let mut tx = crate::db::begin_write(pool).await?;
     let now = encode_datetime(Utc::now());
     let title = if season.season_number == 0 {
         "Specials".to_owned()
@@ -1860,10 +1861,10 @@ async fn insert_season_metadata(
     .bind(sort_title)
     .execute(&mut **tx)
     .await?;
-    Ok(ersatzrs_infra::db::last_insert_id(result))
+    Ok(crate::db::last_insert_id(result))
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines)] // Keep probe acquisition and the retry boundary visible in one episode scan.
 async fn sync_local_episode(
     pool: &DbPool,
     library_path: &LocalLibraryPath,
@@ -2041,7 +2042,7 @@ async fn find_existing_local_episode(
     }))
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines)] // An episode and all source observations share one commit boundary.
 async fn sync_local_episode_once(
     pool: &DbPool,
     library_path: &LocalLibraryPath,
@@ -2054,7 +2055,7 @@ async fn sync_local_episode_once(
     // Each SQLite retry owns a fresh pre-write context. A failed transaction's
     // report-written state must not leak into a later attempt.
     let mut teletext = scan.teletext.clone();
-    let mut tx = ersatzrs_infra::db::begin_write(pool).await?;
+    let mut tx = crate::db::begin_write(pool).await?;
     teletext.check_claim(&mut tx, library_path.id).await?;
     let now = encode_datetime(Utc::now());
 
@@ -2070,7 +2071,7 @@ async fn sync_local_episode_once(
     let (episode_id, version_id) = if let Some(row) = existing {
         let episode_id: i64 = row
             .get::<Option<i64>, _>("MediaItemId")
-            .ok_or_else(|| ScannerError::Sqlx(sqlx::Error::RowNotFound))?;
+            .ok_or(sqlx::Error::RowNotFound)?;
         let version_id: i64 = row.get("MediaVersionId");
         sqlx::query(r#"UPDATE "MediaFile" SET "Path" = ?, "PathHash" = ? WHERE "Id" = ?"#)
             .bind(&scan.path_text)
@@ -2242,7 +2243,8 @@ async fn sync_local_episode_once(
 }
 
 fn is_sqlite_lock_error(err: &ScannerError) -> bool {
-    let ScannerError::Sqlx(sqlx::Error::Database(database_error)) = err else {
+    let ScannerError::Storage(super::ScanStorageError(sqlx::Error::Database(database_error))) = err
+    else {
         return false;
     };
 
@@ -2266,7 +2268,7 @@ fn is_sqlite_lock_code(code: &str) -> bool {
         || code.eq_ignore_ascii_case("SQLITE_LOCKED")
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // Pass resolved episode identity and metadata fields explicitly.
 async fn upsert_episode_metadata(
     tx: &mut Transaction<'_, Db>,
     episode_id: i64,
@@ -2336,7 +2338,7 @@ async fn upsert_episode_metadata(
         .bind(Option::<String>::None)
         .execute(&mut **tx)
         .await?;
-        Ok(ersatzrs_infra::db::last_insert_id(result))
+        Ok(crate::db::last_insert_id(result))
     }
 }
 
@@ -2517,7 +2519,7 @@ mod tests {
         assert_eq!(exact.get::<i64, _>("MediaItemId"), 1000);
     }
 
-    #[allow(clippy::too_many_lines)]
+    #[allow(clippy::too_many_lines)] // The regression needs two series and their children in a single merged tree.
     async fn seed_merged_kids_in_the_hall(pool: &DbPool) {
         pool.execute(r#"INSERT INTO "MediaSource" ("Id") VALUES (1)"#)
             .await

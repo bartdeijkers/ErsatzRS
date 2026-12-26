@@ -6,20 +6,20 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::db::Db;
+use crate::ffprobe::teletext_probe::TeletextProbeSnapshot;
+use crate::ffprobe::{FfprobeExtractor, FfprobeMediaVersion, LocalTeletextAcquisition};
+use crate::teletext_source::{self, SourceTeletextParents};
 use ersatzrs_core::repositories::{ManagedLibraryOperationClaim, RepositoryError};
 use ersatzrs_domain::MediaSourceKind;
-use ersatzrs_infra::db::Db;
-use ersatzrs_infra::ffprobe::teletext_probe::TeletextProbeSnapshot;
-use ersatzrs_infra::ffprobe::{FfprobeExtractor, FfprobeMediaVersion, LocalTeletextAcquisition};
-use ersatzrs_infra::teletext_source::{self, SourceTeletextParents};
 use sqlx::Transaction;
 
-use crate::Result;
+use crate::local_scan::Result;
 
 #[derive(Clone)]
-pub(crate) struct LocalScanProbe {
+pub struct LocalScanProbe {
     pub media: FfprobeMediaVersion,
-    pub teletext: LocalTeletextWrite,
+    pub(super) teletext: LocalTeletextWrite,
 }
 
 impl From<FfprobeMediaVersion> for LocalScanProbe {
@@ -45,7 +45,11 @@ pub(crate) struct LocalTeletextWrite {
     report_written: bool,
 }
 
-pub(crate) async fn acquire(
+/// Acquire media and retain the original source for commit-time validation.
+///
+/// # Errors
+/// Returns the probe error when acquisition fails.
+pub async fn acquire(
     extractor: &FfprobeExtractor,
     path: &Path,
     claim: Option<&ManagedLibraryOperationClaim>,
@@ -205,7 +209,7 @@ async fn fresh_parents(
     })
 }
 
-fn conflict(message: &'static str) -> crate::ScannerError {
+fn conflict(message: &'static str) -> crate::local_scan::ScannerError {
     RepositoryError::Conflict(message.to_owned()).into()
 }
 

@@ -161,7 +161,11 @@ async fn scan_source(state: &AppState, library: &Path, ffprobe: &str) -> (i64, i
         managed_claim: Some(claim.clone()),
     };
     let scope = LocalProbeCleanupScope::new();
-    let result = Box::pin(scope.scope(scan_local_library(&state.pool, &scan))).await;
+    let result = Box::pin(scope.scope(scan_local_library(
+        &ersatzrs_infra::local_scan::SqliteLocalScanRepository::new(state.pool.clone()),
+        &scan,
+    )))
+    .await;
     scope.close();
     scope.wait_cleanup().await.unwrap();
     result.unwrap();
