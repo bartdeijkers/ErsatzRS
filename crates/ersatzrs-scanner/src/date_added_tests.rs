@@ -1,6 +1,9 @@
 //! Persisted row290 oracle: an ordinary local scan repairs an unset date only.
 
+use ersatzrs_core::repositories::local_scan::LocalScanRepository;
+use ersatzrs_infra::local_scan::SqliteLocalScanRepository;
 use ersatzrs_time::{DateTime, NaiveDateTime, Timelike, Utc};
+use sha2::Digest;
 use sqlx::{Executor, Row};
 
 struct Fixture {
@@ -72,8 +75,8 @@ async fn fixture() -> Fixture {
         r#"INSERT INTO "MediaStream" ("MediaVersionId", "Index", "MediaStreamKind", "Codec", "Language", "Channels", "Default", "Forced")
            VALUES (11, 0, ?, 'aac', 'fra', 2, 1, 0), (11, 1, ?, 'subrip', 'nld', 0, 0, 0)"#,
     )
-    .bind(super::encode_stream_kind(ersatzrs_domain::MediaStreamKind::Audio))
-    .bind(super::encode_stream_kind(ersatzrs_domain::MediaStreamKind::Subtitle))
+    .bind(2_i32)
+    .bind(3_i32)
     .execute(&pool).await.unwrap();
 
     Fixture {
@@ -125,7 +128,14 @@ async fn seed_other_videos(
         )
         .bind(id)
         .bind(&text)
-        .bind(super::path_hash(&text))
+        .bind(sha2::Sha256::digest(text.as_bytes()).iter().fold(
+            String::new(),
+            |mut output, byte| {
+                use std::fmt::Write as _;
+                write!(&mut output, "{byte:02x}").unwrap();
+                output
+            },
+        ))
         .execute(pool)
         .await
         .unwrap();
@@ -143,7 +153,12 @@ async fn row290_scan_repairs_existing_date_and_search_without_replacing_metadata
         managed_claim: None,
     };
     for _ in 0..2 {
-        let report = super::scan_local_library(pool, &config).await.unwrap();
+        let report = super::scan_local_library(
+            &ersatzrs_infra::local_scan::SqliteLocalScanRepository::new(pool.clone()),
+            &config,
+        )
+        .await
+        .unwrap();
         assert_eq!(report.scanned_files, 0);
         assert_eq!(report.failed_files, 0);
         assert_preserved(pool, fixture.created).await;
@@ -186,18 +201,8 @@ async fn assert_preserved(pool: &sqlx::SqlitePool, created: DateTime<Utc>) {
     assert_eq!(
         tracks,
         [
-            (
-                i64::from(super::encode_stream_kind(
-                    ersatzrs_domain::MediaStreamKind::Audio
-                )),
-                "fra".into()
-            ),
-            (
-                i64::from(super::encode_stream_kind(
-                    ersatzrs_domain::MediaStreamKind::Subtitle
-                )),
-                "nld".into()
-            ),
+            (i64::from(2_i32), "fra".into()),
+            (i64::from(3_i32), "nld".into()),
         ]
     );
     let repository =
@@ -323,13 +328,15 @@ async fn row290_repairs_six_kinds_in_batches_without_duplicate_owner_or_pathless
     .unwrap();
     let path = library_path(&fixture);
     assert_eq!(
-        super::local_date_added::backfill(pool, &path, None)
+        SqliteLocalScanRepository::new(pool.clone())
+            .prepare_path(&path, None)
             .await
             .unwrap(),
         76
     );
     assert_eq!(
-        super::local_date_added::backfill(pool, &path, None)
+        SqliteLocalScanRepository::new(pool.clone())
+            .prepare_path(&path, None)
             .await
             .unwrap(),
         0
@@ -365,7 +372,8 @@ async fn row290_repairs_six_kinds_in_batches_without_duplicate_owner_or_pathless
         ..path
     };
     assert_eq!(
-        super::local_date_added::backfill(pool, &absent, None)
+        SqliteLocalScanRepository::new(pool.clone())
+            .prepare_path(&absent, None)
             .await
             .unwrap(),
         0
@@ -402,18 +410,18 @@ async fn row290_stale_or_wrong_library_claim_cannot_repair_dates() {
     let path = library_path(&fixture);
     let mut forged = claim.clone();
     forged.operation.library_id = 2;
-    assert!(
-        super::local_date_added::backfill(pool, &path, Some(&forged))
-            .await
-            .is_err()
-    );
+    assert!(SqliteLocalScanRepository::new(pool.clone())
+        .prepare_path(&path, Some(&forged))
+        .await
+        .is_err());
     let replacement = repository
         .claim_next(Utc::now() + ersatzrs_time::Duration::seconds(91))
         .await
         .unwrap()
         .unwrap();
     assert_ne!(claim.lease_owner, replacement.lease_owner);
-    assert!(super::local_date_added::backfill(pool, &path, Some(&claim))
+    assert!(SqliteLocalScanRepository::new(pool.clone())
+        .prepare_path(&path, Some(&claim))
         .await
         .is_err());
     let date: String =
@@ -423,7 +431,8 @@ async fn row290_stale_or_wrong_library_claim_cannot_repair_dates() {
             .unwrap();
     assert_eq!(date, "0001-01-01T00:00:00Z");
     assert_eq!(
-        super::local_date_added::backfill(pool, &path, Some(&replacement))
+        SqliteLocalScanRepository::new(pool.clone())
+            .prepare_path(&path, Some(&replacement))
             .await
             .unwrap(),
         1

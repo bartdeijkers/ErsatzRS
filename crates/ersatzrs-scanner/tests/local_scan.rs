@@ -5,9 +5,12 @@ mod test_manifest;
 use std::env;
 use std::path::{Path, PathBuf};
 
-use ersatzrs_scanner::{scan_local_library, LocalScanConfig};
+mod support;
+
+use ersatzrs_scanner::LocalScanConfig;
 use sqlx::sqlite::SqlitePoolOptions;
 use sqlx::{Executor, Row, SqlitePool};
+use support::scan_local_library;
 
 #[path = "local_scan/scripted_refresh.rs"]
 mod scripted_refresh;

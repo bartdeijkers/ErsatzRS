@@ -10,7 +10,7 @@ use ersatzrs_domain::{EntityId, SourceTeletextObservation};
 use sqlx::{Row as _, Transaction};
 
 use crate::db::{Db, DbRow};
-use crate::repositories::managed_library_operation::claim_is_current;
+use crate::repositories::managed_library_operation::{claim_is_current, current_claim_library};
 
 mod acquisition;
 mod codec;
@@ -59,12 +59,15 @@ pub async fn replace(
     parents: SourceTeletextParents,
     observation: &SourceTeletextObservation,
 ) -> Result<bool> {
-    if !claim_is_current(tx, claim).await.map_err(|_| storage())? {
+    let Some(lease_library) = current_claim_library(tx, claim)
+        .await
+        .map_err(|_| storage())?
+    else {
         return Ok(false);
-    }
+    };
     codec::validate(observation)?;
     let context = parents::validate(tx, parents, observation).await?;
-    parents::validate_claim(tx, claim, &context).await?;
+    parents::validate_claim(claim, &context, lease_library)?;
     // Reads above cannot change metadata. Recheck expiry before the first write;
     // the caller's writer transaction excludes concurrent lease replacement.
     if !claim_is_current(tx, claim).await.map_err(|_| storage())? {

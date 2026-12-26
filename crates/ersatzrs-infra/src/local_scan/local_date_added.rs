@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use std::fs::Metadata;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::db::{assert_sql_safe, DbPool};
 use ersatzrs_core::repositories::ManagedLibraryOperationClaim;
-use ersatzrs_infra::db::{assert_sql_safe, DbPool};
 use ersatzrs_time::{DateTime, Datelike, NaiveDate, NaiveDateTime, Timelike, Utc};
 use sqlx::Row;
 
@@ -23,7 +23,7 @@ pub(crate) async fn backfill(
     pool: &DbPool,
     library_path: &super::LocalLibraryPath,
     claim: Option<&ManagedLibraryOperationClaim>,
-) -> crate::Result<usize> {
+) -> crate::local_scan::Result<usize> {
     if !tokio::fs::metadata(&library_path.path)
         .await
         .is_ok_and(|m| m.is_dir())
@@ -47,7 +47,7 @@ async fn backfill_table(
     owner: &str,
     claim: Option<&ManagedLibraryOperationClaim>,
     changed: &mut BTreeSet<i64>,
-) -> crate::Result<()> {
+) -> crate::local_scan::Result<()> {
     let select = format!(
         r#"SELECT m."Id", m."{owner}" AS "OwnerId", m."DateAdded",
            (SELECT f."Path" FROM "MediaVersion" v
@@ -100,7 +100,7 @@ async fn backfill_table(
         if pending.is_empty() {
             continue;
         }
-        let mut tx = ersatzrs_infra::db::begin_write(pool).await?;
+        let mut tx = crate::db::begin_write(pool).await?;
         super::local_scan_claim::check(&mut tx, library_path_id, claim).await?;
         let mut committed = Vec::new();
         for (id, owner_id, previous, date) in pending {

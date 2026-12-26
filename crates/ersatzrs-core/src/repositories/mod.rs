@@ -20,6 +20,7 @@ mod graphics;
 mod jellyfin;
 pub mod jukebox;
 mod library;
+pub mod local_scan;
 mod managed_library_operation;
 mod media_item;
 mod media_source;

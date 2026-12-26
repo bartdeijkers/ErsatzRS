@@ -7,6 +7,69 @@
 # it. When a debt is resolved, move its entry here (see the update-parity skill).
 
 [[debt]]
+feature     = 'scanner'
+id          = 'scanner-owns-persistence-implementation'
+description = 'P2: Move local and playlist scan persistence behind infrastructure-owned repository ports so `ersatzrs-scanner` owns scan discovery and execution rather than SQL, transactions, database rows, and schema knowledge.'
+discovered  = '2026-09-02'
+evidence    = '''
+Provider CLI source map (2026-12-25). ErsatzTV.Scanner/Worker.cs delegates
+to Application/{Plex,Jellyfin,Emby}/Commands/Synchronize*LibraryByIdHandler.cs.
+These handlers resolve the library and credentials and dispatch by media kind
+with the deep scan option. The Rust CLI in ersatzrs-scanner/src/main.rs uses
+the corresponding ersatzrs-infra provider sync_library_by_id_with_managed_claim
+entry points for connection lookup, library writes and scripted refresh work.
+The CLI has no admin UI. Local probe configuration uses ConfigRepository.
+
+On Linux x64, 304 focused scanner and infrastructure tests passed. Review
+also verified server-specific credentials, single-server fallback, rejection
+of empty results after lease loss and rollback if the lease expires while
+publishing the scripted revision. The CLI suite now covers 13 cases.
+All 31 architecture tests and 28 opt-in scanner cases passed, including
+HDR and subtitle repairs, Teletext and decoded handoff with FFmpeg 9.1 and
+Next 0.2.12. All eight local Teletext tests passed again after lease changes. The two data repair tests
+defer only the migration being verified on an otherwise current schema.
+
+The CLI composes adapters with the database pool. Its production entry point
+no longer issues queries or decodes rows. The remaining SQL and transaction
+ownership is in the scanner library, including lib.rs, library_folder.rs,
+local_television.rs, local_date_added.rs, local_scan_claim.rs, local_teletext.rs
+and remote_stream_playlist.rs. Move these operations behind infrastructure
+repositories with storage-neutral inputs and outcomes. Preserve scan lease
+checks, atomicity and SQLite busy retries. Verify local, provider and Remote
+Stream playlist regressions on SQLite, the sole backend under ADR 0080.
+The recorded alternative requires an explicit ADR defining and enforcing
+the scanner as an infrastructure adapter.
+'''
+resolved    = true
+resolution  = '''
+2026-12-26 — The CLI and web host bind the core LocalScanRepository to
+SqliteLocalScanRepository. In ErsatzTV.Scanner/Core/Metadata the movie,
+television and Remote Stream folder scanners delegate library and item writes
+to repositories. ErsatzRS keeps file discovery, probe execution, progress
+and publication order in the scanner. The SQLite adapter owns folder
+reconciliation, date repair, stream and Teletext writes,
+playlist membership, refresh intent and busy retries. SQLx is a test dependency
+of the scanner. Architecture lint covers the library and CLI.
+
+Review found that a failed lease check could still advance Library.LastScan
+and delay the next scheduled scan. The library timestamp, scripted revision
+and queued refresh work now share one transaction with a final lease check.
+The regression expires the lease during publication, verifies rollback and
+then checks that a successful retry publishes exactly one revision.
+
+Linux x64 on edd28648f plus the working tree. All 373 selected SQLite,
+provider, scanner, continuity and architecture tests passed. These include
+rollback on lease loss during publication, invalid manifest progress without
+a successful revision, restart after membership commit, sidecar replay,
+subtitle reconciliation and concurrent writer retries. All 11 web host
+scan and playlist tests passed. The 28 opt-in scanner cases passed with
+FFmpeg/FFprobe 9.1 and Next 0.2.12, including deep rescans, HDR, Teletext,
+subtitle repair, alternate tracks and playback handoff. Formatting, architecture
+lint, progress validation and strict all-target Clippy passed for core, infra,
+scanner, web and xtask.
+'''
+
+[[debt]]
 feature = 'application-use-case-layer'
 id = 'transport-runtime-pool-dependencies'
 adr = '0051'

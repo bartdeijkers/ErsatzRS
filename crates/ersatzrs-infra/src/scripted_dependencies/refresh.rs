@@ -1,6 +1,6 @@
 use super::{decode, invalid, resolve, PublicationFence};
 use crate::{
-    db::{begin_write, DbPool},
+    db::{begin_write, Db, DbPool},
     repositories::{
         common::encode_datetime, SqliteSchedulingContentRepository, SqlxResultExt as _,
     },
@@ -26,29 +26,43 @@ pub(crate) async fn record_scan_with_claim(
     claim: Option<&ersatzrs_core::repositories::ManagedLibraryOperationClaim>,
 ) -> Result<()> {
     let mut tx = begin_write(pool).await.repository()?;
-    let now = encode_datetime(Utc::now());
-    sqlx::query(r#"INSERT INTO "ScriptedLibraryRevision" ("LibraryId", "Revision", "UpdatedAt") VALUES (?, 1, ?)
+    stage_scan_result(&mut tx, library_id, true, claim).await?;
+    tx.commit().await.repository()?;
+    Ok(())
+}
+
+/// The local scanner also updates the scheduling timestamp in this transaction.
+/// Check ownership last, including for partial scans that publish no revision.
+pub(crate) async fn stage_scan_result(
+    tx: &mut sqlx::Transaction<'_, Db>,
+    library_id: EntityId,
+    successful: bool,
+    claim: Option<&ersatzrs_core::repositories::ManagedLibraryOperationClaim>,
+) -> Result<()> {
+    if successful {
+        let now = encode_datetime(Utc::now());
+        sqlx::query(r#"INSERT INTO "ScriptedLibraryRevision" ("LibraryId", "Revision", "UpdatedAt") VALUES (?, 1, ?)
         ON CONFLICT("LibraryId") DO UPDATE SET "Revision" = "Revision" + 1, "UpdatedAt" = excluded."UpdatedAt""#)
-        .bind(library_id).bind(&now).execute(&mut *tx).await.repository()?;
-    sqlx::query(r#"INSERT INTO "ScriptedSourceRefreshWork" ("LibraryId", "PlayoutId", "Revision", "NextAttempt")
+        .bind(library_id).bind(&now).execute(&mut **tx).await.repository()?;
+        sqlx::query(r#"INSERT INTO "ScriptedSourceRefreshWork" ("LibraryId", "PlayoutId", "Revision", "NextAttempt")
         SELECT r."LibraryId", p."Id", r."Revision", ? FROM "ScriptedLibraryRevision" r CROSS JOIN "Playout" p
         WHERE r."LibraryId" = ? AND p."ScheduleKind" IN (?, 'Scripted')
           AND EXISTS (SELECT 1 FROM "PlayoutScriptedSource" s WHERE s."PlayoutId" = p."Id")
         ON CONFLICT("LibraryId", "PlayoutId") DO UPDATE SET "Revision" = excluded."Revision""#)
         .bind(&now).bind(library_id).bind(PlayoutScheduleKind::Scripted as i32)
-        .execute(&mut *tx).await.repository()?;
+        .execute(&mut **tx).await.repository()?;
+    }
     // Lease loss during reconciliation must roll back both the revision
     // and its queued work, even if no media rows needed an update.
     if let Some(claim) = claim {
         if library_id != claim.operation.library_id
-            || !crate::repositories::claim_is_current(&mut tx, claim).await?
+            || !crate::repositories::claim_is_current(tx, claim).await?
         {
             return Err(RepositoryError::Conflict(
-                "provider scan claim is no longer current".into(),
+                "scan claim is no longer current".into(),
             ));
         }
     }
-    tx.commit().await.repository()?;
     Ok(())
 }
 

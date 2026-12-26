@@ -1,9 +1,9 @@
 use ersatzrs_domain::{SourceTeletextBinding, SourceTeletextObservation};
 
+use crate::db::{begin_write, DbPool};
+use crate::repositories::SqliteManagedLibraryOperationRepository;
 use ersatzrs_core::repositories::{ManagedLibraryOperationRepository, ManagedLibraryScanSpec};
 use ersatzrs_domain::ManagedLibraryOperationKind;
-use ersatzrs_infra::db::{begin_write, DbPool};
-use ersatzrs_infra::repositories::SqliteManagedLibraryOperationRepository;
 use ersatzrs_time::{Duration, Utc};
 use sqlx::{sqlite::SqlitePoolOptions, Executor as _};
 
@@ -196,8 +196,8 @@ async fn local_teletext_real_publication_child_uses_parent_lease_without_second_
 #[cfg(unix)]
 mod unix {
     use super::*;
+    use crate::ffprobe::LocalProbeCleanupScope;
     use ersatzrs_domain::SourceTeletextObservedPages;
-    use ersatzrs_infra::ffprobe::LocalProbeCleanupScope;
     use std::os::unix::fs::PermissionsExt as _;
 
     const PRIMARY: &str = r#"{"format":{"format_name":"mpegts","duration":"60"},"streams":[{"index":1,"id":"0x101","codec_type":"audio","codec_name":"aac","tags":{"language":"nld"}},{"index":4,"id":"0x102","codec_type":"subtitle","codec_name":"dvb_teletext","tags":{"language":"eng,eng"}}]}"#;

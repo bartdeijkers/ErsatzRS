@@ -76,11 +76,16 @@ Rules:
   [docs/reference/web-crate-structure.md](docs/reference/web-crate-structure.md):
   `host` for runtime, `transport` for IPTV/HDHomeRun-style protocols, `api` for
   plain axum admin APIs, and `admin` for the Leptos UI.
-- `ersatzrs-scanner` owns scanner CLI concerns. Its entry point wires up
-  repositories and delegates provider library scans to the same managed
-  infrastructure adapters as the web host. Architecture lint checks for direct
-  SQL and database row decoding in production code in `main.rs`. Local and
-  playlist persistence remain tracked in the scanner parity record.
+- `ersatzrs-scanner` discovers local files, runs probes, reports progress and
+  processes Remote Stream manifests before queued definitions. The CLI and
+  web host bind the core `LocalScanRepository` to `SqliteLocalScanRepository`
+  in `ersatzrs-infra`. The adapter owns SQL, transactions, claim validation
+  and SQLite contention retries. The scanner publishes a playlist sidecar
+  only after membership and refresh intent commit. Only successful publication
+  and resolution can suppress pending work for removed files.
+- Both entry points use the same managed provider adapters. Architecture lint
+  checks the scanner library and CLI for direct queries, transactions and row
+  decoding. The scanner uses SQLx only for test fixtures.
 - `ersatzrs-core` owns the storage-neutral playout scheduling traits,
   policies, engines (Block, Classic, Scripted, YAML, External JSON) and their
   dispatch in `playout_builder.rs` (ADR 0051).

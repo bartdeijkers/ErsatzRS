@@ -80,6 +80,7 @@ pub mod hls_worker;
 pub mod jellyfin;
 pub mod jukebox_cooldowns;
 pub mod jukebox_viewer;
+pub mod local_scan;
 pub mod logging;
 pub mod maintenance;
 pub mod managed_process;

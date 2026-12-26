@@ -1118,6 +1118,23 @@ printf '%s\n' '{"outcome":"unchanged","validator":"next-opaque-etag","source_upd
         source: &str,
         network_hosts: &[&str],
     ) -> crate::db::DbPool {
+        let database_url = format!(
+            "sqlite:{}",
+            root.parent()
+                .expect("fixture package has a parent")
+                .join("addons.db")
+                .display()
+        );
+        install_fixture_addon(root, source, network_hosts, &database_url).await
+    }
+
+    #[cfg(unix)]
+    async fn install_fixture_addon(
+        root: &std::path::Path,
+        source: &str,
+        network_hosts: &[&str],
+        database_url: &str,
+    ) -> crate::db::DbPool {
         use std::os::unix::fs::PermissionsExt as _;
 
         tokio::fs::create_dir_all(root)
@@ -1136,14 +1153,7 @@ printf '%s\n' '{"outcome":"unchanged","validator":"next-opaque-etag","source_upd
             .await
             .expect("fixture permissions");
 
-        let database_url = format!(
-            "sqlite:{}",
-            root.parent()
-                .expect("fixture package has a parent")
-                .join("addons.db")
-                .display()
-        );
-        let pool = crate::db::init(&database_url)
+        let pool = crate::db::init(database_url)
             .await
             .expect("fixture database");
         let manifest = serde_json::json!({
@@ -1303,7 +1313,9 @@ printf '%s\n' '{"outcome":"unchanged","validator":"next-opaque-etag","source_upd
 
         let temporary = tempfile::tempdir().expect("temporary folder");
         let root = temporary.path().join("package");
-        let pool = fixture_media_list_addon(&root).await;
+        // Enumeration only needs a migrated database for this invocation.
+        // Keep the real package on disk without competing for migration I/O.
+        let pool = install_fixture_addon(&root, FIXTURE_SCRIPT, &[], "sqlite::memory:").await;
 
         let list = super::InstalledAddonMediaListProvider::new(pool)
             .enumerate(
@@ -1325,9 +1337,13 @@ printf '%s\n' '{"outcome":"unchanged","validator":"next-opaque-etag","source_upd
 
         let temporary = tempfile::tempdir().expect("temporary folder");
         let root = temporary.path().join("package");
-        let pool =
-            fixture_media_list_addon_with_script(&root, INVALID_AVAILABILITY_FIXTURE_SCRIPT, &[])
-                .await;
+        let pool = install_fixture_addon(
+            &root,
+            INVALID_AVAILABILITY_FIXTURE_SCRIPT,
+            &[],
+            "sqlite::memory:",
+        )
+        .await;
 
         let error = super::InstalledAddonMediaListProvider::new(pool)
             .enumerate(
