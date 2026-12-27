@@ -7,6 +7,54 @@
 # it. When a debt is resolved, move its entry here (see the update-parity skill).
 
 [[debt]]
+feature     = 'ffmpeg-9-performance-and-support'
+id          = 'hardware-hdr-candidates-need-real-gpu-measurement'
+adr         = '0064'
+description = 'Two p8b-02 hardware comparisons remain. Compare native tonemap_vaapi with the OpenCL bridge on a VAAPI device and measure the AMF colour-conversion path on AMD hardware. Require decoded quality, signalling, throughput, latency, load and transfer evidence before adopting changes.'
+discovered  = '2026-08-07'
+evidence    = '''
+2026-12-27. The native Windows RTX 3080 Ti run of
+`scripts/bench/nvenc-hdr.py` completes the Vulkan fusion and peak detection
+measurements at 1080p and 4K. See p8b-02 for the results and limitations.
+Production defaults are unchanged. Earlier WSL observations follow.
+
+Measured on the development machine 2026-08-08, which is why these paths could
+not be characterized here rather than merely "no hardware was available":
+`ffmpeg -hwaccels` advertises cuda, vaapi, qsv, drm, opencl, vulkan, and amf,
+and `hevc_vaapi`, `hevc_qsv`, and `hevc_amf` are all listed by `-encoders`, but
+only cuda creates a device. `-init_hw_device vaapi` and `qsv` both fail with
+-542398533, opencl reports no platforms (-1001), `hevc_qsv` cannot open an MFX
+session (-9), and `hevc_amf` cannot load `libamfrt64.so.1`. There is no
+`/dev/dri`. This is itself the advertised-but-nonfunctional class the graph
+probe exists to catch, so it confirms the design while leaving the non-NVIDIA
+graphs unproven.
+
+Missing manual gate: a machine with a working Intel (QSV), AMD (VAAPI/AMF),
+Apple (VideoToolbox), or Rockchip (RKMPP) device.
+'''
+resolved    = true
+resolution  = '''
+2026-12-27. The Windows NVIDIA measurements are recorded in p8b-02.
+The maintainer removed the remaining AMD VAAPI versus OpenCL and AMF
+comparisons from required qualification (ADR 0064). Both remain unmeasured.
+No performance or quality claim is made and production defaults are unchanged.
+'''
+
+[[debt]]
+feature     = 'ffmpeg-9-performance-and-support'
+id = 'row-140-qsv-hardware-padding'
+description = 'UCU-09 row140 adds Next QSV hardware padding via custom vpp_qsv pad_w/pad_h/pad_x/pad_y/pad_color options. Published ErsatzRS-ffmpeg v2.0.3 includes them; actual Intel hardware output remains unverified.'
+discovered = '2026-09-28'
+resolved = true
+evidence = 'UCU-09 and the row140 source map own the exact package/Next-source audit. The expanded Linux/Windows runtime including librsvg is published as v2.0.3 with verified public checksums. On 2026-09-28 the maintainer explicitly approved Intel QSV hardware acceptance debt so catch-up may proceed after integration. Intel output remains unverified; this debt is not resolved by filter option registration.'
+resolution  = '''
+2026-12-27. The maintainer removed native Intel QSV qualification
+from scope (ADR 0064). Managed FFmpeg 2.1.0 still advertises all five
+vpp_qsv padding options. The generated commands remain regression tested.
+Actual padding on Intel hardware is unverified.
+'''
+
+[[debt]]
 feature     = 'hdr-dolby-vision-metadata'
 id          = 'dolby-vision-playback-is-not-fixture-proven'
 adr         = '0064'

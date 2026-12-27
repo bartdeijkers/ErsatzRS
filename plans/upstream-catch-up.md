@@ -1,5 +1,13 @@
 # Upstream ErsatzTV catch-up
 
+## Hardware scope amendment (2026-12-27)
+
+The maintainer removed Intel QSV and AMD VAAPI/AMF hardware qualification
+under [ADR 0064](../docs/adr/0064-hdr-and-dolby-vision-input-output-contract.md).
+Earlier device lists below reflect the original acceptance decisions.
+UCU-09 retains native Linux NVIDIA interop. UCU-12 retains Rockchip RKMPP/RGA
+and macOS VideoToolbox captions. Platform deferrals remain in force.
+
 ## Accepted catch-up through row 296 (2026-11-18)
 
 UCU-00–16 and the UCU-16 continuation are Complete within their accepted

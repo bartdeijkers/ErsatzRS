@@ -43,8 +43,9 @@ Historical Linux and native Windows application playback tests passed
 with Next `6b49dae` and published ErsatzRS-ffmpeg v2.0.4, including selected
 subtitles/audio and graphics. Direct RGB image opacity is now proven; the
 older limitation described below is superseded. Accepted live embedded-text
-limitations and approved QSV/AMF/native-Linux-NVIDIA hardware debt remain
-explicit in [catch-up parity](../progress/parity/upstream-baseline-catch-up.toml).
+limitations remain separate. Under the 2026-12-27 amendment to ADR 0064,
+the remaining UCU-09 hardware obligation is native Linux NVIDIA interop,
+tracked in [FFmpeg parity](../progress/parity/ffmpeg-9-performance-and-support.toml).
 These results do not establish full application acceptance on all six targets.
 On 2026-10-01 the maintainer approved retaining Linux ARMv7/ARM64 and both macOS
 targets as explicit unverified application acceptance debt at UCU-09 closeout.

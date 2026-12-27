@@ -17,9 +17,12 @@ evidence-gated decision.
 
 ## Who this is for
 
-An agent or contributor with access to hardware the primary machine lacks:
-Intel (QSV), AMD (VAAPI / AMF), Apple Silicon (VideoToolbox), or Rockchip
-(RKMPP). Preserve the platform deferrals in `AGENTS.md`.
+Workstreams A and B cover Rockchip (RKMPP), V4L2M2M and VideoToolbox.
+Preserve the macOS deferral in `AGENTS.md`. On 2026-12-27 the maintainer
+removed Intel QSV and AMD VAAPI/AMF device qualification under
+[ADR 0064](../docs/adr/0064-hdr-and-dolby-vision-input-output-contract.md).
+Their native output remains unverified. Keep existing software regression
+coverage, fallback behavior and health warnings.
 
 Read `AGENTS.md` (`CODEX.md` is a symlink to it) first, then `CONTRIBUTING.md`,
 `STYLE.md`, and `PORTING.md`. The rules that matter most for this work:
@@ -71,9 +74,8 @@ Feature slugs: **HDR** = `hdr-dolby-vision-metadata`, **PERF** =
 
 | Debt id | Feature | Needs |
 |---|---|---|
-| `hdr10-is-uncharacterized-on-non-nvidia-hardware` | HDR | Intel / AMD / Apple / Rockchip device |
+| `hdr10-is-uncharacterized-on-non-nvidia-hardware` | HDR | RKMPP / V4L2M2M / VideoToolbox device |
 | `hardware-graph-probes-cover-only-the-nvidia-graphs` | PERF | same |
-| `hardware-hdr-candidates-need-real-gpu-measurement` | PERF | VAAPI device, AMD device |
 | `dolby-vision-stream-copy-matrix-is-unproven` | HDR | Source, codec, container, output and client matrix |
 | `p8c-04` (deferred milestone) | PERF | multi-vendor evidence, then an ADR |
 
@@ -81,10 +83,9 @@ Feature slugs: **HDR** = `hdr-dolby-vision-metadata`, **PERF** =
 
 ## Workstream A — Characterize HDR10 on non-NVIDIA hardware
 
-Closes `hdr10-is-uncharacterized-on-non-nvidia-hardware`. This is the highest
-value item: today an HDR10 profile on QSV, VAAPI, AMF, VideoToolbox, RKMPP, or
-V4L2M2M silently demotes to software encoding. Correct, but slow, and the
-health check has to warn about it.
+Closes `hdr10-is-uncharacterized-on-non-nvidia-hardware`. VideoToolbox,
+RKMPP and V4L2M2M currently use software encoding for HDR10 profiles.
+The health check warns about the performance impact.
 
 ### Contract to preserve
 
@@ -141,7 +142,7 @@ range in the schedule:
 
 ### Acceptance for Workstream A
 
-Decoded-frame evidence for at least one non-NVIDIA backend, recorded as a new
+Decoded-frame evidence for at least one in-scope backend, recorded as a new
 finding in `docs/explanation/hdr-output-characterization.md`, with the parity debt
 either resolved (all backends settled) or narrowed with the remaining vendors
 named.
@@ -198,11 +199,12 @@ denial direction is the whole point. Retry-path coverage in
 
 ---
 
-## Workstream C — Measure the deferred HDR benchmark candidates
+## Workstream C — HDR benchmark results (closed)
 
-Tracks `hardware-hdr-candidates-need-real-gpu-measurement`. See milestone
-`p8b-02` for the native Windows measurements and the decision to keep the
-current defaults. Reproduce the NVIDIA comparison on an idle GPU with
+See the archived `hardware-hdr-candidates-need-real-gpu-measurement` entry.
+Milestone `p8b-02` records the Windows measurements and the decision to keep
+the current defaults. The AMD comparisons left scope on 2026-12-27.
+Reproduce the NVIDIA comparison on an idle GPU with
 `python scripts/bench/nvenc-hdr.py`.
 
 Harness: `scripts/bench/hdr-graph-bench.sh`, run as
@@ -214,12 +216,12 @@ ERSATZRS_FFMPEG=/path/to/ffmpeg scripts/bench/hdr-graph-bench.sh both
 It reports device availability up front and prints `UNAVAILABLE` for a
 candidate it cannot run, so an empty comparison is never mistaken for a tie.
 
-| Candidate | Needs | Prior reading |
+| Candidate | Status | Evidence |
 |---|---|---|
 | Fused libplacebo tone-map + scale | Measured | RTX 3080 Ti, p8b-02 |
 | libplacebo peak detection | Measured | RTX 3080 Ti, p8b-02 |
-| Native `tonemap_vaapi` vs OpenCL bridge | VAAPI device | unmeasured |
-| AMF colour conversion | AMD hardware | unmeasured |
+| Native `tonemap_vaapi` vs OpenCL bridge | Excluded | unmeasured |
+| AMF colour conversion | Excluded | unmeasured |
 
 The llvmpipe reading is a software-rasterizer artefact, not a verdict on the
 graph.
@@ -230,9 +232,6 @@ scrutiny: it is content-adaptive, so it trades the reproducibility of the
 static-metadata path for per-scene adaptation. That is a product decision, not
 only a speed one — a channel whose tone-mapping shifts between programmes is a
 regression even if it benchmarks faster.
-
-Record measurements in the parity debt whether or not anything is adopted. A
-measured "no win" closes the debt just as validly as a measured win.
 
 ---
 
@@ -274,7 +273,8 @@ pattern passed through production HLS and direct MPEG-TS in both output modes.
 ## Workstream E — The first-class Vulkan encoding decision (`p8c-04`)
 
 Closes `first-class-vulkan-encoding-is-undecided`. This is a **decision**
-milestone, deliberately deferred, and it is gated on Workstreams B and C.
+milestone, deliberately deferred. Closing Workstream C does not satisfy the
+remaining graph probe and multi-vendor requirements.
 
 Current state: ErsatzRS's production Vulkan use is an internal libplacebo
 *processing* bridge for NVENC, not an encoder backend. Native Windows/NVIDIA
@@ -303,13 +303,9 @@ outcome for this milestone.
 
 ## Suggested order
 
-Workstreams A and B pair per vendor: characterize the graph, then teach the
-probe to verify it. C follows on the same hardware while it is available.
-E is gated on B and C.
-
-Doing one vendor end-to-end (A + B + C) is far more valuable than doing
-Workstream A across several vendors, because the probe is what keeps the
-characterization honest at runtime.
+Pair Workstreams A and B per backend. Characterize the graph, then teach the
+probe to verify it at runtime. Workstream C is closed. Workstream E remains
+deferred pending its own multi-vendor evidence and decision.
 
 ## Verification
 

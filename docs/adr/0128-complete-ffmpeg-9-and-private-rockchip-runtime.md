@@ -168,11 +168,11 @@ Cross-builds, emulation and inventories cannot prove Rockchip hardware behavior.
 Real decoding/encoding, RGA scaling/overlay, NV15 colour and loudness checks need
 a supported Rockchip board and kernel drivers; the Raspberry Pi3 is Broadcom.
 
-On 2026-10-24 the maintainer separately approved explicit unverified hardware
-acceptance debt for Rockchip RKMPP/RGA, Intel QSV HDR, AMD VAAPI and macOS
-VideoToolbox captions. No native success is inferred. Build, software, checksum
-and all other acceptance requirements remain required. Existing debt remains
-unchanged; the feature's `ucu-12-hardware-acceptance` debt owns this new scope.
+On 2026-12-27 the maintainer narrowed the 2026-10-24 hardware exception
+under [ADR 0064](0064-hdr-and-dolby-vision-input-output-contract.md).
+`ucu-12-hardware-acceptance` retains Rockchip RKMPP/RGA and macOS VideoToolbox
+captions. Intel QSV HDR and AMD VAAPI remain unverified and outside the
+required hardware scope. All other acceptance requirements still apply.
 
 Maintainer acceptance authorizes the proposed local implementation/candidate
 build work. Source pushes, CI dispatches, package publication and application

@@ -840,10 +840,9 @@ MPEG-TS and HLS (fMP4), each keeping `bt2020nc / smpte2084 / bt2020` plus both
 metadata blocks, with the overlay confirmed to actually composite. `cargo xtask
 smoke` passes with the new migrations.
 
-NOT complete, tracked as debt: HDR10 is uncharacterized on non-NVIDIA hardware
-(`hdr10-is-uncharacterized-on-non-nvidia-hardware`), and the seeded HDR10
-defaults are documented constants rather than operator-editable profile fields
-(`hdr10-profile-metadata-is-not-operator-editable`).
+HDR10 characterization remains open for VideoToolbox, RKMPP and V4L2M2M
+(`hdr10-is-uncharacterized-on-non-nvidia-hardware`, ADR 0064 amendment
+2026-12-27). The separate profile metadata debt is archived.
 '''
 
 [[milestone]]
@@ -969,9 +968,9 @@ runtime proof of the fallback (25 decoded BT.709 frames). `cargo xtask smoke`
 exercises the HLS endpoints with the wiring active. A platform without Vulkan
 stays healthy.
 
-NOT complete, tracked as debt: only the NVIDIA graphs are modelled
-(`hardware-graph-probes-cover-only-the-nvidia-graphs`). No non-NVIDIA hardware
-was available to characterize QSV/VAAPI/AMF graphs.
+Only NVIDIA graphs are modelled. Under the 2026-12-27 ADR 0064 amendment,
+`hardware-graph-probes-cover-only-the-nvidia-graphs` retains VideoToolbox,
+RKMPP and V4L2M2M.
 '''
 
 [[milestone]]
@@ -983,8 +982,9 @@ feature    = 'ffmpeg-9-performance-and-support'
 depends_on = ['p8a-01', 'p8b-01']
 acceptance = '''
 Reproducible 1080p/4K HDR fixtures compare current and candidate NVENC
-libplacebo fusion, peak-detection, native VAAPI tonemapping, and AMF HDR
-hardware-memory paths. Measurements include decoded quality, signaling,
+libplacebo fusion and peak detection. On 2026-12-27 the maintainer removed
+AMD VAAPI tonemapping and AMF HDR hardware-memory comparisons from acceptance.
+Measurements include decoded quality, signaling,
 throughput, latency, CPU/GPU load, and device transfers. Only proven wins are
 adopted; unsupported combinations remain capability-gated and documented.
 '''
@@ -1007,7 +1007,7 @@ peak detection only ran on `llvmpipe`, a software Vulkan device, so their
 numbers say nothing about a GPU; native `tonemap_vaapi` needs a VAAPI device;
 and the AMF path needs AMD hardware and `libamfrt64.so.1`. ADR 0064 adopts only
 measured wins, so the current graphs stand unchanged and the blocked
-comparisons are tracked as `hardware-hdr-candidates-need-real-gpu-measurement`.
+comparisons were tracked as `hardware-hdr-candidates-need-real-gpu-measurement`.
 
 2026-12-27 native Windows x64, RTX 3080 Ti driver 621.40, managed FFmpeg
 2.1.1 n9.1-20261223. `scripts/bench/nvenc-hdr.py` (ce5d8e61 SHA-256 prefix)
@@ -1036,7 +1036,8 @@ padding and overhead. With peak detection on, elapsed time fell 4.0% and
 16.8%. Keep current defaults. CPU was shared with builds, the 720p CPU
 and first-write results did not improve, and synthetic SSIM cannot establish
 grade fidelity or consistency across programmes. Native VAAPI vs OpenCL and
-AMD AMF conversion remain unmeasured.
+AMD AMF conversion remain unmeasured. The 2026-12-27 scope amendment in
+ADR 0064 closes the benchmark debt without qualifying either AMD path.
 '''
 
 [[milestone]]
@@ -31056,9 +31057,10 @@ upstream v26.11.1 at 46118d43313b7828780fbfcfb46e980390ea8b0d (row208) in order,
 with a justified verdict, Rust code/test evidence and ADR-backed deviations.
 Later commits/releases do not extend or reopen UCU-09; keep them recorded as
 post-v26.11.1 work outside this milestone. No unapproved in-scope deferrals
-are included. Maintainer-approved exception (2026-09-28): Intel QSV,
-AMD AMF and native Linux NVIDIA interop hardware validation may remain explicit
-unverified acceptance debt after the exact runtime is published and integrated.
+are included. On 2026-12-27 the maintainer narrowed the 2026-09-28 exception
+to native Linux NVIDIA interop after runtime publication and integration.
+Intel QSV and AMD AMF remain unverified and outside the required device scope
+(ADR 0064). Earlier evidence below records the original hardware list.
 This does not waive software/runtime checks available on the current machine.
 Maintainer-approved exception (2026-10-01): outstanding ARMv7, ARM64, Intel
 macOS and Apple Silicon macOS application acceptance under ADRs 0095/0096/0098
@@ -36637,6 +36639,9 @@ Retire temporary runtime patches only after equivalent unpatched regressions
 pass. Verify exact source, payload and archive checksums; reuse valid packages
 unless a demonstrated gap requires an authorized amendment. Existing approved
 hardware/platform debt remains explicitly unverified and is not broadened.
+On 2026-12-27 the maintainer narrowed UCU-12 hardware debt to Rockchip
+RKMPP/RGA and macOS VideoToolbox captions (ADR 0128). Earlier evidence
+records the original scope.
 Maintainer amendment 2026-10-25: UCU-12 may close without macOS completion.
 Deferred macOS FFmpeg/Next builds, software/package/application acceptance and
 distribution remain explicit unverified debt under ucu-12-macos-build-deferral.
@@ -38601,10 +38606,9 @@ External prerequisites/authority:
   close with this approved debt; completing the deferred work still requires
   resume and passing native package/software proof. The unresolved
   ucu-12-macos-build-deferral debt owns that gap beyond milestone closure.
-- Accepted ADR0128 and approved ucu-12-hardware-acceptance retain Rockchip
-  RKMPP/RGA, Intel QSV HDR, AMD VAAPI and macOS VideoToolbox captions as explicit
-  unverified debt. Earlier approved platform/hardware debt keeps its original
-  bounded scope. Nothing here marks those paths verified.
+- Under ADR 0128 as amended on 2026-12-27, ucu-12-hardware-acceptance
+  retains Rockchip RKMPP/RGA and macOS VideoToolbox captions. Intel QSV HDR
+  and AMD VAAPI remain unverified and outside required qualification.
 - The original rs.4/FFmpeg2.0.7 and separately approved four-platform rs.6
   dependency publications are complete. No further runtime publication is
   currently required for this bounded correction.
