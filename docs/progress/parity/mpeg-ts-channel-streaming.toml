@@ -2,7 +2,7 @@ feature    = 'MPEG-TS channel streaming'
 etv_source = '`$ERSATZTV_SRC/ErsatzTV/Controllers/IptvController.cs` (ts branch), `$ERSATZTV_SRC/ErsatzTV.Core/FFmpeg/FFmpegStreamSelector.cs`, `$ERSATZTV_SRC/ErsatzTV.Core/FFmpeg/FFmpegLibraryProcessService.cs`'
 rs_target  = '`crates/ersatzrs-web/src/transport/iptv/stream.rs`, `crates/ersatzrs-infra/src/playback.rs`, `crates/ersatzrs-ffmpeg`'
 status     = 'Ported'
-adr        = ['0057', '0092', '0121', '0135']
+adr        = ['0057', '0092', '0121', '0135', '0156']
 summary    = '''
 Native playback checks the remaining item against the normalized output or source frame rate and advances past a sub-frame interval before encoding (row 299).
 Row 302 retires streaming JWTs. A configured legacy signing key disables IPTV and HDHomeRun until removed. Generated stream and guide URLs omit access tokens.
@@ -41,11 +41,10 @@ script without overwriting user edits; custom script YAML uses the ErsatzTV
 field names and renders `HlsUrl`, `ChannelName`, `FFmpegPath`, `MuxRate`, and
 `PcrPeriod`. Configured script IDs match folder names without regard to case,
 including Unicode one-character case mappings. Invalid scripts warn and fall
-back to the built-in wrapper. Row 91 supplies the upstream ETV_HLS_URL,
-ETV_CHANNEL_NAME and ETV_FFMPEG_PATH environment contract to avoid Windows
-batch-file Unicode decoding failures. Unmodified packaged scripts upgrade;
-custom template variables and edited scripts remain supported. UCU-06 owns
-the focused script, upgrade and Windows/Unix playback evidence.
+back to the built-in wrapper. The host supplies ERS_HLS_URL, ERS_CHANNEL_NAME
+and ERS_FFMPEG_PATH with row 91 ETV aliases for Windows Unicode compatibility.
+The default provider is ErsatzRS. Only unmodified scripts upgrade.
+UCU-06 records template, upgrade and Windows/Unix playback evidence.
 
 Mirror channels resolve active media from their generated source at
 `wall clock - PlayoutOffset`, then project item times back onto the target

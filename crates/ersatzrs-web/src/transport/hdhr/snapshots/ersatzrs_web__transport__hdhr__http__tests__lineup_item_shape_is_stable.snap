@@ -5,5 +5,5 @@ expression: json
 {
   "GuideNumber": "5",
   "GuideName": "Concert Classics",
-  "URL": "http://example.test:8080/iptv/channel/5.ts"
+  "URL": "http://example.test:8080/iptv/hdhr/channel/5.ts?mode=ts-legacy"
 }

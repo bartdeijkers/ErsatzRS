@@ -976,6 +976,13 @@ scripts/e2e/tsduck-playback-gate.sh url 'http://127.0.0.1:8409/iptv/session/1/hl
 scripts/e2e/tsduck-playback-gate.sh gate
 ```
 
+After the pipeline checks, `gate` switches the disposable channel to HLS
+segmenter and tunes the MPEG-TS URLs advertised by `/lineup.json` and
+`/iptv/channels.m3u?mode=ts`. The HDHomeRun URL must answer HEAD with HTTP 200
+without redirecting. Both streams must pass the transport and delivery checks.
+The default M3U must still advertise HLS after both captures. These checks also
+run with `--next-copy`.
+
 The `url` mode also compares first-to-last PCR media duration with the requested
 wall-clock capture window. `MIN_DELIVERY_RATIO_PERCENT` defaults to `95`, and
 `MAX_STREAM_STARTUP_SECONDS` defaults to `30`. This makes a structurally clean

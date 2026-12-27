@@ -38,6 +38,8 @@ const SPARSE_DEFAULT_MPEGTS_RUN_SH: &[u8] = b"#! /bin/sh\n\n\"$ETV_FFMPEG_PATH\"
 const SPARSE_DEFAULT_MPEGTS_RUN_BAT: &[u8] = b"\xEF\xBB\xBF@echo off\n\n\"%ETV_FFMPEG_PATH%\" -nostdin -threads 1 -hide_banner -loglevel error -nostats -fflags +genpts+discardcorrupt+igndts -readrate 1.0 -readrate_initial_burst 6 -i \"%ETV_HLS_URL%\" -map 0 -c copy -max_interleave_delta 100000 -muxrate {{ MuxRate }} -pcr_period {{ PcrPeriod }} -metadata service_provider=\"ErsatzTV\" -metadata service_name=\"%ETV_CHANNEL_NAME%\" -f mpegts pipe:1\n";
 const TELETEXT_DEFAULT_MPEGTS_RUN_SH: &[u8] = b"#! /bin/sh\n\n\"$ETV_FFMPEG_PATH\" -nostdin -threads 1 -hide_banner -loglevel error -nostats -fflags +genpts+discardcorrupt+igndts{{ TeletextTimestampFlag }} -readrate 1.0 -readrate_initial_burst 6 -i \"$ETV_HLS_URL\" -map 0 -c copy -max_interleave_delta 100000 -muxrate {{ MuxRate }} -pcr_period {{ PcrPeriod }} -metadata service_provider=\"ErsatzTV\" -metadata service_name=\"$ETV_CHANNEL_NAME\" -f mpegts pipe:1\n";
 const TELETEXT_DEFAULT_MPEGTS_RUN_BAT: &[u8] = b"\xEF\xBB\xBF@echo off\n\n\"%ETV_FFMPEG_PATH%\" -nostdin -threads 1 -hide_banner -loglevel error -nostats -fflags +genpts+discardcorrupt+igndts{{ TeletextTimestampFlag }} -readrate 1.0 -readrate_initial_burst 6 -i \"%ETV_HLS_URL%\" -map 0 -c copy -max_interleave_delta 100000 -muxrate {{ MuxRate }} -pcr_period {{ PcrPeriod }} -metadata service_provider=\"ErsatzTV\" -metadata service_name=\"%ETV_CHANNEL_NAME%\" -f mpegts pipe:1\n";
+const ETV_DEFAULT_MPEGTS_RUN_SH: &[u8] = b"#! /bin/sh\n\n\"$ETV_FFMPEG_PATH\" -nostdin -threads 1 -hide_banner -loglevel error -nostats -fflags +genpts+discardcorrupt{{ TeletextTimestampFlag }} -readrate 1.0 -readrate_initial_burst 6 -i \"$ETV_HLS_URL\" -map 0 -c copy -max_interleave_delta 100000 -muxrate {{ MuxRate }} -pcr_period {{ PcrPeriod }} -metadata service_provider=\"ErsatzTV\" -metadata service_name=\"$ETV_CHANNEL_NAME\" -f mpegts pipe:1\n";
+const ETV_DEFAULT_MPEGTS_RUN_BAT: &[u8] = b"\xEF\xBB\xBF@echo off\n\n\"%ETV_FFMPEG_PATH%\" -nostdin -threads 1 -hide_banner -loglevel error -nostats -fflags +genpts+discardcorrupt{{ TeletextTimestampFlag }} -readrate 1.0 -readrate_initial_burst 6 -i \"%ETV_HLS_URL%\" -map 0 -c copy -max_interleave_delta 100000 -muxrate {{ MuxRate }} -pcr_period {{ PcrPeriod }} -metadata service_provider=\"ErsatzTV\" -metadata service_name=\"%ETV_CHANNEL_NAME%\" -f mpegts pipe:1\n";
 const DEFAULT_MPEGTS_SCRIPT_FILES: &[DefaultMpegTsScriptFile] = &[
     DefaultMpegTsScriptFile {
         name: "mpegts.yml",
@@ -54,6 +56,7 @@ const DEFAULT_MPEGTS_SCRIPT_FILES: &[DefaultMpegTsScriptFile] = &[
             READBURST_DEFAULT_MPEGTS_RUN_SH,
             SPARSE_DEFAULT_MPEGTS_RUN_SH,
             TELETEXT_DEFAULT_MPEGTS_RUN_SH,
+            ETV_DEFAULT_MPEGTS_RUN_SH,
         ],
     },
     DefaultMpegTsScriptFile {
@@ -66,6 +69,7 @@ const DEFAULT_MPEGTS_SCRIPT_FILES: &[DefaultMpegTsScriptFile] = &[
             READBURST_DEFAULT_MPEGTS_RUN_BAT,
             SPARSE_DEFAULT_MPEGTS_RUN_BAT,
             TELETEXT_DEFAULT_MPEGTS_RUN_BAT,
+            ETV_DEFAULT_MPEGTS_RUN_BAT,
         ],
     },
 ];
@@ -1423,7 +1427,7 @@ mod tests {
         assert!(yaml.contains("linux_script"));
         assert_eq!(run_sh, "custom");
         let run_bat = String::from_utf8_lossy(&run_bat);
-        assert!(run_bat.contains("ETV_FFMPEG_PATH"));
+        assert!(run_bat.contains("ERS_FFMPEG_PATH"));
         assert!(run_bat.contains("MuxRate"));
         assert!(run_bat.contains("PcrPeriod"));
     }
@@ -1446,6 +1450,32 @@ mod tests {
                 .await
                 .unwrap();
             assert!(updated.contains("{{ TeletextTimestampFlag }}"));
+        }
+    }
+
+    #[tokio::test]
+    async fn seed_default_mpegts_script_upgrades_only_unmodified_etv_templates() {
+        let root = tempfile::tempdir().unwrap();
+        for (name, old) in [
+            ("run.sh", ETV_DEFAULT_MPEGTS_RUN_SH),
+            ("run.bat", ETV_DEFAULT_MPEGTS_RUN_BAT),
+        ] {
+            let path = root.path().join(name);
+            let mut custom = old.to_vec();
+            custom.extend_from_slice(b"echo custom");
+            tokio::fs::write(&path, &custom).await.unwrap();
+            seed_default_mpegts_script_in(root.path()).await.unwrap();
+            assert_eq!(tokio::fs::read(&path).await.unwrap(), custom);
+            let mut original = std::str::from_utf8(old).unwrap().to_owned();
+            if name == "run.bat" {
+                original = original.replace('\n', "\r\n");
+            }
+            tokio::fs::write(&path, original).await.unwrap();
+            seed_default_mpegts_script_in(root.path()).await.unwrap();
+            let updated = tokio::fs::read_to_string(&path).await.unwrap();
+            assert!(updated.contains("ERS_HLS_URL"));
+            assert!(updated.contains("service_provider=\"ErsatzRS\""));
+            assert!(!updated.contains("ETV_"));
         }
     }
 
@@ -1549,9 +1579,9 @@ mod tests {
             let rendered = tokio::fs::read_to_string(root.path().join(name))
                 .await
                 .unwrap();
-            assert!(rendered.contains("ETV_CHANNEL_NAME"));
-            assert!(rendered.contains("ETV_HLS_URL"));
-            assert!(rendered.contains("ETV_FFMPEG_PATH"));
+            assert!(rendered.contains("ERS_CHANNEL_NAME"));
+            assert!(rendered.contains("ERS_HLS_URL"));
+            assert!(rendered.contains("ERS_FFMPEG_PATH"));
             assert!(rendered.contains("MuxRate"));
             assert!(rendered.contains("PcrPeriod"));
         }

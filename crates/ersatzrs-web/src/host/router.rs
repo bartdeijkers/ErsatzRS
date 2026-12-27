@@ -1018,6 +1018,10 @@ fn build_iptv_router(app_state: &AppState) -> Router<AppState> {
         )
         .route("/iptv/channel/{file}", get(iptv::dispatch_channel_request))
         .route(
+            "/iptv/hdhr/channel/{file}",
+            get(iptv::stream::get_hdhr_channel),
+        )
+        .route(
             "/iptv/session/{channel_number}/hls.m3u8",
             get(iptv::hls::get_session_playlist),
         )

@@ -3,6 +3,12 @@
 ErsatzRS preserves ErsatzTV behavior by default. Deliberate deviations must be
 listed here and backed by ADRs.
 
+## IPTV client stream selection
+
+[ADR 0156](../adr/0156-iptv-client-stream-selection.md) explains why explicit
+TS playlists pin the transport in each URL and how ERS script and instance
+names preserve existing installations.
+
 ## First-run setup and empty channel list
 
 ADR [0149](../adr/0149-first-channel-setup.md) records the optional setup

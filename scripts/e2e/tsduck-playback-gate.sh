@@ -23,7 +23,8 @@
 #                             SQLite DB, seed the 3 calibration clips as a short
 #                             3-item playout, then capture and validate every
 #                             pipeline (ts-legacy, ts-hybrid, hls-segmenter,
-#                             hls-direct). Tears down and scans the server log.
+#                             hls-direct) and tune an HLS channel through
+#                             HDHomeRun and M3U. Tears down and scans the log.
 #
 # Exit status is 0 only if every check passed — wire it as a gate.
 #
@@ -375,7 +376,7 @@ SQL
     # log "no active playout item"). Short items mean every capture crosses
     # several concat seams — the real integrity test.
     local cover count i clip istart ifin out_hms
-    cover="${CAL_PLAYOUT_COVER:-$((CAPTURE_SECONDS * 5 + 120))}"
+    cover="${CAL_PLAYOUT_COVER:-$((CAPTURE_SECONDS * 7 + 120))}"
     count=$(((cover + ITEM_SECONDS - 1) / ITEM_SECONDS))
     out_hms="$(fmt_hms "$ITEM_SECONDS")"
     for ((i = 0; i < count; i++)); do
@@ -400,6 +401,47 @@ SQL
     info "Next engine selected with independent video/audio copy modes"
   fi
   info "seeded channel $channel ($chid): cyclic 1→2→3 playout, ${ITEM_SECONDS}s items"
+}
+
+check_http_ts() {
+  local url="$1" label="$2" cap="$3" capture_average_bitrate
+  if ! capture_stream http "$url" "$CAPTURE_SECONDS" "$cap"; then
+    fail "$label · capture" "failed, empty, or incomplete TS"
+    return 1
+  fi
+  validate_ts "$cap" "$label"
+  check_delivery_timing "$LAST_TS_MEDIA_MS" "$CAPTURE_SECONDS" "$CAPTURE_TOTAL_SECONDS" "$label"
+  capture_average_bitrate=$((LAST_TS_PACKETS * 188 * 8 / CAPTURE_SECONDS))
+  check_delivery_monitor "$CAPTURE_MONITOR_LOG" "$capture_average_bitrate" "$label"
+}
+
+check_client_ts_routes() {
+  local db="$1" channel="$2" lineup_url playlist_url status
+  # Keep the original pipeline fixtures intact. Switch the disposable channel
+  # to HLS segmenter only for the two client tuning checks.
+  sqlite3 -bail -cmd '.timeout 30000' "$db" \
+    "UPDATE \"Channel\" SET \"StreamingMode\"=4 WHERE \"Number\"='$channel';" \
+    || die "could not select HLS for client checks"
+  lineup_url="$(curl -fsS --max-time 10 "$BASE_URL/lineup.json" |
+    jq -ej --arg number "$channel" '.[] | select(.GuideNumber == $number) | .URL')" \
+    || die "HDHomeRun lineup missing channel $channel"
+  playlist_url="$(curl -fsS --max-time 10 "$BASE_URL/iptv/channels.m3u?mode=ts" |
+    grep -v '^#' | tr -d '\r')" || die "empty TS playlist"
+  # The fixture has exactly one channel. Never follow an unexpected address.
+  [ "$lineup_url" = "$BASE_URL/iptv/hdhr/channel/$channel.ts" ] \
+    || die "unexpected HDHomeRun channel URL"
+  [ "$playlist_url" = "$BASE_URL/iptv/channel/$channel.ts?mode=ts" ] \
+    || die "M3U override did not advertise hybrid TS"
+  status="$(curl -sS --head --max-time 10 -o /dev/null -w '%{http_code}' "$lineup_url")"
+  [ "$status" = 200 ] || die "expected direct HDHomeRun HEAD 200, got $status"
+  pass "HDHomeRun · direct HEAD response"
+
+  check_http_ts "$lineup_url" hdhr "$WORKDIR/hdhr.ts"
+  check_http_ts "$playlist_url" m3u "$WORKDIR/m3u.ts"
+  curl -fsS --max-time 10 "$BASE_URL/iptv/channels.m3u" |
+    grep -Fx "$BASE_URL/iptv/channel/$channel.m3u8?mode=segmenter" >/dev/null \
+    || die "default playlist did not retain the HLS channel setting"
+  pass "M3U · saved HLS mode preserved"
 }
 
 mode_gate() {
@@ -455,16 +497,8 @@ mode_gate() {
     local mode="${spec%%:*}" desc="${spec#*:}"
     cap="$WORKDIR/ts_${mode}.ts"
     printf '\n=== pipeline: MPEG-TS (%s, ?mode=%s) ===\n' "$desc" "$mode"
-    if capture_stream http "$BASE_URL/iptv/channel/$channel.ts?mode=$mode" "$CAPTURE_SECONDS" "$cap"; then
-      validate_ts "$cap" "ts-$mode"
-      check_delivery_timing \
-        "$LAST_TS_MEDIA_MS" "$CAPTURE_SECONDS" "$CAPTURE_TOTAL_SECONDS" "ts-$mode"
-      local capture_average_bitrate
-      capture_average_bitrate=$((LAST_TS_PACKETS * 188 * 8 / CAPTURE_SECONDS))
-      check_delivery_monitor "$CAPTURE_MONITOR_LOG" "$capture_average_bitrate" "ts-$mode"
+    if check_http_ts "$BASE_URL/iptv/channel/$channel.ts?mode=$mode" "ts-$mode" "$cap"; then
       [ "$mode" = "ts-legacy" ] && grab_frames "$cap" "$WORKDIR/frame_tslegacy"
-    else
-      fail "ts-$mode · capture" "failed, empty, or incomplete capture from ?mode=$mode"
     fi
   done
 
@@ -521,6 +555,9 @@ mode_gate() {
       fail "hls-direct · segments" "session playlist had no #EXTINF within 20s (log: $log)"
     fi
   fi
+
+  printf '\n=== clients: HLS channel over MPEG-TS ===\n'
+  check_client_ts_routes "$db" "$channel"
 
   # --- server log must be free of known runtime-failure signatures ---
   printf '\n=== server log scan ===\n'
