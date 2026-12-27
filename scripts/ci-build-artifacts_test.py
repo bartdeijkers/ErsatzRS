@@ -1418,8 +1418,23 @@ class FocusedAuditSelection(unittest.TestCase):
         heavy = (Path(__file__).resolve().parents[1] / ".github/workflows/heavy-checks.yml").read_text()
         self.assertIn("types: [labeled]", heavy)
 
+    def test_changelog_uses_small_checks_and_preserves_progress_validation(self):
+        changelog = {"filename": "CHANGELOG.md", "status": "modified"}
+        progress = {"filename": "docs/progress/phase.toml", "status": "modified"}
+        for files in ([changelog], [changelog, progress]):
+            result = self.preflight_diff(files)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            data = json.loads(result.stdout)
+            self.assertEqual(data["output"]["lane"], "light")
+            self.assertEqual(data["output"].get("progress_changed") == "true", progress in files)
+            self.assertFalse(data["written"])
+        source = {"filename": "crates/ersatzrs-web/src/admin/release_notes.rs", "status": "modified"}
+        result = self.preflight_diff([changelog, source])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["output"]["lane"], "pr")
+
     def test_complete_diff_preserves_added_and_old_paths_and_runtime_assets(self):
-        for path in ("CHANGELOG.md", "crates/ersatzrs-web/public/channel-icon.png", "nested/runtime.md"):
+        for path in ("crates/ersatzrs-web/public/channel-icon.png", "nested/runtime.md"):
             result = self.preflight_diff([{"filename": path, "status": "modified"}])
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(json.loads(result.stdout)["output"]["lane"], "pr")

@@ -169,14 +169,22 @@ class DomainSelection(unittest.TestCase):
             (root / "CHANGELOG.md").write_text("embedded")
             git("add", ".")
             git("commit", "-qm", "embedded changelog")
+            self.assertEqual(docs_only(), "docs_only=true")
+            git("mv", "notes.md", "worker.rs")
+            git("commit", "-qm", "restore source")
             self.assertEqual(docs_only(), "docs_only=false")
 
-    def test_embedded_changelog_is_frontend_input_not_a_documentation_skip(self):
-        result = domains.select(["CHANGELOG.md"])
-        self.assertEqual(result["rust_packages"], [])
-        self.assertIn("support-pages", result["general_specs"])
-        self.assertFalse(result["teletext_browser"])
-        self.assertFalse(domains.documentation_path("CHANGELOG.md"))
+    def test_changelog_does_not_request_build_products(self):
+        for paths in (["CHANGELOG.md"], ["CHANGELOG.md", "docs/progress/phase.toml", "plans/INDEX.md"]):
+            result = select(*paths)
+            self.assertTrue(result["docs_only"])
+            self.assertFalse(any(domains.build_products(result).values()))
+        source = "xtask/src/affected_checks.rs"
+        mixed = select(source, "CHANGELOG.md")
+        self.assertFalse(mixed["docs_only"])
+        self.assertEqual(mixed["rust_packages"], select(source)["rust_packages"])
+        self.assertTrue(domains.build_products(mixed)["rust"])
+        self.assertFalse(domains.build_products(mixed)["web"])
 
     def test_empty_or_unescaped_browser_filter_fails_closed(self):
         for names in ([], [".*"], ["missing.spec.ts"]):

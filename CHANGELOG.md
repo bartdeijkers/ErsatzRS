@@ -15,6 +15,8 @@ release section when tagging a release.
 
 ### Changed
 
+- CI treats `CHANGELOG.md` edits as documentation. Updating release notes
+  alone or alongside other documentation skips Clippy and application builds.
 - Hardware qualification no longer requires Intel QSV or AMD VAAPI/AMF
   devices. Playback support, software fallback and health checks are unchanged.
 - IPTV now reads guides, playlists and playback settings through typed

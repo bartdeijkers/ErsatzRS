@@ -600,7 +600,10 @@ Level 1.5 result and do not block the current release gate.
 runs after failures/cancellations and rejects unintended skips. A draft runs the
 small checks but deliberately fails `CI ok`; ready-for-review starts behavioral
 verification. Documentation-only ready PRs run the small checks and may pass.
-Embedded `CHANGELOG.md` and served runtime assets retain behavioral coverage.
+Root `CHANGELOG.md` edits count as documentation. CI checks that the file
+exists and decodes as UTF-8 because the server embeds it. Changes to the
+release notes code or served assets still select their own checks. The
+changelog remains a build input for artifact reuse and release verification.
 Focused recovery dispatches never establish the required aggregate.
 
 The PR trigger has no path filter, so every PR reports its required check.
@@ -634,7 +637,7 @@ diff determines whether Clippy is needed. It checks both paths of a rename.
 An empty or unknown comparison keeps Clippy. Documentation ownership follows
 the domain selector, including structured progress records. Contributor instructions,
 skill guides, and the reviewed package and tooling readmes also skip Clippy while
-retaining their own contract checks. Embedded `CHANGELOG.md` and served assets retain Clippy.
+retaining their own contract checks. Served assets retain Clippy.
 Full verification always includes Clippy (fresh or qualified recovery proof).
 
 On a candidate revision, Format also audits the patched worker lockfile before
