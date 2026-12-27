@@ -224,18 +224,11 @@ pub async fn list_jellyfin_sources() -> Result<Vec<RemoteSourceRow>, ServerFnErr
 pub async fn get_jellyfin_connection() -> Result<ConnectionForm, ServerFnError> {
     use crate::host::state::AppState;
     let state = expect_context::<AppState>();
-    let connection = state
+    let (connection, api_key) = state
         .application
         .get_remote_connection(ersatzrs_core::repositories::RemoteMediaSourceKind::Jellyfin)
         .await?
-        .unwrap_or(ersatzrs_core::repositories::RemoteConnectionAdmin {
-            source_id: 0,
-            address: String::new(),
-        });
-    let api_key = state
-        .application
-        .get_string_setting("jellyfin.current_server_api_key", "")
-        .await?;
+        .unwrap_or_default();
 
     Ok(ConnectionForm {
         source_id: connection.source_id,
@@ -244,13 +237,8 @@ pub async fn get_jellyfin_connection() -> Result<ConnectionForm, ServerFnError> 
     })
 }
 
-/// Creates or updates the Jellyfin connection and stores the API key.
-///
-/// Mirrors ErsatzTV's `SaveJellyfinSecretsHandler`: validates the API key by
-/// calling `/System/Info` first, persists the connection with the real server
-/// name, then triggers a background library list refresh + sync. If the
-/// validation call fails the entire save is rejected so the user sees the
-/// error in the form instead of silently storing a bad key.
+/// Discovers the Jellyfin server and libraries before saving the connection
+/// and API key. A failed discovery leaves the previous configuration intact.
 #[server(prefix = "/admin-api")]
 pub async fn save_jellyfin_connection(form: ConnectionForm) -> Result<i64, ServerFnError> {
     use crate::host::state::AppState;
@@ -353,18 +341,11 @@ pub async fn list_emby_sources() -> Result<Vec<RemoteSourceRow>, ServerFnError> 
 pub async fn get_emby_connection() -> Result<ConnectionForm, ServerFnError> {
     use crate::host::state::AppState;
     let state = expect_context::<AppState>();
-    let connection = state
+    let (connection, api_key) = state
         .application
         .get_remote_connection(ersatzrs_core::repositories::RemoteMediaSourceKind::Emby)
         .await?
-        .unwrap_or(ersatzrs_core::repositories::RemoteConnectionAdmin {
-            source_id: 0,
-            address: String::new(),
-        });
-    let api_key = state
-        .application
-        .get_string_setting("emby.current_server_api_key", "")
-        .await?;
+        .unwrap_or_default();
 
     Ok(ConnectionForm {
         source_id: connection.source_id,
@@ -373,6 +354,8 @@ pub async fn get_emby_connection() -> Result<ConnectionForm, ServerFnError> {
     })
 }
 
+/// Discovers the Emby server and libraries before saving the connection
+/// and API key. A failed discovery leaves the previous configuration intact.
 #[server(prefix = "/admin-api")]
 pub async fn save_emby_connection(form: ConnectionForm) -> Result<i64, ServerFnError> {
     use crate::host::state::AppState;

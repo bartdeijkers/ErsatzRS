@@ -30,7 +30,8 @@ mod sync;
 
 pub(crate) use sync::load_active_emby_connection_config;
 
-pub use client::EmbyService;
+pub use client::{fetch_server_information, EmbyServerInformation, EmbyService};
+pub(crate) use persistence::sync_emby_libraries_in_tx;
 pub use persistence::{replace_emby_path_infos, sync_emby_libraries};
 pub use sync::{
     sync_collections_for_media_source, sync_emby_collection_library,

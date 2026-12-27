@@ -26,8 +26,11 @@ logs.
 4. Enter the API key.
 5. Select **Save**.
 
-ErsatzRS validates the key against Jellyfin before saving. After a successful
-save, the Jellyfin page shows the detected server name and address.
+ErsatzRS checks the server and loads the library list before saving. If the
+check fails, verify that the address needs no redirect and that the key can
+read both `/System/Info` and `/Library/VirtualFolders`. The previous
+connection remains unchanged. After a successful save, the Jellyfin page
+shows the detected server name and address.
 
 ## Select libraries to synchronize
 

@@ -15,6 +15,9 @@ release section when tagging a release.
 
 ### Added
 
+- Plex can discover servers shared with your account. Set
+  `ERS_ALLOW_SHARED_PLEX_SERVERS=true` and restart ErsatzRS to enable it.
+  Discovery defaults to your own servers.
 - IPTV players can request a uniform MPEG-TS or HLS playlist with
   `/iptv/channels.m3u?mode=ts` or `?mode=segmenter`. Kodi receives matching
   MIME types. Channel defaults stay unchanged.
@@ -47,6 +50,11 @@ release section when tagging a release.
 
 ### Fixed
 
+- Emby and Jellyfin now verify the server and load its libraries before
+  saving a connection. Failed checks leave the previous connection intact.
+  The editor uses the credential for the selected server.
+- Plex recognizes lowercase library keys and titles. An incomplete list
+  no longer clears saved libraries.
 - HDHomeRun clients now receive MPEG-TS even on HLS channels. Refresh the
   tuner lineup to pick up the dedicated stream URLs.
 

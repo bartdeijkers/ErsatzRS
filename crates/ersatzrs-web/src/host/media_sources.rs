@@ -1,8 +1,8 @@
 use async_trait::async_trait;
 use ersatzrs_app::{MediaSourceRuntime, MediaSourceRuntimeError, PlexPinFlow, RemoteServerInfo};
 use ersatzrs_core::repositories::{
-    JellyfinConnectionConfig, JellyfinService as _, ManagedLibraryOperationRepository,
-    ManagedLibraryScanSpec, RemoteMediaSourceKind,
+    EmbyConnectionConfig, EmbyService as _, JellyfinConnectionConfig, JellyfinService as _,
+    ManagedLibraryOperationRepository, ManagedLibraryScanSpec, RemoteMediaSourceKind,
 };
 use ersatzrs_domain::{ManagedLibraryOperationKind, MediaSourceKind};
 use ersatzrs_infra::db::DbPool;
@@ -26,40 +26,57 @@ impl MediaSourceRuntime for NativeMediaSourceRuntime {
             .await
             .map_err(|error| MediaSourceRuntimeError::new(error.to_string()))
     }
-    async fn validate_jellyfin(
+    async fn discover_remote_server(
         &self,
+        kind: RemoteMediaSourceKind,
         address: &str,
         api_key: &str,
     ) -> Result<RemoteServerInfo, MediaSourceRuntimeError> {
-        let info = ersatzrs_infra::jellyfin::fetch_server_information(address, api_key)
-            .await
-            .map_err(MediaSourceRuntimeError::new)?;
-        Ok(RemoteServerInfo {
-            server_name: info.server_name,
-            operating_system: info.operating_system,
-        })
-    }
+        use ersatzrs_infra::{emby, jellyfin};
 
-    async fn refresh_jellyfin_libraries(
-        &self,
-        source_id: i64,
-        address: &str,
-        api_key: &str,
-    ) -> Result<(), MediaSourceRuntimeError> {
-        let service = ersatzrs_infra::jellyfin::JellyfinService::new();
-        let config = JellyfinConnectionConfig {
-            address: address.to_owned(),
-            authorization_header: ersatzrs_infra::jellyfin::format_jellyfin_auth_header(
-                api_key.to_owned(),
-            ),
-        };
-        let libraries = service
-            .list_libraries(&config)
-            .await
-            .map_err(|error| MediaSourceRuntimeError::new(error.to_string()))?;
-        ersatzrs_infra::jellyfin::sync_jellyfin_libraries(&self.pool, source_id, &libraries)
-            .await
-            .map_err(|error| MediaSourceRuntimeError::new(error.to_string()))
+        match kind {
+            RemoteMediaSourceKind::Jellyfin => {
+                let info = jellyfin::fetch_server_information(address, api_key)
+                    .await
+                    .map_err(MediaSourceRuntimeError::new)?;
+                let config = JellyfinConnectionConfig {
+                    address: address.to_owned(),
+                    authorization_header: jellyfin::format_jellyfin_auth_header(api_key.to_owned()),
+                };
+                let libraries = jellyfin::JellyfinService::new()
+                    .list_libraries(&config)
+                    .await
+                    .map_err(|_| {
+                        MediaSourceRuntimeError::new("Jellyfin library discovery failed")
+                    })?;
+                Ok(RemoteServerInfo::Jellyfin {
+                    server_name: info.server_name,
+                    operating_system: info.operating_system,
+                    libraries,
+                })
+            }
+            RemoteMediaSourceKind::Emby => {
+                let info = emby::fetch_server_information(address, api_key)
+                    .await
+                    .map_err(MediaSourceRuntimeError::new)?;
+                let config = EmbyConnectionConfig {
+                    address: address.to_owned(),
+                    api_key: api_key.to_owned(),
+                };
+                let libraries = emby::EmbyService::new()
+                    .list_libraries(&config)
+                    .await
+                    .map_err(|_| MediaSourceRuntimeError::new("Emby library discovery failed"))?;
+                Ok(RemoteServerInfo::Emby {
+                    server_name: info.server_name,
+                    operating_system: info.operating_system.unwrap_or_default(),
+                    libraries,
+                })
+            }
+            RemoteMediaSourceKind::Plex => {
+                Err(MediaSourceRuntimeError::new("Plex uses PIN authentication"))
+            }
+        }
     }
 
     fn request_library_sync(&self, kind: RemoteMediaSourceKind, library_ids: Vec<i64>) {
@@ -167,3 +184,6 @@ impl MediaSourceRuntime for NativeMediaSourceRuntime {
         Ok(completed)
     }
 }
+
+#[cfg(test)]
+mod tests;

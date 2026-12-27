@@ -69,6 +69,304 @@ async fn successful_account_refresh_marks_absence_and_restores_returning_server(
     assert_old_credentials(&pool).await;
 }
 
+fn mixed_inventory(remote: &str) -> serde_json::Value {
+    json!([
+        {
+            "name": "Owned",
+            "clientIdentifier": "synthetic-server",
+            "accessToken": "synthetic-owned-token",
+            "provides": "server", "owned": true,
+            "connections": [{"uri": "https://owned.example.test"}]
+        },
+        {
+            "name": "Shared",
+            "clientIdentifier": "synthetic-shared",
+            "accessToken": "synthetic-shared-token",
+            "provides": "player,server", "owned": false,
+            "connections": [
+                {"uri": "https://lan.example.test", "local": true},
+                {"uri": "https://relay.example.test", "local": false, "relay": true},
+                {"uri": remote, "local": false, "relay": false}
+            ]
+        },
+        {
+            "name": "Player",
+            "clientIdentifier": "synthetic-player",
+            "accessToken": "synthetic-player-token",
+            "provides": "player", "owned": false
+        }
+    ])
+}
+
+#[tokio::test]
+async fn shared_servers_require_opt_in_and_keep_their_own_credentials_and_libraries() {
+    let pool = pool().await;
+    let server = MockServer::start_async().await;
+    let inventory = server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path("/api/v2/resources")
+                .header("X-Plex-Token", "synthetic-old-token")
+                .header("X-Plex-Client-Identifier", "synthetic-old-client");
+            then.status(200)
+                .json_body(mixed_inventory(&server.base_url()));
+        })
+        .await;
+    let libraries = server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path("/library/sections")
+                .header("X-Plex-Token", "synthetic-shared-token");
+            then.status(200)
+                .json_body(json!({"MediaContainer":{"Directory":[{
+                    "key":"8", "title":"Shared library", "type":"movie",
+                    "Location":[{"id": 1, "path": "/media/shared"}]
+                }]}}));
+        })
+        .await;
+
+    let mut plex = service(&server);
+    assert!(plex.refresh_account_servers(&pool).await.unwrap());
+    let count = || {
+        sqlx::query_scalar::<_, i64>(r#"SELECT COUNT(*) FROM "PlexMediaSource""#).fetch_one(&pool)
+    };
+    assert_eq!(count().await.unwrap(), 1);
+    assert!(setting(&pool, "plex.server_auth_token.synthetic-shared")
+        .await
+        .is_none());
+
+    plex.allow_shared_servers = true;
+    assert!(plex.refresh_account_servers(&pool).await.unwrap());
+    assert_eq!(count().await.unwrap(), 2);
+    assert_eq!(
+        load_plex_token(&pool, "synthetic-server").await.unwrap(),
+        "synthetic-owned-token"
+    );
+    let shared_id: i64 = sqlx::query_scalar(
+        r#"SELECT "Id" FROM "PlexMediaSource" WHERE "ClientIdentifier" = 'synthetic-shared'"#,
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let addresses: Vec<String> = sqlx::query_scalar(
+        r#"SELECT "Uri" FROM "PlexConnection" WHERE "PlexMediaSourceId" = ? ORDER BY "Id""#,
+    )
+    .bind(shared_id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        addresses,
+        [server.base_url(), "https://relay.example.test".to_owned()]
+    );
+    refresh_plex_libraries(&pool, shared_id).await.unwrap();
+    libraries.assert_async().await;
+
+    plex.allow_shared_servers = false;
+    assert!(plex.refresh_account_servers(&pool).await.unwrap());
+    assert!(plex_source_is_missing(&pool, shared_id).await.unwrap());
+    assert!(!plex_source_is_missing(&pool, 1).await.unwrap());
+    assert!(refresh_plex_libraries(&pool, shared_id).await.is_err());
+    libraries.assert_async().await;
+
+    plex.allow_shared_servers = true;
+    assert!(plex.refresh_account_servers(&pool).await.unwrap());
+    assert_eq!(count().await.unwrap(), 2);
+    assert!(!plex_source_is_missing(&pool, shared_id).await.unwrap());
+    let retained: String =
+        sqlx::query_scalar(r#"SELECT "Name" FROM "Library" WHERE "MediaSourceId" = ?"#)
+            .bind(shared_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(retained, "Shared library");
+    inventory.assert_calls_async(4).await;
+}
+
+#[tokio::test]
+async fn discovery_never_forwards_account_or_server_tokens_to_redirects() {
+    let server = MockServer::start_async().await;
+    let target = MockServer::start_async().await;
+    let redirected = target
+        .mock_async(|when, then| {
+            when.method(GET);
+            then.status(200);
+        })
+        .await;
+    let resources = server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path("/api/v2/resources")
+                .header("X-Plex-Token", "synthetic-account");
+            then.status(302)
+                .header("Location", target.url("/resources"))
+                .json_body(json!([]));
+        })
+        .await;
+    let sections = server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path("/library/sections")
+                .header("X-Plex-Token", "synthetic-server");
+            then.status(307)
+                .header("Location", target.url("/sections"))
+                .json_body(json!({"MediaContainer": {"size": 0}}));
+        })
+        .await;
+    let plex = service(&server);
+    assert!(plex
+        .get_servers("synthetic-account", "client")
+        .await
+        .is_err());
+    let config = PlexConnectionConfig {
+        uri: server.base_url(),
+        token: "synthetic-server".into(),
+    };
+    assert!(plex.list_libraries(&config).await.is_err());
+    resources.assert_async().await;
+    sections.assert_async().await;
+    redirected.assert_calls_async(0).await;
+}
+
+#[tokio::test]
+async fn incomplete_plex_sections_cannot_erase_a_saved_library() {
+    let pool = pool().await;
+    let server = MockServer::start_async().await;
+    let resource = PlexServerResource {
+        name: "Synthetic".into(),
+        client_identifier: "synthetic-server".into(),
+        server_auth_token: "synthetic-token".into(),
+        uris: vec![server.base_url()],
+    };
+    PlexService::upsert_sources(&pool, &[resource])
+        .await
+        .unwrap();
+    let section = json!({"key": "8", "title": "Shared library", "type": "movie"});
+    let valid = server
+        .mock_async(|when, then| {
+            when.method(GET).path("/library/sections");
+            then.json_body(json!({"MediaContainer": {"size": 3, "Directory": [
+                section,
+                {"key":"10", "title":"Music", "type":"artist"},
+                {"key":"11", "title":"Photos", "type":"photo"}
+            ]}}));
+        })
+        .await;
+    refresh_plex_libraries(&pool, 1).await.unwrap();
+    valid.delete_async().await;
+
+    let other = json!({"key":"9", "title":"Other", "type":"movie"});
+    for (status, container) in [
+        (206, json!({"size": 1, "Directory": [other]})),
+        (200, json!({})),
+        (200, json!({"size": 1})),
+        (200, json!({"size": 2, "Directory": [other]})),
+        (
+            200,
+            json!({"size": 1, "totalSize": 2, "Directory": [other]}),
+        ),
+        (200, json!({"offset": 1, "Directory": [other]})),
+        (200, json!({"Directory": [other, other]})),
+        (
+            200,
+            json!({"Directory": [{"key":" ", "title":"Other", "type":"movie"}]}),
+        ),
+        (
+            200,
+            json!({"Directory": [{"key":"9", "title":" ", "type":"movie"}]}),
+        ),
+        (
+            200,
+            json!({"Directory": [{"key":"9", "title":"Other", "type":"invalid"}]}),
+        ),
+    ] {
+        let partial = server
+            .mock_async(|when, then| {
+                when.method(GET).path("/library/sections");
+                then.status(status)
+                    .json_body(json!({"MediaContainer": container}));
+            })
+            .await;
+        assert!(refresh_plex_libraries(&pool, 1).await.is_err());
+        partial.delete_async().await;
+        let titles: Vec<String> =
+            sqlx::query_scalar(r#"SELECT "Name" FROM "Library" WHERE "MediaSourceId" = 1"#)
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(titles, ["Shared library"]);
+    }
+
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path("/library/sections");
+            then.json_body(json!({"MediaContainer": {"size": 0}}));
+        })
+        .await;
+    refresh_plex_libraries(&pool, 1).await.unwrap();
+    let count: i64 =
+        sqlx::query_scalar(r#"SELECT COUNT(*) FROM "Library" WHERE "MediaSourceId" = 1"#)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[tokio::test]
+async fn discovery_preserves_owned_and_unlabelled_connection_order() {
+    let server = MockServer::start_async().await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path("/api/v2/resources");
+            then.status(200).json_body(json!([
+                {
+                    "name": "Owned",
+                    "clientIdentifier": "synthetic-owned",
+                    "accessToken": "synthetic-owned-token",
+                    "provides": "server", "owned": true,
+                    "connections": [
+                        {"uri": "https://lan.example.test", "local": true},
+                        {"uri": "https://remote.example.test", "local": false}
+                    ]
+                },
+                {
+                    "name": "Shared",
+                    "clientIdentifier": "synthetic-shared",
+                    "accessToken": "synthetic-shared-token",
+                    "provides": "server", "owned": false,
+                    "connections": [
+                        {"uri": "https://z.example.test"},
+                        {"uri": "https://a.example.test"}
+                    ]
+                },
+                {
+                    "name": "LAN only",
+                    "clientIdentifier": "synthetic-lan",
+                    "accessToken": "synthetic-lan-token",
+                    "provides": "server", "owned": false,
+                    "connections": [{"uri": "https://lan.example.test", "local": true}]
+                }
+            ]));
+        })
+        .await;
+    let mut plex = service(&server);
+    plex.allow_shared_servers = true;
+    let servers = plex
+        .get_servers("synthetic-token", "synthetic-client")
+        .await
+        .unwrap();
+    assert_eq!(servers.len(), 3);
+    assert_eq!(servers[2].uris, ["https://lan.example.test"]);
+    assert_eq!(
+        servers[0].uris,
+        ["https://lan.example.test", "https://remote.example.test"]
+    );
+    assert_eq!(
+        servers[1].uris,
+        ["https://z.example.test", "https://a.example.test"]
+    );
+}
+
 #[tokio::test]
 async fn discovery_without_account_credentials_does_not_mark_servers_missing() {
     let pool = pool().await;
@@ -126,16 +424,19 @@ async fn unauthorized_discovery_clears_credentials_but_preserves_sources_and_pen
 async fn unavailable_discovery_preserves_credentials_and_inventory() {
     let pool = pool().await;
     let server = MockServer::start_async().await;
-    server
-        .mock_async(|when, then| {
-            when.method(GET).path("/api/v2/resources");
-            then.status(503);
-        })
-        .await;
-    assert!(service(&server)
-        .refresh_account_servers(&pool)
-        .await
-        .is_err());
+    for status in [503, 206] {
+        let response = server
+            .mock_async(|when, then| {
+                when.method(GET).path("/api/v2/resources");
+                then.status(status).json_body(json!([]));
+            })
+            .await;
+        assert!(service(&server)
+            .refresh_account_servers(&pool)
+            .await
+            .is_err());
+        response.delete_async().await;
+    }
     assert_old_credentials(&pool).await;
     let missing: Option<String> =
         sqlx::query_scalar(r#"SELECT "MissingSince" FROM "PlexMediaSource" WHERE "Id" = 1"#)
@@ -182,8 +483,9 @@ async fn pool() -> DbPool {
 
 fn service(server: &MockServer) -> PlexService {
     PlexService {
-        client: Client::new(),
         plex_tv_base: server.base_url(),
+        allow_shared_servers: false,
+        ..PlexService::new()
     }
 }
 

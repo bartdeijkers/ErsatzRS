@@ -1428,6 +1428,7 @@ mod tests {
         let result = check.check().await.unwrap();
         assert_eq!(result.status, HealthCheckStatus::Warning);
         assert!(result.message.contains("scans are paused"));
+        assert!(result.message.contains("ERS_ALLOW_SHARED_PLEX_SERVERS"));
         assert!(!result.message.contains("synthetic-secret-token"));
         sqlx::query(r#"UPDATE "PlexMediaSource" SET "MissingSince" = NULL"#)
             .execute(&pool)

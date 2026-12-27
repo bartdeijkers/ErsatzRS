@@ -3,23 +3,29 @@ use super::{DateTime, Deserialize, Utc};
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub(super) struct EmbyLibraryResponse {
-    pub(super) name: Option<String>,
+    #[serde(alias = "name")]
+    pub(super) name: String,
+    #[serde(alias = "collectionType")]
     pub(super) collection_type: Option<String>,
-    pub(super) item_id: Option<String>,
+    #[serde(alias = "itemId")]
+    pub(super) item_id: String,
+    #[serde(alias = "libraryOptions")]
     pub(super) library_options: Option<EmbyLibraryOptionsResponse>,
 }
 
 #[derive(Debug, Deserialize, Default)]
 #[serde(rename_all = "PascalCase")]
 pub(super) struct EmbyLibraryOptionsResponse {
-    #[serde(default)]
+    #[serde(default, alias = "pathInfos")]
     pub(super) path_infos: Vec<EmbyPathInfoResponse>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub(super) struct EmbyPathInfoResponse {
+    #[serde(alias = "path")]
     pub(super) path: Option<String>,
+    #[serde(alias = "networkPath")]
     pub(super) network_path: Option<String>,
 }
 

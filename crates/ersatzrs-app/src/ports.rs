@@ -430,12 +430,7 @@ pub trait ScanRuntime: Send + Sync {
     ) -> Result<(), ScanRuntimeError>;
 }
 
-/// Provider metadata returned after validating a remote media source.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RemoteServerInfo {
-    pub server_name: String,
-    pub operating_system: String,
-}
+pub use ersatzrs_core::repositories::RemoteServerInfo;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AdminFfmpegRuntimeRead {
@@ -1165,18 +1160,12 @@ impl MediaSourceRuntimeError {
 #[async_trait]
 pub trait MediaSourceRuntime: Send + Sync {
     async fn refresh_plex_libraries(&self, source_id: i64) -> Result<(), MediaSourceRuntimeError>;
-    async fn validate_jellyfin(
+    async fn discover_remote_server(
         &self,
+        kind: ersatzrs_core::repositories::RemoteMediaSourceKind,
         address: &str,
         api_key: &str,
     ) -> Result<RemoteServerInfo, MediaSourceRuntimeError>;
-
-    async fn refresh_jellyfin_libraries(
-        &self,
-        source_id: EntityId,
-        address: &str,
-        api_key: &str,
-    ) -> Result<(), MediaSourceRuntimeError>;
 
     fn request_library_sync(
         &self,

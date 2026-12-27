@@ -2443,6 +2443,7 @@ pub enum TextKey {
     AddressRequired,
     ApiKey,
     ApiKeyRequired,
+    MediaServerDiscoveryFailed,
     AuthorizedRedirecting,
     CheckingEveryTwoSeconds,
     ClickAuthorizePlex,
@@ -5555,6 +5556,7 @@ pub const ALL_TEXT_KEYS: &[TextKey] = &[
     TextKey::AddressRequired,
     TextKey::ApiKey,
     TextKey::ApiKeyRequired,
+    TextKey::MediaServerDiscoveryFailed,
     TextKey::AuthorizedRedirecting,
     TextKey::CheckingEveryTwoSeconds,
     TextKey::ClickAuthorizePlex,
@@ -6721,6 +6723,15 @@ pub fn media_source_error_message(error: impl std::fmt::Display) -> String {
 
 pub fn media_source_error_text(language: UiLanguage, error: &str) -> String {
     let message = unwrap_server_function_error(error);
+    match message.as_str() {
+        "discover media server is unavailable: Check the server address, API key and library access."
+        | "Check the server address, API key and library access." => {
+            return text(language, TextKey::MediaServerDiscoveryFailed).to_owned();
+        }
+        "invalid address: is required" => return text(language, TextKey::AddressRequired).to_owned(),
+        "invalid api_key: is required" => return text(language, TextKey::ApiKeyRequired).to_owned(),
+        _ => {}
+    }
     if let Some(id) = message
         .strip_prefix("Local library ")
         .and_then(|s| s.strip_suffix(" was not found"))
@@ -8269,6 +8280,24 @@ mod tests {
             Some("Nederlands")
         );
         assert_eq!(manifest_text(&labels, UiLanguage::Polish), Some("English"));
+    }
+
+    #[test]
+    fn remote_media_source_errors_follow_the_ui_culture() {
+        for definition in crate::admin::languages::LANGUAGES {
+            let language = UiLanguage::from_config(definition.code);
+            for (error, key) in [
+                (
+                    "discover media server is unavailable: Check the server address, API key and library access.",
+                    TextKey::MediaServerDiscoveryFailed,
+                ),
+                ("invalid address: is required", TextKey::AddressRequired),
+                ("invalid api_key: is required", TextKey::ApiKeyRequired),
+            ] {
+                let wrapped = format!("error running server function: {error}");
+                assert_eq!(media_source_error_text(language, &wrapped), text(language, key));
+            }
+        }
     }
 
     #[test]

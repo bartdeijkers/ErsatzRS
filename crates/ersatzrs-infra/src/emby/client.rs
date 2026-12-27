@@ -12,6 +12,47 @@ fn provider_error(error: reqwest::Error) -> RepositoryError {
     crate::media_server::jellyfin_emby::provider_error(JellyfinEmbyProvider::Emby, error)
 }
 
+/// Server identity returned by Emby's authenticated system endpoint.
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct EmbyServerInformation {
+    #[serde(alias = "serverName")]
+    pub server_name: String,
+    #[serde(default, alias = "operatingSystem")]
+    pub operating_system: Option<String>,
+}
+
+/// Validate an Emby connection before saving it, as in
+/// `EmbyApiClient.GetServerInformation`.
+///
+/// # Errors
+/// Returns a redacted error for rejected credentials, connection failures
+/// or invalid system information.
+pub async fn fetch_server_information(
+    address: &str,
+    api_key: &str,
+) -> std::result::Result<EmbyServerInformation, String> {
+    let info: EmbyServerInformation = discovery_json(address, api_key, "System/Info").await?;
+    if info.server_name.trim().is_empty() {
+        return Err("Missing Emby server name".to_owned());
+    }
+    Ok(info)
+}
+
+async fn discovery_json<T: serde::de::DeserializeOwned>(
+    address: &str,
+    api_key: &str,
+    endpoint: &str,
+) -> std::result::Result<T, String> {
+    JellyfinEmbyProvider::Emby
+        .discovery_json(
+            &format!("{}/{endpoint}", address.trim_end_matches('/')),
+            reqwest::header::HeaderName::from_static("x-emby-token"),
+            api_key,
+        )
+        .await
+}
+
 #[derive(Debug, Clone)]
 pub struct EmbyService {
     client: Client,
@@ -38,23 +79,16 @@ impl EmbyServiceTrait for EmbyService {
         &self,
         config: &EmbyConnectionConfig,
     ) -> Result<Vec<EmbyLibrarySummary>> {
-        let url = format!(
-            "{}/Library/VirtualFolders",
-            config.address.trim_end_matches('/')
-        );
-        let response: Vec<EmbyLibraryResponse> = self
-            .client
-            .get(url)
-            .header("X-Emby-Token", &config.api_key)
-            .send()
-            .await
-            .map_err(provider_error)?
-            .error_for_status()
-            .map_err(provider_error)?
-            .json()
-            .await
-            .map_err(provider_error)?;
+        let response: Vec<EmbyLibraryResponse> =
+            discovery_json(&config.address, &config.api_key, "Library/VirtualFolders")
+                .await
+                .map_err(|message| RepositoryError::unavailable("Emby libraries", message))?;
 
+        JellyfinEmbyProvider::Emby.validate_library_inventory(
+            response
+                .iter()
+                .map(|folder| (folder.item_id.as_str(), folder.name.as_str())),
+        )?;
         Ok(response.into_iter().filter_map(project_library).collect())
     }
 

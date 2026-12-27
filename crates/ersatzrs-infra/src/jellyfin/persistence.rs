@@ -234,6 +234,17 @@ pub async fn sync_jellyfin_libraries(
     media_source_id: i64,
     incoming: &[JellyfinLibrarySummary],
 ) -> Result<()> {
+    let mut tx = crate::db::begin_write(pool).await.repository()?;
+    sync_jellyfin_libraries_in_tx(&mut tx, media_source_id, incoming).await?;
+    tx.commit().await.repository()?;
+    Ok(())
+}
+
+pub(crate) async fn sync_jellyfin_libraries_in_tx(
+    tx: &mut Transaction<'_, crate::db::Db>,
+    media_source_id: i64,
+    incoming: &[JellyfinLibrarySummary],
+) -> Result<()> {
     let existing_rows = sqlx::query(
         r#"SELECT "jl"."Id" AS "Id", "jl"."ItemId" AS "ItemId",
                   "jl"."ShouldSyncItems" AS "ShouldSyncItems",
@@ -243,7 +254,7 @@ pub async fn sync_jellyfin_libraries(
            WHERE "l"."MediaSourceId" = ?"#,
     )
     .bind(media_source_id)
-    .fetch_all(pool)
+    .fetch_all(&mut **tx)
     .await
     .repository()?;
 
@@ -260,7 +271,6 @@ pub async fn sync_jellyfin_libraries(
         })
         .collect();
 
-    let mut tx = crate::db::begin_write(pool).await.repository()?;
     for incoming_library in incoming {
         let position = existing.iter().position(|(_, item_id, _, _)| {
             item_id.as_deref() == Some(incoming_library.item_id.as_str())
@@ -273,18 +283,18 @@ pub async fn sync_jellyfin_libraries(
                     .bind(target_kind)
                     .bind(&incoming_library.name)
                     .bind(id)
-                    .execute(&mut *tx)
+                    .execute(&mut **tx)
                     .await
                     .repository()?;
             } else {
                 sqlx::query(r#"UPDATE "Library" SET "Name" = ? WHERE "Id" = ?"#)
                     .bind(&incoming_library.name)
                     .bind(id)
-                    .execute(&mut *tx)
+                    .execute(&mut **tx)
                     .await
                     .repository()?;
             }
-            replace_jellyfin_path_infos_in_tx(&mut tx, id, &incoming_library.path_infos).await?;
+            replace_jellyfin_path_infos_in_tx(tx, id, &incoming_library.path_infos).await?;
         } else {
             let result = sqlx::query(
                 r#"INSERT INTO "Library" ("Name", "MediaKind", "MediaSourceId")
@@ -293,7 +303,7 @@ pub async fn sync_jellyfin_libraries(
             .bind(&incoming_library.name)
             .bind(encode_library_media_kind(incoming_library.media_kind))
             .bind(media_source_id)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await
             .repository()?;
             let id = crate::db::last_insert_id(result);
@@ -303,28 +313,27 @@ pub async fn sync_jellyfin_libraries(
             )
             .bind(id)
             .bind(&incoming_library.item_id)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await
             .repository()?;
             sqlx::query(r#"INSERT INTO "LibraryPath" ("LibraryId", "Path") VALUES (?, ?)"#)
                 .bind(id)
                 .bind(format!("jellyfin://{id}"))
-                .execute(&mut *tx)
+                .execute(&mut **tx)
                 .await
                 .repository()?;
-            replace_jellyfin_path_infos_in_tx(&mut tx, id, &incoming_library.path_infos).await?;
+            replace_jellyfin_path_infos_in_tx(tx, id, &incoming_library.path_infos).await?;
         }
     }
 
     for (id, _, _, _) in existing {
         sqlx::query(r#"DELETE FROM "Library" WHERE "Id" = ?"#)
             .bind(id)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await
             .repository()?;
     }
 
-    tx.commit().await.repository()?;
     Ok(())
 }
 

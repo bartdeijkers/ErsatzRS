@@ -2821,7 +2821,7 @@ impl ApplicationServices {
     pub async fn get_remote_connection(
         &self,
         kind: ersatzrs_core::repositories::RemoteMediaSourceKind,
-    ) -> Result<Option<ersatzrs_core::repositories::RemoteConnectionAdmin>> {
+    ) -> Result<Option<(ersatzrs_core::repositories::RemoteConnectionAdmin, String)>> {
         self.ports
             .media_sources()
             .get_remote_connection_admin(kind)
@@ -2829,12 +2829,10 @@ impl ApplicationServices {
             .map_err(Into::into)
     }
 
-    pub async fn save_remote_connection(
+    async fn save_remote_connection(
         &self,
         kind: ersatzrs_core::repositories::RemoteMediaSourceKind,
         mut connection: ersatzrs_core::repositories::RemoteConnectionAdmin,
-        server_name: &str,
-        operating_system: &str,
         api_key: &str,
     ) -> Result<i64> {
         connection.address = connection.address.trim().trim_end_matches('/').to_owned();
@@ -2850,30 +2848,21 @@ impl ApplicationServices {
                 message: "is required".to_owned(),
             });
         }
-        let id = self
+        let api_key = api_key.trim();
+        let server = self
             .ports
-            .media_sources()
-            .save_remote_connection_admin(kind, &connection, server_name, operating_system)
-            .await?;
-        let key = match kind {
-            ersatzrs_core::repositories::RemoteMediaSourceKind::Jellyfin => {
-                "jellyfin.current_server_api_key"
-            }
-            ersatzrs_core::repositories::RemoteMediaSourceKind::Emby => {
-                "emby.current_server_api_key"
-            }
-            ersatzrs_core::repositories::RemoteMediaSourceKind::Plex => {
-                return Err(ApplicationError::Validation {
-                    field: "kind",
-                    message: "Plex uses PIN authentication".to_owned(),
-                });
-            }
-        };
+            .media_source_runtime()
+            .discover_remote_server(kind, &connection.address, api_key)
+            .await
+            .map_err(|_| ApplicationError::Unavailable {
+                operation: "discover media server",
+                message: "Check the server address, API key and library access.".to_owned(),
+            })?;
         self.ports
-            .admin_settings()
-            .set_string(key, api_key.trim())
-            .await?;
-        Ok(id)
+            .media_sources()
+            .save_remote_connection_admin(&connection, &server, api_key)
+            .await
+            .map_err(Into::into)
     }
 
     pub async fn delete_remote_source(&self, id: i64) -> Result<()> {
@@ -3002,46 +2991,12 @@ impl ApplicationServices {
         connection: ersatzrs_core::repositories::RemoteConnectionAdmin,
         api_key: &str,
     ) -> Result<i64> {
-        let address = connection.address.trim().trim_end_matches('/').to_owned();
-        if address.is_empty() {
-            return Err(ApplicationError::Validation {
-                field: "address",
-                message: "is required".to_owned(),
-            });
-        }
-        if api_key.trim().is_empty() {
-            return Err(ApplicationError::Validation {
-                field: "api_key",
-                message: "is required".to_owned(),
-            });
-        }
-        let info = self
-            .ports
-            .media_source_runtime()
-            .validate_jellyfin(&address, api_key.trim())
-            .await
-            .map_err(|error| ApplicationError::Unavailable {
-                operation: "validate jellyfin connection",
-                message: error.to_string(),
-            })?;
-        let id = self
-            .save_remote_connection(
-                ersatzrs_core::repositories::RemoteMediaSourceKind::Jellyfin,
-                ersatzrs_core::repositories::RemoteConnectionAdmin {
-                    source_id: connection.source_id,
-                    address: address.clone(),
-                },
-                &info.server_name,
-                &info.operating_system,
-                api_key,
-            )
-            .await?;
-        let _ = self
-            .ports
-            .media_source_runtime()
-            .refresh_jellyfin_libraries(id, &address, api_key.trim())
-            .await;
-        Ok(id)
+        self.save_remote_connection(
+            ersatzrs_core::repositories::RemoteMediaSourceKind::Jellyfin,
+            connection,
+            api_key,
+        )
+        .await
     }
 
     pub async fn save_emby_connection(
@@ -3052,8 +3007,6 @@ impl ApplicationServices {
         self.save_remote_connection(
             ersatzrs_core::repositories::RemoteMediaSourceKind::Emby,
             connection,
-            "Emby",
-            "",
             api_key,
         )
         .await

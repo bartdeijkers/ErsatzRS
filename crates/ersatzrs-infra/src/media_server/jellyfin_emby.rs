@@ -1,8 +1,10 @@
 //! Behavior shared by the Jellyfin and Emby adapters.
 //!
 //! HTTP authentication, endpoint construction, and response projection remain
-//! provider-owned. This module contains only the normalized persistence and
-//! pagination contracts that are identical for both adapters.
+//! provider-owned. Both adapters share discovery safeguards and normalized
+//! persistence and pagination contracts.
+
+mod discovery;
 
 use ersatzrs_core::repositories::{ProviderMediaSourceDeclaration, RepositoryError, Result};
 use ersatzrs_domain::{

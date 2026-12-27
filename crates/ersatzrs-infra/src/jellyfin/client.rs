@@ -39,23 +39,22 @@ impl JellyfinServiceTrait for JellyfinService {
         &self,
         config: &JellyfinConnectionConfig,
     ) -> Result<Vec<JellyfinLibrarySummary>> {
-        let url = format!(
-            "{}/Library/VirtualFolders",
-            config.address.trim_end_matches('/')
-        );
-        let response: Vec<JellyfinLibraryResponse> = self
-            .client
-            .get(url)
-            .header("Authorization", &config.authorization_header)
-            .send()
-            .await
-            .map_err(provider_error)?
-            .error_for_status()
-            .map_err(provider_error)?
-            .json()
-            .await
-            .map_err(provider_error)?;
+        let response: Vec<JellyfinLibraryResponse> = discovery_json(
+            &config.address,
+            &config.authorization_header,
+            "Library/VirtualFolders",
+        )
+        .await
+        .map_err(|message| RepositoryError::unavailable("Jellyfin libraries", message))?;
 
+        JellyfinEmbyProvider::Jellyfin.validate_library_inventory(response.iter().map(
+            |folder| {
+                (
+                    folder.item_id.as_deref().unwrap_or_default(),
+                    folder.name.as_deref().unwrap_or_default(),
+                )
+            },
+        ))?;
         Ok(response.into_iter().filter_map(project_library).collect())
     }
 
@@ -380,7 +379,7 @@ pub fn format_jellyfin_auth_header(value: String) -> String {
 }
 
 /// Server identity returned by Jellyfin's `/System/Info` endpoint. Used to
-/// validate a freshly-saved API key/address pair before persisting it as the
+/// validate an API key/address pair before persisting it as the
 /// active connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JellyfinServerInformation {
@@ -403,31 +402,36 @@ pub async fn fetch_server_information(
     #[derive(Deserialize)]
     #[serde(rename_all = "PascalCase")]
     struct SystemInfoResponse {
-        #[serde(default)]
-        server_name: Option<String>,
-        #[serde(default)]
+        #[serde(alias = "serverName")]
+        server_name: String,
+        #[serde(default, alias = "operatingSystem")]
         operating_system: Option<String>,
     }
 
-    let url = format!("{}/System/Info", address.trim_end_matches('/'));
-    let header = format_jellyfin_auth_header(api_key.to_owned());
-    let client = Client::builder()
-        .timeout(std::time::Duration::from_secs(5))
-        .build()
-        .map_err(|e| e.to_string())?;
-
-    let response = client
-        .get(url)
-        .header("Authorization", header)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    if !response.status().is_success() {
-        return Err(format!("Jellyfin returned HTTP {}", response.status()));
+    if api_key.trim().is_empty() {
+        return Err("Missing Jellyfin API key".to_owned());
     }
-    let body: SystemInfoResponse = response.json().await.map_err(|e| e.to_string())?;
+    let header = format_jellyfin_auth_header(api_key.to_owned());
+    let body: SystemInfoResponse = discovery_json(address, &header, "System/Info").await?;
+    if body.server_name.trim().is_empty() {
+        return Err("Missing Jellyfin server name".to_owned());
+    }
     Ok(JellyfinServerInformation {
-        server_name: body.server_name.unwrap_or_else(|| "Jellyfin".to_string()),
+        server_name: body.server_name,
         operating_system: body.operating_system.unwrap_or_default(),
     })
+}
+
+async fn discovery_json<T: serde::de::DeserializeOwned>(
+    address: &str,
+    authorization_header: &str,
+    endpoint: &str,
+) -> std::result::Result<T, String> {
+    JellyfinEmbyProvider::Jellyfin
+        .discovery_json(
+            &format!("{}/{endpoint}", address.trim_end_matches('/')),
+            reqwest::header::AUTHORIZATION,
+            authorization_header,
+        )
+        .await
 }

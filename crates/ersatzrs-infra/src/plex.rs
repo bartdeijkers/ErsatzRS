@@ -172,6 +172,7 @@ pub struct PlexPage<T> {
 pub struct PlexService {
     client: Client,
     plex_tv_base: String,
+    allow_shared_servers: bool,
 }
 
 impl Default for PlexService {
@@ -181,11 +182,20 @@ impl Default for PlexService {
 }
 
 impl PlexService {
+    /// # Panics
+    ///
+    /// Panics if the HTTP client cannot initialize its TLS backend.
     #[must_use]
     pub fn new() -> Self {
         Self {
-            client: Client::new(),
+            // X-Plex-Token is scoped to the requested endpoint. Never send
+            // it to a redirect target chosen by a remote server.
+            client: Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .expect("initialize Plex HTTP client"),
             plex_tv_base: PLEX_TV_BASE.to_owned(),
+            allow_shared_servers: crate::startup_config::allow_shared_plex_servers(),
         }
     }
 
@@ -200,12 +210,41 @@ impl PlexService {
     ) -> Result<Vec<PlexLibrarySummary>> {
         let url = format!("{}/library/sections", config.uri.trim_end_matches('/'));
         let response: PlexLibrariesResponse = self.get(config, url).await?;
-        Ok(response
-            .media_container
-            .directory
-            .into_iter()
-            .filter_map(project_library)
-            .collect())
+        // Refresh removes absent libraries. An incomplete response must never
+        // be treated as a successful inventory, even when the HTTP status is OK.
+        let container = response.media_container;
+        let absent = container.directory.is_none();
+        let entries = container.directory.unwrap_or_default();
+        if container.offset.unwrap_or_default() != 0
+            || container.size.is_some_and(|size| size != entries.len())
+            || container
+                .total_size
+                .is_some_and(|size| size != entries.len())
+            || (absent && container.size != Some(0))
+        {
+            return Err(RepositoryError::unavailable(
+                "Plex libraries",
+                "incomplete section inventory",
+            ));
+        }
+        let mut keys = std::collections::HashSet::new();
+        for entry in &entries {
+            if entry.key.is_empty()
+                || entry.key.trim() != entry.key
+                || !keys.insert(&entry.key)
+                || entry.title.trim().is_empty()
+                || !matches!(
+                    entry.library_type.as_str(),
+                    "movie" | "show" | "other" | "artist" | "photo" | "music"
+                )
+            {
+                return Err(RepositoryError::unavailable(
+                    "Plex libraries",
+                    "invalid section inventory",
+                ));
+            }
+        }
+        Ok(entries.into_iter().filter_map(project_library).collect())
     }
 
     /// Fetch one page of Plex movie items.
@@ -513,18 +552,12 @@ impl PlexService {
     where
         T: for<'de> Deserialize<'de>,
     {
-        self.client
+        let request = self
+            .client
             .get(url)
             .header(ACCEPT, APPLICATION_JSON)
-            .header("X-Plex-Token", &config.token)
-            .send()
-            .await
-            .map_err(provider_error)?
-            .error_for_status()
-            .map_err(provider_error)?
-            .json()
-            .await
-            .map_err(provider_error)
+            .header("X-Plex-Token", &config.token);
+        plex_json(request).await
     }
 
     // ── Plex TV (plex.tv) OAuth / server-discovery API ───────────────────────
@@ -645,8 +678,8 @@ impl PlexService {
 
     /// Discovers Plex media servers accessible with `user_auth_token`.
     ///
-    /// Filters to owned servers only, matching
-    /// `SynchronizePlexMediaSourcesHandler` behavior.
+    /// Mirrors `PlexTvApiClient.GetServers`. By default only owned servers are
+    /// included. Set `ERS_ALLOW_SHARED_PLEX_SERVERS` to opt into shared servers.
     ///
     /// # Errors
     ///
@@ -671,32 +704,42 @@ impl PlexService {
         #[derive(Deserialize)]
         struct ResourceConnectionResponse {
             uri: String,
+            local: Option<bool>,
+            #[serde(default)]
+            relay: bool,
         }
-        let resources: Vec<ResourceResponse> = self
+        let request = self
             .client
             .get(format!("{}/api/v2/resources", self.plex_tv_base))
             .timeout(std::time::Duration::from_secs(10))
             .header(ACCEPT, APPLICATION_JSON)
             .header("X-Plex-Token", user_auth_token)
             .header("X-Plex-Client-Identifier", client_identifier)
-            .query(&[("includeHttps", "1"), ("includeIPv6", "1")])
-            .send()
-            .await
-            .map_err(provider_error)?
-            .error_for_status()
-            .map_err(provider_error)?
-            .json()
-            .await
-            .map_err(provider_error)?;
+            .query(&[("includeHttps", "1"), ("includeIPv6", "1")]);
+        let resources: Vec<ResourceResponse> = plex_json(request).await?;
         Ok(resources
             .into_iter()
             .filter(|r| r.provides.split(',').any(|p| p.trim() == "server"))
-            .filter(|r| r.owned)
-            .map(|r| PlexServerResource {
-                name: r.name,
-                client_identifier: r.client_identifier,
-                server_auth_token: r.access_token,
-                uris: r.connections.into_iter().map(|c| c.uri).collect(),
+            .filter(|r| r.owned || self.allow_shared_servers)
+            .map(|mut r| {
+                // PlexTvApiClient.cs:65 orders addresses from the owner's
+                // perspective. A shared server's LAN address could point to a
+                // different device here. Prefer remote routes when advertised
+                // and keep direct routes ahead of relays (ADR 0157).
+                if !r.owned
+                    && r.connections
+                        .iter()
+                        .any(|c| c.local == Some(false) && !c.uri.trim().is_empty())
+                {
+                    r.connections.retain(|c| c.local != Some(true));
+                    r.connections.sort_by_key(|c| (c.local.is_none(), c.relay));
+                }
+                PlexServerResource {
+                    name: r.name,
+                    client_identifier: r.client_identifier,
+                    server_auth_token: r.access_token,
+                    uris: r.connections.into_iter().map(|c| c.uri).collect(),
+                }
             })
             .collect())
     }
@@ -800,42 +843,7 @@ async fn upsert_discovered_plex_source(
         ms_id
     };
 
-    for uri in &server.uris {
-        let already: bool = sqlx::query_scalar::<_, i64>(
-            r#"SELECT COUNT(*) FROM "PlexConnection"
-               WHERE "PlexMediaSourceId" = ? AND "Uri" = ?"#,
-        )
-        .bind(ms_id)
-        .bind(uri)
-        .fetch_one(&mut **tx)
-        .await
-        .repository()?
-            > 0;
-        if !already {
-            sqlx::query(
-                r#"INSERT INTO "PlexConnection"
-                   ("IsActive", "Uri", "PlexMediaSourceId")
-                   VALUES (0, ?, ?)"#,
-            )
-            .bind(uri)
-            .bind(ms_id)
-            .execute(&mut **tx)
-            .await
-            .repository()?;
-        }
-    }
-
-    if let Some(first_uri) = server.uris.first() {
-        sqlx::query(
-            r#"UPDATE "PlexConnection" SET "IsActive" = 1
-               WHERE "PlexMediaSourceId" = ? AND "Uri" = ?"#,
-        )
-        .bind(ms_id)
-        .bind(first_uri)
-        .execute(&mut **tx)
-        .await
-        .repository()?;
-    }
+    reconcile_plex_connections(tx, ms_id, &server.uris).await?;
 
     sqlx::query(
         r#"REPLACE INTO "ConfigElement" ("Key", "Value") VALUES (?, ?)
@@ -856,6 +864,75 @@ async fn upsert_discovered_plex_source(
     )
     .bind(PLEX_CURRENT_SERVER_AUTH_TOKEN_KEY)
     .bind(&server.server_auth_token)
+    .execute(&mut **tx)
+    .await
+    .repository()?;
+    Ok(())
+}
+
+// Keep a working selection while Plex still advertises it. A changed
+// address or duplicate row must never leave two active connections.
+async fn reconcile_plex_connections(
+    tx: &mut Transaction<'_, crate::db::Db>,
+    source_id: i64,
+    uris: &[String],
+) -> Result<()> {
+    let existing: Vec<(i64, Option<String>, bool)> = sqlx::query_as(
+        r#"SELECT "Id", "Uri", "IsActive" FROM "PlexConnection"
+           WHERE "PlexMediaSourceId" = ? ORDER BY "IsActive" DESC, "Id""#,
+    )
+    .bind(source_id)
+    .fetch_all(&mut **tx)
+    .await
+    .repository()?;
+
+    let mut known = std::collections::HashMap::new();
+    let mut selected = None;
+    for (id, uri, active) in existing {
+        if let Some(uri) = uri.filter(|u| !u.trim().is_empty() && uris.contains(u)) {
+            known.entry(uri).or_insert(id);
+            if active {
+                selected.get_or_insert(id);
+            }
+        } else {
+            // Next probes inactive alternatives too. Never retain a withdrawn
+            // endpoint for a server in the current successful inventory.
+            sqlx::query(
+                r#"DELETE FROM "PlexConnection" WHERE "Id" = ? AND "PlexMediaSourceId" = ?"#,
+            )
+            .bind(id)
+            .bind(source_id)
+            .execute(&mut **tx)
+            .await
+            .repository()?;
+        }
+    }
+
+    for uri in uris.iter().filter(|uri| !uri.trim().is_empty()) {
+        if let Some(id) = known.get(uri) {
+            selected.get_or_insert(*id);
+        } else {
+            let inserted = sqlx::query(
+                r#"INSERT INTO "PlexConnection" ("IsActive", "Uri", "PlexMediaSourceId")
+                   VALUES (0, ?, ?)"#,
+            )
+            .bind(uri)
+            .bind(source_id)
+            .execute(&mut **tx)
+            .await
+            .repository()?;
+            let id = crate::db::last_insert_id(inserted);
+            known.insert(uri.clone(), id);
+            selected.get_or_insert(id);
+        }
+    }
+
+    sqlx::query(
+        r#"UPDATE "PlexConnection" SET "IsActive" = ("Id" IS ?)
+           WHERE "PlexMediaSourceId" = ?"#,
+    )
+    .bind(selected)
+    .bind(source_id)
     .execute(&mut **tx)
     .await
     .repository()?;
@@ -3757,6 +3834,23 @@ pub(crate) async fn load_plex_token(pool: &DbPool, client_identifier: &str) -> R
     .await
 }
 
+async fn plex_json<T: serde::de::DeserializeOwned>(request: reqwest::RequestBuilder) -> Result<T> {
+    let response = request
+        .send()
+        .await
+        .map_err(provider_error)?
+        .error_for_status()
+        .map_err(provider_error)?;
+    // error_for_status preserves the 401 handling but accepts redirects and 206.
+    if response.status() != reqwest::StatusCode::OK {
+        return Err(RepositoryError::unavailable(
+            "Plex request",
+            "expected a complete HTTP 200 response",
+        ));
+    }
+    response.json().await.map_err(provider_error)
+}
+
 #[allow(clippy::needless_pass_by_value)]
 fn provider_error(error: reqwest::Error) -> RepositoryError {
     if error.status() == Some(reqwest::StatusCode::UNAUTHORIZED) {
@@ -3818,17 +3912,21 @@ struct PlexLibrariesResponse {
 
 #[derive(Debug, Deserialize)]
 struct PlexLibraryContainerResponse {
-    #[serde(rename = "Directory", default)]
-    directory: Vec<PlexLibraryResponse>,
+    size: Option<usize>,
+    #[serde(rename = "totalSize")]
+    total_size: Option<usize>,
+    offset: Option<usize>,
+    #[serde(rename = "Directory")]
+    directory: Option<Vec<PlexLibraryResponse>>,
 }
 
 #[derive(Debug, Deserialize)]
 struct PlexLibraryResponse {
     #[serde(rename = "Location", default)]
     location: Vec<PlexLibraryLocationResponse>,
-    #[serde(rename = "Key")]
+    #[serde(alias = "Key")]
     key: String,
-    #[serde(rename = "Title")]
+    #[serde(alias = "Title")]
     title: String,
     #[serde(rename = "type")]
     library_type: String,

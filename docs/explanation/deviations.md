@@ -3,6 +3,12 @@
 ErsatzRS preserves ErsatzTV behavior by default. Deliberate deviations must be
 listed here and backed by ADRs.
 
+## Shared Plex server discovery
+
+[ADR 0157](../adr/0157-shared-plex-server-discovery.md) records the explicit
+ERS opt-in and connection selection for shared servers. It also explains
+why Emby and Jellyfin load libraries before committing a connection.
+
 ## IPTV client stream selection
 
 [ADR 0156](../adr/0156-iptv-client-stream-selection.md) explains why explicit

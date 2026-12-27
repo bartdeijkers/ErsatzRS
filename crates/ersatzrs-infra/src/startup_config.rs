@@ -10,6 +10,21 @@ pub const ERSATZRS_DATABASE_URL_ENV_VAR: &str = "ErsatzRS_DATABASE__URL";
 /// Uppercase variant commonly exported by shells and orchestrators.
 pub const ERSATZRS_DATABASE_URL_ENV_VAR_UPPER: &str = "ERSATZRS_DATABASE__URL";
 
+/// Plex discovery includes shared servers only after an explicit opt-in.
+pub(crate) fn allow_shared_plex_servers() -> bool {
+    allow_shared_plex_servers_from(environment_variable)
+}
+
+fn allow_shared_plex_servers_from(read: impl Fn(&str) -> Option<OsString>) -> bool {
+    read("ERS_ALLOW_SHARED_PLEX_SERVERS")
+        .as_deref()
+        .and_then(std::ffi::OsStr::to_str)
+        .is_some_and(|value| {
+            let value = value.trim();
+            value == "1" || value.eq_ignore_ascii_case("true")
+        })
+}
+
 /// Optional directory containing the ErsatzTV Next channel executable.
 /// Preserves the upstream runtime override without a developer-specific path.
 #[must_use]
@@ -120,6 +135,26 @@ mod tests {
         ERSATZRS_DATABASE_URL_ENV_VAR_UPPER,
     };
     use std::ffi::OsString;
+
+    #[test]
+    fn shared_plex_servers_require_an_explicit_ers_opt_in() {
+        use super::allow_shared_plex_servers_from;
+        let enabled = |value: &str| {
+            allow_shared_plex_servers_from(|key| {
+                (key == "ERS_ALLOW_SHARED_PLEX_SERVERS").then(|| OsString::from(value))
+            })
+        };
+        for value in ["true", " TrUe ", "1"] {
+            assert!(enabled(value));
+        }
+        for value in ["", "  ", "false", "0", "invalid"] {
+            assert!(!enabled(value));
+        }
+        assert!(!allow_shared_plex_servers_from(|_| None));
+        assert!(!allow_shared_plex_servers_from(|key| {
+            (key == "ETV_ALLOW_SHARED_PLEX_SERVERS").then(|| OsString::from("1"))
+        }));
+    }
 
     #[test]
     fn oidc_uppercase_deployment_keys_enable_the_same_config_as_mixed_case() {

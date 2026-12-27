@@ -6,9 +6,36 @@ current beta.
 | Source | Connection workflow | Library discovery | Item synchronization |
 |---|---|---|---|
 | Local folders | Complete in the admin UI | User creates each library | Complete for supported local media kinds |
-| Jellyfin | Address and API key; the key is validated on save | Automatic after connection | Starts when selected libraries are saved |
-| Plex | Plex account PIN sign-in discovers owned servers | Initial library discovery is not yet completed by the admin sign-in flow | Available after library rows exist |
-| Emby | Address and API key can be stored | Initial library discovery is not yet completed by the admin connection flow | Available after library rows exist |
+| Jellyfin | Server address and API key | Checked before saving | Starts when selected libraries are saved |
+| Plex | PIN sign-in discovers owned servers and optionally shared servers | Select **Refresh** on a server to load its libraries | Enable synchronization for selected libraries |
+| Emby | Server address and API key | Checked before saving | Starts when selected libraries are saved |
+
+## Emby and Jellyfin connections
+
+Ask the server administrator for the direct server address and an API key
+that can read `/System/Info` and `/Library/VirtualFolders`. Include the
+server's base path if it uses one. Use the final URL because discovery
+does not follow redirects. An invitation to a user account alone does
+not supply this access. The Plex setting has no effect on these providers.
+
+Open the provider under **Media Sources**, configure the connection and
+select **Save**. ErsatzRS checks the server and retrieves the library list
+before saving the address, server details, API key and libraries together.
+A failed check leaves the previous configuration intact. Open **Libraries**
+and enable synchronization for the movie and TV libraries you want.
+
+## Shared Plex servers
+
+1. Enable [shared server discovery](configuration.md#shared-plex-servers)
+   only if you trust the servers shared with your Plex account.
+2. Open **Plex** at `/media/sources/plex` and sign in. If already signed in,
+   wait for the next account refresh.
+3. On the shared server, select **Refresh**, then choose the libraries to sync.
+   The server must be reachable from ErsatzRS.
+
+If a share disappears, ErsatzRS retains the library and pauses scans.
+Restoring the share and refreshing the account reuses the saved server
+and library records.
 
 ## Supported media kinds
 

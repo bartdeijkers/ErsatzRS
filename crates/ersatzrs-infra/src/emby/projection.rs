@@ -38,8 +38,8 @@ pub(super) fn project_library(response: EmbyLibraryResponse) -> Option<EmbyLibra
             .collect()
     });
     Some(EmbyLibrarySummary {
-        item_id: response.item_id?,
-        name: response.name.unwrap_or_default(),
+        item_id: response.item_id,
+        name: response.name,
         media_kind,
         path_infos,
     })

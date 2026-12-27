@@ -37,6 +37,7 @@ pub use client::{
     fetch_server_information, format_jellyfin_auth_header, JellyfinServerInformation,
     JellyfinService,
 };
+pub(crate) use persistence::sync_jellyfin_libraries_in_tx;
 pub use persistence::{replace_jellyfin_path_infos, sync_jellyfin_libraries};
 pub use sync::{
     sync_collections_for_media_source, sync_jellyfin_collection_library,
