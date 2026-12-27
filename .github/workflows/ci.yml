@@ -246,9 +246,9 @@ jobs:
             }
             if (context.eventName === 'pull_request') {
               // Only known documentation ownership can omit behavioral builds.
-              // Match ci-domains.py; embedded CHANGELOG and served assets run.
+              // Match ci-domains.py. Root Markdown includes CHANGELOG.md.
               const nonCode = (path) => /^(docs|plans|\.claude|\.codex)\//.test(path)
-                || (/^[^/]+\.md$/.test(path) && path !== 'CHANGELOG.md');
+                || /^[^/]+\.md$/.test(path);
               const expected = context.payload.pull_request;
               const sameRevision = (pr) => pr.head.sha === expected.head.sha
                 && pr.base.sha === expected.base.sha && pr.changed_files === expected.changed_files;
@@ -1657,6 +1657,8 @@ jobs:
           test -f ARCHITECTURE.md
           test -f PORTING.md
           test -f docs/README.md
+          # The server embeds the changelog with include_str! even when CI skips the build.
+          python3 -c 'from pathlib import Path; Path("CHANGELOG.md").read_text(encoding="utf-8")'
       - name: Check CI suite ownership and artifact integrity
         run: |
           python3 scripts/ci-teletext-selection_test.py

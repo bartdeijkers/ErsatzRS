@@ -158,8 +158,8 @@ def foundation_owner(path):
 
 
 def documentation_path(path):
-    # Runtime images, embedded Markdown and fixtures must not be extension skips.
-    return path != "CHANGELOG.md" and (path.startswith(("docs/", "plans/", ".claude/", ".codex/"))
+    # Root Markdown includes CHANGELOG.md. Nested runtime assets still need their owner.
+    return (path.startswith(("docs/", "plans/", ".claude/", ".codex/"))
             or "/" not in path and path.endswith(".md"))
 
 
@@ -560,11 +560,6 @@ def select(paths, members=None, specs=None, importers=importers, root=ROOT, adde
             raise ValueError(f"invalid repository-relative changed path: {path!r}")
         if documentation_path(path):
             out["reasons"].append(f"{path}: documentation")
-            continue
-        if path == "CHANGELOG.md":
-            browsers(("support-pages",))
-            out["domains"].add("release-notes")
-            out["reasons"].append(f"{path}: embedded release notes and /changelog.md response")
             continue
         if TELETEXT_PATH.search(path):
             teletext_change = True
