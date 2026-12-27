@@ -21,7 +21,6 @@ use ersatzrs_domain::{
     AddonMediaListContentKind, AddonMediaListItemAvailability, AddonMediaListOptionValue,
     ContentKind, EntityId, RemoteStreamLiveness,
 };
-use semver::Version;
 use sqlx::{Pool, Row};
 
 use crate::metadata_query::{
@@ -889,7 +888,7 @@ fn has_usable_remote_stream_duration(value: Option<&str>) -> bool {
 }
 
 fn remote_stream_addon_is_compatible(addon_id: &str, manifest_json: Option<&str>) -> bool {
-    let Some(host_version) = Version::parse(env!("CARGO_PKG_VERSION")).ok() else {
+    let Some(host_version) = crate::addons::host_version().ok() else {
         return false;
     };
     validate_addon_id(addon_id).is_ok()

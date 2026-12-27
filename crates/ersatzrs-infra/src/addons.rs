@@ -5768,9 +5768,15 @@ fn current_rid() -> Result<&'static str, AddonError> {
     })
 }
 
-fn host_version() -> Result<Version, AddonError> {
-    Version::parse(env!("CARGO_PKG_VERSION"))
-        .map_err(|_| AddonError::Validation("host version is invalid".to_owned()))
+/// Add-ons target the numeric host contract. `SemVer` otherwise excludes a
+/// beta from ordinary ranges even when it implements that 1.x contract.
+pub(crate) fn host_version() -> Result<Version, AddonError> {
+    let mut host = Version::parse(env!("CARGO_PKG_VERSION"))
+        .map_err(|_| AddonError::Validation("host version is invalid".to_owned()))?;
+    if host.pre.as_str().split('.').next() == Some("beta") {
+        host.pre = semver::Prerelease::EMPTY;
+    }
+    Ok(host)
 }
 
 fn localized_name(addon: &CatalogAddon) -> &str {

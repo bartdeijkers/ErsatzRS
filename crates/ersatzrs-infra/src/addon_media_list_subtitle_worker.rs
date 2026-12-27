@@ -119,7 +119,7 @@ impl AddonMediaListItemCoordinator {
             let request = match reservation.subtitle_request(job) {
                 Ok(request) => request,
                 Err(error) => {
-                    store.release_after_cleanup(job, &reservation).await?;
+                    store.release_after_cleanup(job, &reservation, Some("subtitle-request")).await?;
                     return Err(error);
                 }
             };
@@ -163,7 +163,12 @@ impl AddonMediaListItemCoordinator {
                 Ok(None) => Ok(Ok(None)),
                 Err(error) => Ok(Err(error)),
             };
-            store.release_after_cleanup(job, &reservation).await?;
+            let failure = match &promoted {
+                Err(_) => Some("subtitle-validation"),
+                Ok(Err(_)) => Some("subtitle-provider"),
+                Ok(Ok(_)) => None,
+            };
+            store.release_after_cleanup(job, &reservation, failure).await?;
             promoted
         }.await;
         if matches!(transfer, Ok(Err(ItemRuntimeError::TerminationUnconfirmed))) {

@@ -102,13 +102,19 @@ fn current() -> (Release, Vec<u8>) {
 // Repack the real distribution, retaining one unchanged offered package. The
 // update legitimately withdraws the installed yt-dlp from future discovery.
 fn catalog_bytes(incompatible: bool) -> Vec<u8> {
+    repack_catalog(incompatible, false)
+}
+
+fn repack_catalog(incompatible: bool, include_update: bool) -> Vec<u8> {
     let mut source = zip::ZipArchive::new(File::open(archive()).unwrap()).unwrap();
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for index in 0..source.len() {
         let mut file = source.by_index(index).unwrap();
         let name = file.name().unwrap();
-        if name != "repository.toml"
-            && !name.starts_with("addons/org.ersatzrs.addon.internet-archive/")
+        let yt_dlp = name.starts_with("addons/org.ersatzrs.addon.yt-dlp/");
+        if !(name == "repository.toml"
+            || name.starts_with("addons/org.ersatzrs.addon.internet-archive/")
+            || (include_update && yt_dlp))
         {
             continue;
         }
@@ -118,10 +124,18 @@ fn catalog_bytes(incompatible: bool) -> Vec<u8> {
         let options = zip::write::SimpleFileOptions::default()
             .unix_permissions(file.unix_mode().unwrap_or(0o644));
         writer.start_file(name.as_ref(), options).unwrap();
-        let manifest = incompatible && name.ends_with("/addon.toml");
+        let manifest = name.ends_with("/addon.toml");
         let mut bytes = vec![];
         file.read_to_end(&mut bytes).unwrap();
-        if manifest {
+        if manifest && include_update {
+            let text = std::str::from_utf8(&bytes).unwrap();
+            let version = text
+                .lines()
+                .find(|line| line.starts_with("version ="))
+                .unwrap();
+            bytes = text.replace(version, r#"version = "3.0.0""#).into_bytes();
+        }
+        if manifest && incompatible && !yt_dlp {
             let text = std::str::from_utf8(&bytes).unwrap();
             let line = text
                 .lines()
@@ -134,6 +148,63 @@ fn catalog_bytes(incompatible: bool) -> Vec<u8> {
         writer.write_all(&bytes).unwrap();
     }
     writer.finish().unwrap().into_inner()
+}
+
+#[tokio::test]
+async fn compatible_update_survives_a_sibling_requiring_a_newer_host() {
+    let mut f = Fixture::new().await;
+    let installed = super::super::tests::insert_installed_offer(&f.pool).await;
+    let remote = MockCatalog::new(vec![
+        package("1.0.0", repack_catalog(true, true)),
+        current(),
+    ]);
+    f.check(&remote, f.now).await;
+    assert_eq!(
+        status(&f.pool).await.unwrap().version.as_deref(),
+        Some("v1.0.0")
+    );
+    assert_eq!(
+        crate::addons::load_installed_addon(&f.pool, &installed.addon_id)
+            .await
+            .unwrap()
+            .unwrap(),
+        installed
+    );
+    remove(&f.pool, &f.token().await).await.unwrap();
+    f.reopen().await;
+    activate(
+        &f.pool,
+        Path::new("missing-host-archive"),
+        &f.root,
+        Some(&f.token().await),
+    )
+    .await
+    .unwrap();
+    let offers = crate::addons::list_local_available_addons(&f.pool)
+        .await
+        .unwrap();
+    let update = offers
+        .iter()
+        .find(|o| o.addon.id == installed.addon_id)
+        .unwrap();
+    assert!(update.host_compatible && update.package_available);
+    assert!(update.addon.version > installed.version);
+    let incompatible = offers.iter().find(|o| !o.host_compatible).unwrap();
+    let (path, digest): (String, String) = sqlx::query_as(
+        r#"SELECT s."RootPath", o."ContentSha256" FROM "AddonSource" s
+           JOIN "AddonSourceOffer" o ON o."SourceId" = s."Id"
+           WHERE s."Id" = ? AND o."AddonId" = ?"#,
+    )
+    .bind(BUNDLED_REPOSITORY_ID)
+    .bind(&incompatible.addon.id)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert!(matches!(
+        crate::addons::stage_reviewed_local_offer(&f.pool, PathBuf::from(path).join("addons").join(&incompatible.addon.id),
+            BUNDLED_REPOSITORY_ID, &incompatible.addon.id, &digest, false).await,
+        Err(AddonError::Validation(message)) if message.contains("does not support")
+    ));
 }
 
 #[tokio::test]

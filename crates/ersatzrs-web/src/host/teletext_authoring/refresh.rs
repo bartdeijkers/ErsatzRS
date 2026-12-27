@@ -398,7 +398,7 @@ pub(in crate::host) async fn prepare_baseline(
                 &preparation,
             )
             .await
-            .map_err(|error| Error::from_authoring(&error))?;
+            .map_err(|error| report_candidate_failure(claim, &error))?;
             if candidate.v1_region().is_some() && recipe.region.is_none() {
                 return Err(Error::NeedsReview);
             }
@@ -432,6 +432,17 @@ pub(in crate::host) async fn prepare_baseline(
     }
 }
 
+fn report_candidate_failure(
+    claim: &TeletextGuideRefreshClaim,
+    error: &super::TeletextAuthoringError,
+) -> Error {
+    let classified = Error::from_authoring(error);
+    tracing::warn!(channel_id = request_channel(&claim.seed), seed_id = claim.seed.id,
+        stage = "candidate", reason = ?error.status, failure = ?classified.failure(),
+        "guide refresh could not prepare current pages");
+    classified
+}
+
 async fn prepare_effective_baseline(
     application: &ApplicationServices,
     pool: &ersatzrs_infra::db::DbPool,
@@ -461,7 +472,7 @@ async fn prepare_effective_baseline(
     let (candidate, qualification) =
         super::guide::prepare_effective_current(application, pool, input, &selection, preparation)
             .await
-            .map_err(|error| Error::from_authoring(&error))?;
+            .map_err(|error| report_candidate_failure(claim, &error))?;
     if candidate.v1_region().is_some() && recipe.region.is_none() {
         return Err(Error::NeedsReview);
     }

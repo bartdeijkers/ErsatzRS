@@ -63,7 +63,7 @@ impl HealthCheck for AddonPlatformHealthCheck {
             }
         }
 
-        let host_version = Version::parse(env!("CARGO_PKG_VERSION")).ok();
+        let host_version = crate::addons::host_version().ok();
         let mut usable_default_addons = Vec::new();
         for row in installations {
             warnings.extend(tool_maintenance_findings(&self.pool, &row).await?);

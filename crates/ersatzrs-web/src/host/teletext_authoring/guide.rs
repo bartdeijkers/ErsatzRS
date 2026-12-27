@@ -280,6 +280,42 @@ pub(super) async fn prepare_base_current(
     Ok((candidate, qualification))
 }
 
+// A failed render used to bypass the final source check. When a scan or
+// playout rebuild replaced the input during rendering, recapture on the next
+// worker pass. Keep the original refusal if the change cannot be proven.
+async fn finish_candidate<T>(
+    result: Result<T, TeletextAuthoringError>,
+    captured: &CapturedTeletextGuide,
+    read: &mut GuideReadBudget,
+    published: bool,
+) -> Result<T, TeletextAuthoringError> {
+    match result {
+        Ok(candidate) => {
+            captured
+                .recheck_context(read)
+                .await
+                .map_err(capture_error)?;
+            Ok(candidate)
+        }
+        Err(error)
+            if published
+                && matches!(
+                    error.status,
+                    TeletextAuthoringStatus::EncodingFailed
+                        | TeletextAuthoringStatus::ResourceLimit
+                ) =>
+        {
+            if let Err(TeletextGuideCaptureError::SourceChanged { .. }) =
+                captured.recheck_context(read).await
+            {
+                return Err(failure(TeletextAuthoringStatus::GuideSourceChanged));
+            }
+            Err(error)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 async fn prepare_base_inner(
     application: &ApplicationServices,
     pool: &DbPool,
@@ -321,11 +357,17 @@ async fn prepare_base_inner(
         operation.hold.clone(),
     )
     .await
-    .map_err(channel_error)?;
-    captured
-        .recheck_context(&mut read)
-        .await
-        .map_err(capture_error)?;
+    .map_err(channel_error);
+    let candidate = finish_candidate(
+        candidate,
+        &captured,
+        &mut read,
+        matches!(
+            operation.custom_page_source,
+            TeletextCustomPageSource::Published(_)
+        ),
+    )
+    .await?;
     let source = captured
         .guide_source()
         .ok_or_else(|| failure(TeletextAuthoringStatus::InvalidInput))?;
@@ -423,7 +465,7 @@ async fn prepare_effective_inner(
                 (operation.deadline, operation.hold.clone()),
             )
             .await
-            .map_err(channel_error)?
+            .map_err(channel_error)
         }
         TeletextCustomPageSource::Published(custom_pages) => {
             prepare_effective_channel_teletext_document_candidate_for_refresh(
@@ -440,13 +482,19 @@ async fn prepare_effective_inner(
                 },
             )
             .await
-            .map_err(channel_error)?
+            .map_err(channel_error)
         }
     };
-    captured
-        .recheck_context(&mut read)
-        .await
-        .map_err(capture_error)?;
+    let candidate = finish_candidate(
+        candidate,
+        &captured,
+        &mut read,
+        matches!(
+            operation.custom_page_source,
+            TeletextCustomPageSource::Published(_)
+        ),
+    )
+    .await?;
     let source = captured
         .guide_source()
         .ok_or_else(|| failure(TeletextAuthoringStatus::InvalidInput))?;
@@ -502,6 +550,142 @@ mod tests {
     use ersatzrs_core::repositories::{
         TeletextGuideQualificationError as Error, TeletextGuideRefreshFailure as Failure,
     };
+
+    async fn guide_fixture() -> DbPool {
+        use ersatzrs_core::repositories::{ChannelRepository as _, FfmpegProfileRepository as _};
+        use ersatzrs_domain::{Channel, FFmpegProfile};
+        use ersatzrs_infra::{db, repositories::make_repositories};
+        use sqlx::Executor as _;
+
+        let pool = db::init("sqlite::memory:").await.unwrap();
+        for sql in [
+            r#"INSERT OR IGNORE INTO "Resolution" ("Id","Name","Width","Height") VALUES (1,'Fixture',640,480)"#,
+            r#"INSERT OR REPLACE INTO "ConfigElement" ("Key","Value") VALUES ('pages.language','NL_NL')"#,
+        ] {
+            pool.execute(sql).await.unwrap();
+        }
+        let repos = make_repositories(pool.clone());
+        repos
+            .ffmpeg_profile
+            .upsert(&FFmpegProfile {
+                id: 1,
+                name: "Fixture".into(),
+                resolution_id: 1,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        repos
+            .channel
+            .upsert(&Channel {
+                id: 1,
+                name: "Fixture".into(),
+                number: "1".into(),
+                ffmpeg_profile_id: 1,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        for sql in [
+            r#"INSERT INTO "MediaSource" ("Id") VALUES (10)"#,
+            r#"INSERT INTO "LocalMediaSource" ("Id") VALUES (10)"#,
+            r#"INSERT INTO "Library" ("Id","MediaKind","MediaSourceId","Name") VALUES (10,1,10,'Fixture')"#,
+            r#"INSERT INTO "LocalLibrary" ("Id") VALUES (10)"#,
+            r#"INSERT INTO "LibraryPath" ("Id","LibraryId","Path") VALUES (10,10,'media')"#,
+            r#"INSERT INTO "MediaItem" ("Id","LibraryPathId") VALUES (20,10)"#,
+            r#"INSERT INTO "Movie" ("Id") VALUES (20)"#,
+            r#"INSERT INTO "MovieMetadata" ("Id","MovieId","DateAdded","DateUpdated","MetadataKind","Title") VALUES (30,20,'2026-01-01','2026-01-01',0,'Initial')"#,
+            r#"INSERT INTO "Playout" ("Id","ChannelId","ScheduleKind","Seed") VALUES (20,1,'Classic',0)"#,
+        ] {
+            pool.execute(sql).await.unwrap();
+        }
+        pool
+    }
+
+    #[tokio::test]
+    async fn refresh_rechecks_failed_render_after_scan_and_playout_changes() {
+        use ersatzrs_core::repositories::PlayoutRepository as _;
+        use ersatzrs_domain::PlayoutItem;
+        use ersatzrs_infra::repositories::make_repositories;
+        use sqlx::Executor as _;
+
+        let pool = guide_fixture().await;
+        let repos = make_repositories(pool.clone());
+        let now = Utc::now();
+        let minutes = ersatzrs_time::Duration::minutes;
+        let mut item = PlayoutItem {
+            id: 40,
+            playout_id: 20,
+            media_item_id: 20,
+            guide_group: 7,
+            start: now - minutes(5),
+            finish: now + minutes(5),
+            out_point: minutes(10),
+            ..Default::default()
+        };
+        repos.playout.upsert_item(&item).await.unwrap();
+        let mut read = GuideReadBudget::new_with_expansion(
+            GuideReadLimits {
+                max_records: 1000,
+                max_source_bytes: 1_048_576,
+            },
+            GuideExpansionLimits {
+                max_nodes: 100_000,
+                max_bytes: 16_777_216,
+            },
+        );
+        let captured = crate::host::teletext_guide::capture_teletext_guide(
+            &pool,
+            &[1],
+            now,
+            &mut read,
+            Instant::now() + std::time::Duration::from_secs(20),
+        )
+        .await
+        .unwrap();
+        let failed = || Err::<(), _>(failure(TeletextAuthoringStatus::ResourceLimit));
+        let classify = |error| GuideRefreshNativeError::from_authoring(&error).failure();
+        assert_eq!(
+            classify(
+                finish_candidate(failed(), &captured, &mut read, true)
+                    .await
+                    .unwrap_err()
+            ),
+            Failure::NeedsReview
+        );
+        // Model the startup interleaving between capture and completion.
+        pool.execute(r#"UPDATE "MovieMetadata" SET "Title"='Rescanned' WHERE "Id"=30"#)
+            .await
+            .unwrap();
+        item.finish = now + minutes(6);
+        item.out_point = minutes(11);
+        repos.playout.upsert_item(&item).await.unwrap();
+        assert_eq!(
+            classify(
+                finish_candidate(failed(), &captured, &mut read, true)
+                    .await
+                    .unwrap_err()
+            ),
+            Failure::SourceUnavailable
+        );
+        assert_eq!(
+            classify(
+                finish_candidate(failed(), &captured, &mut read, false)
+                    .await
+                    .unwrap_err()
+            ),
+            Failure::NeedsReview
+        );
+        let invalid = Err::<(), _>(failure(TeletextAuthoringStatus::InvalidPages));
+        assert_eq!(
+            classify(
+                finish_candidate(invalid, &captured, &mut read, true)
+                    .await
+                    .unwrap_err()
+            ),
+            Failure::NeedsReview
+        );
+    }
 
     #[test]
     fn refresh_retries_programme_boundary_and_recapture_drift_only() {

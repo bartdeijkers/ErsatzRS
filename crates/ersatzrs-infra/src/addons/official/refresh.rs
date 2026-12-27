@@ -226,8 +226,11 @@ async fn select_candidate(
         }
         let host = host_version().map_err(|_| failure("invalid-release"))?;
         let rid = current_rid().map_err(|_| failure("invalid-release"))?;
-        if snapshot.offers.iter().any(|(addon, _, _)| {
-            !addon.host_version.matches(&host) || addon.entrypoint_for(rid).is_none()
+        // Preserve the complete validated catalog for integrity checks.
+        // Installation independently enforces the selected package's range
+        // and platform, so a newer sibling cannot block a compatible update.
+        if !snapshot.offers.iter().any(|(addon, _, _)| {
+            addon.host_version.matches(&host) && addon.entrypoint_for(rid).is_some()
         }) {
             continue;
         }

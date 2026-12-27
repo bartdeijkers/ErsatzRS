@@ -13,6 +13,10 @@ release section when tagging a release.
 
 ## [Unreleased]
 
+## [1.8.0-beta.1] - 2026-12-27
+
+This prerelease contains the Windows x64 package only.
+
 ### Added
 
 - Plex can discover servers shared with your account. Set
@@ -32,6 +36,10 @@ release section when tagging a release.
 
 ### Changed
 
+- The offline catalog includes yt-dlp 0.11.19 from ErsatzRS-addons v0.15.3.
+  Existing compatible installations can obtain the same fix for incremental
+  playlist imports from the official source without upgrading the server.
+
 - MPEG-TS streams identify their provider as ErsatzRS. Bundled scripts use
   `ERS_*` variables, and M3U and XMLTV share `ERS_INSTANCE_ID`. Existing
   `ETV_*` settings and customized wrapper scripts remain supported.
@@ -49,6 +57,19 @@ release section when tagging a release.
   when it cannot verify the required artifacts during selection.
 
 ### Fixed
+
+- A package that requires a different host or platform no longer blocks
+  compatible updates in a valid official catalog. Beta builds check add-on
+  compatibility against the numeric host version.
+
+- TV-guide maintenance retries a failed render when a fresh check confirms
+  the programme data changed during rendering. The server log identifies
+  the failed stage without including programme text.
+
+- Releasing temporary subtitle space no longer counts successful or empty
+  results as failed files. Upgrades remove obsolete reservations while
+  preserving published subtitles and recorded failures. An index speeds up
+  reference checks when a job releases its reservation.
 
 - Emby and Jellyfin now verify the server and load its libraries before
   saving a connection. Failed checks leave the previous connection intact.
@@ -7091,7 +7112,8 @@ separate changelog section.
 - Web startup tracing, listen address handling, UTF-8 FFmpeg output validation,
   and FFmpeg version test coverage were tightened.
 
-[Unreleased]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.7.0...HEAD
+[Unreleased]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.8.0-beta.1...HEAD
+[1.8.0-beta.1]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.7.0...v1.8.0-beta.1
 [1.7.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.4.0...v1.5.0
