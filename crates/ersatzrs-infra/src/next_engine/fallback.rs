@@ -446,6 +446,12 @@ impl NextHost {
             .await;
         }
         if let Some(context) = snapshot.producer_remote.take() {
+            if super::remote_text::selected(&snapshot.projection) {
+                return Box::pin(self.resolve_remote_text(
+                    snapshot, context, request, instance, audio, now, deadline,
+                ))
+                .await;
+            }
             return Box::pin(self.resolve_producer(
                 snapshot, context, request, instance, audio, now, deadline, false,
             ))

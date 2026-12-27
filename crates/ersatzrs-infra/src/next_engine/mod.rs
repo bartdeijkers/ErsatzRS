@@ -37,6 +37,7 @@ mod provider_source_acquire;
 mod provider_source_host;
 pub mod publication;
 mod remote_projection;
+mod remote_text;
 mod retained_host;
 mod retained_source_origin;
 pub mod runtime;

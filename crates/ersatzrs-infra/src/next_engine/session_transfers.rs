@@ -53,6 +53,7 @@ pub struct ReadyTransfer {
 /// Bounded pending and active transfers belonging exclusively to one session.
 #[derive(Default)]
 pub struct SessionTransfers {
+    pub(super) remote_text: super::remote_text::Session,
     state: Arc<Mutex<State>>,
 }
 
@@ -261,7 +262,7 @@ impl SessionTransfers {
                 })
                 .collect::<Vec<_>>()
         };
-        let mut outcome = Ok(());
+        let mut outcome = self.remote_text.shutdown().await;
         for completion in entries {
             if let Err(error) = completion.await {
                 if outcome.is_ok()

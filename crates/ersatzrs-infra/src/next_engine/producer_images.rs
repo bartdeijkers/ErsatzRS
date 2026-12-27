@@ -1,4 +1,4 @@
-//! Match selected image subtitles to one fresh producer stream without reopening it.
+//! Match selected image or text subtitles to one fresh producer stream without reopening it.
 use super::{protocol, unavailable, Result};
 
 pub(super) fn project(
@@ -13,12 +13,7 @@ pub(super) fn project(
                 .codec
                 .as_deref()
                 .is_some_and(|fresh| image_codec(fresh) == image_codec(codec))
-            && normalized_language(stream.language.as_deref())
-                == normalized_language(selected.language.as_deref())
-            && normalized_text(stream.title.as_deref())
-                == normalized_text(selected.title.as_deref())
-            && stream.default == selected.default
-            && stream.forced == selected.forced
+            && same_selection(selected, stream)
     });
     let stream = matches.next().ok_or_else(unavailable)?;
     if matches.next().is_some() {
@@ -28,6 +23,19 @@ pub(super) fn project(
         source: Some(source),
         stream_index: Some(u32::try_from(stream.index).map_err(|_| unavailable())?),
     })
+}
+
+// A direct live window is already normalized to SubRip. Its original
+// language, title and dispositions must still match the selected captions.
+pub(in crate::next_engine) fn same_selection(
+    selected: &crate::playback::PlaybackSubtitle,
+    stream: &ersatzrs_domain::MediaStream,
+) -> bool {
+    normalized_language(stream.language.as_deref())
+        == normalized_language(selected.language.as_deref())
+        && normalized_text(stream.title.as_deref()) == normalized_text(selected.title.as_deref())
+        && stream.default == selected.default
+        && stream.forced == selected.forced
 }
 
 fn normalized_text(text: Option<&str>) -> Option<String> {
@@ -50,6 +58,33 @@ fn image_codec(codec: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_reused_live_index_cannot_substitute_forced_or_commentary_captions() {
+        let selected = crate::playback::PlaybackSubtitle {
+            id: 1,
+            subtitle_kind: crate::metadata::subtitle_kind::EMBEDDED,
+            title: None,
+            stream_index: 4,
+            codec: Some("subrip".into()),
+            default: false,
+            forced: false,
+            sdh: false,
+            language: Some("nl".into()),
+            is_extracted: false,
+            path: None,
+        };
+        let mut actual = ersatzrs_domain::MediaStream {
+            language: Some("nld".into()),
+            ..Default::default()
+        };
+        assert!(same_selection(&selected, &actual));
+        actual.forced = true;
+        assert!(!same_selection(&selected, &actual));
+        actual.forced = false;
+        actual.title = Some("Commentary".into());
+        assert!(!same_selection(&selected, &actual));
+    }
+
     #[test]
     fn fresh_image_identity_remaps_index_and_rejects_ambiguous_or_missing_tracks() {
         let mut selected = crate::playback::PlaybackSubtitle {

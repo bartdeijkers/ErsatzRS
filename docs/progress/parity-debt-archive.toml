@@ -7,6 +7,101 @@
 # it. When a debt is resolved, move its entry here (see the update-parity skill).
 
 [[debt]]
+feature     = 'upstream-baseline-catch-up'
+id          = 'ucu-next-live-remote-subtitles'
+description = 'Track accepted official Next alpha limitations for live embedded text Burn/Convert and ordinary one-shot producer embedded text without an independent source-bound caption artifact.'
+discovered  = '2026-09-23'
+adr         = '0100'
+evidence    = '''
+ADR 0100 records the 2026-09-23 decision and UCU-04 evidence for the
+original f2a981b and f6350a0 limitations. No silent caption omission,
+engine fallback, producer reopen or source-unbound cache reuse is allowed.
+
+2026-12-26 source map. The channel setting maps Burn and Convert through
+ErsatzTV.Application/Streaming/ChannelConfigConverter.cs. At legacy 5af9a826,
+ErsatzTV.Infrastructure/Scheduling/PlayoutItemConverter.cs requires extracted
+text and ExtractEmbeddedSubtitlesHandlerBase.cs has no RemoteStream branch.
+ErsatzRS resolves persisted selections through next_engine/selection.rs
+and remote_projection.rs. producer_host.rs owns the single producer claim.
+No UI, persistence or channel setting changes are required for this check.
+
+Next main and the managed 0.2.12 base both point to c020b7ee. In
+ersatztv-channel/src/channel_session.rs multiplexed Burn skips embedded
+text. ffpipeline/src/web_vtt.rs rejects live transport inputs and runs
+separate HTTP extraction to completion for Convert. None of the twelve
+managed patches supplies progressive embedded text. The exceptions for
+image tracks, external sidecars and verified prepared captions remain intact.
+
+Linux x64 worker ec2da8688dc922ae2c2cd96a9ccae982c63cc71df0ece32b870616ce6bcb6677
+with FFmpeg n9.1-ErsatzRS-2.1.0, tested directly outside the host. Serve
+48 s of synthetic blue H.264 video at 640x360/25 fps, silent AAC and Dutch
+SubRip at absolute index 2 in Matroska. Supply stream hints, hold HTTP
+EOF open for live, or use the single-use hint and reject a second GET with
+410 for the one-shot case. Compare against Off and an independent SRT.
+
+Burn skipped embedded text on both inputs. At 1.6 s the decoded frames
+matched Off exactly, while the sidecar showed 224 white pixels. Live
+Convert produced neither TS nor WebVTT during 12 s without EOF. Releasing
+EOF in a second trial at 10.08 s led to another GET at 10.10 s and TS at
+10.24 s. One-shot Convert got 410 on the second GET and produced fallback
+video with empty captions. Reopenable HTTP Convert and the live sidecar
+control both produced the selected Dutch cue.
+
+Pre-adapter host checks on 2026-12-26. Nextest fe50dd77 passed 23 tests including
+publication of pinned selections through the database fixture for live
+HTTP, RTSP labelled finite and an ordinary finite producer. Both modes
+reject embedded text even when the legacy extraction flag is set. Bitmap
+and Off remain admissible. Nextest c63fb668 and 1788cd15 passed five real
+worker tests covering finite HTTP, single-start sidecars, image tracks,
+retained playback and prepared artifacts.
+
+Keep explicit refusals until an upstream fix or separately approved adapter
+renders the selected text with correct timing in both modes. Live output
+must start before EOF. A one-shot source must be opened only once. Preserve
+alternate audio, exact source/version identity, cancellation and cleanup.
+'''
+
+resolved    = true
+resolution  = '''
+2026-12-26. The maintainer approved a host solution for both sources.
+ADR 0154 amends the temporary limits in ADR 0100. A single managed
+FFmpeg input supplies finite, keyframe-aligned programme windows and
+selected SubRip sidecars to the unchanged Next worker. Fresh producer
+identity or a direct first-window check and post-preparation publication
+validation protect the original selection. No item-only cache is trusted.
+
+Linux x64 with the same managed Next 0.2.12 and FFmpeg 9.1 binaries as
+above. real_next_remote_embedded_text_single_open_burn_and_convert
+passed all six cases. HTTP withheld the last quarter of the programme
+and EOF. The installed live and finite producers each recorded one play,
+with zero and elapsed seek respectively. Two decoded segments showed the
+selected Dutch audio and Burn glyphs with a quiet interval. Convert
+preserved clean video and timed Dutch WebVTT across the boundary with
+English excluded. The initial HTTP crossing cue ran from 2.821 to
+4.021 s and resumed at 4.032 through 5.432 s. The session stopped and
+removed its output. Five real-worker control tests covered finite HTTP,
+sidecars, prepared and retained media, images and Off.
+
+The 55 focused tests include selection with legacy extraction flags,
+RTSP publication and input options, stale and ambiguous track rejection,
+cue carry and transfer cancellation. Live media evidence uses HTTP.
+No rendered RTSP or additional platform acceptance is inferred.
+
+Nextest 39a27572 covered the focused checks and 5590da15 ran the six
+opt-in worker suites, including HTTP disconnect on stop. Workspace
+closeout a24a4a59 passed 9,081 tests with 583 skipped. Doctests, fmt,
+workspace Clippy, dependency checks, architecture and progress checks,
+Leptos build, server smoke and all 93 TSDuck checks passed.
+
+Review reproduced consecutive FFmpeg boundaries of 8.355 s
+and 8.354 s at 24 fps. Window preparation shares that edge and refuses
+larger discontinuities. Nextest dc3e92ea passed 61 checks including
+schedule replacement, ownership changes, forced-track mismatches,
+spool permissions and cancellation of a blocked extraction. Nextest
+b4d5e2a8 passed all six real-worker suites after these changes.
+'''
+
+[[debt]]
 feature     = 'mpeg-ts-channel-streaming'
 id          = 'legacy-finite-addon-handoff-delivery'
 description = '''

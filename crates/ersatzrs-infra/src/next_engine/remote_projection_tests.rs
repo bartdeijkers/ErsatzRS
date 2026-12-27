@@ -293,7 +293,7 @@ async fn callback_refuses_unknown_source_liveness_and_raw_scripts() {
 }
 
 #[tokio::test]
-async fn live_subtitle_guard_preserves_images_and_distinguishes_text_limitations() {
+async fn only_supported_live_and_one_shot_embedded_text_requires_windows() {
     let (pool, locker, channel, start) = fixture().await;
     let mut snapshot = snapshot(
         &pool,
@@ -339,40 +339,196 @@ async fn live_subtitle_guard_preserves_images_and_distinguishes_text_limitations
         is_extracted: false,
         path: None,
     });
-    assert!(validate_producer_subtitles(&snapshot, true)
-        .unwrap_err()
-        .to_string()
-        .contains(
-            "selected embedded text subtitles require an independent source/version-bound artifact"
-        ));
-    validate_producer_subtitles(&snapshot, false).unwrap();
-    snapshot.prepared = true;
-    validate_producer_subtitles(&snapshot, true).unwrap();
-    snapshot.prepared = false;
-    snapshot.retained = true;
-    validate_producer_subtitles(&snapshot, true).unwrap();
-    snapshot.retained = false;
-    assert!(validate_live_subtitles(&snapshot)
-        .unwrap_err()
-        .to_string()
-        .contains(
-            "selected live embedded text subtitles cannot be streamed by the official Next engine"
-        ));
+    assert!(requires_windows(&snapshot, true).unwrap());
+    assert!(requires_windows(&snapshot, false).unwrap());
     // RTSP remains live even if legacy persisted liveness says finite.
     snapshot.liveness = RemoteStreamLiveness::Finite;
-    assert!(validate_live_subtitles(&snapshot).is_err());
+    assert!(requires_windows(&snapshot, false).unwrap());
+    snapshot
+        .projection
+        .selected_subtitle
+        .as_mut()
+        .unwrap()
+        .codec = Some("unknown".into());
+    assert!(requires_windows(&snapshot, true).is_err());
+    assert!(requires_windows(&snapshot, false).is_err());
     snapshot
         .projection
         .selected_subtitle
         .as_mut()
         .unwrap()
         .subtitle_kind = crate::metadata::subtitle_kind::SIDECAR;
-    validate_live_subtitles(&snapshot).unwrap();
+    assert!(!requires_windows(&snapshot, false).unwrap());
     let selected = snapshot.projection.selected_subtitle.as_mut().unwrap();
     selected.subtitle_kind = crate::metadata::subtitle_kind::EMBEDDED;
     selected.codec = Some("pgs".into());
-    validate_live_subtitles(&snapshot).unwrap();
+    assert!(!requires_windows(&snapshot, false).unwrap());
     snapshot.projection.selected_subtitle = None;
     snapshot.projection.item.tracks.as_mut().unwrap().subtitle = None;
-    validate_live_subtitles(&snapshot).unwrap();
+    assert!(!requires_windows(&snapshot, false).unwrap());
+}
+
+async fn embedded_fixture() -> (DbPool, Channel, ScheduledMedia, Resolution) {
+    let (pool, locker, channel, start) = fixture().await;
+    sqlx::query(
+        r#"INSERT INTO "AddonInstallation" (
+            "AddonId", "Version", "Enabled", "PackageSha256", "ContentSha256",
+            "ManifestJson", "InstallPath", "InstalledAt", "UpdatedAt"
+        ) VALUES ('org.example.once', '1.0.0', 1, 'package', 'content', '{}',
+            'addons/once', '2026-09-07T00:00:00Z', '2026-09-07T00:00:00Z')"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let media = snapshot(
+        &pool,
+        &locker,
+        channel.id,
+        1,
+        start,
+        start + ersatzrs_time::Duration::seconds(60),
+        Some(2),
+    )
+    .await
+    .unwrap()
+    .media;
+    let resolution = Resolution {
+        width: 320,
+        height: 180,
+        ..Default::default()
+    };
+    (pool, channel, media, resolution)
+}
+
+#[tokio::test]
+async fn changing_live_ownership_cannot_reuse_a_direct_descriptor_for_a_producer() {
+    let (pool, channel, mut media, resolution) = embedded_fixture().await;
+    media.item.pinned_stream_selection = Some(ersatzrs_domain::PinnedStreamSelection {
+        media_version_id: 100,
+        video_stream_index: 0,
+        audio_stream_index: Some(2),
+        subtitle_stream_index: Some(4),
+    });
+    sqlx::query(r#"UPDATE "RemoteStream" SET "Liveness"=2,"IsLive"=1 WHERE "Id"=10"#)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let original = project_publishable(
+        &pool,
+        &channel,
+        &media,
+        &resolution,
+        selection::AudioDirective::Published(Some(2)),
+    )
+    .await
+    .unwrap();
+    assert!(original.producer_remote.unwrap().direct_live);
+    let direct = load_binding(&pool, 10).await.unwrap();
+    // Simulate a change between choosing the transport and projecting the
+    // tracks. The same URL now belongs to the provider.
+    sqlx::query(r#"UPDATE "RemoteStream" SET "AddonId"='org.example.once' WHERE "Id"=10"#)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let stale = project_bound(
+        &pool,
+        &channel,
+        &media,
+        &resolution,
+        selection::AudioDirective::Published(Some(2)),
+        Origin::Persisted,
+        &direct,
+    )
+    .await
+    .unwrap();
+    let current = project_publishable(
+        &pool,
+        &channel,
+        &media,
+        &resolution,
+        selection::AudioDirective::Published(Some(2)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(stale.identity.descriptor, original.identity.descriptor);
+    assert_ne!(stale.identity.descriptor, current.identity.descriptor);
+    assert!(!current.producer_remote.unwrap().direct_live);
+}
+
+// Exercise publication from a real pinned selection, including the legacy
+// item/index extraction flag. An unavailable text track must not become Off.
+#[tokio::test]
+async fn remote_embedded_text_publication_preserves_the_explicit_selection_contract() {
+    use ersatzrs_domain::{NextEngineTextSubtitleMode, PinnedStreamSelection};
+
+    let (pool, mut channel, mut media, resolution) = embedded_fixture().await;
+    for (url, live, addon) in [
+        ("https://example.test/live", true, None),
+        ("rtsp://example.test/live", false, None),
+        ("https://example.test/once", false, Some("org.example.once")),
+    ] {
+        sqlx::query(r#"UPDATE "RemoteStream" SET "Url"=?, "Liveness"=?, "IsLive"=?, "AddonId"=? WHERE "Id"=10"#)
+            .bind(url).bind(if live {2} else {1}).bind(live).bind(addon)
+            .execute(&pool).await.unwrap();
+        for mode in [
+            NextEngineTextSubtitleMode::Burn,
+            NextEngineTextSubtitleMode::Convert,
+        ] {
+            channel.next_engine_text_subtitle_mode = mode;
+            for (index, extracted) in [
+                (None, false),
+                (Some(3), false),
+                (Some(4), false),
+                (Some(4), true),
+            ] {
+                sqlx::query(r#"UPDATE "Subtitle" SET "IsExtracted"=?, "Path"=? WHERE "Id"=1"#)
+                    .bind(extracted)
+                    .bind(extracted.then_some("synthetic/english.srt"))
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+                media.item.pinned_stream_selection = Some(PinnedStreamSelection {
+                    media_version_id: 100,
+                    video_stream_index: 0,
+                    audio_stream_index: Some(2),
+                    subtitle_stream_index: index,
+                });
+                let result = project_publishable(
+                    &pool,
+                    &channel,
+                    &media,
+                    &resolution,
+                    selection::AudioDirective::Published(Some(2)),
+                )
+                .await;
+                let snapshot = result.unwrap();
+                assert_eq!(
+                    snapshot
+                        .producer_remote
+                        .as_ref()
+                        .map(|context| context.direct_live),
+                    if addon.is_some() {
+                        Some(false)
+                    } else {
+                        (index == Some(4)).then_some(true)
+                    }
+                );
+                assert_eq!(
+                    super::super::remote_text::selected(&snapshot.projection),
+                    index == Some(4),
+                    "selected text must follow the single-open path for {mode:?}"
+                );
+                assert_eq!(
+                    snapshot
+                        .projection
+                        .item
+                        .tracks
+                        .unwrap()
+                        .subtitle
+                        .and_then(|t| t.stream_index),
+                    index.map(|i| u32::try_from(i).unwrap())
+                );
+            }
+        }
+    }
 }

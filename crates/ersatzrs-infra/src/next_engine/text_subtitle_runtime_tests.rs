@@ -684,6 +684,11 @@ mod remote_subtitle_runtime_helpers;
 #[path = "direct_remote_runtime_tests.rs"]
 mod direct_remote_runtime;
 
+// The installed one-shot producer uses a POSIX shell.
+#[cfg(unix)]
+#[path = "remote_embedded_text_runtime_tests.rs"]
+mod remote_embedded_text_runtime_tests;
+
 async fn configure_competing_text_tracks(
     pool: &crate::db::DbPool,
     embedded: bool,

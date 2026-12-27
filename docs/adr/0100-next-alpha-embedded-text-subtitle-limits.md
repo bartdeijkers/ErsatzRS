@@ -12,11 +12,12 @@ unmodified upstream source because no official ARMv7 executable is published.
 
 ## Implementation
 
-Partial — the refusal contract is implemented: unavailable selections are
-refused during Next source projection or producer preparation. Row 39 owns
-explicit failure evidence, supported subtitle paths, routed lifecycle proof and
-Next/native smoke acceptance. The underlying embedded text capabilities remain
-open parity debt; full window and supported-platform acceptance are separate.
+Implemented (Next projection and remote text adapter, 2026-12-26)
+
+The original explicit refusals remain the policy for unsupported selections.
+[ADR 0154](0154-next-single-open-remote-text-windows.md) amends the two
+temporary limits below for supported live and ordinary producer inputs.
+The packaging decisions are unchanged.
 
 ## Context
 
