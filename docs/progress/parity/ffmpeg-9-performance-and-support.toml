@@ -29,41 +29,10 @@ children cannot mutate a replacement generation. NVIDIA capabilities are
 probed only for the explicitly selected device zero. Operation probing now also
 covers the exact Dolby Vision Profile 5 SDR/H.264 and HDR10/HEVC graphs.
 
-Remaining hardware debt covers VideoToolbox, RKMPP and V4L2M2M graph probes
-and native Linux NVIDIA interop. The 2026-12-27 decision in ADR 0064 excludes
-Intel QSV and AMD VAAPI/AMF hardware qualification. No device support changed.
-Vulkan already exists as an internal NVENC HDR processing bridge; it is not a
-persisted hardware-acceleration kind. First-class Vulkan H.264/HEVC encoding is
-deferred until the existing graph is proven, multi-vendor benchmarks exist, and
-a later ADR accepts the schema/UI/release-matrix consequences. Work sequencing
-and acceptance live in milestones `p8b-01` through `p8c-04`; the deferred
-`p8c-04` decision and the remaining hardware-blocked proof are owned by
-`plans/phase-8-hardware-residue.md`.
-'''
-
-[[debt]]
-id          = 'hardware-graph-probes-cover-only-the-nvidia-graphs'
-adr         = '0014'
-description = 'Add operation-scoped functional probes for VideoToolbox, RKMPP and V4L2M2M. Advertised capabilities alone can select a graph that fails at runtime.'
-discovered  = '2026-08-07'
-resolved    = false
-evidence    = '''
-`HardwareGraphOperation` in `crates/ersatzrs-ffmpeg/src/graph_probe.rs` covers
-NVIDIA CUDA scale, Vulkan/libplacebo HDR and both Profile 5 output graphs.
-For each remaining backend prove success on a working device and denial on
-an advertised but unusable graph, including retry behavior (ADR 0014).
-Respect the macOS deferral. See ADR 0064 for the 2026-12-27 exclusions.
-'''
-
-[[debt]]
-id          = 'ucu09-runtime-tail-patch-inventory'
-description = 'Verify NVIDIA Vulkan export and hardware interoperability on native Linux.'
-discovered  = '2026-09-28'
-resolved    = false
-evidence    = '''
-UCU-09 rows 155, 177 and 181 record the patch inventory, corrected Linux
-export path, verified packages and available software and NVIDIA tests.
-The remaining gate requires a native Linux NVIDIA driver and decoded output
-using the patched runtime. Windows and WSL cannot establish that result.
-The 2026-12-27 decision in ADR 0064 removes the Intel and AMD device gates.
+The 2026-12-27 archive retains the unverified VideoToolbox, RKMPP and
+V4L2M2M graph probes and native Linux NVIDIA interop. ADR 0064 excludes
+Intel QSV and AMD VAAPI/AMF device qualification.
+Vulkan remains an internal NVENC HDR processing bridge. First-class Vulkan
+encoding remains deferred under p8c-04. See plans/phase-8-hardware-residue.md
+for the original evidence requirements.
 '''

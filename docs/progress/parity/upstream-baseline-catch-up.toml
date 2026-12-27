@@ -1,7 +1,7 @@
 feature    = 'Upstream ErsatzTV baseline catch-up'
 etv_source = '$ERSATZTV_SRC at the accepted pin in docs/automation/parity-baseline.md'
 rs_target  = 'plans/upstream-catch-up.md; docs/automation/parity-baseline.md'
-status     = 'In progress'
+status     = 'Ported'
 adr        = ['0005', '0008', '0063', '0095', '0096', '0097', '0098', '0099', '0100', '0101', '0102', '0103', '0104', '0105', '0106', '0116', '0117', '0125', '0128', '0129', '0130', '0131', '0135', '0136', '0137', '0154']
 summary    = """
 Next encoder Health and FFV1 canvas verification are complete on Linux x64 (reliability-parity-01).
@@ -15,15 +15,13 @@ private callback ownership survive. Milestone ucu-15 owns source identities, int
 PR125/10ffff4e delivery, original negatives and scoped evidence reuse.
 Milestone ucu-15 also owns retained evidence paths.
 
-The feature remains In progress for retained debt and upstream patch-retirement
-obligations. Completed UCU-16 does not close them. Row271's Windows advisory
-was closed as not applicable by maintainer decision on 2026-11-21. Native ARM, macOS and
-approved unavailable hardware remain unverified; QEMU is emulation. Temporary
-Next/FFmpeg corrections retain their regression-led upstream removal conditions.
-The published runtime pair is FFmpeg2.0.10/Next0.2.5. Application release,
-Docker publication and operator installation remain separate; this closure
-publishes none of them. Earlier UCU windows and independent DCI are unchanged.
-Baseline: docs/automation/parity-baseline.md.
+Ported within the accepted pin in docs/automation/parity-baseline.md.
+On 2026-12-27 the maintainer archived the two Next patch retirement records
+and three platform and device records. The RTSP and image patches remain
+in scripts/release/next-patches/manifest.json. ADRs 0116 and 0117 still
+require independent unpatched regressions at each Next update. Native ARM
+and macOS remain unverified. QEMU covers emulation. Row271's Windows
+advisory was closed as inapplicable on 2026-11-21.
 
 UCU-11 accepts rows233–236: Convert-only optional HLS text, media-only TS
 wrappers, reviewed released Next022 and the six-second remux burst. All20
@@ -34,9 +32,7 @@ required local parity gates pass. The owning UCU-11 milestone retains exact play
 source-bound composed CI recovery; no fresh full release gate is claimed.
 Local build caches are removed; evidence remains under
 tmp/evidence/ucu11-v26.11.3/. Application
-release remains separate. Approved hardware/platform debt stays explicitly
-unverified; ARM/macOS application proof is maintainer-approved debt, never
-inferred from packages or another GPU. Linux/Windows proof is not waived.
+release remains separate. Archived platform limits still apply.
 
 UCU-10 owns APNG, nested filler, ZIP, search, YAML/dependency compatibility and
 local final-gate proof. All six published Next021 packages/staging and actual
@@ -63,48 +59,3 @@ Classic/Plex continuity and NVIDIA overlays. ARM/macOS application acceptance re
 unverified. UCU-12 retains Rockchip RKMPP/RGA and macOS VideoToolbox captions
 under the amended hardware scope in ADR 0128.
 """
-
-[[debt]]
-id = 'ucu-next-rtsp-patch-retirement'
-description = 'At every Next update, verify the unpatched candidate against live RTSP startup and EOF/handoff acceptance; remove the temporary buffer patch and return to official artifacts when an equivalent upstream correction passes.'
-discovered = '2026-10-06'
-adr = '0116'
-evidence = 'Explicit maintainer condition attached to patch approval. Unpatched0362692 still fails the unchanged RTSP source-clock/startup regression; both source/patch manifests retain patch0001 with its exact hash and reject unreviewed revisions. Retain regression tests after retirement. ADRs 0116/0117 own the removal contract; UCU-09 owns executable identities and failure evidence. 2026-12-23 v0.2.12 review: upstream c020b7ee still emits an unbounded -shortest for live RTSP (now a LiveStream source), so patch 0001 is retained.'
-resolved = false
-
-[[debt]]
-id = 'ucu-next-image-patch-retirement'
-description = 'At every Next update, verify unpatched static/animated WebP and GIF seek, complete repetition and schedule-boundary handoff; independently remove patch0002 when equivalent upstream behavior passes, retaining the regressions.'
-discovered = '2026-10-07'
-adr = '0117'
-evidence = 'Unpatched0362692 fails the static-WebP regression while the published six-platform next-0362692-ersatzrs.1 snapshot passes required available Linux/Windows compatibility. The active source/patch manifest records the exact correction hash, reviewed upstream revision, failing regression and retirement condition. UCU-09 retains synthetic comparison evidence and executable hashes.'
-resolved = false
-
-[[debt]]
-id          = 'ucu-arm-macos-application-acceptance'
-description = 'Native application acceptance for Next playback, JavaScript audio selectors and deterministic chapter expressions remains unverified on Linux ARMv7, Linux ARM64, Intel macOS and Apple Silicon macOS.'
-discovered  = '2026-10-01'
-resolved    = false
-evidence    = 'The maintainer explicitly approved ARM/macOS acceptance debt on 2026-10-01 so UCU-09 may close after its remaining gates. This applies to ADRs 0095/0096/0098 and does not claim those targets passed, alter supported platforms, waive Linux x64 or Windows x64 application checks, or replace the separate approved GPU-validation debt. UCU-09 owns current platform evidence.'
-
-[[debt]]
-id          = 'ucu-12-hardware-acceptance'
-adr         = '0128'
-description = 'Native UCU-12 acceptance remains open for Rockchip RKMPP/RGA and macOS VideoToolbox captions.'
-discovered  = '2026-10-24'
-resolved    = false
-evidence    = '''
-ADR 0128 records the 2026-10-24 hardware exception as narrowed on
-2026-12-27. Require the exact candidate and driver, native decoded output,
-audio and caption evidence for the applicable paths. Cross-builds, emulation
-and another GPU cannot qualify them. macOS requires explicit resumption.
-Builds, software, checksums, provenance and no-device fallback remain required.
-'''
-
-[[debt]]
-id = 'ucu-12-macos-build-deferral'
-description = 'Complete native macOS FFmpeg and corrected Next candidate builds and package/software acceptance after the maintainer resumes them.'
-discovered = '2026-10-24'
-resolved = false
-adr = '0128'
-evidence = 'Maintainer amendment2026-10-25 explicitly permits closing UCU-12 without macOS completion. No Mac build/retry until explicit instruction. Native FFmpeg2.0.7 kits, software/application acceptance and distribution, plus corrected Next rs.6 builds/package/software acceptance remain unverified debt after milestone closure. Retain exact existing macOS rs.4 identities and checksums without claiming the caption-source-outpoint or selected-audio fixes. Four qualified non-Mac successors may be adopted independently; do not relabel older Mac packages or claim uniform six-platform source. Last ARM64 run40115372297 failed; prior components retain only their recorded scope. This approved debt does not remove supported targets or infer hardware qualification. Milestone ucu-12 owns the finite completion list.'

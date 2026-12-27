@@ -2,9 +2,10 @@
 
 ## Status
 
-The Windows NVIDIA fixture and Vulkan measurements are complete within the
-hardware scope recorded in `p8a-02` and `p8b-02`. Remaining work depends on
-other devices, representative client fixtures or a separate decision.
+On 2026-12-27 the maintainer archived the remaining Phase 8 parity records.
+This plan preserves the evidence requirements for any future work. The
+Windows NVIDIA fixture and Vulkan measurements retain their original scope.
+Dolby Vision passthrough remains disabled. No new hardware is qualified.
 
 Phase 8 itself is complete: all seven required milestones (`p8a-01`, `p8a-02`,
 `p8b-01`, `p8b-02`, `p8c-01`, `p8c-02`, `p8c-03`) shipped. The first follow-up
@@ -64,10 +65,10 @@ This is itself the *advertised-but-nonfunctional* failure class that ADR 0014's
 functional graph probe was built to catch, so it confirms the design — while
 leaving every non-NVIDIA graph unproven.
 
-## Remaining work in this plan
+## Archived limitations and deferred decision
 
-Query live state with `cargo xtask progress gaps`, and a single debt with
-`cargo xtask progress parity --feature <slug> --full`.
+See the [parity archive](../docs/progress/parity-debt-archive.toml) for each
+disposition. The following workstreams describe the original proof criteria.
 
 Feature slugs: **HDR** = `hdr-dolby-vision-metadata`, **PERF** =
 `ffmpeg-9-performance-and-support`.
