@@ -6,7 +6,9 @@ The maintainer removed Intel QSV and AMD VAAPI/AMF hardware qualification
 under [ADR 0064](../docs/adr/0064-hdr-and-dolby-vision-input-output-contract.md).
 Earlier device lists below reflect the original acceptance decisions.
 UCU-09 retains native Linux NVIDIA interop. UCU-12 retains Rockchip RKMPP/RGA
-and macOS VideoToolbox captions. Platform deferrals remain in force.
+and macOS VideoToolbox captions. The maintainer archived these limitations
+and the temporary patch records on 2026-12-27. Platform deferrals and
+patch retirement checks at each Next update remain in force.
 
 ## Accepted catch-up through row 296 (2026-11-18)
 

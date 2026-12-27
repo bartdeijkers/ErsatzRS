@@ -34,31 +34,8 @@ BT.709 SDR and BT.2020/PQ HDR10, including the static HDR10 records, without
 Dolby Vision metadata. The forced SDR failure denied only that operation.
 See p8a-02 and the archived dolby-vision-playback-is-not-fixture-proven entry.
 
-Remaining debt covers HDR10 on VideoToolbox, RKMPP and V4L2M2M and the Dolby
-Vision passthrough matrix. Intel QSV and AMD VAAPI/AMF remain unverified
-and outside native qualification under ADR 0064. Exact
-evidence and closure state live in the debt entries below; future work is
-sequenced by `plans/phase-8-hardware-residue.md`. None of these deferred gates
-is required for Phase 8 closeout or Phase 9 entry.
+The 2026-12-27 archive retains the HDR10 hardware limitations and the
+unproven Dolby Vision passthrough matrix. Profile 8.1 base-layer playback
+does not establish passthrough. ADR 0064 still applies. No additional
+hardware or client support is claimed.
 '''
-
-[[debt]]
-id          = 'hdr10-is-uncharacterized-on-non-nvidia-hardware'
-adr         = '0064'
-description = 'Characterize HDR10 output on VideoToolbox, RKMPP and V4L2M2M. Prove each graph with decoded frames or document why the device cannot signal HDR10.'
-discovered  = '2026-08-07'
-resolved    = false
-evidence    = '''
-`hdr10_output_support` in `crates/ersatzrs-ffmpeg/src/filter/hdr.rs` marks
-only `None` and `Nvenc` as `Proven`. Uncharacterized paths still use software
-HDR10 with a health warning. Preserve the macOS deferral and the hardware
-qualification boundary in ADR 0064.
-'''
-
-[[debt]]
-id          = 'dolby-vision-stream-copy-matrix-is-unproven'
-adr         = '0064'
-description = 'Dolby Vision passthrough has no proven source/codec/container/output/client matrix. The command boundary therefore rejects known or incomplete Dolby Vision copy visibly while leaving ordinary non-Dolby copy unchanged. Close only with decoded output and client evidence for an explicitly documented matrix.'
-discovered  = '2026-08-09'
-evidence    = 'The safety gap is closed: the public command boundary rejects known and positively detected incomplete Dolby Vision even for copy profiles, while ordinary non-Dolby copy is unchanged. The debt remains open because passthrough itself is still deliberately disabled; closure requires a genuine source/codec/container/output/client matrix and a follow-up ADR revision before copy can be advertised.'
-resolved    = false
