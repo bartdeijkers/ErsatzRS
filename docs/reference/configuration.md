@@ -357,6 +357,25 @@ report missing interpreter or schedule paths without printing the paths.
 
 IPTV and HDHomeRun streams are unauthenticated. For remote access, use a VPN or an authenticated reverse proxy. If either `JWT__IssuerSigningKey` or `JWT:IssuerSigningKey` is set, remove it and restart ErsatzRS to enable streaming.
 
+## Shared Plex servers
+
+By default, Plex discovery includes only servers owned by the signed-in
+account. To include all servers shared with that account, set the following
+environment variable on the ErsatzRS server and restart it.
+
+```text
+ERS_ALLOW_SHARED_PLEX_SERVERS=true
+```
+
+The values `true` (case-insensitive) and `1` enable the option. All other
+values, including `false`, `0` and an unset variable, leave it off.
+
+Sign in under [Plex media sources](media-source-support.md#shared-plex-servers)
+or wait for the next successful account refresh. Turning the option off
+marks previously discovered shares as missing at that refresh. Their
+libraries remain stored. Scans and connectivity checks for those servers
+pause. To revoke access, change the permissions in Plex.
+
 ## Provider add-on credentials
 
 ErsatzRS has no process-wide Trakt configuration. Provider credentials are

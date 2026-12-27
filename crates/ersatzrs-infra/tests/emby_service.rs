@@ -6,13 +6,135 @@ mod test_manifest;
 
 use ersatzrs_core::repositories::{EmbyConnectionConfig, EmbyService as _};
 use ersatzrs_infra::emby::{
-    sync_emby_collection_library, sync_emby_movie_library, sync_emby_show_by_id,
-    sync_emby_show_library, EmbyService,
+    fetch_server_information, sync_emby_collection_library, sync_emby_movie_library,
+    sync_emby_show_by_id, sync_emby_show_library, EmbyService,
 };
 use httpmock::prelude::*;
 use httpmock::Mock;
 use serde_json::json;
 use sqlx::{Row, SqlitePool};
+
+#[tokio::test]
+async fn emby_discovery_authenticates_both_requests_under_the_configured_base_path() {
+    let server = MockServer::start_async().await;
+    let system = server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path("/emby/System/Info")
+                .header("X-Emby-Token", "fixture");
+            then.status(200).json_body(json!({
+                "ServerName": "Fixture", "OperatingSystem": "Linux"
+            }));
+        })
+        .await;
+    let folders = server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path("/emby/Library/VirtualFolders")
+                .header("X-Emby-Token", "fixture");
+            then.status(200).json_body(json!([
+                {
+                    "Name": "Movies", "CollectionType": "movies", "ItemId": "1",
+                    "LibraryOptions": { "PathInfos": [
+                        { "Path": "/fixture/movies", "NetworkPath": "/shared/movies" }
+                    ]}
+                },
+                { "name": "Shows", "collectionType": "tvshows", "itemId": "2" },
+                { "Name": "Music", "CollectionType": "music", "ItemId": "3" }
+            ]));
+        })
+        .await;
+    let config = EmbyConnectionConfig {
+        address: format!("{}/emby/", server.base_url()),
+        api_key: "fixture".to_owned(),
+    };
+    let info = fetch_server_information(&config.address, &config.api_key)
+        .await
+        .unwrap();
+    assert_eq!(info.server_name, "Fixture");
+    assert_eq!(info.operating_system.as_deref(), Some("Linux"));
+    let libraries = EmbyService::new().list_libraries(&config).await.unwrap();
+    assert_eq!(libraries.len(), 2);
+    assert_eq!(libraries[0].item_id, "1");
+    assert_eq!(libraries[0].path_infos[0].network_path, "/shared/movies");
+    assert_eq!(libraries[1].item_id, "2");
+    system.assert_async().await;
+    folders.assert_async().await;
+}
+
+#[tokio::test]
+async fn emby_discovery_rejects_denied_redirected_and_partial_responses() {
+    let destination = MockServer::start_async().await;
+    let redirected = destination
+        .mock_async(|when, then| {
+            when.method(GET);
+            then.status(200);
+        })
+        .await;
+    for status in [401, 403, 302, 206] {
+        let server = MockServer::start_async().await;
+        let config = EmbyConnectionConfig {
+            address: server.base_url(),
+            api_key: "fixture".to_owned(),
+        };
+        let denied = server
+            .mock_async(|when, then| {
+                when.method(GET).header("X-Emby-Token", "fixture");
+                then.status(status)
+                    .header("Location", destination.base_url())
+                    .body("fixture");
+            })
+            .await;
+        let system_error = fetch_server_information(&config.address, &config.api_key)
+            .await
+            .unwrap_err();
+        let library_error = EmbyService::new()
+            .list_libraries(&config)
+            .await
+            .unwrap_err();
+        for message in [system_error, library_error.to_string()] {
+            assert!(message.contains(&status.to_string()));
+            assert!(!message.contains("fixture"));
+            assert!(!message.contains(&config.address));
+        }
+        denied.assert_calls_async(2).await;
+    }
+    redirected.assert_calls_async(0).await;
+}
+
+#[tokio::test]
+async fn emby_discovery_rejects_incomplete_identity_and_malformed_library_inventories() {
+    for invalid in [
+        json!({}),
+        json!({"Name": "Shows", "CollectionType": "tvshows", "ItemId": " "}),
+        json!({"Name": "Shows", "CollectionType": "tvshows", "ItemId": "1"}),
+    ] {
+        let server = MockServer::start_async().await;
+        let config = EmbyConnectionConfig {
+            address: server.base_url(),
+            api_key: "fixture".to_owned(),
+        };
+        server
+            .mock_async(|when, then| {
+                when.method(GET).path("/System/Info");
+                then.status(200).json_body(json!({"ServerName": " "}));
+            })
+            .await;
+        server
+            .mock_async(|when, then| {
+                when.method(GET).path("/Library/VirtualFolders");
+                then.status(200).json_body(json!([
+                    {"Name": "Movies", "CollectionType": "movies", "ItemId": "1"},
+                    invalid
+                ]));
+            })
+            .await;
+        assert!(fetch_server_information(&config.address, &config.api_key)
+            .await
+            .is_err());
+        assert!(EmbyService::new().list_libraries(&config).await.is_err());
+    }
+}
 
 #[tokio::test]
 async fn emby_episode_page_rejects_other_seasons_but_accepts_missing_season_id() {

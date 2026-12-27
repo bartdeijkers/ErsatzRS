@@ -158,7 +158,7 @@ pub use media_source::{
     LibraryPreferenceAdmin, LocalLibraryAdmin, LocalLibraryAdminRow, LocalLibraryPathAdmin,
     ManagedAddonMediaSourceAdminRow, MediaSourceRepository, PathReplacementAdmin,
     PlexArtworkConnectionAdmin, ProviderMediaSourceDeclaration, RemoteConnectionAdmin,
-    RemoteMediaSourceKind, RemoteSourceAdminRow,
+    RemoteMediaSourceKind, RemoteServerInfo, RemoteSourceAdminRow,
 };
 pub use metadata::MetadataRepository;
 pub use playout::{

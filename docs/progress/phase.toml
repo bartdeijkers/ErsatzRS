@@ -2,7 +2,7 @@
 # fine-grained execution state lives in milestones.toml.
 
 current_phase = 'Phase 11 — Channel Packages'
-current_focus = 'Post-Phase 11 — HDHomeRun and M3U client stream selection (ADR 0156).'
+current_focus = 'Post-Phase 11 — shared Plex discovery and Emby/Jellyfin connection validation (ADR 0157).'
 
 summary = '''
 2026-12-20 — P11I complete. Stable v1.6.0 was published as GitHub Latest
@@ -172,6 +172,13 @@ backup, rollback, quarantine and expanded administration, not defers them.
 '''
 
 next_steps = '''
+Shared Plex discovery (ADR 0157) has focused Linux x64 coverage for opt-in,
+per-server credentials, library refresh, endpoint rotation, paused scans
+and connectivity polls, and restoration after opt-out. Emby and Jellyfin
+checks cover server identity, library discovery, failed saves, key rotation
+and switching between sources. The tests used mock servers and SQLite.
+Live account access was not exercised.
+
 HDHomeRun and M3U client stream selection (ADR 0156) passed Linux x64
 smoke and the TSDuck playback gate with native (139 checks) and Next
 0.2.12 copy (132 checks). Both used the advertised URLs for an HLS

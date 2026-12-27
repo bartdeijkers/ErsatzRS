@@ -1,9 +1,20 @@
 feature    = 'Media source configuration'
-etv_source = '`ErsatzTV/Pages/MediaSources*.razor`'
-rs_target  = '`crates/ersatzrs-web/src/admin/pages/media_sources/`'
+etv_source = '`ErsatzTV/Pages/MediaSources*.razor`, `ErsatzTV.Core/SystemEnvironment.cs`, `ErsatzTV.Infrastructure/Plex/PlexTvApiClient.cs`, `ErsatzTV.Application/Plex/Commands/SynchronizePlexMediaSourcesHandler.cs`, `ErsatzTV.Application/Emby/Commands/SaveEmbySecretsHandler.cs`, `ErsatzTV.Application/Jellyfin/Commands/SaveJellyfinSecretsHandler.cs`'
+rs_target  = '`crates/ersatzrs-web/src/admin/pages/media_sources/`, `crates/ersatzrs-infra/src/plex.rs`, `crates/ersatzrs-infra/src/startup_config.rs`, `crates/ersatzrs-web/src/host/media_sources.rs`, `crates/ersatzrs-infra/src/repositories/media_source.rs`'
 status     = 'Ported'
-adr        = []
+adr        = ['0157']
 summary    = '''
+Plex PIN completion and periodic discovery include shared servers when
+ERS_ALLOW_SHARED_PLEX_SERVERS is enabled. Shared servers prefer direct
+remote connections. Refresh selects at most one active endpoint per server.
+Missing shares retain their libraries, pause scans and appear in provider
+health until rediscovery. See ADR 0157 for opt-in semantics.
+
+Emby and Jellyfin verify the server and its virtual folders before
+saving the connection, credential and library inventory in one transaction.
+The connection editor uses server-specific credentials when available.
+Only a single source can use the legacy global fallback.
+
 UCU-09 row167 completes native path validation, transactional overlap checks, localized correction forms and identity-preserving admin saves. Eleven production checks, two native Windows probes and eight Chromium/Firefox JS/no-JS cases pass; the milestone owns evidence.
 
 Ported: list/editor/libraries/paths pages for Local/Jellyfin/Emby/Plex; Local library create/update now requires native absolute filesystem paths, keeps percent characters literal and rejects `file://` input; invalid or conflicting paths show localized errors without losing the draft or saved media; Plex OAuth PIN island; shared `PathsEditor` sub-component.

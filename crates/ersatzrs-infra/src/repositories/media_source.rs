@@ -3,8 +3,8 @@ use async_trait::async_trait;
 use ersatzrs_core::repositories::{
     LibraryPreferenceAdmin, LocalLibraryAdmin, LocalLibraryAdminRow, LocalLibraryPathAdmin,
     ManagedAddonMediaSourceAdminRow, MediaSourceRepository, PathReplacementAdmin,
-    PlexArtworkConnectionAdmin, RemoteConnectionAdmin, RemoteMediaSourceKind, RemoteSourceAdminRow,
-    RepositoryError, Result,
+    PlexArtworkConnectionAdmin, RemoteConnectionAdmin, RemoteMediaSourceKind, RemoteServerInfo,
+    RemoteSourceAdminRow, RepositoryError, Result,
 };
 use ersatzrs_domain::{
     EmbyConnection, EmbyMediaSource, EmbyPathReplacement, EntityId, JellyfinConnection,
@@ -701,164 +701,194 @@ impl MediaSourceRepository for SqliteMediaSourceRepository {
     async fn get_remote_connection_admin(
         &self,
         kind: RemoteMediaSourceKind,
-    ) -> Result<Option<RemoteConnectionAdmin>> {
-        let sql = match kind {
-            RemoteMediaSourceKind::Jellyfin => {
-                r#"SELECT source."Id",
+    ) -> Result<Option<(RemoteConnectionAdmin, String)>> {
+        // Read the address and credential from the same snapshot. Match the
+        // scanner's precedence, including the single-server legacy fallback.
+        let (provider, sql) = match kind {
+            RemoteMediaSourceKind::Jellyfin => (
+                "jellyfin",
+                r#"SELECT source."Id", COUNT(*) OVER (),
                           COALESCE((SELECT "Address" FROM "JellyfinConnection"
                             WHERE "JellyfinMediaSourceId" = source."Id"
-                            ORDER BY "Id" LIMIT 1), '') AS "Address"
-                   FROM "JellyfinMediaSource" source ORDER BY source."Id" LIMIT 1"#
-            }
-            RemoteMediaSourceKind::Emby => {
-                r#"SELECT source."Id",
+                            ORDER BY "Id" LIMIT 1), '')
+                   FROM "JellyfinMediaSource" source ORDER BY source."Id" LIMIT 1"#,
+            ),
+            RemoteMediaSourceKind::Emby => (
+                "emby",
+                r#"SELECT source."Id", COUNT(*) OVER (),
                           COALESCE((SELECT "Address" FROM "EmbyConnection"
                             WHERE "EmbyMediaSourceId" = source."Id"
-                            ORDER BY "Id" LIMIT 1), '') AS "Address"
-                   FROM "EmbyMediaSource" source ORDER BY source."Id" LIMIT 1"#
-            }
-            RemoteMediaSourceKind::Plex => {
-                r#"SELECT source."Id",
-                          COALESCE((SELECT "Uri" FROM "PlexConnection"
-                            WHERE "PlexMediaSourceId" = source."Id" AND "IsActive" = 1
-                            ORDER BY "Id" LIMIT 1), '') AS "Address"
-                   FROM "PlexMediaSource" source ORDER BY source."Id" LIMIT 1"#
-            }
+                            ORDER BY "Id" LIMIT 1), '')
+                   FROM "EmbyMediaSource" source ORDER BY source."Id" LIMIT 1"#,
+            ),
+            RemoteMediaSourceKind::Plex => return Ok(None),
         };
-        sqlx::query(sql)
-            .fetch_optional(&self.0)
+        // Read-only transaction to keep source and credential selection consistent.
+        let mut tx = self.0.begin().await.repository()?;
+        let source: Option<(i64, i64, String)> = sqlx::query_as(sql)
+            .fetch_optional(&mut *tx)
+            .await
+            .repository()?;
+        let Some((source_id, count, address)) = source else {
+            return Ok(None);
+        };
+        let mut keys = Vec::new();
+        if kind == RemoteMediaSourceKind::Jellyfin {
+            keys.push(format!("jellyfin.authorization_header.{address}"));
+        }
+        keys.push(format!("{provider}.api_key.{address}"));
+        if count == 1 && !address.is_empty() {
+            if kind == RemoteMediaSourceKind::Jellyfin {
+                keys.push("jellyfin.current_authorization_header".to_owned());
+            }
+            keys.push(format!("{provider}.current_server_api_key"));
+        }
+        let mut credential = String::new();
+        for key in keys {
+            if let Some(value) = sqlx::query_scalar(
+                r#"SELECT "Value" FROM "ConfigElement" WHERE "Key" = ? AND "Value" <> ''"#,
+            )
+            .bind(key)
+            .fetch_optional(&mut *tx)
             .await
             .repository()?
-            .map(|row| {
-                Ok(RemoteConnectionAdmin {
-                    source_id: row.try_get("Id").repository()?,
-                    address: row.try_get("Address").repository()?,
-                })
-            })
-            .transpose()
+            {
+                credential = value;
+                break;
+            }
+        }
+        tx.commit().await.repository()?;
+        Ok(Some((
+            RemoteConnectionAdmin { source_id, address },
+            credential,
+        )))
     }
 
     async fn save_remote_connection_admin(
         &self,
-        kind: RemoteMediaSourceKind,
         connection: &RemoteConnectionAdmin,
-        server_name: &str,
-        operating_system: &str,
+        server: &RemoteServerInfo,
+        api_key: &str,
     ) -> Result<EntityId> {
         let mut tx = crate::db::begin_write(&self.0).await.repository()?;
-        let id = if connection.source_id == 0 {
+        // The connection editor targets the first source. Reject stale forms before
+        // replacing the current credential or creating a duplicate source.
+        let (provider, source_query) = match server {
+            RemoteServerInfo::Jellyfin { .. } => (
+                "jellyfin",
+                r#"SELECT MIN("Id"), COUNT(*) FROM "JellyfinMediaSource""#,
+            ),
+            RemoteServerInfo::Emby { .. } => (
+                "emby",
+                r#"SELECT MIN("Id"), COUNT(*) FROM "EmbyMediaSource""#,
+            ),
+        };
+        let (current_id, count): (Option<i64>, i64) = sqlx::query_as(source_query)
+            .fetch_one(&mut *tx)
+            .await
+            .repository()?;
+        if current_id.unwrap_or_default() != connection.source_id {
+            return Err(RepositoryError::Conflict(
+                "The media source has changed".to_owned(),
+            ));
+        }
+        let id = if let Some(id) = current_id {
+            id
+        } else {
             let inserted = sqlx::query(r#"INSERT INTO "MediaSource" DEFAULT VALUES"#)
                 .execute(&mut *tx)
                 .await
                 .repository()?;
-            let id = crate::db::last_insert_id(inserted);
-            match kind {
-                RemoteMediaSourceKind::Jellyfin => {
-                    sqlx::query(
-                        r#"INSERT INTO "JellyfinMediaSource"
-                           ("Id", "ServerName", "OperatingSystem") VALUES (?, ?, ?)"#,
-                    )
-                    .bind(id)
-                    .bind(server_name)
-                    .bind(operating_system)
-                    .execute(&mut *tx)
-                    .await
-                    .repository()?;
-                    sqlx::query(
-                        r#"INSERT INTO "JellyfinConnection"
-                           ("Address", "JellyfinMediaSourceId") VALUES (?, ?)"#,
-                    )
-                    .bind(&connection.address)
-                    .bind(id)
-                    .execute(&mut *tx)
-                    .await
-                    .repository()?;
-                }
-                RemoteMediaSourceKind::Emby => {
-                    sqlx::query(
-                        r#"INSERT INTO "EmbyMediaSource" ("Id", "ServerName") VALUES (?, ?)"#,
-                    )
-                    .bind(id)
-                    .bind(server_name)
-                    .execute(&mut *tx)
-                    .await
-                    .repository()?;
-                    sqlx::query(
-                        r#"INSERT INTO "EmbyConnection"
-                           ("Address", "EmbyMediaSourceId") VALUES (?, ?)"#,
-                    )
-                    .bind(&connection.address)
-                    .bind(id)
-                    .execute(&mut *tx)
-                    .await
-                    .repository()?;
-                }
-                RemoteMediaSourceKind::Plex => {
-                    return Err(RepositoryError::Conflict(
-                        "Plex connections are discovered through PIN authentication".to_owned(),
-                    ));
-                }
-            }
-            id
-        } else {
-            match kind {
-                RemoteMediaSourceKind::Jellyfin => {
-                    sqlx::query(
-                        r#"UPDATE "JellyfinMediaSource"
-                           SET "ServerName" = ?, "OperatingSystem" = ? WHERE "Id" = ?"#,
-                    )
-                    .bind(server_name)
-                    .bind(operating_system)
-                    .bind(connection.source_id)
-                    .execute(&mut *tx)
-                    .await
-                    .repository()?;
-                    sqlx::query(
-                        r#"UPDATE "JellyfinConnection" SET "Address" = ?
-                           WHERE "JellyfinMediaSourceId" = ?
-                           AND "Id" = (SELECT MIN("Id") FROM "JellyfinConnection"
-                             WHERE "JellyfinMediaSourceId" = ?)"#,
-                    )
-                    .bind(&connection.address)
-                    .bind(connection.source_id)
-                    .bind(connection.source_id)
-                    .execute(&mut *tx)
-                    .await
-                    .repository()?;
-                }
-                RemoteMediaSourceKind::Emby => {
-                    sqlx::query(
-                        r#"UPDATE "EmbyConnection" SET "Address" = ?
-                           WHERE "EmbyMediaSourceId" = ?
-                           AND "Id" = (SELECT MIN("Id") FROM "EmbyConnection"
-                             WHERE "EmbyMediaSourceId" = ?)"#,
-                    )
-                    .bind(&connection.address)
-                    .bind(connection.source_id)
-                    .bind(connection.source_id)
-                    .execute(&mut *tx)
-                    .await
-                    .repository()?;
-                }
-                RemoteMediaSourceKind::Plex => {
-                    return Err(RepositoryError::Conflict(
-                        "Plex connections are discovered through PIN authentication".to_owned(),
-                    ));
-                }
-            }
-            connection.source_id
+            crate::db::last_insert_id(inserted)
         };
+        let (update, insert) = match server {
+            RemoteServerInfo::Jellyfin {
+                server_name,
+                operating_system,
+                libraries,
+            } => {
+                sqlx::query(
+                    r#"INSERT INTO "JellyfinMediaSource" ("Id", "ServerName", "OperatingSystem")
+                       VALUES (?, ?, ?) ON CONFLICT("Id") DO UPDATE SET
+                       "ServerName" = excluded."ServerName", "OperatingSystem" = excluded."OperatingSystem""#,
+                )
+                .bind(id)
+                .bind(server_name)
+                .bind(operating_system)
+                .execute(&mut *tx)
+                .await
+                .repository()?;
+                crate::jellyfin::sync_jellyfin_libraries_in_tx(&mut tx, id, libraries).await?;
+                (
+                    r#"UPDATE "JellyfinConnection" SET "Address" = ?
+                       WHERE "Id" = (SELECT MIN("Id") FROM "JellyfinConnection" WHERE "JellyfinMediaSourceId" = ?)"#,
+                    r#"INSERT INTO "JellyfinConnection" ("Address", "JellyfinMediaSourceId") VALUES (?, ?)"#,
+                )
+            }
+            RemoteServerInfo::Emby {
+                server_name,
+                operating_system,
+                libraries,
+            } => {
+                sqlx::query(
+                    r#"INSERT INTO "EmbyMediaSource" ("Id", "ServerName", "OperatingSystem")
+                       VALUES (?, ?, ?) ON CONFLICT("Id") DO UPDATE SET
+                       "ServerName" = excluded."ServerName", "OperatingSystem" = excluded."OperatingSystem""#,
+                )
+                .bind(id)
+                .bind(server_name)
+                .bind(operating_system)
+                .execute(&mut *tx)
+                .await
+                .repository()?;
+                crate::emby::sync_emby_libraries_in_tx(&mut tx, id, libraries).await?;
+                (
+                    r#"UPDATE "EmbyConnection" SET "Address" = ?
+                       WHERE "Id" = (SELECT MIN("Id") FROM "EmbyConnection" WHERE "EmbyMediaSourceId" = ?)"#,
+                    r#"INSERT INTO "EmbyConnection" ("Address", "EmbyMediaSourceId") VALUES (?, ?)"#,
+                )
+            }
+        };
+        let updated = sqlx::query(update)
+            .bind(&connection.address)
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .repository()?;
+        if updated.rows_affected() == 0 {
+            sqlx::query(insert)
+                .bind(&connection.address)
+                .bind(id)
+                .execute(&mut *tx)
+                .await
+                .repository()?;
+        }
+        save_remote_api_key(&mut tx, provider, &connection.address, api_key, count > 1).await?;
         tx.commit().await.repository()?;
         Ok(id)
     }
 
     async fn delete_remote_source_admin(&self, id: EntityId) -> Result<()> {
+        let mut tx = crate::db::begin_write(&self.0).await.repository()?;
+        // Never let a removed source's legacy credential fall back to another
+        // server when it becomes the last remaining connection.
+        sqlx::query(
+            r#"DELETE FROM "ConfigElement"
+               WHERE ("Key" IN ('jellyfin.current_server_api_key', 'jellyfin.current_authorization_header')
+                      AND ?1 = (SELECT MIN("Id") FROM "JellyfinMediaSource"))
+                  OR ("Key" = 'emby.current_server_api_key'
+                      AND ?1 = (SELECT MIN("Id") FROM "EmbyMediaSource"))"#,
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .repository()?;
         sqlx::query(r#"DELETE FROM "MediaSource" WHERE "Id" = ?"#)
             .bind(id)
-            .execute(&self.0)
+            .execute(&mut *tx)
             .await
             .repository()?;
-        Ok(())
+        tx.commit().await.repository()
     }
 
     async fn delete_missing_plex_source_admin(&self, id: EntityId) -> Result<()> {
@@ -1355,6 +1385,48 @@ async fn fetch_base_source(
         kind: expected_kind,
         last_scan: None,
     })
+}
+
+async fn save_remote_api_key(
+    tx: &mut sqlx::Transaction<'_, crate::db::Db>,
+    provider: &str,
+    address: &str,
+    api_key: &str,
+    multiple_sources: bool,
+) -> Result<()> {
+    // Scanners prefer scoped credentials and only allow global fallback for a
+    // single source. Keep an existing scoped override in sync on key rotation.
+    let scoped_key = format!("{provider}.api_key.{address}");
+    if provider == "jellyfin" {
+        sqlx::query(r#"DELETE FROM "ConfigElement" WHERE "Key" = ? OR ("Key" = 'jellyfin.current_authorization_header' AND ?)"#)
+            .bind(format!("jellyfin.authorization_header.{address}"))
+            .bind(!multiple_sources)
+            .execute(&mut **tx)
+            .await
+            .repository()?;
+    }
+    let upsert = r#"INSERT INTO "ConfigElement" ("Key", "Value") VALUES (?, ?)
+                    ON CONFLICT("Key") DO UPDATE SET "Value" = excluded."Value""#;
+    if !multiple_sources {
+        sqlx::query(upsert)
+            .bind(format!("{provider}.current_server_api_key"))
+            .bind(api_key)
+            .execute(&mut **tx)
+            .await
+            .repository()?;
+    }
+    let scoped = if multiple_sources {
+        upsert
+    } else {
+        r#"UPDATE "ConfigElement" SET "Value" = ?2 WHERE "Key" = ?1"#
+    };
+    sqlx::query(scoped)
+        .bind(scoped_key)
+        .bind(api_key)
+        .execute(&mut **tx)
+        .await
+        .repository()?;
+    Ok(())
 }
 
 #[cfg(test)]

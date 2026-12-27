@@ -106,10 +106,25 @@ pub struct RemoteSourceAdminRow {
     pub missing_since: Option<ersatzrs_time::DateTime<ersatzrs_time::Utc>>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RemoteConnectionAdmin {
     pub source_id: EntityId,
     pub address: String,
+}
+
+/// A validated server and its complete library inventory, fetched before saving.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RemoteServerInfo {
+    Jellyfin {
+        server_name: String,
+        operating_system: String,
+        libraries: Vec<super::JellyfinLibrarySummary>,
+    },
+    Emby {
+        server_name: String,
+        operating_system: String,
+        libraries: Vec<super::EmbyLibrarySummary>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -162,13 +177,12 @@ pub trait MediaSourceRepository: Send + Sync {
     async fn get_remote_connection_admin(
         &self,
         kind: RemoteMediaSourceKind,
-    ) -> Result<Option<RemoteConnectionAdmin>>;
+    ) -> Result<Option<(RemoteConnectionAdmin, String)>>;
     async fn save_remote_connection_admin(
         &self,
-        kind: RemoteMediaSourceKind,
         connection: &RemoteConnectionAdmin,
-        server_name: &str,
-        operating_system: &str,
+        server: &RemoteServerInfo,
+        api_key: &str,
     ) -> Result<EntityId>;
     async fn delete_remote_source_admin(&self, id: EntityId) -> Result<()>;
     async fn delete_missing_plex_source_admin(&self, id: EntityId) -> Result<()>;

@@ -1614,10 +1614,11 @@ async fn provider_endpoints(pool: &Pool<Db>) -> Result<Vec<ProviderEndpoint>> {
         pool,
         &mut endpoints,
         "plex",
-        r#"SELECT "PlexMediaSourceId" AS "MediaSourceId", "Uri" AS "Url"
-           FROM "PlexConnection"
-           WHERE "IsActive" = 1 AND "Uri" IS NOT NULL
-           ORDER BY "Id""#,
+        r#"SELECT c."PlexMediaSourceId" AS "MediaSourceId", c."Uri" AS "Url"
+           FROM "PlexConnection" c
+           JOIN "PlexMediaSource" s ON s."Id" = c."PlexMediaSourceId"
+           WHERE c."IsActive" = 1 AND c."Uri" IS NOT NULL AND s."MissingSince" IS NULL
+           ORDER BY c."Id""#,
     )
     .await?;
     append_endpoints(
@@ -1641,6 +1642,29 @@ async fn provider_endpoints(pool: &Pool<Db>) -> Result<Vec<ProviderEndpoint>> {
     )
     .await?;
     Ok(endpoints)
+}
+
+#[tokio::test]
+async fn provider_connectivity_skips_missing_plex_servers_until_they_return() {
+    use crate::plex::{PlexServerResource, PlexService};
+
+    let pool = crate::db::init("sqlite::memory:").await.unwrap();
+    let shared = PlexServerResource {
+        name: "Shared".into(),
+        client_identifier: "shared".into(),
+        server_auth_token: "synthetic-token".into(),
+        uris: vec!["https://shared.example.test".into()],
+    };
+    for present in [true, false, true] {
+        let inventory = if present {
+            std::slice::from_ref(&shared)
+        } else {
+            &[]
+        };
+        PlexService::upsert_sources(&pool, inventory).await.unwrap();
+        let endpoints = provider_endpoints(&pool).await.unwrap();
+        assert_eq!(endpoints.len(), usize::from(present));
+    }
 }
 
 async fn append_endpoints(

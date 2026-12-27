@@ -36,7 +36,7 @@ impl ProviderConnectivityHealthCheck {
             return Ok(None);
         }
         let message = if authorized {
-            format!("{missing} Plex server(s) are missing from the account. Their content is retained and scans are paused until they return. Review Plex media sources.")
+            format!("{missing} Plex server(s) are missing from discovery. Their content is retained and scans are paused until they return. Check Plex access and ERS_ALLOW_SHARED_PLEX_SERVERS for shared servers.")
         } else {
             "Plex account authorization is missing. Sign in again from Plex media sources; synchronized content is retained.".to_owned()
         };

@@ -21,6 +21,61 @@ async fn missing_since(pool: &SqlitePool) -> Option<String> {
 }
 
 #[tokio::test]
+async fn plex_refresh_keeps_one_active_advertised_connection_per_source() {
+    let pool = common::test_db().await;
+    let owned = server("owned", "Owned");
+    let mut shared = server("shared", "Shared");
+    let first = "https://first.example.test";
+    let second = "https://second.example.test";
+    let active = || {
+        sqlx::query_as::<_, (i64, String)>(
+            r#"SELECT "PlexMediaSourceId", "Uri" FROM "PlexConnection"
+               WHERE "IsActive" = 1 ORDER BY "PlexMediaSourceId""#,
+        )
+        .fetch_all(&pool)
+    };
+    for (uris, selected) in [
+        (vec![first, first, second], Some(first)),
+        (vec![second, first], Some(first)),
+        (vec![second, second], Some(second)),
+        (vec![], None),
+        (vec![first, second], Some(first)),
+    ] {
+        shared.uris = uris.into_iter().map(str::to_owned).collect();
+        let mut advertised = shared.uris.clone();
+        advertised.sort();
+        advertised.dedup();
+        for _ in 0..2 {
+            PlexService::upsert_sources(&pool, &[owned.clone(), shared.clone()])
+                .await
+                .unwrap();
+            let mut expected = vec![(1, owned.uris[0].clone())];
+            if let Some(uri) = selected {
+                expected.push((2, uri.to_owned()));
+            }
+            assert_eq!(active().await.unwrap(), expected);
+            let stored: Vec<String> = sqlx::query_scalar(
+                r#"SELECT "Uri" FROM "PlexConnection" WHERE "PlexMediaSourceId" = 2 ORDER BY "Uri""#,
+            ).fetch_all(&pool).await.unwrap();
+            assert_eq!(stored, advertised);
+        }
+    }
+
+    // Repair an old inventory that already has multiple active rows.
+    sqlx::query(r#"UPDATE "PlexConnection" SET "IsActive" = 1"#)
+        .execute(&pool)
+        .await
+        .unwrap();
+    PlexService::upsert_sources(&pool, &[owned.clone(), shared])
+        .await
+        .unwrap();
+    assert_eq!(
+        active().await.unwrap(),
+        [(1, owned.uris[0].clone()), (2, first.to_owned())]
+    );
+}
+
+#[tokio::test]
 async fn library_refresh_uses_current_server_credentials_and_rejects_missing_servers() {
     use httpmock::prelude::*;
     let endpoint = MockServer::start_async().await;

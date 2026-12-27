@@ -1,4 +1,7 @@
 mod common;
+#[path = "jellyfin_service/discovery.rs"]
+mod discovery;
+
 #[path = "jellyfin_service/stream_index_repair.rs"]
 mod stream_index_repair;
 
