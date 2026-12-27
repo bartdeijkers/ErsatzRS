@@ -7,7 +7,6 @@ use ersatzrs_addon_contract::{
     CAPABILITY_REMOTE_STREAM_LIST_V3, CAPABILITY_REMOTE_STREAM_LIST_V4,
 };
 use ersatzrs_time::{DateTime, Utc};
-use semver::Version;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -324,7 +323,7 @@ async fn load_addons(pool: &Pool<Db>) -> Result<BTreeMap<String, bool>> {
     .fetch_all(pool)
     .await
     .map_err(sqlx_error)?;
-    let host_version = Version::parse(env!("CARGO_PKG_VERSION")).ok();
+    let host_version = crate::addons::host_version().ok();
     Ok(rows
         .into_iter()
         .filter_map(|row| {

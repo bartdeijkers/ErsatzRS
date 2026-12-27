@@ -51,7 +51,7 @@ impl HealthCheck for RemoteStreamAddonReadinessHealthCheck {
 
     async fn check(&self) -> Result<HealthCheckResult> {
         let rows = remote_stream_rows(&self.pool).await?;
-        let host_version = Version::parse(env!("CARGO_PKG_VERSION")).ok();
+        let host_version = crate::addons::host_version().ok();
         let unavailable = rows
             .iter()
             .filter(|row| {

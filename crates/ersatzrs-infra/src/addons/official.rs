@@ -163,9 +163,17 @@ async fn activate(
     }
     let host = host_version()?;
     let rid = current_rid()?;
-    if snapshot.offers.iter().any(|(offer, _, _)| {
-        !offer.host_version.matches(&host) || offer.entrypoint_for(rid).is_none()
-    }) {
+    // A downloaded catalog can include offers for other host versions.
+    // The bundled snapshot must still support every package on first run.
+    let compatible = |(offer, _, _): &(super::AddonManifest, String, String)| {
+        offer.host_version.matches(&host) && offer.entrypoint_for(rid).is_some()
+    };
+    let usable = if downloaded {
+        snapshot.offers.iter().any(compatible)
+    } else {
+        snapshot.offers.iter().all(compatible)
+    };
+    if !usable {
         return Err(AddonError::Validation(
             "pinned repository has incompatible offers".into(),
         ));

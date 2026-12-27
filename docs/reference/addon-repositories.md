@@ -26,11 +26,16 @@ Turn automatic checks off to keep the current catalog. A manual check remains
 available while the source is enabled and observes the same retry deadline.
 Network failures leave the last complete catalog available offline.
 
-ErsatzRS validates the size, SHA-256, repository identity and compatible
-contents before making a new catalog visible. Catalog refresh only updates
-offers. To change an installed package, review its current offer and confirm
-the update. If the offer changes during review, open it again to see the
-current permissions.
+The version bundled with ErsatzRS provides an offline starting point.
+To update an installed add-on independently of the server, choose **Check for
+updates** in **Sources**, then open the package under **Updates**, review its
+permissions and confirm the update. If the offer changes, open it again.
+
+ErsatzRS verifies the size, SHA-256, identity and contents of a downloaded
+catalog. At least one package must support the current host and platform.
+A package that requires a newer server can appear as incompatible while
+other updates remain available. Installation checks each selected package
+again. Refreshing the catalog alone leaves installed packages unchanged.
 
 ## Repository layout
 
