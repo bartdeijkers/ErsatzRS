@@ -881,10 +881,40 @@ output is not advertised.
 Real Profile 8.1 and Profile 7 gates cover SDR/HDR10 output, seek, scaling,
 overlay, burned subtitle, MPEG-TS, HLS, stable signalling, and absent DOVI
 records. Profile 5 has equivalent graph characterization plus automated probe,
-command, health, HLS/IPTV refusal, and learned-denial regressions. Its final
-complete production HLS/MPEG-TS run on matching NVIDIA/Vulkan hardware remains
-visible debt in `hdr-dolby-vision-metadata.toml`; the milestone itself remains
-complete because unsupported or unproven operations fail closed.
+command, health, HLS/IPTV refusal, and learned-denial regressions.
+
+2026-12-27 Profile 5 production proof. Native Windows x64 on RTX 3080 Ti
+621.40 with managed FFmpeg 2.1.1 n9.1-20261223. Used the public Dolby colour
+pattern (SHA-256 c769fb66838b74eb5d7035143121bf25b7baaa9299008881c5e7f45737884f9d).
+All 240 progressive 1080p24 frames had RPU and Dolby Vision metadata. Repeated
+the video without re-encoding and added silent AAC for a three-minute local
+programme. The real scanner persisted HEVC Main 10, yuv420p10le, Profile 5,
+compatibility 0, BL and RPU present, EL absent. At 3b4f84a8f the web host
+rejected both direct MPEG-TS and HLS because playback lost the codec profile.
+
+The corrected host re-probed revision 2 as revision 3 and proved both
+CUDA/Vulkan/libplacebo/NVENC operations. On the SDR candidate (server
+SHA-256 prefix 1a04a039171d), direct legacy TS and segmenter HLS decoded
+529 and 780 limited BT.709 H.264 frames. On the subsequent HDR10-only
+graph correction (aeca9dd4fb53), the same routes decoded 1489 and 3096
+limited BT.2020/PQ HEVC Main 10 frames with mastering data and MaxCLL/FALL
+1000/400 throughout. An earlier shared audio/video graph lost both records.
+All outputs were 1280x720, with no DOVI records or stale HDR on SDR.
+
+Compared decoded frames 48, 144 and 225 on each path to software HEVC
+decode followed by RPU-aware Vulkan RGB readback and independent matrix
+math. Worst mean absolute error per plane on flat 8x8 patches was below
+0.35 SDR and 0.10 HDR in 8-bit units. TSDuck passed all 94 transport and
+delivery checks (20 seconds per SDR route, 60 seconds HDR TS, 120 seconds
+HDR HLS). Short HDR HLS captures flagged one rolling interval below half
+the burst-inflated mean. The extended capture delivered 129.032 seconds,
+90 rolling samples above threshold and 31 consecutive segment observations
+with at most 5.11 seconds between publications. No thresholds changed.
+
+After positive probes a test executable forced a libplacebo failure on
+the actual SDR programme. Two requests opened it once, persisted the SDR
+denial and retained HDR10 proof. No guessed-colour respawn. Scope is this
+Windows device and runtime only. Passthrough and portability remain unproven.
 '''
 
 [[milestone]]
@@ -978,6 +1008,35 @@ numbers say nothing about a GPU; native `tonemap_vaapi` needs a VAAPI device;
 and the AMF path needs AMD hardware and `libamfrt64.so.1`. ADR 0064 adopts only
 measured wins, so the current graphs stand unchanged and the blocked
 comparisons are tracked as `hardware-hdr-candidates-need-real-gpu-measurement`.
+
+2026-12-27 native Windows x64, RTX 3080 Ti driver 621.40, managed FFmpeg
+2.1.1 n9.1-20261223. `scripts/bench/nvenc-hdr.py` (ce5d8e61 SHA-256 prefix)
+measured both Vulkan candidates with Hable, a half-alpha CUDA overlay and
+H.264 NVENC p4 at 8 Mb/s. Four rotated rounds per ten-second testsrc2 HDR10
+fixture, 704 timestamped GPU samples. All 32 outputs decoded to 300 limited
+BT.709 yuv420p frames each, without HDR or Dolby Vision side data.
+
+Medians below use elapsed seconds, frames/s, seconds to first TS write,
+FFmpeg CPU seconds, device-wide GPU utilization (%) and decoded SSIM
+relative to the corresponding encoded CUDA scale + peak baseline.
+
+Input -> output   Scale    Peak    Wall     FPS   First     CPU    GPU     SSIM
+1080p -> 720p     CUDA     on     3.285   91.34   1.711    4.77   28.6   1.0000
+                  fused    on     3.154   95.15   1.722    4.96   25.1   0.9893
+                  CUDA     off    3.294   91.09   1.763    4.77   26.0   0.9944
+                  fused    off    3.048   98.44   1.689    4.77   26.0   0.9853
+2160p -> 1080p    CUDA     on     6.152   48.77   1.989   15.20   35.5   1.0000
+                  fused    on     5.116   58.64   1.806   13.91   32.4   0.9860
+                  CUDA     off    6.067   49.45   1.898   15.12   37.4   0.9929
+                  fused    off    5.067   59.27   1.857   14.23   32.5   0.9829
+
+Fusion reduces estimated 30 fps YUV420 payload per readback/upload leg
+from 93.3 to 41.5 MB/s and 373.2 to 93.3 MB/s respectively, excluding
+padding and overhead. With peak detection on, elapsed time fell 4.0% and
+16.8%. Keep current defaults. CPU was shared with builds, the 720p CPU
+and first-write results did not improve, and synthetic SSIM cannot establish
+grade fidelity or consistency across programmes. Native VAAPI vs OpenCL and
+AMD AMF conversion remain unmeasured.
 '''
 
 [[milestone]]

@@ -172,6 +172,11 @@ backup, rollback, quarantine and expanded administration, not defers them.
 '''
 
 next_steps = '''
+Profile 5 HLS and direct MPEG-TS proof is complete on Windows/NVIDIA
+(p8a-02). The Vulkan comparisons are measured (p8b-02). Native VAAPI and
+AMD AMF measurements, non-NVIDIA proof and Dolby Vision passthrough still
+need their respective devices and fixtures. Retain the platform deferrals.
+
 No open 1.6.0 qualification or publication steps remain.
 Use ADR 0154 for live and one-shot embedded text. Preserve ADR 0100 refusals
 when the selected source cannot supply a valid timed window.

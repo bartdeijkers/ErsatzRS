@@ -197,11 +197,13 @@ fused libplacebo, peak_detect=false     elapsed=11.36 cpu=1269%
 
 4K HDR10 → SDR 1080p: software 9.77 s at 1533% CPU, NVENC 11.89 s at 1137% CPU.
 
-**Nothing was adopted.** The only candidate that ran here ran on a software
-Vulkan device, where it is unsurprisingly ~3× slower than the software path;
-that measurement cannot justify a change either way. The remaining three could
-not be measured at all. ADR 0064's rule is that a candidate is adopted only on a
-measured win, so the current graphs stand.
+The [native NVIDIA comparison](../../scripts/bench/nvenc-hdr.py) subsequently
+measured both Vulkan candidates on Windows. The same Hable operator, overlay
+and encoder ran in each case. Fusing tone mapping and scaling reduced elapsed
+time on that adapter, with smaller gains at 720p and a measurable difference
+between decoded pictures. Synthetic material alone cannot establish consistent
+tone mapping across programmes. The current defaults stand. See milestone
+`p8b-02` for the measurements and remaining VAAPI and AMF comparisons.
 
 ## Finding 9: SDR output was leaking stale HDR static metadata
 
@@ -311,8 +313,11 @@ therefore an explicit conversion, not a generic HDR fallback:
 1. Decode progressive HEVC Main 10/yuv420p10le on CUDA device zero.
 2. Download P010, upload it to the Vulkan device derived from that same CUDA
    adapter, and let libplacebo consume the Dolby Vision RPU.
-3. Read back RGBA for SDR or RGBA64 for HDR10, convert in software to BT.709
-   yuv420p or BT.2020/PQ yuv420p10le, and delete Dolby Vision side data.
+3. Read back RGBA for SDR or RGBA64 for HDR10. Use an explicit full-range RGB
+   to limited-range BT.709 or BT.2020/PQ matrix and delete Dolby Vision side
+   data. Tagging an implicit conversion as BT.709 can leave BT.601 samples
+   in the picture. For example, solid red should encode as Y/Cb/Cr 63/102/240
+   in 8-bit limited BT.709. The implicit conversion gave 81/90/240.
 4. Encode the selected stable output contract with H.264 or HEVC NVENC.
 
 Both outputs decoded with the expected signalling and no surviving Dolby Vision
@@ -323,11 +328,41 @@ runtime identity and refuses the source when the operation is missing or
 denied. A classified live graph failure is learned once and cannot trigger an
 unproven wrong-colour respawn.
 
-Automated tests pin the exact probe and production graph shapes, admission,
-static metadata, overlay/padding behavior, health, HLS refusal, and direct-IPTV
-one-shot denial behavior. Before closing the fixture-acceptance debt, rerun the
-full production HLS and MPEG-TS paths with the public sample on matching NVIDIA
-hardware and inspect decoded frames as well as ffprobe metadata.
+The persisted video stream must supply the HEVC profile alongside the Dolby
+Vision record. Otherwise a file that passed the scanner's Main 10 check can
+fail playback admission. On the HDR10 path, filtered audio runs in a separate
+FFmpeg graph. When audio arrives first on a shared graph, FFmpeg 9 can skip
+the video link's static metadata at encoder initialization. The HEVC stream
+then reports the expected colour tags but lacks mastering and content light
+records. The production check therefore inspects decoded frame side data as
+well as the stream tags.
+
+To reproduce the fixture, start with the public Dolby Vision OSS Media Kit
+1080p24 Profile 5 colour pattern identified by digest in milestone `p8a-02`.
+Keep the media outside the checkout. Repeat the compressed video and add an
+audio track to exercise both filter outputs.
+
+```bash
+ffmpeg -stream_loop 17 -i pattern.mp4 -f lavfi -i anullsrc=r=48000:cl=stereo \
+  -map 0:v -map 1:a -c:v copy -strict unofficial -c:a aac -t 180 input.mkv
+```
+
+Scan it in a disposable local movie library. Schedule the movie on the native
+engine, with 720p NVENC H.264 SDR and HEVC Main 10 HDR10 in turn. Use
+`mode=ts-legacy` and `mode=segmenter` on the respective channel URLs.
+After opening the segmenter master, probe the session media playlist.
+Run the [transport gate](../../scripts/e2e/README.md) with a long enough
+capture to distinguish initial segment buffering from sustained delivery.
+
+```bash
+scripts/e2e/tsduck-playback-gate.sh --keep url "$STREAM_URL" 120
+ffprobe -v error -select_streams v:0 -show_streams -show_frames -of json "$CAPTURE"
+```
+
+Check colour tags and side data throughout. Compare flat patches on decoded
+frames to an independent software decode followed by RPU-aware libplacebo RGB
+readback. Use BT.709 or BT.2020 coefficients for the limited-range reference.
+See `p8a-02` for the native Windows results and their hardware boundary.
 
 ## What is not yet characterized
 
@@ -336,7 +371,5 @@ hardware and inspect decoded frames as well as ffprobe metadata.
   to software encoding* for HDR10 profiles rather than allowed to emit SDR, and
   the `Output Dynamic Range` health check warns when that happens. See
   `docs/progress/parity/ffmpeg-9-performance-and-support.toml`.
-- Dolby Vision Profile 5 production acceptance on matching NVIDIA hardware.
-  The exact capability-gated conversion is implemented and remains fail-closed,
-  but the public sample still needs a full ErsatzRS HLS/MPEG-TS run with decoded
-  image comparison before the fixture debt is closed.
+- Dolby Vision passthrough and portable Profile 5 support beyond the measured
+  NVIDIA configuration remain unproven.

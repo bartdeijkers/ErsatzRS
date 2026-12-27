@@ -7,6 +7,24 @@
 # it. When a debt is resolved, move its entry here (see the update-parity skill).
 
 [[debt]]
+feature     = 'hdr-dolby-vision-metadata'
+id          = 'dolby-vision-playback-is-not-fixture-proven'
+adr         = '0064'
+description = 'Dolby Vision profiles 8.1 and 7 are production-supported from characterized conventional base layers. The Profile 5 production path now has exact SDR/H.264 and HDR10/HEVC CUDA/Vulkan/libplacebo/NVENC operations, functional probes, health, and bounded refusal/denial behavior. Close this debt only after the public Profile 5 sample runs through the complete production HLS and MPEG-TS paths on matching NVIDIA hardware with decoded-frame and ffprobe evidence.'
+discovered  = '2026-08-07'
+evidence    = 'A public Profile 5 sample was characterized on 2026-08-09: CUDA decode/readback, Vulkan upload, RPU-aware libplacebo, RGBA/RGBA64 readback, software YUV conversion, and NVENC produced decoded SDR/HDR10 HLS with correct signalling and no DOVI record at sustained realtime speed on one RTX 3080 Ti. The production builder and probes now reproduce those exact shapes, and regressions prove exact admission, metadata, health, HLS refusal, and direct-IPTV learned denial. This workspace cannot supply the matching live NVIDIA/Vulkan device needed for the final production-path run.'
+resolved    = true
+resolution  = '''
+2026-12-27. The native Windows RTX 3080 Ti production run closes the Profile 5
+fixture gate for SDR/H.264 and HDR10/HEVC over direct MPEG-TS and HLS.
+Playback retains the scanner's HEVC profile, converts SDR with the BT.709
+matrix and gives filtered audio a separate graph to preserve HDR10 static
+metadata. See milestone p8a-02 for the source digest, operation proof,
+failure injection, decoded-frame comparisons and transport results.
+No passthrough or other hardware acceptance is inferred.
+'''
+
+[[debt]]
 feature     = 'upstream-baseline-catch-up'
 id          = 'ucu-next-live-remote-subtitles'
 description = 'Track accepted official Next alpha limitations for live embedded text Burn/Convert and ordinary one-shot producer embedded text without an independent source-bound caption artifact.'

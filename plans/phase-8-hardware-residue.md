@@ -2,16 +2,15 @@
 
 ## Status
 
-Actionable, **blocked on hardware that the primary development machine does not
-have**. Written 2026-08-08 as a hand-off so this work can proceed independently
-of Phase 9 (teletext) and Phase 10 (video jukebox).
+The Windows NVIDIA fixture and Vulkan measurements are complete within the
+hardware scope recorded in `p8a-02` and `p8b-02`. Remaining work depends on
+other devices, representative client fixtures or a separate decision.
 
 Phase 8 itself is complete: all seven required milestones (`p8a-01`, `p8a-02`,
 `p8b-01`, `p8b-02`, `p8c-01`, `p8c-02`, `p8c-03`) shipped. The first follow-up
 review's eleven defects, its fourteen residue debts, and the second review's six
-stream-supervisor and graph-state corrections are closed. What remains is five
-parity debts that could not be closed on the available hardware, plus the
-deferred milestone `p8c-04`.
+stream-supervisor and graph-state corrections are closed. Consult the live
+parity records for remaining evidence and the deferred milestone `p8c-04`.
 
 Nothing here blocks Phase 9. Every item is additive hardening or an
 evidence-gated decision.
@@ -20,8 +19,7 @@ evidence-gated decision.
 
 An agent or contributor with access to hardware the primary machine lacks:
 Intel (QSV), AMD (VAAPI / AMF), Apple Silicon (VideoToolbox), or Rockchip
-(RKMPP) — or to the NVIDIA/Vulkan environment needed for the remaining Dolby
-Vision Profile 5 production-path acceptance.
+(RKMPP). Preserve the platform deferrals in `AGENTS.md`.
 
 Read `AGENTS.md` (`CODEX.md` is a symlink to it) first, then `CONTRIBUTING.md`,
 `STYLE.md`, and `PORTING.md`. The rules that matter most for this work:
@@ -39,7 +37,7 @@ Read `AGENTS.md` (`CODEX.md` is a symlink to it) first, then `CONTRIBUTING.md`,
 - Mark a debt resolved only when its evidence is real and recorded in
   `docs/progress/parity/<slug>.toml`.
 
-## Why these five are still open
+## Historical WSL hardware inventory
 
 Measured on the primary development machine on 2026-08-08. `ffmpeg -hwaccels`
 advertises `cuda`, `vaapi`, `qsv`, `drm`, `opencl`, `vulkan`, and `amf`, and
@@ -63,7 +61,7 @@ This is itself the *advertised-but-nonfunctional* failure class that ADR 0014's
 functional graph probe was built to catch, so it confirms the design — while
 leaving every non-NVIDIA graph unproven.
 
-## The five debts
+## Remaining work in this plan
 
 Query live state with `cargo xtask progress gaps`, and a single debt with
 `cargo xtask progress parity --feature <slug> --full`.
@@ -75,9 +73,9 @@ Feature slugs: **HDR** = `hdr-dolby-vision-metadata`, **PERF** =
 |---|---|---|
 | `hdr10-is-uncharacterized-on-non-nvidia-hardware` | HDR | Intel / AMD / Apple / Rockchip device |
 | `hardware-graph-probes-cover-only-the-nvidia-graphs` | PERF | same |
-| `hardware-hdr-candidates-need-real-gpu-measurement` | PERF | Vulkan GPU, VAAPI device, AMD device |
-| `dolby-vision-playback-is-not-fixture-proven` | HDR | Matching NVIDIA/Vulkan hardware for the Profile 5 production-path gate |
-| `first-class-vulkan-encoding-is-undecided` | PERF | multi-vendor evidence, then an ADR |
+| `hardware-hdr-candidates-need-real-gpu-measurement` | PERF | VAAPI device, AMD device |
+| `dolby-vision-stream-copy-matrix-is-unproven` | HDR | Source, codec, container, output and client matrix |
+| `p8c-04` (deferred milestone) | PERF | multi-vendor evidence, then an ADR |
 
 ---
 
@@ -202,8 +200,10 @@ denial direction is the whole point. Retry-path coverage in
 
 ## Workstream C — Measure the deferred HDR benchmark candidates
 
-Closes `hardware-hdr-candidates-need-real-gpu-measurement`. Three of the four
-`p8b-02` candidates were unmeasurable.
+Tracks `hardware-hdr-candidates-need-real-gpu-measurement`. See milestone
+`p8b-02` for the native Windows measurements and the decision to keep the
+current defaults. Reproduce the NVIDIA comparison on an idle GPU with
+`python scripts/bench/nvenc-hdr.py`.
 
 Harness: `scripts/bench/hdr-graph-bench.sh`, run as
 
@@ -216,8 +216,8 @@ candidate it cannot run, so an empty comparison is never mistaken for a tie.
 
 | Candidate | Needs | Prior reading |
 |---|---|---|
-| Fused libplacebo tone-map + scale | Vulkan GPU | 12.03s vs 3.95s on llvmpipe |
-| libplacebo peak detection | Vulkan GPU | unmeasured |
+| Fused libplacebo tone-map + scale | Measured | RTX 3080 Ti, p8b-02 |
+| libplacebo peak detection | Measured | RTX 3080 Ti, p8b-02 |
 | Native `tonemap_vaapi` vs OpenCL bridge | VAAPI device | unmeasured |
 | AMF colour conversion | AMD hardware | unmeasured |
 
@@ -238,7 +238,8 @@ measured "no win" closes the debt just as validly as a measured win.
 
 ## Workstream D — Dolby Vision Profile 5 production acceptance
 
-Closes `dolby-vision-playback-is-not-fixture-proven`.
+Completed on Windows x64 with an RTX 3080 Ti. See the archived
+`dolby-vision-playback-is-not-fixture-proven` entry and milestone `p8a-02`.
 
 Profiles 8.1 and 7 are implemented from characterized conventional base layers.
 Profile 7 direct software decode is limited to the exact dual-layer tuple in
@@ -248,11 +249,10 @@ than a production dependency.
 Profile 5 now has exact SDR/H.264 and HDR10/HEVC operations using the selected
 CUDA device, RPU-aware Vulkan/libplacebo processing, software colour-contract
 conversion, and NVENC. Functional probes, health, command selection, HLS/IPTV
-refusal, and learned-denial behavior are covered. A public Profile 5 sample was
-characterized through equivalent graphs, but the complete production HLS and
-MPEG-TS paths still need a run on matching NVIDIA/Vulkan hardware.
+refusal, and learned-denial behavior are covered. The public Profile 5 colour
+pattern passed through production HLS and direct MPEG-TS in both output modes.
 
-### Remaining gate
+### Revalidation and portability requirements
 
 1. Run the public Profile 5 sample through the real web host's HLS and direct
    MPEG-TS paths with both SDR and HDR10 profiles on matching hardware.
@@ -304,8 +304,8 @@ outcome for this milestone.
 ## Suggested order
 
 Workstreams A and B pair per vendor: characterize the graph, then teach the
-probe to verify it. C follows on the same hardware while it is available. D is
-independent and gated on matching hardware. E is gated on B and C.
+probe to verify it. C follows on the same hardware while it is available.
+E is gated on B and C.
 
 Doing one vendor end-to-end (A + B + C) is far more valuable than doing
 Workstream A across several vendors, because the probe is what keeps the
@@ -348,18 +348,15 @@ once it passes 40 GiB.
 
 For each debt closed or narrowed:
 
-1. Edit the `[[debt]]` entry in `docs/progress/parity/<slug>.toml`. Add a
-   `remediation` field with the evidence and set `resolved = true`, or extend
-   `evidence` with what was measured and what still blocks it. See the
-   `update-parity` skill (`skills/update-parity.md`).
+1. Update the evidence in `docs/progress/parity/<slug>.toml`. Move closed
+   items to `docs/progress/parity-debt-archive.toml` with their resolution.
 2. Add a finding to `docs/explanation/hdr-output-characterization.md` for anything
    HDR-related, with reproducible commands.
 3. Update `CHANGELOG.md` under `[Unreleased]` for anything user-visible — a
    backend gaining hardware HDR10 certainly is.
 4. `cargo xtask progress check`, then
    `cargo xtask progress add-session --agent "<name>" --summary "<one line>"`.
-5. Update `docs/progress/phase.toml` if the set of blocked items changes; its
-   `next_steps` currently lists all five with their missing gates.
+5. Update `docs/progress/phase.toml` if the set of blocked items changes.
 
 ## Reference
 

@@ -5794,7 +5794,7 @@ fn proven_profile_5_sdr_uses_the_exact_copy_bearing_graph() {
     assert!(args.contains("-hwaccel cuda"), "{args}");
     assert!(!args.contains("-hwaccel none"), "{args}");
     assert!(args.contains("apply_dolbyvision=true"), "{args}");
-    assert!(args.contains("format=rgba,format=yuv420p"), "{args}");
+    insta::assert_snapshot!(args);
     assert!(args.contains("-codec:v h264_nvenc"), "{args}");
     assert!(!args.contains("scale_cuda"), "{args}");
     assert!(!args.contains("hwmap=derive_device=cuda"), "{args}");
@@ -5822,10 +5822,40 @@ fn proven_profile_5_hdr10_uses_rgba64_main10_and_static_metadata() {
     assert!(args.contains("-mastering_display"), "{args}");
     assert!(args.contains("-content_light 1000,400"), "{args}");
     assert!(args.contains("DOVI_RPU_BUFFER"), "{args}");
+    let graphs = command
+        .arguments
+        .windows(2)
+        .filter(|pair| pair[0] == "-filter_complex")
+        .map(|pair| pair[1].as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(graphs.len(), 2);
+    assert!(graphs[0].contains("apply_dolbyvision=true"));
+    assert!(graphs[1].contains("aresample"));
+    insta::assert_snapshot!(args);
     assert_eq!(
         ersatzrs_ffmpeg::selected_hardware_graph(&command),
         Some(HardwareGraphOperation::NvencDolbyVisionProfile5Hdr10)
     );
+}
+
+#[test]
+fn profile_5_hdr10_keeps_alternate_audio_on_the_separate_audio_graph() {
+    let mut request = profile_5_request(
+        hdr10_desired(),
+        HardwareGraphOperation::NvencDolbyVisionProfile5Hdr10,
+    )
+    .with_source_audio_streams(vec![
+        SourceAudioStream::new(SourceAudioCodec::Aac).with_index(1),
+        SourceAudioStream::new(SourceAudioCodec::Aac).with_index(3),
+    ]);
+    request.include_alternate_audio("/media/dv5.mkv");
+    let command = ersatzrs_ffmpeg::build_pipeline_command(HardwareAccelerationKind::Nvenc, request)
+        .expect("proven Profile 5 HDR10 operation with alternate audio");
+    let args = command.arguments.join(" ");
+    assert!(args.contains("-map [v] -map [a] -map [a1]"), "{args}");
+    let (_, audio) = args.rsplit_once("-filter_complex ").expect("audio graph");
+    assert!(audio.contains("[0:1]") && audio.contains("[0:3]"), "{args}");
+    assert!(!audio.contains("libplacebo"), "{args}");
 }
 
 #[test]
