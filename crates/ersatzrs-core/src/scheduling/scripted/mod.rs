@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 mod command;
+mod driver;
 pub use command::ScriptedScheduleCommand;
+pub use driver::{ScriptCall, ScriptDriver};
 mod resolver;
 pub use resolver::ScriptedContentResolver;
 mod teletext_control;
@@ -62,7 +64,7 @@ impl ScriptedSchedulingEngine {
             ScriptedScheduleCommand::parse(&command).ok_or(SchedulingError::MissingScheduleFile)?;
         let script = fs::read_to_string(&command.file)
             .map_err(|_| SchedulingError::ScheduleFileMissing(command.file.clone()))?;
-        Self::schedule_script_resolved(&script, request, resolver, Some(&command))
+        Self::schedule_script_resolved(&script, request, resolver, Some(&command), None)
     }
 }
 
@@ -77,7 +79,19 @@ impl ScriptedSchedulingEngine {
         script: &str,
         request: SchedulingRequest,
     ) -> Result<SchedulingResult, SchedulingError> {
-        Self::schedule_script_resolved(script, request, None, None)
+        Self::schedule_script_resolved(script, request, None, None, None)
+    }
+
+    /// Execute a trusted external driver against the same transactional build as Lua.
+    ///
+    /// # Errors
+    /// Driver, resolver or timeline errors discard the entire candidate.
+    pub fn schedule_with_driver(
+        request: SchedulingRequest,
+        resolver: Option<Arc<dyn ScriptedContentResolver>>,
+        driver: &mut ScriptDriver<'_>,
+    ) -> Result<SchedulingResult, SchedulingError> {
+        Self::schedule_script_resolved("", request, resolver, None, Some(driver))
     }
 
     fn schedule_script_resolved(
@@ -85,6 +99,7 @@ impl ScriptedSchedulingEngine {
         mut request: SchedulingRequest,
         resolver: Option<Arc<dyn ScriptedContentResolver>>,
         command: Option<&ScriptedScheduleCommand>,
+        driver: Option<&mut ScriptDriver<'_>>,
     ) -> Result<SchedulingResult, SchedulingError> {
         let checkpoints::PreparedBuild {
             start,
@@ -158,7 +173,14 @@ impl ScriptedSchedulingEngine {
             lua.globals().set("arg", arguments).map_err(lua_error)?;
         }
         register_all(&lua, &state).map_err(lua_error)?;
-        run_lua_script(&lua, script).map_err(lua_error)?;
+        if let Some(run) = driver {
+            // The upstream scripted API lets the last item run past the target
+            // when stopBeforeEnd is false. Keep Lua's exact duration default.
+            state.borrow_mut().allow_duration_overrun = true;
+            run(&mut |name, args| driver::invoke(&lua, &state, name, &args))?;
+        } else {
+            run_lua_script(&lua, script).map_err(lua_error)?;
+        }
 
         let mut state = state.borrow().clone();
         state.finish_result(request.start, retain_through)
@@ -486,6 +508,10 @@ fn parse_playback_order(s: Option<&str>) -> PlaybackOrder {
     match s {
         Some("chronological") => PlaybackOrder::Chronological,
         Some("shuffle") => PlaybackOrder::Shuffle,
+        Some("shuffle_in_order" | "shuffleinorder") => PlaybackOrder::ShuffleInOrder,
+        Some("multi_episode_shuffle" | "multiepisodeshuffle") => PlaybackOrder::MultiEpisodeShuffle,
+        Some("random_rotation" | "randomrotation") => PlaybackOrder::RandomRotation,
+        Some("marathon") => PlaybackOrder::Marathon,
         Some("random") => PlaybackOrder::Random,
         Some("season_episode" | "seasonepisode") => PlaybackOrder::SeasonEpisode,
         _ => PlaybackOrder::None,
@@ -540,6 +566,7 @@ struct ScriptState {
     playlist_enumerators: BTreeMap<String, PlaylistEnumerator>,
     playlist_history_keys: BTreeMap<String, String>,
     guide_group: i32,
+    allow_duration_overrun: bool,
     guide_group_locked: bool,
     guide_group_title: bool,
     custom_title: Option<String>,
@@ -652,6 +679,7 @@ impl ScriptState {
             playlist_enumerators: BTreeMap::new(),
             playlist_history_keys: BTreeMap::new(),
             guide_group: 0,
+            allow_duration_overrun: false,
             guide_group_locked: false,
             guide_group_title: false,
             custom_title: None,
@@ -1032,10 +1060,10 @@ impl ScriptState {
     }
 
     fn add_pre_roll_item(&mut self, key: &str, target: DateTime<Utc>) {
-        if self.current_time >= target {
+        if self.current_time >= target || self.current_time >= self.finish {
             return;
         }
-        let Some(media_item) = self.enumerator(key).current().cloned() else {
+        let Some((media_item, _)) = self.current_media_and_context(key) else {
             return;
         };
         let duration = media_item.duration.min(target - self.current_time);
@@ -1057,15 +1085,15 @@ impl ScriptState {
         self.current_time = item.finish;
         self.added_items.push(item);
         self.advance_guide_group();
-        self.enumerator(key).advance();
+        self.advance_key(key);
         self.capture_checkpoint();
     }
 
     fn maybe_add_pre_roll(&mut self, target: DateTime<Utc>) {
         if let Some(key) = self.pre_roll_key.clone() {
-            let count = self.enumerator(&key).len();
+            let count = self.key_len(&key);
             for _ in 0..count {
-                if self.current_time >= target {
+                if self.current_time >= target || self.current_time >= self.finish {
                     break;
                 }
                 self.add_pre_roll_item(&key, target);
@@ -1077,7 +1105,9 @@ impl ScriptState {
         let mut discard_attempts = opts.discard_attempts;
         let mut done = false;
 
-        while !done && self.current_time < target {
+        // The script may ask for a period longer than this build window.
+        // add_item_with_opts stops at finish, so re-entering would never advance.
+        while !done && self.current_time < target && self.current_time < self.finish {
             self.maybe_add_pre_roll(target);
             if self.current_time >= target {
                 break;
@@ -1086,10 +1116,13 @@ impl ScriptState {
                 break;
             };
             let item_duration = media_item.duration;
+            if item_duration <= Duration::zero() {
+                break;
+            }
             let remaining = target - self.current_time;
 
             if remaining >= item_duration || !opts.stop_before_end {
-                let use_duration = if opts.stop_before_end {
+                let use_duration = if opts.stop_before_end || self.allow_duration_overrun {
                     item_duration
                 } else {
                     item_duration.min(remaining)

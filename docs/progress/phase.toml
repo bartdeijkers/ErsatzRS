@@ -2,7 +2,7 @@
 # fine-grained execution state lives in milestones.toml.
 
 current_phase = 'Phase 11 — Channel Packages'
-current_focus = 'P11A–I complete — Channel Packages shipped in stable ErsatzRS 1.6.0.'
+current_focus = 'Post-Phase 11 — general REST API, management OIDC and Python scripted scheduling (ADR 0155).'
 
 summary = '''
 2026-12-20 — P11I complete. Stable v1.6.0 was published as GitHub Latest
@@ -172,6 +172,11 @@ backup, rollback, quarantine and expanded administration, not defers them.
 '''
 
 next_steps = '''
+The 19 general REST operations, management OIDC and Python schedules
+have focused local evidence under ADR 0155. No release or live identity
+provider acceptance is implied. Preserve the existing Lua and listener
+boundaries.
+
 Profile 5 HLS and direct MPEG-TS proof is complete on Windows/NVIDIA
 (p8a-02). The Vulkan comparisons are measured (p8b-02). The maintainer
 removed Intel QSV and AMD VAAPI/AMF qualification on 2026-12-27 (ADR 0064).

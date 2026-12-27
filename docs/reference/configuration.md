@@ -236,7 +236,8 @@ The machine CRUD endpoints are `GET /api/ffmpeg/profiles`,
 `DELETE /api/ffmpeg/delete/{id}`, and their smart-collection counterparts at
 `/api/collections/smart`, `/api/collections/smart/new`,
 `/api/collections/smart/update` and `/api/collections/smart/delete/{id}`.
-Profile updates select `ffmpegProfileId`; smart-collection updates select `id`.
+Profile updates require a positive `ffmpegProfileId` (also accepted as
+`fFmpegProfileId`). Smart-collection updates require a positive `id`.
 JSON uses camelCase and accepts enum names or their numeric values.
 `POST /api/maintenance/empty_trash` runs the existing trash cleanup operation.
 Invalid requests return 400, missing records 404, profile and smart-collection
@@ -244,12 +245,12 @@ conflicts 409, and operational failures 500. Mixed known error categories return
 Default profiles cannot be deleted (400); profiles referenced by channels
 cannot be deleted (409). Rejected deletions preserve channels and playouts.
 `GET /api/sessions` returns normal playlist workers from both streaming engines
-with `channelNumber`, `state`, `transcodedUntil` and `lastAccess`. Next reports
+with `channelNumber`, `state`, `startedAt`, `transcodedUntil` and `lastAccess`. Next reports
 `state: "next"` and `transcodedUntil: null`; a native cursor is also null before
 worker startup. Reports exclude preview workers and direct-response registrations.
 Reading a report does not touch a worker or extend its idle lifetime.
-This description does not advertise upstream endpoints that ErsatzRS does not
-implement.
+See [the 19 general API operations](http-endpoints.md#general-api-operations)
+for channel management, scanning and memory release.
 
 To rotate the key, stop the server, remove `api-secrets.json` locally, then
 restart and update authorized clients using the new file. Back up and protect
@@ -258,13 +259,99 @@ owner-only permissions; Windows uses the directory's inherited access controls.
 
 Browser actions and Leptos server functions use `/admin-api`; browsers never
 receive the machine key. `/api/troubleshoot` remains a management-only exception.
-The management listener still requires a trusted network or a separately
-authenticated reverse proxy; this key does not add management login or OIDC.
+For browser authentication use the OIDC settings below or an authenticated
+reverse proxy. Keep the management listener on a trusted network.
+
+## Management sign-in with OpenID Connect
+
+Register a confidential web application with your identity provider. Use the
+authorization code flow with PKCE (S256), the `openid` scope and a GET
+callback at `https://admin.example.org/callback`. ErsatzRS prefers
+`client_secret_basic` and uses `client_secret_post` when discovery lists
+only the latter among the supported client authentication methods.
+Restrict the application to administrators at the provider. **Every user the
+provider admits to this application gets full management access.**
+
+Configure the server environment and restart. Inject the client secret through
+your deployment's secret store. Keep the HTTPS origin fixed and preserve the
+browser's `Origin` and `Host` headers when terminating TLS at a proxy.
+All-uppercase names such as `OIDC__AUTHORITY` are also accepted. On
+case-sensitive systems the names shown below take precedence.
+
+| Variable | Value |
+|---|---|
+| `OIDC__Authority` | Exact HTTPS issuer, including any tenant path |
+| `OIDC__ClientId` | Registered application identifier |
+| `OIDC__ClientSecret` | Confidential application secret |
+| `OIDC__PublicOrigin` | Public HTTPS origin, e.g. `https://admin.example.org`, without a path |
+| `OIDC__LogoutUri` | Optional HTTPS destination after local sign-out |
+
+With all five variables absent, management retains its existing access policy.
+Partial configuration or failed discovery stops startup. The provider must
+advertise RS256 (public keys are fetched at sign-in) or exclusively HS256 with
+a secret of at least 32 bytes. Sign-in requires a valid ID token for this
+client alone. A session expires with the ID token or after eight hours,
+whichever comes first. Restarting clears all sessions. The sign-out button
+revokes the local session and uses the configured destination, the discovered
+end-session endpoint or a local confirmation page, in that order. A local
+sign-out can leave a provider session active.
+
+OIDC covers browser management including `/admin-api` and `/api/troubleshoot`.
+It does not protect IPTV, HDHomeRun, the public jukebox viewer or health probes.
+Jukebox adapters retain their bearer credentials. The machine API still requires its own key.
+
 When using a reverse proxy for login, prevent direct access to the management
 listener so clients cannot bypass the proxy's authentication.
 Protect the complete management surface, including `/artwork/*` image requests,
 with that same proxy login policy. Browser images do not carry the machine API
 key. Protect the streaming listener separately when exposing IPTV artwork.
+
+## Python scripted schedules
+
+Lua schedules keep their existing behavior. To enable Python, set
+`ERSATZRS_PYTHON` to the absolute path of a Python 3 interpreter and
+`ERSATZRS_PYTHON_SCHEDULES` to an absolute directory of trusted scripts.
+Restart the server. Use a directory that only the operator can write to.
+**Scripts run with the server account's operating-system permissions.**
+The process uses isolated mode and a cleared environment, with SystemRoot
+retained on Windows. This is not a security sandbox. Review scripts and their
+imports, and treat arguments from the editor as untrusted input.
+
+Save this example as `series.py` inside the trusted directory. In a scripted
+playout, enter `series.py "Main series"` as the schedule command, replacing
+`Main series` with a nonempty collection. Quoting preserves spaces.
+The command runs without a shell.
+
+```python
+import sys
+from etv_client import ContentCollection, PlayoutCount
+
+def define_content(api, ctx, build_id):
+    api.add_collection(build_id, ContentCollection(
+        key="episodes", collection=sys.argv[1], order="chronological"))
+
+def reset_playout(api, ctx, build_id):
+    return ctx
+
+def build_playout(api, ctx, build_id):
+    while not ctx.is_done:
+        previous = ctx.current_time
+        ctx = api.add_count(build_id, PlayoutCount(content="episodes", count=1))
+        if ctx.current_time <= previous:
+            raise RuntimeError("Collection has no playable items")
+```
+
+ErsatzRS supplies the scheduling API and request models in-process to the
+Python script. No generated network client, server URL or API key is needed.
+`define_content` registers sources on each build. `reset_playout` runs on
+reset only. `build_playout` uses the same timeline and continuation checkpoints
+as Lua. The adapter implements scheduling calls, including collection, search,
+show, playlist and marathon sources, content timing, guide groups, overlays,
+pre-roll and skipping. It does not expose a general HTTP client.
+
+The scripted schedule timeout defaults to 30 seconds and has a minimum of
+10 seconds. Failed or timed-out scripts do not publish their candidate timeline. Health checks
+report missing interpreter or schedule paths without printing the paths.
 
 ## IPTV streaming access
 

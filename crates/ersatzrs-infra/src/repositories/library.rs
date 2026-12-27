@@ -28,6 +28,21 @@ static LIBRARY_PATH_UPSERT_SQL: std::sync::LazyLock<String> = std::sync::LazyLoc
 
 #[async_trait]
 impl LibraryRepository for SqliteLibraryRepository {
+    async fn show_by_title(&self, library_id: EntityId, title: &str) -> Result<Option<EntityId>> {
+        sqlx::query_scalar(
+            r#"SELECT sm."ShowId" FROM "ShowMetadata" sm
+            JOIN "MediaItem" mi ON mi."Id" = sm."ShowId"
+            JOIN "LibraryPath" lp ON lp."Id" = mi."LibraryPathId"
+            WHERE lp."LibraryId" = ? AND sm."Title" LIKE ?
+            ORDER BY sm."ShowId" LIMIT 1"#,
+        )
+        .bind(library_id)
+        .bind(format!("%{title}%"))
+        .fetch_optional(&self.0)
+        .await
+        .repository()
+    }
+
     async fn get_with_paths(&self, id: EntityId) -> Result<Library> {
         let row = sqlx::query(r#"SELECT * FROM "Library" WHERE "Id" = ?"#)
             .bind(id)

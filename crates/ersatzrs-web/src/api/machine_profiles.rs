@@ -51,7 +51,13 @@ enum_code!(loudness, ["off"=>0,"loudnorm"=>1]);
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ProfileMutation {
-    #[serde(rename = "ffmpegProfileId", alias = "FFmpegProfileId")]
+    // The upstream OpenAPI document uses fFmpegProfileId, while its MVC
+    // naming strategy emits ffmpegProfileId. Accept either client spelling.
+    #[serde(
+        rename = "ffmpegProfileId",
+        alias = "FFmpegProfileId",
+        alias = "fFmpegProfileId"
+    )]
     id: i64,
     name: String,
     thread_count: i32,

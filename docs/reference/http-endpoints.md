@@ -89,6 +89,42 @@ receives the machine key. `/api/troubleshoot` remains a management exception.
 Neither surface is exposed on a distinct streaming-only listener. The machine
 key does not provide management login.
 
+## General API operations
+
+The following 19 operations use the management listener and its machine API
+key. The OpenAPI document and ErsatzRS-specific add-on routes are separate.
+
+| Method | Path | Effect |
+|---|---|---|
+| GET | `/api/version` | Return API and application versions |
+| GET | `/api/channels` | List channels including disabled channels |
+| POST | `/api/channels/{channelNumber}/playout/reset` | Queue a reset of the channel playout |
+| GET | `/api/sessions` | List active playlist workers |
+| DELETE | `/api/session/{channelNumber}` | Stop a session, returning 204 on success |
+| POST | `/api/libraries/{id}/scan` | Queue a library scan unless already active |
+| POST | `/api/libraries/{id}/scan-show` | Scan one provider show by title |
+| GET | `/api/ffmpeg/resolution/by-name/{name}` | Look up a saved resolution |
+| GET | `/api/ffmpeg/profiles` | List FFmpeg profiles |
+| POST | `/api/ffmpeg/profiles/new` | Create a profile |
+| PUT | `/api/ffmpeg/profiles/update` | Update a profile |
+| DELETE | `/api/ffmpeg/delete/{id}` | Delete an unused non-default profile |
+| GET | `/api/collections/smart` | List smart collections |
+| POST | `/api/collections/smart/new` | Create a smart collection |
+| PUT | `/api/collections/smart/update` | Update a smart collection |
+| DELETE | `/api/collections/smart/delete/{id}` | Delete a smart collection |
+| POST | `/api/maintenance/clean_artwork` | Queue artwork cleanup |
+| POST | `/api/maintenance/empty_trash` | Empty trash |
+| GET | `/api/maintenance/gc` | Ask idle SQLite connections to release memory |
+
+For a targeted scan, send JSON such as `{"showTitle":"Example","deepScan":true}`.
+Only Plex, Jellyfin and Emby show libraries support targeted scans. A missing
+title, unsupported target or active scan returns 400. A successful queue
+response does not mean background work has finished.
+
+The memory operation normally addresses one idle connection. With `?force=true`
+it also clears cached statements on all available idle connections. Rust has
+no managed garbage collector and the operating system may retain memory.
+
 ## Internal endpoints
 
 Paths under `/admin-api/`, `/api/troubleshoot/`, `/ffmpeg/`, `/iptv/session/`,

@@ -213,6 +213,18 @@ pub struct SequentialPlayoutAdmin {
 
 #[async_trait]
 pub trait PlayoutRepository: Send + Sync {
+    /// Check a scripted playout against the host's runtime and file configuration.
+    ///
+    /// # Errors
+    /// Returns a path-free diagnostic when the host cannot use this script.
+    fn validate_scripted_schedule(
+        &self,
+        command: &crate::scheduling::ScriptedScheduleCommand,
+    ) -> std::result::Result<(), &'static str>;
+
+    /// Resolve an exact channel number to its playout for a machine reset.
+    async fn id_for_channel_number(&self, number: &str) -> Result<Option<EntityId>>;
+
     /// Resolve the item containing the target instant (inclusive start,
     /// exclusive finish). Missing media is distinct from malformed state.
     async fn active_playback(

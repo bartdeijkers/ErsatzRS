@@ -146,7 +146,7 @@ pub struct PlayoutCreateForm {
     pub kind: String,
     pub channel_id: i64,
     pub program_schedule_id: Option<i64>,
-    /// External JSON, Sequential YAML, or Scripted Lua file path.
+    /// External JSON, Sequential YAML, or a Scripted Lua or Python command.
     pub schedule_file: String,
 }
 
@@ -1324,10 +1324,7 @@ mod legacy_sql_regressions {
             }
             KIND_SCRIPTED => {
                 let file = form.schedule_file.trim();
-                let script_file = first_command_token(file);
-                if script_file.is_empty() || std::fs::metadata(&script_file).is_err() {
-                    return Err(ServerFnError::new(schedule_file_missing_message(kind)));
-                }
+                validate_scripted_schedule_file(file)?;
                 schedule_file = Some(file.to_owned());
             }
             _ => return Err(ServerFnError::new("Unsupported playout kind")),
@@ -2103,13 +2100,10 @@ mod legacy_sql_regressions {
 
     #[cfg(feature = "ssr")]
     fn validate_scripted_schedule_file(schedule_file: &str) -> Result<(), ServerFnError> {
-        let script_file = first_command_token(schedule_file);
-        if script_file.is_empty() || std::fs::metadata(&script_file).is_err() {
-            return Err(ServerFnError::new(schedule_file_missing_message(
-                KIND_SCRIPTED,
-            )));
-        }
-        Ok(())
+        let command = ersatzrs_core::scheduling::ScriptedScheduleCommand::parse(schedule_file)
+            .ok_or_else(|| ServerFnError::new(schedule_file_missing_message(KIND_SCRIPTED)))?;
+        ersatzrs_infra::startup_config::validate_scripted_schedule(&command)
+            .map_err(ServerFnError::new)
     }
 
     #[cfg(feature = "ssr")]

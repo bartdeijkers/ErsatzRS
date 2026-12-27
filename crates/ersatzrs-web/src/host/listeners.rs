@@ -23,6 +23,7 @@ use tokio_util::sync::CancellationToken;
 use super::state::AppState;
 
 pub(crate) struct BoundListeners {
+    pub(super) identity: Option<std::sync::Arc<super::oidc::Identity>>,
     admin: TcpListener,
     streaming: Option<TcpListener>,
     internal: TcpListener,
@@ -55,6 +56,7 @@ impl BoundListeners {
         let internal_addr = internal.local_addr()?;
         Ok(Self {
             admin,
+            identity: None,
             streaming,
             internal,
             admin_addr,
@@ -69,6 +71,10 @@ impl BoundListeners {
         shutdown: CancellationToken,
     ) -> io::Result<()> {
         let admin_app = super::router::build_app(state.clone());
+        let admin_app = match self.identity {
+            Some(identity) => super::oidc::protect(admin_app, identity),
+            None => admin_app,
+        };
         let streaming_app = super::router::build_streaming_app(state.clone());
         let internal_app = super::router::build_internal_app(state);
         let streaming = async {

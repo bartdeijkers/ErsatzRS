@@ -1,0 +1,17 @@
+feature    = 'Management OpenID Connect sign-in'
+etv_source = '`$ERSATZTV_SRC/ErsatzTV/Startup.cs`, OidcHelper and AccountController'
+rs_target  = '`crates/ersatzrs-web/src/host/oidc.rs` and the admin shell'
+status     = 'Ported'
+adr        = ['0103', '0155']
+summary    = '''
+Optional HTTPS discovery, code flow with PKCE and browser-bound state,
+verified ID token and process-local management sessions. Sign-out revokes
+the session before provider logout or a localized confirmation. A fixed
+public origin is required. The provider controls administrator admission.
+Machine, jukebox and streaming authentication boundaries are independent.
+Evidence: host::oidc and admin::layout tests exercise local token and JWKS
+endpoints, PKCE, replay and token rejection, expiry, logout and the localized
+form. Tested with synthetic providers. Live external IdP deployment and
+browser interoperability remain unverified. Supports RS256 and dedicated
+HS256 issuers, client_secret_basic or client_secret_post and GET callbacks.
+'''

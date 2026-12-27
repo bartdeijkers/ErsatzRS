@@ -30,13 +30,19 @@ pub fn AppShell(children: Children) -> impl IntoView {
     #[cfg(not(feature = "ssr"))]
     let legacy_streaming_key = false;
 
+    // The host rejects incomplete OIDC settings before serving the admin UI.
+    #[cfg(feature = "ssr")]
+    let oidc_enabled = ersatzrs_infra::startup_config::oidc_setting("Authority").is_some();
+    #[cfg(not(feature = "ssr"))]
+    let oidc_enabled = false;
+
     view! {
         <div
             class=style::shell
             data-theme=theme
         >
             <a class=style::skip_link href="#admin-main" data-stitch-surface>{tr(TextKey::SkipToMainContent)}</a>
-            <TopBar/>
+            <TopBar oidc_enabled/>
             <div class=style::body>
                 <NavDrawer/>
                 <NavGroupsStateScript/>
@@ -212,6 +218,24 @@ fn load_shell_theme_initial() -> Result<String, String> {
 mod tests {
     use super::{ffmpeg_runtime_notification_event_key, AdminFfmpegRuntimeNotification};
 
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn oidc_sign_out_is_a_localized_native_form_only_when_enabled() {
+        use super::TopBar;
+        use crate::admin::i18n::UiLanguage;
+        use leptos::prelude::*;
+
+        Owner::new().with(|| {
+            provide_context(UiLanguage::Dutch);
+            let disabled = view! { <TopBar oidc_enabled=false/> }.to_html();
+            assert!(!disabled.contains("/account/logout"));
+            let enabled = view! { <TopBar oidc_enabled=true/> }.to_html();
+            assert!(enabled.contains(r#"method="post""#));
+            assert!(enabled.contains(r#"action="/account/logout?lang=nl""#));
+            assert!(enabled.contains("Afmelden"));
+        });
+    }
+
     fn downloaded_notification(installed_tag: &str) -> AdminFfmpegRuntimeNotification {
         AdminFfmpegRuntimeNotification {
             previous_tag: None,
@@ -310,7 +334,7 @@ pub fn NavStateHeadScript() -> impl IntoView {
 }
 
 #[component]
-fn TopBar() -> impl IntoView {
+fn TopBar(oidc_enabled: bool) -> impl IntoView {
     view! {
         <header class=style::topbar data-stitch-surface>
             <a href="/" class=style::logo>
@@ -352,6 +376,11 @@ fn TopBar() -> impl IntoView {
                 <a href="/iptv/channels.m3u" class=style::topbar_link target="_blank">{tr(TextKey::M3u)}</a>
                 <a href="/iptv/xmltv.xml" class=style::topbar_link target="_blank">{tr(TextKey::Xmltv)}</a>
             </nav>
+            {oidc_enabled.then(|| view! {
+                <form method="post" action=format!("/account/logout?lang={}", crate::admin::i18n::use_i18n().code())>
+                    <button type="submit" class=style::topbar_link>{tr(TextKey::SignOut)}</button>
+                </form>
+            })}
         </header>
     }
 }

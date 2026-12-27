@@ -102,6 +102,32 @@ pub fn build_app(app_state: AppState) -> Router {
         Router::new()
             .route("/healthz", get(super::bootstrap::healthz))
             .route("/api/openapi.json", get(super::api_security::openapi))
+            .route("/api/version", get(api::machine_operations::version))
+            .route("/api/channels", get(api::machine_operations::channels))
+            .route(
+                "/api/channels/{channelNumber}/playout/reset",
+                post(api::machine_operations::reset),
+            )
+            .route(
+                "/api/session/{channelNumber}",
+                delete(api::machine_operations::stop),
+            )
+            .route(
+                "/api/libraries/{id}/scan",
+                post(api::machine_operations::scan),
+            )
+            .route(
+                "/api/libraries/{id}/scan-show",
+                post(api::machine_operations::scan_show),
+            )
+            .route(
+                "/api/maintenance/gc",
+                get(api::machine_operations::release_memory),
+            )
+            .route(
+                "/api/ffmpeg/resolution/by-name/{name}",
+                get(api::machine_operations::resolution),
+            )
             .route("/api/ffmpeg/profiles", get(api::machine_profiles::list))
             .route(
                 "/api/ffmpeg/profiles/new",

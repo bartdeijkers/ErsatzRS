@@ -1,6 +1,7 @@
 use directories::BaseDirs;
+use ersatzrs_core::scheduling::ScriptedScheduleCommand;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Legacy Docker/runtime environment variable for the startup database URL.
 pub const DATABASE_URL_ENV_VAR: &str = "DATABASE_URL";
@@ -16,6 +17,47 @@ pub fn next_folder() -> Option<PathBuf> {
     environment_variable("ETV_NEXT_FOLDER")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
+}
+
+/// Read a browser sign-in setting without exposing the process environment.
+#[must_use]
+pub fn oidc_setting(name: &str) -> Option<OsString> {
+    oidc_setting_from(name, environment_variable)
+}
+
+fn oidc_setting_from(name: &str, read: impl Fn(&str) -> Option<OsString>) -> Option<OsString> {
+    // All-uppercase deployment variables must not silently disable management login
+    // on systems with case-sensitive environment names.
+    let key = format!("OIDC__{name}");
+    read(&key).or_else(|| read(&key.to_ascii_uppercase()))
+}
+
+/// Resolve the operator-configured interpreter and trusted Python script.
+///
+/// # Errors
+/// Returns path-free diagnostics suitable for validation and health reports.
+pub(crate) fn python_paths(
+    command: &ScriptedScheduleCommand,
+) -> Result<(PathBuf, PathBuf), &'static str> {
+    let root = environment_variable("ERSATZRS_PYTHON_SCHEDULES")
+        .ok_or("Set ERSATZRS_PYTHON_SCHEDULES to enable Python schedules")?;
+    let interpreter = environment_variable("ERSATZRS_PYTHON")
+        .ok_or("Set ERSATZRS_PYTHON to the absolute interpreter path")?;
+    command.python_paths_in(Path::new(&root), Path::new(&interpreter))
+}
+
+/// Check a schedule before saving it in the admin editor.
+///
+/// # Errors
+/// Reports a missing file or an unavailable Python runtime configuration.
+pub fn validate_scripted_schedule(command: &ScriptedScheduleCommand) -> Result<(), &'static str> {
+    if command.is_python() {
+        python_paths(command).map(|_| ())
+    } else if Path::new(&command.file).is_file() {
+        Ok(())
+    } else {
+        Err("Scripted schedule does not exist!")
+    }
 }
 
 /// Startup configuration needed before the database-backed settings table is
@@ -78,6 +120,25 @@ mod tests {
         ERSATZRS_DATABASE_URL_ENV_VAR_UPPER,
     };
     use std::ffi::OsString;
+
+    #[test]
+    fn oidc_uppercase_deployment_keys_enable_the_same_config_as_mixed_case() {
+        for name in [
+            "Authority",
+            "ClientId",
+            "ClientSecret",
+            "PublicOrigin",
+            "LogoutUri",
+        ] {
+            let key = format!("OIDC__{name}");
+            let value = super::oidc_setting_from(name, |k| {
+                (k == key.to_ascii_uppercase()).then(|| OsString::from("set"))
+            });
+            assert_eq!(value, Some(OsString::from("set")));
+            let value = super::oidc_setting_from(name, |k| Some(OsString::from(k)));
+            assert_eq!(value, Some(OsString::from(key)));
+        }
+    }
 
     #[test]
     fn startup_database_url_prefers_repository_key() {

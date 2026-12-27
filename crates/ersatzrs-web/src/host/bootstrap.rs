@@ -153,6 +153,9 @@ async fn scan_local_addon_repositories_on_startup(pool: &ersatzrs_infra::db::DbP
 
 #[allow(clippy::too_many_lines)] // Keep startup binding, task ownership and shutdown ordering together.
 pub async fn run() {
+    let identity = super::oidc::configured()
+        .await
+        .unwrap_or_else(|reason| panic!("cannot enable browser authentication: {reason}"));
     let startup = ersatzrs_infra::db::bootstrap_media_server_database()
         .await
         .expect("database initialisation failed");
@@ -295,9 +298,10 @@ pub async fn run() {
             .unwrap_or_else(|error| abort_after_startup_recovery_error(&error));
     tracing::info!(recovered_refreshes, "startup scan recovery complete");
 
-    let listeners = super::listeners::BoundListeners::bind(listen_addr, streaming_addr)
+    let mut listeners = super::listeners::BoundListeners::bind(listen_addr, streaming_addr)
         .await
         .unwrap_or_else(|e| panic!("failed to bind HTTP listeners: {e}"));
+    listeners.identity = identity;
     let listen_addr = listeners.admin_addr;
     if let Some(address) = super::listeners::viewer_address(listeners.streaming_addr) {
         ersatzrs_infra::jukebox_viewer::configure_viewer_address(address);

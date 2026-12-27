@@ -13,6 +13,16 @@ release section when tagging a release.
 
 ## [Unreleased]
 
+### Added
+
+- The management API now covers all 19 general ErsatzTV operations, including
+  channel reset, session stop and library scans. The memory operation releases
+  idle SQLite caches.
+- Administrators can enable OpenID Connect sign-in and sign-out for the
+  management interface. Machine clients keep using their API key.
+- Scripted playouts can use operator-installed Python schedules alongside Lua.
+  Python requires a configured interpreter and a trusted script directory.
+
 ### Changed
 
 - CI treats `CHANGELOG.md` edits as documentation. Updating release notes
@@ -29,6 +39,10 @@ release section when tagging a release.
 
 ### Fixed
 
+- Scripted playouts honor playlist order for skips and pre-roll. A duration
+  longer than the build window no longer stalls scheduling.
+- FFmpeg profile updates also accept the `fFmpegProfileId` spelling used by
+  clients generated from the upstream OpenAPI document.
 - **Playback** now uses the selected track's scanned codec profile for
   hardware decoder selection and Dolby Vision Profile 5 and 7 checks.
   Profile 5 SDR conversion uses the BT.709 colour matrix advertised to

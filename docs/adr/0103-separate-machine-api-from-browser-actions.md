@@ -55,6 +55,9 @@ Startup aborts with a redacted error if credential initialization fails, rather
 than presenting a partially available server. This differs from upstream's
 continued startup with all machine requests denied and makes readiness truthful.
 
+ADR [0155](0155-machine-api-oidc-and-python-schedules.md) supersedes the
+proxy-only sign-in decision below and adds optional built-in OIDC.
+
 Keep the management surface's existing trusted-network deployment contract.
 This decision does not claim that ErsatzRS implements upstream OIDC sessions.
 Operators requiring management login use an authenticated reverse proxy and

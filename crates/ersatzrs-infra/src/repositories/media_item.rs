@@ -12,6 +12,32 @@ pub struct SqliteMediaItemRepository(pub Pool<crate::db::Db>);
 
 #[async_trait]
 impl MediaItemRepository for SqliteMediaItemRepository {
+    async fn release_idle_memory(&self, force: bool) -> Result<()> {
+        use sqlx::Connection as _;
+        // Only borrow idle connections. Avoid competing with streams for the pool.
+        let mut idle = Vec::new();
+        for _ in 0..self.0.num_idle() {
+            let Some(connection) = self.0.try_acquire() else {
+                break;
+            };
+            idle.push(connection);
+            if !force {
+                break;
+            }
+        }
+        for mut connection in idle {
+            if force {
+                connection.clear_cached_statements().await.repository()?;
+            }
+            sqlx::query("PRAGMA shrink_memory")
+                .persistent(false)
+                .execute(&mut *connection)
+                .await
+                .repository()?;
+        }
+        Ok(())
+    }
+
     async fn get_with_version(&self, id: EntityId) -> Result<MediaItem> {
         let row = sqlx::query(r#"SELECT * FROM "MediaItem" WHERE "Id" = ?"#)
             .bind(id)
