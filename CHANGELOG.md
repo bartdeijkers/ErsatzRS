@@ -50,6 +50,15 @@ release section when tagging a release.
 
 ### Fixed
 
+- TV-guide maintenance retries a failed render when a fresh check confirms
+  the programme data changed during rendering. The server log identifies
+  the failed stage without including programme text.
+
+- Releasing temporary subtitle space no longer counts successful or empty
+  results as failed files. Upgrades remove obsolete reservations while
+  preserving published subtitles and recorded failures. An index speeds up
+  reference checks when a job releases its reservation.
+
 - Emby and Jellyfin now verify the server and load its libraries before
   saving a connection. Failed checks leave the previous connection intact.
   The editor uses the credential for the selected server.

@@ -247,17 +247,44 @@ pub(crate) async fn prepare_current_guide_refresh(
         context.deadline(),
         context.hold(),
     )
-    .await?;
-    let baseline = prepare_guide_refresh_baseline(application, pool, claim, &context).await?;
+    .await
+    .map_err(GuideRefreshNativeError::from)
+    .inspect_err(|reason| {
+        tracing::warn!(
+            seed_id = claim.seed.id,
+            stage = "editorial",
+            ?reason,
+            "guide refresh rejected editorial input"
+        );
+    })?;
+    let baseline = prepare_guide_refresh_baseline(application, pool, claim, &context)
+        .await
+        .inspect_err(|reason| {
+            tracing::warn!(
+                seed_id = claim.seed.id,
+                stage = "baseline",
+                ?reason,
+                "guide refresh rejected baseline"
+            );
+        })?;
     let limits = context.guide_limits()?;
     let budget = context.design_budget();
     let deadline = context.deadline();
     let seed = claim.seed.clone();
     let (candidate, output_deadline) = teletext_work::spawn_blocking(context.hold(), move || {
         GuideRefreshNativeError::check_deadline(deadline)?;
-        let document = document::encode(&seed, &baseline, budget.max_serialized_bytes)?;
-        let decoded = compilation::decode(&seed, &baseline, budget)?;
-        let service = compilation::compile(decoded, intent.as_ref(), &encoding, deadline)?;
+        let report = |stage: &'static str| {
+            let seed_id = seed.id;
+            move |reason: &GuideRefreshNativeError| {
+                tracing::warn!(seed_id, stage, ?reason, "guide refresh candidate rejected");
+            }
+        };
+        let document = document::encode(&seed, &baseline, budget.max_serialized_bytes)
+            .inspect_err(report("encode"))?;
+        let decoded =
+            compilation::decode(&seed, &baseline, budget).inspect_err(report("decode"))?;
+        let service = compilation::compile(decoded, intent.as_ref(), &encoding, deadline)
+            .inspect_err(report("compile"))?;
         let output_deadline =
             output_deadline(&baseline.qualification, baseline.qualification.valid_until)?;
         let document_digest = digest(&document);

@@ -645,7 +645,13 @@ async fn prepare_and_complete(
         Ok(TeletextGenerationMutation::Rejected(Reject::Publication(
             Publication::GuideTimedOut,
         ))) => Err(TeletextGuideRefreshFailure::PreparationFailed),
-        Ok(TeletextGenerationMutation::Rejected(Reject::Publication(_))) => {
+        Ok(TeletextGenerationMutation::Rejected(Reject::Publication(reason))) => {
+            tracing::warn!(
+                seed_id = claim.seed.id,
+                stage = "publication",
+                ?reason,
+                "guide refresh requires review"
+            );
             Err(TeletextGuideRefreshFailure::NeedsReview)
         }
     }
@@ -798,6 +804,13 @@ async fn claim_and_refresh(
         return DueOutcome::Retry;
     };
     if needs_review {
+        tracing::warn!(
+            channel_id = seed.generation.request.channel_id,
+            seed_id = seed.id,
+            stage = "qualification",
+            reason = "incompatible selection or snapshot",
+            "guide refresh requires review"
+        );
         drop(context);
         finalize_claim(
             application,
@@ -919,6 +932,13 @@ async fn record_failure(
     let Some(next) = now.checked_add_signed(ersatzrs_time::Duration::seconds(60)) else {
         return;
     };
+    tracing::warn!(
+        channel_id = claim.seed.generation.request.channel_id,
+        seed_id = claim.seed.id,
+        revision = claim.revision,
+        ?failure,
+        "guide refresh attempt failed"
+    );
     // This terminal-only budget does not renew the lease. The same-owner CAS
     // may record an expired lease, but can never replace a reclaimed owner.
     let _ = tokio::time::timeout_at(

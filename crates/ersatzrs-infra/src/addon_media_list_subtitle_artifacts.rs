@@ -234,9 +234,10 @@ impl SubtitleArtifactStore {
         &self,
         job: &ClaimedItemOperation,
         reservation: &SubtitleReservation,
+        failure: Option<&'static str>,
     ) -> Result<()> {
         AddonMediaListArtifactStore::new(self.pool.clone())
-            .release_after_cleanup(job, reservation)
+            .finish_scratch(job, reservation, failure)
             .await
     }
 
@@ -564,10 +565,17 @@ mod tests {
             .fetch_one(&pool).await.unwrap();
         assert_eq!(durations, 0);
         store
-            .release_after_cleanup(&job, &reservation)
+            .release_after_cleanup(&job, &reservation, None)
             .await
             .unwrap();
         assert!(!reservation.staging_directory.exists());
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>(r#"SELECT COUNT(*) FROM "AddonMediaListArtifact""#)
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            2
+        );
         AddonMediaListItemJobQueue::new(pool)
             .complete(
                 &job,
@@ -596,7 +604,7 @@ mod tests {
                 .unwrap();
         assert_eq!(ready, 0);
         store
-            .release_after_cleanup(&job, &reservation)
+            .release_after_cleanup(&job, &reservation, None)
             .await
             .unwrap();
     }
@@ -639,6 +647,131 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn subtitle_reservation_migration_only_retires_confirmed_releases() {
+        let (_temporary, pool, job, reservation) = fixture().await;
+        let store = SubtitleArtifactStore::new(pool.clone());
+        store
+            .release_after_cleanup(&job, &reservation, Some("subtitle-provider"))
+            .await
+            .unwrap();
+        let cleanup = include_str!(
+            "../../../migrations/202612271825_retire_released_subtitle_reservations.sql"
+        );
+        let retire = || async {
+            sqlx::query(cleanup)
+                .execute(&pool)
+                .await
+                .unwrap()
+                .rows_affected()
+        };
+        let code: String = sqlx::query_scalar(
+            r#"SELECT "DiagnosticCode" FROM "AddonMediaListArtifact" WHERE "State"=3"#,
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(code, "subtitle-provider");
+        sqlx::query(r#"UPDATE "AddonMediaListArtifact" SET "DiagnosticCode"=NULL"#)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(retire().await, 0); // Active job.
+        sqlx::query(r#"UPDATE "AddonMediaListArtifact" SET "DiagnosticCode"='subtitle-provider'"#)
+            .execute(&pool)
+            .await
+            .unwrap();
+        AddonMediaListItemJobQueue::new(pool.clone())
+            .complete(
+                &job,
+                ItemOperationCompletion::Subtitles {
+                    artifact_ids: vec![],
+                },
+                Utc::now(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(retire().await, 0);
+        sqlx::query(r#"UPDATE "AddonMediaListArtifact" SET "DiagnosticCode"=NULL"#)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(retire().await, 1);
+        assert_eq!(retire().await, 0);
+    }
+
+    #[tokio::test]
+    async fn subtitle_migration_retires_legacy_scratch_on_empty_success() {
+        let (_temporary, pool, job, reservation) = fixture().await;
+        // Model the previous worker releasing scratch before completing its job.
+        sqlx::query(
+            r#"UPDATE "AddonMediaListArtifact" SET "State"=3,"ReservedBytes"=0 WHERE "Id"=?"#,
+        )
+        .bind(reservation.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        AddonMediaListItemJobQueue::new(pool.clone())
+            .complete(
+                &job,
+                ItemOperationCompletion::Subtitles {
+                    artifact_ids: Vec::new(),
+                },
+                Utc::now(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>(r#"SELECT COUNT(*) FROM "AddonMediaListArtifact""#)
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            0
+        );
+    }
+
+    #[tokio::test]
+    async fn subtitle_migration_waits_for_success_after_supersession() {
+        let (_temporary, pool, _, reservation) = fixture().await;
+        sqlx::query(
+            r#"UPDATE "AddonMediaListArtifact" SET "State"=3,"ReservedBytes"=0 WHERE "Id"=?"#,
+        )
+        .bind(reservation.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::raw_sql(
+            r#"UPDATE "AddonMediaListItemOperationJob"
+               SET "State"=5,"LeaseOwner"=NULL,"LeaseExpiresAt"=NULL WHERE "Kind"=3;
+               INSERT INTO "AddonMediaListItemOperationJob"
+                 ("AddonMediaListId","AddonMediaListItemId","Kind","SavedDraftRevision","InputJson",
+                  "ContextFingerprint","State","Generation","CreatedAt","UpdatedAt")
+               SELECT "AddonMediaListId","AddonMediaListItemId","Kind","SavedDraftRevision","InputJson",
+                      "ContextFingerprint",1,1,"CreatedAt","UpdatedAt"
+               FROM "AddonMediaListItemOperationJob" WHERE "Kind"=3 ORDER BY "Id" DESC LIMIT 1;"#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let remaining = || async {
+            sqlx::query_scalar::<_, i64>(
+                r#"SELECT COUNT(*) FROM "AddonMediaListArtifact" WHERE "Id"=?"#,
+            )
+            .bind(reservation.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        };
+        assert_eq!(remaining().await, 1);
+        sqlx::query(
+            r#"UPDATE "AddonMediaListItemOperationJob" SET "State"=2 WHERE "State"=1 AND "Kind"=3"#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(remaining().await, 0);
+    }
+
+    #[tokio::test]
     async fn source_subtitle_absence_and_changed_language_fence() {
         let (_temporary, pool, job, reservation) = fixture().await;
         let store = SubtitleArtifactStore::new(pool.clone());
@@ -657,7 +790,7 @@ mod tests {
             .await
             .is_err());
         store
-            .release_after_cleanup(&job, &reservation)
+            .release_after_cleanup(&job, &reservation, None)
             .await
             .unwrap();
     }

@@ -438,6 +438,15 @@ impl AddonMediaListArtifactStore {
         job: &ClaimedItemOperation,
         reservation: &ArtifactReservation,
     ) -> Result<()> {
+        self.finish_scratch(job, reservation, None).await
+    }
+
+    pub(crate) async fn finish_scratch(
+        &self,
+        job: &ClaimedItemOperation,
+        reservation: &ArtifactReservation,
+        subtitle_failure: Option<&'static str>,
+    ) -> Result<()> {
         reservation.matches(job)?;
         let mut tx = crate::db::begin_write(&self.pool).await.repository()?;
         owned(&mut tx, reservation).await?;
@@ -457,7 +466,29 @@ impl AddonMediaListArtifactStore {
             return Err(invalid());
         }
         discard_owned_files(&mut tx, reservation).await?;
-        release_reservation(&mut tx, reservation.id).await?;
+        // Source subtitles are promoted into independent Ready rows. The
+        // reservation itself never represents a file, even for an empty result.
+        if job.kind == ItemOperationKind::Subtitles {
+            let changed = if let Some(code) = subtitle_failure {
+                sqlx::query(r#"UPDATE "AddonMediaListArtifact" SET "State"=3,"ReservedBytes"=0,"DiagnosticCode"=?
+                    WHERE "Id"=? AND "Kind"=0 AND "RelativePath" IS NULL"#)
+                    .bind(code).bind(reservation.id).execute(&mut *tx).await.repository()?
+            } else {
+                sqlx::query(
+                    r#"DELETE FROM "AddonMediaListArtifact"
+                    WHERE "Id"=? AND "Kind"=0 AND "RelativePath" IS NULL"#,
+                )
+                .bind(reservation.id)
+                .execute(&mut *tx)
+                .await
+                .repository()?
+            };
+            if changed.rows_affected() != 1 {
+                return Err(invalid());
+            }
+        } else {
+            release_reservation(&mut tx, reservation.id).await?;
+        }
         tx.commit().await.repository()?;
         Ok(())
     }
