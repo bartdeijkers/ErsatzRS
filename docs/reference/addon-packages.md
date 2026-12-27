@@ -6,6 +6,12 @@ combinations are rejected.
 
 ## Official package availability
 
+ErsatzRS 1.8.0-beta.1 for Windows bundles official repository v0.15.3 with
+yt-dlp 0.11.19. Existing compatible servers can obtain this update from
+the official source independently. Windows betas use their numeric host
+version for add-on compatibility checks. For example, 1.8.0-beta.1 checks
+the manifest range against 1.8.0.
+
 ErsatzRS 1.7.0 bundles official repository v0.15.1. Its TV Guide teletext
 0.1.9 refreshes guides whose titles, subtitles or channel names contain
 Chinese, Japanese or Korean characters; the other packages match v0.15.0.
