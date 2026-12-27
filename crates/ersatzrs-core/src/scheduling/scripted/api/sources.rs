@@ -228,9 +228,17 @@ pub(in crate::scheduling::scripted) fn register(
                     );
 
                     let mut guids: Vec<SchedulingContentGuid> = Vec::new();
-                    for pair in guids_table.pairs::<String, String>() {
+                    for pair in guids_table.pairs::<String, mlua::Value>() {
                         let (source, value) = pair?;
-                        guids.push(SchedulingContentGuid { source, value });
+                        match value {
+                            mlua::Value::Table(values) => {
+                                for guid in values.sequence_values::<String>() {
+                                    guids.push(SchedulingContentGuid { source: source.clone(), value: guid? });
+                                }
+                            }
+                            mlua::Value::String(value) => guids.push(SchedulingContentGuid { source, value: value.to_str()?.to_owned() }),
+                            _ => return Err(mlua::Error::runtime("Expected a GUID or list of GUIDs")),
+                        }
                     }
                     guids.sort_by(|left, right| {
                         left.source
@@ -292,11 +300,18 @@ pub(in crate::scheduling::scripted) fn register(
                 let mut playlist_items: Vec<SchedulingPlaylistItem> = Vec::new();
                 let mut playlist_index: i64 = 0;
                 let mut entries = Vec::new();
-                for pair in items_table.pairs::<String, usize>() {
-                    let (child_key, count) = pair?;
-                    entries.push((child_key, count));
+                if items_table.raw_len() == 0 {
+                    for pair in items_table.pairs::<String, usize>() {
+                        entries.push(pair?);
+                    }
+                    entries.sort_by(|left, right| left.0.cmp(&right.0));
+                } else {
+                    // Ordered playlist requests may repeat a source in separate positions.
+                    for row in items_table.sequence_values::<Table>() {
+                        let row = row?;
+                        entries.push((row.get("content")?, row.get("count")?));
+                    }
                 }
-                entries.sort_by(|left, right| left.0.cmp(&right.0));
                 for (child_key, count) in entries {
                     let (playback_order, media_items) =
                         if let Some(e) = st.enumerators.get(&child_key) {

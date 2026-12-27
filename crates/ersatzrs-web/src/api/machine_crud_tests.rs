@@ -20,8 +20,9 @@ mod tests {
     use uuid::Uuid;
 
     struct Fixture {
-        _root: tempfile::TempDir,
-        _builds: mpsc::UnboundedReceiver<ersatzrs_core::scheduling::PlayoutBuildRequest>,
+        root: tempfile::TempDir,
+        scans: mpsc::UnboundedReceiver<ersatzrs_app::commands::ScanWorkRequest>,
+        builds: mpsc::UnboundedReceiver<ersatzrs_core::scheduling::PlayoutBuildRequest>,
         state: AppState,
         app: Router,
     }
@@ -41,7 +42,8 @@ mod tests {
             sqlx::migrate!("../../migrations").run(&pool).await.unwrap();
             pool.execute(r#"INSERT INTO "Resolution" ("Id","Name","Width","Height") VALUES (1,'1920x1080',1920,1080)"#).await.unwrap();
             let (tx, builds) = mpsc::unbounded_channel();
-            let mut state = AppState::new(
+            let (scan_tx, scans) = mpsc::unbounded_channel();
+            let mut state = AppState::new_with_scan_queue(
                 pool,
                 DatabaseBackend::Sqlite,
                 SystemStartup {
@@ -53,7 +55,9 @@ mod tests {
                 1,
                 false,
                 tx,
+                scan_tx,
                 ersatzrs_core::locking::EntityLocker::default(),
+                None,
             );
             std::fs::write(
                 root.path().join("api-secrets.json"),
@@ -68,8 +72,9 @@ mod tests {
                 .unwrap();
             let app = router::build_app(state.clone());
             Self {
-                _root: root,
-                _builds: builds,
+                root,
+                scans,
+                builds,
                 state,
                 app,
             }
@@ -113,7 +118,7 @@ mod tests {
             "machine routes must not redirect to browser forms"
         );
         let status = response.status();
-        let bytes = axum::body::to_bytes(response.into_body(), 32_768)
+        let bytes = axum::body::to_bytes(response.into_body(), 65_536)
             .await
             .unwrap();
         let value = if bytes.is_empty() {
@@ -123,6 +128,136 @@ mod tests {
                 .unwrap_or_else(|_| Value::String(String::from_utf8(bytes.to_vec()).unwrap()))
         };
         (status, value)
+    }
+
+    #[tokio::test]
+    async fn general_api_describes_all_nineteen_operations() {
+        let f = Fixture::new().await;
+        let (_, document) = f.call("GET", "/api/openapi.json", Value::Null).await;
+        for (verb, path) in [
+            ("get", "/api/channels"),
+            ("get", "/api/version"),
+            ("get", "/api/ffmpeg/resolution/by-name/{name}"),
+            ("get", "/api/maintenance/gc"),
+            ("delete", "/api/session/{channelNumber}"),
+            ("post", "/api/channels/{channelNumber}/playout/reset"),
+            ("post", "/api/libraries/{id}/scan"),
+            ("post", "/api/libraries/{id}/scan-show"),
+            ("get", "/api/sessions"),
+            ("post", "/api/maintenance/empty_trash"),
+            ("post", "/api/maintenance/clean_artwork"),
+            ("get", "/api/ffmpeg/profiles"),
+            ("post", "/api/ffmpeg/profiles/new"),
+            ("put", "/api/ffmpeg/profiles/update"),
+            ("delete", "/api/ffmpeg/delete/{id}"),
+            ("get", "/api/collections/smart"),
+            ("post", "/api/collections/smart/new"),
+            ("put", "/api/collections/smart/update"),
+            ("delete", "/api/collections/smart/delete/{id}"),
+        ] {
+            let operation = &document["paths"][path][verb];
+            assert!(operation["responses"]["401"].is_object(), "{verb} {path}");
+            let status = if path == "/api/session/{channelNumber}" {
+                "204"
+            } else {
+                "200"
+            };
+            assert!(operation["responses"][status].is_object(), "{verb} {path}");
+            if verb == "get" && path != "/api/maintenance/gc" {
+                let schema =
+                    &operation["responses"][status]["content"]["application/json"]["schema"];
+                let model = if schema["type"] == "array" {
+                    &schema["items"]
+                } else {
+                    schema
+                };
+                let reference = model["$ref"].as_str().unwrap();
+                assert!(
+                    document
+                        .pointer(reference.strip_prefix('#').unwrap())
+                        .is_some(),
+                    "{reference}"
+                );
+            }
+        }
+        for (path, id) in [
+            ("/api/ffmpeg/profiles/update", "ffmpegProfileId"),
+            ("/api/collections/smart/update", "id"),
+        ] {
+            let schema = &document["paths"][path]["put"]["requestBody"]["content"]
+                ["application/json"]["schema"];
+            let reference = schema["$ref"].as_str().unwrap();
+            let update = document
+                .pointer(reference.strip_prefix('#').unwrap())
+                .unwrap();
+            assert_eq!(update["allOf"][1]["required"], json!([id]));
+            assert_eq!(update["allOf"][1]["properties"][id]["minimum"], 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn general_api_lookup_results_and_input_failures() {
+        let f = Fixture::new().await;
+        let (_, version) = f.call("GET", "/api/version", Value::Null).await;
+        assert_eq!(
+            version,
+            json!({"apiVersion":3,"appVersion":env!("CARGO_PKG_VERSION")})
+        );
+        for (method, path, status) in [
+            ("GET", "/api/channels", 200),
+            ("GET", "/api/maintenance/gc?force=true", 200),
+            ("GET", "/api/maintenance/gc?force=True", 200),
+            ("GET", "/api/maintenance/gc?Force=False", 200),
+            ("GET", "/api/maintenance/gc", 200),
+            ("GET", "/api/maintenance/gc?force=maybe", 400),
+            ("GET", "/api/ffmpeg/resolution/by-name/missing", 404),
+            ("DELETE", "/api/session/404", 404),
+            ("POST", "/api/channels/404/playout/reset", 404),
+            ("POST", "/api/libraries/abc/scan", 404),
+            ("POST", "/api/libraries/2147483648/scan-show", 404),
+            ("POST", "/api/libraries/404/scan", 404),
+            ("POST", "/api/libraries/404/scan-show", 400),
+        ] {
+            assert_eq!(
+                f.call(method, path, json!({"showTitle":"Sample"}))
+                    .await
+                    .0
+                    .as_u16(),
+                status,
+                "{path}"
+            );
+        }
+        let (status, resolution) = f
+            .call(
+                "GET",
+                "/api/ffmpeg/resolution/by-name/1920x1080",
+                Value::Null,
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            resolution,
+            json!({"id":1,"name":"1920x1080","width":1920,"height":1080,"isCustom":false})
+        );
+        for body in [
+            Value::Null,
+            json!({"showTitle":12}),
+            json!({"showTitle":"Example","deepScan":"yes"}),
+        ] {
+            assert_eq!(
+                f.call("POST", "/api/libraries/1/scan-show", body).await.0,
+                StatusCode::BAD_REQUEST
+            );
+        }
+        for body in [
+            json!({"showTitle":"  "}),
+            json!({}),
+            json!({"showTitle":null}),
+        ] {
+            let (status, error) = f.call("POST", "/api/libraries/1/scan-show", body).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(error["error"], "ShowTitle is required");
+        }
     }
 
     fn profile(name: &str) -> Value {
@@ -193,7 +328,8 @@ mod tests {
             StatusCode::BAD_REQUEST
         );
         let mut updated = profile("Renamed");
-        updated["ffmpegProfileId"] = json!(id);
+        // Generated clients use the upstream OpenAPI spelling.
+        updated["fFmpegProfileId"] = json!(id);
         updated["audioChannels"] = json!(6);
         assert_eq!(
             fixture
@@ -281,9 +417,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn profile_delete_guards_default_and_channel_playout_graph_in_one_transaction() {
-        let fixture = Fixture::new().await;
+    async fn seed_channel(fixture: &Fixture) {
         fixture
             .state
             .repositories
@@ -310,6 +444,125 @@ mod tests {
             .await
             .unwrap();
         fixture.state.pool.execute(r#"INSERT INTO "Playout" ("Id","ChannelId","ScheduleKind","Seed") VALUES(1,1,'Classic',0)"#).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn machine_reset_queues_an_explicit_reset_even_for_classic() {
+        let mut fixture = Fixture::new().await;
+        seed_channel(&fixture).await;
+        let (status, channels) = fixture.call("GET", "/api/channels", Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            channels,
+            json!([{"id":1,"name":"Synthetic","number":"1","ffmpegProfile":"Used",
+            "streamingMode":"MPEG-TS (Legacy)","language":null}])
+        );
+        assert_eq!(
+            fixture
+                .call("POST", "/api/channels/1/playout/reset", Value::Null)
+                .await
+                .0,
+            StatusCode::OK
+        );
+        let work = fixture.builds.try_recv().unwrap();
+        assert_eq!(work.playout_id, 1);
+        assert_eq!(
+            work.mode,
+            ersatzrs_core::scheduling::PlayoutBuildMode::Reset
+        );
+    }
+
+    #[tokio::test]
+    async fn stop_session_finds_a_live_worker_and_returns_no_content() {
+        use ersatzrs_infra::next_engine::session::NextSession;
+        let fixture = Fixture::new().await;
+        let worker = std::sync::Arc::new(NextSession::new(
+            "11.1".into(),
+            fixture.root.path().join("next"),
+            tokio::time::Instant::now() + std::time::Duration::from_secs(30),
+        ));
+        fixture.state.hls_sessions.insert(worker).await;
+        let (status, body) = fixture
+            .call("DELETE", "/api/session/11.1", Value::Null)
+            .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert!(body.is_null());
+    }
+
+    #[tokio::test]
+    async fn library_and_show_scans_preserve_scope_provider_and_deep_flag() {
+        use ersatzrs_app::commands::ScanRequest;
+        use ersatzrs_domain::MediaSourceKind;
+        let mut fixture = Fixture::new().await;
+        fixture
+            .state
+            .pool
+            .execute(
+                r#"
+            INSERT INTO "MediaSource" ("Id") VALUES (1),(2);
+            INSERT INTO "Library" ("Id","Name","MediaKind","MediaSourceId")
+                VALUES (1,'Local shows',2,1),(2,'Provider shows',2,2);
+            INSERT INTO "LocalLibrary" ("Id") VALUES (1);
+            INSERT INTO "PlexLibrary" ("Id","ShouldSyncItems") VALUES (2,1);
+            INSERT INTO "LibraryPath" ("Id","LibraryId") VALUES (1,1),(2,2);
+            INSERT INTO "MediaItem" ("Id","LibraryPathId") VALUES (11,1),(22,2);
+            INSERT INTO "Show" ("Id") VALUES (11),(22);
+            INSERT INTO "ShowMetadata" ("ShowId","Title","DateAdded","DateUpdated","MetadataKind")
+                VALUES (11,'Example show','2026-01-01','2026-01-01',1),
+                       (22,'Example show','2026-01-01','2026-01-01',1);
+        "#,
+            )
+            .await
+            .unwrap();
+        fixture.state.application.scan_worker_started();
+        let body = json!({"ShowTitle":"  Example show  ","DeepScan":true});
+        assert_eq!(
+            fixture
+                .call("POST", "/api/libraries/1/scan-show", body.clone())
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+        assert!(
+            fixture.scans.try_recv().is_err(),
+            "never expand to a full scan"
+        );
+        let (first, second) = tokio::join!(
+            fixture.call("POST", "/api/libraries/2/scan-show", body.clone()),
+            fixture.call("POST", "/api/libraries/2/scan-show", body)
+        );
+        let mut statuses = [first.0.as_u16(), second.0.as_u16()];
+        statuses.sort_unstable();
+        assert_eq!(statuses, [200, 400]);
+        assert_eq!(
+            fixture.scans.try_recv().unwrap().request,
+            ScanRequest::Show {
+                provider: MediaSourceKind::Plex,
+                library_id: 2,
+                show_id: 22,
+                deep_scan: true
+            }
+        );
+        let (first, second) = tokio::join!(
+            fixture.call("POST", "/api/libraries/1/scan", Value::Null),
+            fixture.call("POST", "/api/libraries/1/scan", Value::Null)
+        );
+        assert_eq!((first.0, second.0), (StatusCode::OK, StatusCode::OK));
+        assert_eq!(
+            fixture.scans.try_recv().unwrap().request,
+            ScanRequest::Library {
+                provider: MediaSourceKind::Local,
+                library_id: 1,
+                deep_scan: false
+            }
+        );
+        assert!(fixture.scans.try_recv().is_err(), "no duplicate scans");
+    }
+
+    #[tokio::test]
+    async fn profile_delete_guards_default_and_channel_playout_graph_in_one_transaction() {
+        let fixture = Fixture::new().await;
+        seed_channel(&fixture).await;
         assert_eq!(
             fixture
                 .call("DELETE", "/api/ffmpeg/delete/7", Value::Null)
@@ -550,6 +803,14 @@ mod tests {
             ("PUT", "/api/collections/smart/update"),
             ("DELETE", "/api/collections/smart/delete/7"),
             ("POST", "/api/maintenance/empty_trash"),
+            ("GET", "/api/version"),
+            ("GET", "/api/channels"),
+            ("GET", "/api/maintenance/gc?force=invalid"),
+            ("GET", "/api/ffmpeg/resolution/by-name/1920x1080"),
+            ("POST", "/api/channels/1/playout/reset"),
+            ("POST", "/api/libraries/1/scan"),
+            ("POST", "/api/libraries/1/scan-show"),
+            ("DELETE", "/api/session/1"),
         ] {
             for key in [None, Some("wrong-fixture-key")] {
                 assert_eq!(

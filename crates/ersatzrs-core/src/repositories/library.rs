@@ -51,6 +51,9 @@ pub struct AdminExternalCollectionRow {
 
 #[async_trait]
 pub trait LibraryRepository: Send + Sync {
+    /// Find the first matching show within a single library, as in `TelevisionRepository`.
+    async fn show_by_title(&self, library_id: EntityId, title: &str) -> Result<Option<EntityId>>;
+
     /// List image folders, including those inheriting a duration.
     async fn list_image_folders(&self) -> Result<Vec<AdminImageFolder>> {
         Err(super::RepositoryError::unavailable(

@@ -1,0 +1,16 @@
+feature    = 'General REST API'
+etv_source = '`$ERSATZTV_SRC/ErsatzTV/wwwroot/openapi/v1.json` and `ErsatzTV/Controllers/Api`'
+rs_target  = '`crates/ersatzrs-web/src/api` and `crates/ersatzrs-app/src/machine.rs`'
+status     = 'Ported'
+adr        = ['0103', '0155']
+summary    = '''
+The 19 general operations from v26.17.0 include version, channels and reset,
+sessions and stop, library and show scans, resolution, FFmpeg profile and
+smart collection CRUD, artwork cleanup, trash and memory release. The API
+uses the management listener and X-Ers-Api-Key. Memory release targets idle
+SQLite caches. The OpenAPI document and jukebox routes are separate.
+Evidence: machine_crud_tests checks the 19 method/path pairs and response
+descriptions against the route contract. Handler tests cover credentials,
+invalid inputs, reset admission, stopping a live worker, concurrent scans
+and durable writes. The operation list matches v26.17.0 v1.json exactly.
+'''

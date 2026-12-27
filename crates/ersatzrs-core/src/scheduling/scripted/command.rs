@@ -1,4 +1,6 @@
-/// A stored Lua schedule path followed by its positional arguments.
+use std::path::{Path, PathBuf};
+
+/// A stored Lua or Python schedule path followed by its positional arguments.
 ///
 /// Quoting groups whitespace; backslashes remain literal so Windows paths survive.
 /// Keep the native editor's single-quote support alongside upstream double quotes.
@@ -7,11 +9,53 @@
 pub struct ScriptedScheduleCommand {
     /// The unquoted script filename.
     pub file: String,
-    /// Positional arguments supplied to Lua as `arg[1]`, `arg[2]`, etc.
+    /// Positional arguments supplied to Lua's `arg` or Python's `sys.argv`.
     pub arguments: Vec<String>,
 }
 
 impl ScriptedScheduleCommand {
+    /// Select the runtime from the unquoted filename, ignoring any arguments.
+    #[must_use]
+    pub fn is_python(&self) -> bool {
+        Path::new(&self.file)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("py"))
+    }
+
+    /// Check explicit host paths without executing the interpreter or script.
+    ///
+    /// # Errors
+    /// Rejects missing files, relative host paths and canonical paths outside the trusted root.
+    pub fn python_paths_in(
+        &self,
+        root: &Path,
+        interpreter: &Path,
+    ) -> Result<(PathBuf, PathBuf), &'static str> {
+        if !root.is_absolute() || !root.is_dir() {
+            return Err("Configure an absolute, trusted Python schedule directory");
+        }
+        if !interpreter.is_absolute() || !interpreter.is_file() {
+            return Err("Set ERSATZRS_PYTHON to the absolute interpreter path");
+        }
+        let root = root
+            .canonicalize()
+            .map_err(|_| "Python schedule directory unavailable")?;
+        let path = root
+            .join(&self.file)
+            .canonicalize()
+            .map_err(|_| "Python schedule file unavailable")?;
+        if !self.is_python()
+            || !path.starts_with(&root)
+            || !path.is_file()
+            || path
+                .extension()
+                .is_none_or(|ext| !ext.eq_ignore_ascii_case("py"))
+        {
+            return Err("Python schedule must be a .py file inside the trusted directory");
+        }
+        Ok((interpreter.to_owned(), path))
+    }
+
     /// Parse a stored schedule command, rejecting empty paths and unclosed quotes.
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
@@ -57,6 +101,18 @@ impl ScriptedScheduleCommand {
 #[cfg(test)]
 mod tests {
     use super::ScriptedScheduleCommand;
+
+    #[test]
+    fn scripted_language_uses_only_the_filename_extension() {
+        assert!(
+            ScriptedScheduleCommand::parse(r#""series schedule.PY" data.lua"#)
+                .unwrap()
+                .is_python()
+        );
+        assert!(!ScriptedScheduleCommand::parse("series.lua data.py")
+            .unwrap()
+            .is_python());
+    }
 
     #[test]
     fn scripted_command_keeps_windows_paths_and_literal_arguments() {

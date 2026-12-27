@@ -119,7 +119,7 @@ fn request() -> SchedulingRequest {
 }
 
 fn run(script: &str, request: SchedulingRequest, controls: Arc<Controls>) -> SchedulingResult {
-    ScriptedSchedulingEngine::schedule_script_resolved(script, request, Some(controls), None)
+    ScriptedSchedulingEngine::schedule_script_resolved(script, request, Some(controls), None, None)
         .unwrap()
 }
 
@@ -197,6 +197,7 @@ fn handled_rejections_preserve_prior_selection_and_uncaught_error_discards_resul
         &format!("{script}; error('uncaught fixture failure')"),
         request(),
         Some(controls),
+        None,
         None,
     );
     assert!(matches!(failed, Err(SchedulingError::Script(_))));

@@ -20,9 +20,10 @@ pub(crate) async fn openapi() -> axum::Json<serde_json::Value> {
             "description": "API key from api-secrets.json in the application state directory"
         }}, "schemas": {"HlsSessionModel": {
             "type": "object",
-            "required": ["channelNumber", "state", "transcodedUntil", "lastAccess"],
+            "required": ["channelNumber", "state", "startedAt", "transcodedUntil", "lastAccess"],
             "properties": {
                 "channelNumber": {"type": "string"},
+                "startedAt": {"type": "string", "format": "date-time"},
                 "state": {"type": "string", "description": "Native worker state or next"},
                 "transcodedUntil": {"type": ["null", "string"], "format": "date-time",
                     "description": "Host transcode cursor; null for Next or before native startup"},
@@ -64,6 +65,7 @@ pub(crate) async fn openapi() -> axum::Json<serde_json::Value> {
         }
     });
     describe_machine_mutations(&mut document);
+    crate::api::machine_operations::describe(&mut document);
     super::jukebox::describe_operator_api(&mut document);
     axum::Json(document)
 }
@@ -89,7 +91,7 @@ fn describe_machine_mutations(document: &mut serde_json::Value) {
             "/api/ffmpeg/profiles/update",
             "put",
             "UpdateFFmpegProfile",
-            Some("FfmpegProfileMutation"),
+            Some("FfmpegProfileUpdate"),
             &[400, 404, 409, 500][..],
         ),
         (
@@ -117,7 +119,7 @@ fn describe_machine_mutations(document: &mut serde_json::Value) {
             "/api/collections/smart/update",
             "put",
             "UpdateSmartCollection",
-            Some("SmartCollectionMutation"),
+            Some("SmartCollectionUpdate"),
             &[400, 404, 409, 500][..],
         ),
         (
@@ -218,6 +220,17 @@ fn describe_machine_mutation_schemas(document: &mut serde_json::Value) {
         "required":["name","query"],"properties":{"id":{"type":"integer"},
             "name":{"type":"string","maxLength":50},"query":{"type":"string"}}
     });
+    for (model, identifier) in [
+        ("FfmpegProfile", "ffmpegProfileId"),
+        ("SmartCollection", "id"),
+    ] {
+        document["components"]["schemas"][format!("{model}Update")] = json!({
+            "allOf": [
+                {"$ref": format!("#/components/schemas/{model}Mutation")},
+                {"type":"object","required":[identifier],"properties":{(identifier):{"type":"integer","minimum":1}}}
+            ]
+        });
+    }
 }
 
 fn add_profile_enum_schemas(properties: &mut serde_json::Map<String, serde_json::Value>) {
@@ -289,7 +302,7 @@ pub(crate) async fn authenticate(
         }
     }
     let path = request.uri().path();
-    if is_segment(path, "/api") && !is_segment(path, "/api/troubleshoot") {
+    if machine_path(path) {
         let mut values = request.headers().get_all(API_KEY_HEADER).iter();
         let supplied = values.next();
         let authorized = values.next().is_none()
@@ -302,6 +315,10 @@ pub(crate) async fn authenticate(
         }
     }
     next.run(request).await
+}
+
+pub(super) fn machine_path(path: &str) -> bool {
+    is_segment(path, "/api") && !is_segment(path, "/api/troubleshoot")
 }
 
 fn is_segment(path: &str, prefix: &str) -> bool {
@@ -475,7 +492,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        let body = axum::body::to_bytes(response.into_body(), 16_384)
+        let body = axum::body::to_bytes(response.into_body(), 65_536)
             .await
             .unwrap();
         let description: serde_json::Value = serde_json::from_slice(&body).unwrap();

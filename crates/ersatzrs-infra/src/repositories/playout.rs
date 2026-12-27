@@ -65,6 +65,25 @@ impl SqlitePlayoutRepository {
 #[allow(clippy::too_many_lines)]
 #[async_trait]
 impl PlayoutRepository for SqlitePlayoutRepository {
+    fn validate_scripted_schedule(
+        &self,
+        command: &ersatzrs_core::scheduling::ScriptedScheduleCommand,
+    ) -> std::result::Result<(), &'static str> {
+        crate::startup_config::validate_scripted_schedule(command)
+    }
+
+    async fn id_for_channel_number(&self, number: &str) -> Result<Option<EntityId>> {
+        sqlx::query_scalar(
+            r#"SELECT p."Id" FROM "Playout" p
+            JOIN "Channel" c ON c."Id" = p."ChannelId"
+            WHERE c."Number" = ? ORDER BY p."Id" LIMIT 1"#,
+        )
+        .bind(number)
+        .fetch_optional(&self.0)
+        .await
+        .repository()
+    }
+
     async fn active_playback(
         &self,
         channel_id: EntityId,

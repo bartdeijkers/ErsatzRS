@@ -10,7 +10,6 @@ pub(in crate::scheduling::scripted) mod teletext;
 pub(in crate::scheduling::scripted) mod timing;
 pub(in crate::scheduling::scripted) mod watermark;
 
-#[cfg(test)]
 pub(super) const REGISTERED_GLOBALS: [&str; 41] = [
     "build_mode",
     "start_time",

@@ -968,6 +968,7 @@ async fn load_scheduling_reference_data(
                 .schedule_file
                 .as_deref()
                 .and_then(ersatzrs_core::scheduling::ScriptedScheduleCommand::parse)
+                .filter(|command| !command.is_python())
                 .and_then(|command| std::fs::read_to_string(command.file).ok())
                 .and_then(|script| {
                     ersatzrs_core::scheduling::ScriptedSchedulingEngine::smart_shuffle_policies_from_script(

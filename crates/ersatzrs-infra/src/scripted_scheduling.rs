@@ -1,4 +1,6 @@
-//! Repository-backed Lua sources, called only by the blocking scheduling worker.
+//! Repository-backed scripted sources, called only by the blocking scheduling worker.
+mod python;
+pub(crate) use python::python_schedule_timeout;
 use std::{
     collections::BTreeMap,
     future::Future,
@@ -187,8 +189,21 @@ impl PlayoutSchedulingEngine for SqlScriptedEngine {
             teletext: self.teletext.clone(),
             teletext_deadline: Instant::now() + Duration::from_secs(30),
         });
-        let mut result =
-            ScriptedSchedulingEngine.schedule_with_resolver(request, Some(sources.clone()))?;
+        let python = request
+            .playout
+            .schedule_file
+            .as_deref()
+            .and_then(ersatzrs_core::scheduling::ScriptedScheduleCommand::parse)
+            .filter(ersatzrs_core::scheduling::ScriptedScheduleCommand::is_python);
+        let mut result = if let Some(command) = python {
+            ScriptedSchedulingEngine::schedule_with_driver(
+                request,
+                Some(sources.clone()),
+                &mut |call| python::schedule(self, &command, call),
+            )?
+        } else {
+            ScriptedSchedulingEngine.schedule_with_resolver(request, Some(sources.clone()))?
+        };
         result.scripted_sources =
             std::mem::take(&mut *sources.dependencies.lock().map_err(|_| {
                 SchedulingError::Script("Scripted dependency capture failed".to_owned())

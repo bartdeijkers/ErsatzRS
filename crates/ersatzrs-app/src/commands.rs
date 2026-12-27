@@ -6220,7 +6220,7 @@ pub async fn create_playout(
             schedule_file = validate_playout_schedule_path(&command.schedule_file, schedule_kind)?;
         }
         4 => {
-            schedule_file = validate_scripted_playout_file(&command.schedule_file)?;
+            schedule_file = validate_scripted_playout_file(&command.schedule_file, repository)?;
         }
         _ => unreachable!("validated schedule kind"),
     }
@@ -6280,7 +6280,8 @@ pub async fn save_playout_schedule_file(
     match command.schedule_kind {
         3 | 20 => {}
         4 => {
-            command.schedule_file = validate_scripted_playout_file(&command.schedule_file)?;
+            command.schedule_file =
+                validate_scripted_playout_file(&command.schedule_file, repository)?;
         }
         _ => {
             return validation_error("schedule_kind", "Unsupported playout kind");
@@ -6444,11 +6445,16 @@ fn playout_schedule_file_missing_message(kind: i32) -> &'static str {
     }
 }
 
-fn validate_scripted_playout_file(value: &str) -> crate::Result<String> {
+fn validate_scripted_playout_file(
+    value: &str,
+    repository: &dyn PlayoutRepository,
+) -> crate::Result<String> {
     let value = value.trim();
-    let command = ersatzrs_core::scheduling::ScriptedScheduleCommand::parse(value);
-    if !command.is_some_and(|command| std::path::Path::new(&command.file).is_file()) {
+    let Some(command) = ersatzrs_core::scheduling::ScriptedScheduleCommand::parse(value) else {
         return validation_error("schedule_file", playout_schedule_file_missing_message(4));
+    };
+    if let Err(message) = repository.validate_scripted_schedule(&command) {
+        return validation_error("schedule_file", message);
     }
     Ok(value.to_owned())
 }
@@ -6580,6 +6586,7 @@ pub struct RequestLibraryScan {
     pub library_id: EntityId,
     /// Whether unchanged provider items must be refreshed.
     pub deep_scan: bool,
+    coalesce: bool,
 }
 
 /// Request a shallow periodic scan unless that library already has active work.
@@ -6598,12 +6605,22 @@ impl RequestScheduledLibraryScan {
 }
 
 impl RequestLibraryScan {
+    /// Queue a shallow scan only when the library has no outstanding scan.
+    #[must_use]
+    pub const fn if_idle(library_id: EntityId) -> Self {
+        Self {
+            coalesce: true,
+            ..Self::new(library_id, false)
+        }
+    }
+
     /// Create a full-library scan command.
     #[must_use]
     pub const fn new(library_id: EntityId, deep_scan: bool) -> Self {
         Self {
             library_id,
             deep_scan,
+            coalesce: false,
         }
     }
 }
@@ -6617,9 +6634,19 @@ pub struct RequestShowScan {
     pub show_id: EntityId,
     /// Whether unchanged provider items must be refreshed.
     pub deep_scan: bool,
+    provider_only: bool,
 }
 
 impl RequestShowScan {
+    /// Scan a single provider show only when its library is idle.
+    #[must_use]
+    pub const fn provider_only(library_id: EntityId, show_id: EntityId, deep_scan: bool) -> Self {
+        Self {
+            provider_only: true,
+            ..Self::new(library_id, show_id, deep_scan)
+        }
+    }
+
     /// Create a targeted-show scan command.
     #[must_use]
     pub const fn new(library_id: EntityId, show_id: EntityId, deep_scan: bool) -> Self {
@@ -6627,6 +6654,7 @@ impl RequestShowScan {
             library_id,
             show_id,
             deep_scan,
+            provider_only: false,
         }
     }
 }
@@ -6634,6 +6662,8 @@ impl RequestShowScan {
 /// Validation reason for a rejected scan command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RequestScanRejection {
+    /// This request requires an idle library but another scan is active.
+    AlreadyActive,
     /// Persisted library identifiers must be positive.
     InvalidLibraryId,
     /// Persisted show identifiers must be positive.
@@ -6850,7 +6880,7 @@ pub(crate) async fn request_library_scan(
             deep_scan: command.deep_scan,
         },
         ManagedLibraryOperationKind::ManualScan,
-        false,
+        command.coalesce,
         managed_operations,
         queue,
         operations,
@@ -6922,7 +6952,13 @@ pub(crate) async fn request_show_scan(
     if !target.should_sync_items {
         return RequestScanOutcome::Rejected(RequestScanRejection::SynchronizationDisabled);
     }
-    if target.media_kind != LibraryMediaKind::Shows {
+    if target.media_kind != LibraryMediaKind::Shows
+        || (command.provider_only
+            && !matches!(
+                target.provider,
+                MediaSourceKind::Plex | MediaSourceKind::Jellyfin | MediaSourceKind::Emby
+            ))
+    {
         return RequestScanOutcome::Rejected(RequestScanRejection::InvalidLibraryState);
     }
     match libraries
@@ -6951,7 +6987,7 @@ pub(crate) async fn request_show_scan(
     admit_scan(
         request,
         ManagedLibraryOperationKind::ManualScan,
-        false,
+        command.provider_only,
         managed_operations,
         queue,
         operations,
@@ -6978,6 +7014,7 @@ async fn admit_scan(
     .await
     {
         Ok(Some(operation_id)) => RequestScanOutcome::Accepted { operation_id },
+        Ok(None) if coalesce => RequestScanOutcome::Rejected(RequestScanRejection::AlreadyActive),
         Ok(None) => RequestScanOutcome::Unavailable {
             message: "scan was coalesced unexpectedly".to_owned(),
         },
@@ -8623,6 +8660,14 @@ mod tests {
 
     #[async_trait]
     impl LibraryRepository for FakeLibraryRepository {
+        async fn show_by_title(
+            &self,
+            _: i64,
+            _: &str,
+        ) -> ersatzrs_core::repositories::Result<Option<i64>> {
+            Ok(None)
+        }
+
         async fn get_with_paths(
             &self,
             id: EntityId,

@@ -180,7 +180,7 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         let schema: serde_json::Value = serde_json::from_slice(
-            &axum::body::to_bytes(response.into_body(), 16_384)
+            &axum::body::to_bytes(response.into_body(), 65_536)
                 .await
                 .unwrap(),
         )

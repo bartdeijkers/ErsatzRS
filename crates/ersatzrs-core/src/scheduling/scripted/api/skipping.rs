@@ -13,9 +13,10 @@ pub(in crate::scheduling::scripted) fn register(
             "skip",
             lua.create_function_mut(move |_, (content, count): (String, usize)| {
                 let mut st = s.borrow_mut();
-                let e = st.enumerator(&content);
+                // Resolve lazy direct sources before advancing either kind of cursor.
+                st.key_len(&content);
                 for _ in 0..count {
-                    e.advance();
+                    st.advance_key(&content);
                 }
                 Ok(())
             })?,
@@ -29,15 +30,20 @@ pub(in crate::scheduling::scripted) fn register(
             "skip_to",
             lua.create_function_mut(move |_, (content, season, episode): (String, i32, i32)| {
                 let mut st = s.borrow_mut();
-                let len = st.enumerator(&content).len();
+                let len = st.key_len(&content);
                 for _ in 0..len {
-                    let matches = st.enumerator(&content).current().is_some_and(|item| {
+                    let current = if let Some(playlist) = st.playlist_enumerators.get(&content) {
+                        playlist.current()
+                    } else {
+                        st.enumerator(&content).current()
+                    };
+                    let matches = current.is_some_and(|item| {
                         item.season == Some(season) && item.episode == Some(episode)
                     });
                     if matches {
                         break;
                     }
-                    st.enumerator(&content).advance();
+                    st.advance_key(&content);
                 }
                 Ok(())
             })?,

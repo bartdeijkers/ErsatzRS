@@ -12,6 +12,7 @@ pub mod channel_packages;
 pub mod commands;
 pub mod error;
 pub mod jukebox;
+mod machine;
 pub mod onboarding;
 pub mod operations;
 mod playout_projection;

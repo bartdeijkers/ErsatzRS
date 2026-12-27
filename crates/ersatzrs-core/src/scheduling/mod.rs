@@ -38,8 +38,9 @@ pub use classic::{
     ClassicSchedulingContext, ClassicSchedulingEngine,
 };
 pub use scripted::{
-    validate_scripted_checkpoint, validate_scripted_timeline, ScriptedContentResolver,
-    ScriptedScheduleCommand, ScriptedSchedulingEngine, ScriptedTeletextControl,
+    validate_scripted_checkpoint, validate_scripted_timeline, ScriptCall, ScriptDriver,
+    ScriptedContentResolver, ScriptedScheduleCommand, ScriptedSchedulingEngine,
+    ScriptedTeletextControl,
 };
 pub use smart_shuffle::{
     block_item_smart_shuffle_config_key, legacy_playout_cooldown_config_key,

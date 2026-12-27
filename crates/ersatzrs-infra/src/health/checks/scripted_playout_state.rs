@@ -10,7 +10,7 @@ use ersatzrs_core::repositories::{
     PlayoutRepository as _, TeletextGenerationMutation, TeletextGenerationRepository as _,
     TeletextProfileMutation, TeletextProfileRepository as _,
 };
-use ersatzrs_core::scheduling::validate_scripted_checkpoint;
+use ersatzrs_core::scheduling::{validate_scripted_checkpoint, ScriptedScheduleCommand};
 use ersatzrs_domain::{PlayoutScheduleKind, PlayoutScriptedCheckpoint, TeletextOverrideState};
 use ersatzrs_time::{DateTime, Utc};
 use serde::{de::IgnoredAny, Deserialize, Deserializer};
@@ -104,6 +104,40 @@ pub(crate) struct ScriptedPlayoutStateHealthCheck {
 impl ScriptedPlayoutStateHealthCheck {
     pub(crate) fn new(pool: Pool<Db>) -> Self {
         Self { pool }
+    }
+
+    async fn python_failures(&self) -> Result<Vec<String>> {
+        // Check configuration before the first build without running any user scripts.
+        let rows: Vec<(i64, String)> = sqlx::query_as(
+            r#"SELECT "Id", "ScheduleFile" FROM "Playout"
+               WHERE "ScheduleKind" IN (?, 'Scripted') AND "ScheduleFile" IS NOT NULL
+               ORDER BY "Id""#,
+        )
+        .bind(encode_enum(PlayoutScheduleKind::Scripted))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(sqlx_error)?;
+        let mut failures = Vec::new();
+        let mut uses_python = false;
+        for (id, value) in rows {
+            let Some(command) =
+                ScriptedScheduleCommand::parse(&value).filter(ScriptedScheduleCommand::is_python)
+            else {
+                continue;
+            };
+            uses_python = true;
+            if let Err(reason) = crate::startup_config::validate_scripted_schedule(&command) {
+                failures.push(format!("Python schedule for playout {id}: {reason}"));
+            }
+        }
+        if uses_python {
+            if let Err(reason) =
+                crate::scripted_scheduling::python_schedule_timeout(&self.pool).await
+            {
+                failures.push(reason.to_string());
+            }
+        }
+        Ok(failures)
     }
 
     async fn teletext_document_limit(&self) -> Result<Option<usize>> {
@@ -313,6 +347,7 @@ impl ScriptedPlayoutStateHealthCheck {
                 message.unwrap_or_default()
             ));
         }
+        failures.extend(self.python_failures().await?);
         failures.extend(self.checkpoint_failures().await?);
         failures.extend(self.dependency_failures().await?);
         failures.extend(self.teletext_failures(when).await?);
@@ -342,3 +377,50 @@ impl HealthCheck for ScriptedPlayoutStateHealthCheck {
 #[cfg(test)]
 #[path = "scripted_playout_teletext_tests.rs"]
 mod teletext_tests;
+
+#[cfg(test)]
+mod python_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn python_readiness_checks_only_python_commands_and_redacts_paths() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::raw_sql(
+            r"CREATE TABLE Playout (Id INTEGER, ScheduleFile TEXT, ScheduleKind TEXT);
+               CREATE TABLE ConfigElement (Key TEXT, Value TEXT);
+               INSERT INTO Playout VALUES (1, 'script.lua data.py', 'Scripted'),
+                                          (2, 'missing.py', 'Sequential');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO ConfigElement VALUES (?, '9')")
+            .bind(ersatzrs_domain::CONFIG_KEY_PLAYOUT_SCRIPTED_SCHEDULE_TIMEOUT_SECONDS)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let check = ScriptedPlayoutStateHealthCheck::new(pool.clone());
+        assert!(check.python_failures().await.unwrap().is_empty());
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("private schedule.py");
+        sqlx::query("INSERT INTO Playout VALUES (3, ?, 'Scripted')")
+            .bind(format!(r#""{}" private-argument"#, missing.display()))
+            .execute(&pool)
+            .await
+            .unwrap();
+        let failures = check.python_failures().await.unwrap();
+        assert_eq!(failures.len(), 2);
+        assert!(failures[0].contains("playout 3"));
+        assert!(!failures[0].contains("private"));
+        assert!(failures[1].contains("invalid schedule timeout"));
+        sqlx::query("UPDATE ConfigElement SET Value = '10'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(check.python_failures().await.unwrap(), failures[..1]);
+    }
+}

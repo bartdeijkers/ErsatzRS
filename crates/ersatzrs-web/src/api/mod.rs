@@ -12,6 +12,7 @@ pub mod filler;
 pub mod graphics_elements;
 pub mod machine;
 pub mod machine_collections;
+pub mod machine_operations;
 pub mod machine_profiles;
 pub mod maintenance;
 pub mod media_actions;
