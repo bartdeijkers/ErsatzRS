@@ -586,7 +586,10 @@ mod tests {
             assert!(!graph.contains("hwmap=derive_device=cuda"), "{graph}");
             assert!(!graph.contains("scale_cuda"), "{graph}");
         }
-        assert!(sdr.contains("format=rgba,format=yuv420p"), "{sdr}");
+        assert!(
+            sdr.contains("format=rgba,zscale=min=gbr:tin=bt709:pin=bt709:rin=full:m=bt709:t=bt709:p=bt709:r=tv,format=yuv420p"),
+            "{sdr}"
+        );
         assert!(sdr.contains("h264_nvenc"), "{sdr}");
         assert!(hdr10.contains("format=rgba64le"), "{hdr10}");
         assert!(hdr10.contains("format=yuv420p10le"), "{hdr10}");

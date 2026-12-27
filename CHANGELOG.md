@@ -25,6 +25,11 @@ release section when tagging a release.
 
 ### Fixed
 
+- **Playback** now uses the selected track's scanned codec profile for
+  hardware decoder selection and Dolby Vision Profile 5 and 7 checks.
+  Profile 5 SDR conversion uses the BT.709 colour matrix advertised to
+  the player. Filtered audio can no longer prevent Profile 5 HDR10 output
+  from carrying mastering display and content light metadata.
 - **Next playback** can burn selected embedded text into live Remote Streams
   and one-shot add-on programmes or offer it as HLS WebVTT. Playback waits
   for the first keyframe interval and opens the source once. Text formatting

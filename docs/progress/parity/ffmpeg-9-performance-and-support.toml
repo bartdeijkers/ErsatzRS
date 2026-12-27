@@ -79,11 +79,13 @@ resolved    = false
 [[debt]]
 id          = 'hardware-hdr-candidates-need-real-gpu-measurement'
 adr         = '0064'
-description = 'Three of the four p8b-02 candidates could not be measured: fused libplacebo tone-map/scale and libplacebo peak detection need a real Vulkan GPU (only llvmpipe was available), native tonemap_vaapi needs a VAAPI device, and the AMF colour-conversion path needs AMD hardware. Re-run `scripts/bench/hdr-graph-bench.sh` on each and adopt only measured wins.'
+description = 'Two p8b-02 hardware comparisons remain. Compare native tonemap_vaapi with the OpenCL bridge on a VAAPI device and measure the AMF colour-conversion path on AMD hardware. Require decoded quality, signalling, throughput, latency, load and transfer evidence before adopting changes.'
 discovered  = '2026-08-07'
 evidence    = '''
-The harness reports device availability: cuda and vulkan available (vulkan resolving to `llvmpipe (software)`), vaapi/amf/qsv unavailable. Fused libplacebo measured 12.03s against the current path`s 3.95s on llvmpipe, which is a software-rasterizer artefact rather than a verdict on the graph.
-
+2026-12-27. The native Windows RTX 3080 Ti run of
+`scripts/bench/nvenc-hdr.py` completes the Vulkan fusion and peak detection
+measurements at 1080p and 4K. See p8b-02 for the results and limitations.
+Production defaults are unchanged. Earlier WSL observations follow.
 
 Measured on the development machine 2026-08-08, which is why these paths could
 not be characterized here rather than merely "no hardware was available":

@@ -51,8 +51,18 @@ impl ComplexFilter {
         filter_chain: FilterChain,
         is_intel_vaapi_or_qsv: bool,
     ) -> Self {
+        Self::build_for_output(inputs, filter_chain, is_intel_vaapi_or_qsv, false)
+    }
+
+    pub(crate) fn build_for_output(
+        inputs: &[InputFile],
+        filter_chain: FilterChain,
+        is_intel_vaapi_or_qsv: bool,
+        separate_audio: bool,
+    ) -> Self {
         let mut builder = ComplexFilterBuilder::new(inputs, is_intel_vaapi_or_qsv);
-        let (options, filter_graph, video_label, audio_label) = builder.arguments(&filter_chain);
+        let (options, filter_graph, video_label, audio_label) =
+            builder.arguments(&filter_chain, separate_audio);
         Self {
             filter_chain,
             options,
@@ -80,6 +90,7 @@ impl<'a> ComplexFilterBuilder<'a> {
     fn arguments(
         &mut self,
         filter_chain: &FilterChain,
+        separate_audio: bool,
     ) -> (Vec<String>, Option<String>, String, String) {
         let mut audio_label = "0:a".to_owned();
         let mut alternate_audio_labels = Vec::new();
@@ -243,6 +254,7 @@ impl<'a> ComplexFilterBuilder<'a> {
             "[vpf]".clone_into(&mut video_label);
         }
 
+        let video_parts = graph_parts.len();
         if let Some(audio) = self
             .inputs
             .iter()
@@ -270,10 +282,15 @@ impl<'a> ComplexFilterBuilder<'a> {
             }
         }
 
+        let audio_graph = (separate_audio && graph_parts.len() > video_parts)
+            .then(|| graph_parts.split_off(video_parts).join(";"));
         let filter_graph = (!graph_parts.is_empty()).then(|| graph_parts.join(";"));
         let mut options = Vec::new();
         if let Some(graph) = &filter_graph {
             options.extend(["-filter_complex".to_owned(), graph.clone()]);
+        }
+        if let Some(graph) = audio_graph {
+            options.extend(["-filter_complex".to_owned(), graph]);
         }
         options.extend(["-map".to_owned(), video_label.clone()]);
         if self

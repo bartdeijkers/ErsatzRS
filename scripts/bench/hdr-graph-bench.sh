@@ -9,6 +9,9 @@
 # Usage:
 #   ERSATZRS_FFMPEG=/path/to/ffmpeg scripts/bench/hdr-graph-bench.sh [1080|4k|both]
 #
+# For a native NVIDIA comparison with matched NVENC outputs, CUDA overlays,
+# decoded SDR validation and telemetry, run python scripts/bench/nvenc-hdr.py.
+#
 # Fixtures are generated from lavfi into a temporary directory, so nothing is
 # downloaded and nothing is committed.
 set -euo pipefail

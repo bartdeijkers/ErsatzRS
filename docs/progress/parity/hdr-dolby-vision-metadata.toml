@@ -28,10 +28,13 @@ health, HLS, and direct IPTV all share the selected device and FFmpeg runtime
 identity. Dolby Vision stream copy remains rejected until a source, codec,
 container, output, and client matrix is proven.
 
-Remaining debt is evidence-gated and retained for later opportunistic closure:
-HDR10 and functional graph proof on
-non-NVIDIA hardware, the complete Profile 5 production HLS/MPEG-TS run on
-matching NVIDIA/Vulkan hardware, and a Dolby Vision passthrough matrix. Exact
+Native Windows x64 on RTX 3080 Ti passed the complete Profile 5 production
+gate with managed FFmpeg 2.1.1. Both HLS and direct MPEG-TS delivered decoded
+BT.709 SDR and BT.2020/PQ HDR10, including the static HDR10 records, without
+Dolby Vision metadata. The forced SDR failure denied only that operation.
+See p8a-02 and the archived dolby-vision-playback-is-not-fixture-proven entry.
+
+Remaining debt covers non-NVIDIA HDR10 and Dolby Vision passthrough. Exact
 evidence and closure state live in the debt entries below; future work is
 sequenced by `plans/phase-8-hardware-residue.md`. None of these deferred gates
 is required for Phase 8 closeout or Phase 9 entry.
@@ -60,14 +63,6 @@ graphs unproven.
 Missing manual gate: a machine with a working Intel (QSV), AMD (VAAPI/AMF),
 Apple (VideoToolbox), or Rockchip (RKMPP) device.
 '''
-resolved    = false
-
-[[debt]]
-id          = 'dolby-vision-playback-is-not-fixture-proven'
-adr         = '0064'
-description = 'Dolby Vision profiles 8.1 and 7 are production-supported from characterized conventional base layers. The Profile 5 production path now has exact SDR/H.264 and HDR10/HEVC CUDA/Vulkan/libplacebo/NVENC operations, functional probes, health, and bounded refusal/denial behavior. Close this debt only after the public Profile 5 sample runs through the complete production HLS and MPEG-TS paths on matching NVIDIA hardware with decoded-frame and ffprobe evidence.'
-discovered  = '2026-08-07'
-evidence    = 'A public Profile 5 sample was characterized on 2026-08-09: CUDA decode/readback, Vulkan upload, RPU-aware libplacebo, RGBA/RGBA64 readback, software YUV conversion, and NVENC produced decoded SDR/HDR10 HLS with correct signalling and no DOVI record at sustained realtime speed on one RTX 3080 Ti. The production builder and probes now reproduce those exact shapes, and regressions prove exact admission, metadata, health, HLS refusal, and direct-IPTV learned denial. This workspace cannot supply the matching live NVIDIA/Vulkan device needed for the final production-path run.'
 resolved    = false
 
 [[debt]]

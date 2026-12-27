@@ -51,9 +51,8 @@ contract, strips Dolby Vision signaling, and encodes with NVENC. There is no
 unproven fallback: a missing proof or a learned graph denial rejects the source
 before spawn, and a classified live failure records the denial without spawning
 a guessed-colour replacement. Automated command, probe, refusal, health, HLS,
-and direct-IPTV tests cover this contract; the production path still needs the
-recorded public sample to be rerun end to end on matching NVIDIA hardware before
-the fixture-acceptance debt closes.
+and direct-IPTV tests cover this contract. The production fixture passed on
+Windows x64 with an RTX 3080 Ti. See milestone `p8a-02` for the scoped proof.
 
 Jellyfin, Emby, and Plex scans now persist rotation, HDR static metadata, and
 Dolby Vision configuration. A provider record is marked complete only when all
@@ -72,9 +71,7 @@ Not implemented, tracked as parity debt in
 `docs/progress/parity/hdr-dolby-vision-metadata.toml` and
 `docs/progress/parity/ffmpeg-9-performance-and-support.toml`: HDR10 is
 uncharacterized on QSV/VAAPI/AMF/VideoToolbox/RKMPP/V4L2M2M; Dolby Vision
-passthrough remains disabled pending a source/container/client matrix; and the
-Profile 5 production path still needs end-to-end sample and live-hardware
-acceptance even though its exact graph is now implemented and capability-gated.
+passthrough remains disabled pending a source/container/client matrix.
 
 ## Context
 
@@ -236,6 +233,9 @@ exists. Those costs are preferable to silent wrong-color playback.
 
 ## Revision history
 
+- **2026-12-27.** Recorded the Windows Profile 5 production proof. SDR uses
+  explicit BT.709 conversion and HDR10 keeps filtered audio on a separate
+  graph so the video encoder receives the profile's static metadata.
 - **2026-08-09.** Tightened admission to exact characterized Dolby Vision
   tuples, rejected unproven stream copy, made Profile 7 direct base-layer
   software decode independent of `dovi_split`, added provider completeness

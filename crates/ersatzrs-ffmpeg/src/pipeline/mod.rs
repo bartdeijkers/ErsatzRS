@@ -1996,7 +1996,13 @@ fn build_transcode_pipeline(
         effective_acceleration,
         HardwareAccelerationKind::Vaapi | HardwareAccelerationKind::Qsv
     );
-    let complex = ComplexFilter::build(&request.inputs, filter_chain, is_intel);
+    // On FFmpeg 9 a shared graph that emits audio first can lose the video
+    // link's static HDR10 metadata before NVENC starts. Profile 5 relies on
+    // that metadata after libplacebo consumes the Dolby Vision RPU (ADR 0064).
+    let separate_audio = profile_5_operation(&request)
+        == Some(HardwareGraphOperation::NvencDolbyVisionProfile5Hdr10);
+    let complex =
+        ComplexFilter::build_for_output(&request.inputs, filter_chain, is_intel, separate_audio);
     let filter_graph = complex.filter_graph.clone();
 
     steps.push(video_encoder(

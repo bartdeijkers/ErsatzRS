@@ -432,6 +432,7 @@ async fn load_source_video_stream_with_codec(
 
     let mut stream =
         SourceVideoStream::new(SourceVideoCodec::from_ffmpeg_name(&codec)).with_index(index);
+    stream.profile = decode_playback_column(&row, "Profile")?;
     stream.pixel_format_name.clone_from(&pixel_format);
     stream.pixel_format = pixel_format
         .as_deref()
@@ -456,6 +457,7 @@ async fn load_source_video_stream_with_codec(
 
 const SOURCE_VIDEO_STREAM_QUERY: &str = r#"SELECT ms."Index" AS "Index",
               ms."Codec" AS "Codec",
+              ms."Profile" AS "Profile",
               ms."PixelFormat" AS "PixelFormat",
               ms."ColorRange" AS "ColorRange",
               ms."ColorTransfer" AS "ColorTransfer",
@@ -5060,6 +5062,7 @@ mod tests {
                 "Id" INTEGER PRIMARY KEY,
                 "Index" INTEGER NOT NULL,
                 "Codec" TEXT NULL,
+                "Profile" TEXT NULL,
                 "PixelFormat" TEXT NULL,
                 "ColorRange" TEXT NULL,
                 "ColorTransfer" TEXT NULL,
@@ -5140,6 +5143,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn source_video_loader_preserves_the_selected_codec_profile_for_device_matching() {
+        let pool = source_stream_test_pool().await;
+        sqlx::query(
+            r#"INSERT INTO "MediaVersion" ("Id", "VideoScanKind", "Width", "Height")
+               VALUES (10, 1, 1920, 1080)"#,
+        )
+        .execute(&pool)
+        .await
+        .expect("seed media version");
+        sqlx::query(
+            r#"INSERT INTO "MediaStream" (
+                "Id", "Index", "Codec", "Profile", "MediaVersionId",
+                "MediaStreamKind", "Channels", "Default"
+            ) VALUES (1, 0, 'h264', NULL, 10, 1, 0, 1),
+                     (2, 1, 'h264', 'high', 10, 1, 0, 0)"#,
+        )
+        .execute(&pool)
+        .await
+        .expect("seed two video tracks");
+        for (index, expected) in [(0, None), (1, Some("high"))] {
+            let source = load_source_video_stream_by_index(&pool, 10, Some(index))
+                .await
+                .expect("load selected stream")
+                .expect("source video");
+            assert_eq!(source.profile.as_deref(), expected);
+        }
+    }
+
+    #[tokio::test]
     async fn source_video_loader_preserves_null_codec_as_absent_metadata() {
         let pool = source_stream_test_pool().await;
         sqlx::query(
@@ -5190,11 +5222,11 @@ mod tests {
         sqlx::query(
             r#"INSERT INTO "MediaStream" (
                 "Id", "Index", "Codec", "MediaVersionId", "MediaStreamKind",
-                "Channels", "Default", "DolbyVisionProfile",
+                "Channels", "Default", "Profile", "DolbyVisionProfile",
                 "DolbyVisionBlCompatibilityId", "DolbyVisionBlPresent",
                 "DolbyVisionElPresent", "DolbyVisionRpuPresent",
                 "DolbyVisionMetadataState"
-            ) VALUES (13, 0, 'hevc', 13, 1, 0, 0, 7, 6, 1, 1, 1, 1)"#,
+            ) VALUES (13, 0, 'hevc', 13, 1, 0, 0, 'Main 10', 7, 6, 1, 1, 1, 1)"#,
         )
         .execute(&pool)
         .await
@@ -5204,6 +5236,7 @@ mod tests {
             .await
             .expect("load profile 7 source")
             .expect("source video");
+        assert_eq!(source.profile.as_deref(), Some("Main 10"));
         let configuration = source.dolby_vision.expect("Dolby Vision record");
         assert!(configuration.bl_present);
         assert!(configuration.el_present);
