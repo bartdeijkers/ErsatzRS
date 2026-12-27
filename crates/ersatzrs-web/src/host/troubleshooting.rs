@@ -438,7 +438,7 @@ async fn start_playback_preview(
     let runtime_capabilities = state.ffmpeg_runtime.read().await.capabilities.clone();
     let no_subtitle = Option::<PlaybackSubtitle>::None;
     let metadata = stream::playback_output_metadata(
-        Some("ErsatzTV"),
+        Some("ErsatzRS"),
         Some(&selector_channel.name),
         preferred_audio_language.as_deref(),
         &source_audio_streams,
@@ -772,7 +772,7 @@ async fn start_channel_playback_preview(
     let runtime_capabilities = state.ffmpeg_runtime.read().await.capabilities.clone();
     let no_subtitle = Option::<PlaybackSubtitle>::None;
     let metadata = stream::playback_output_metadata(
-        Some("ErsatzTV"),
+        Some("ErsatzRS"),
         Some(&channel.name),
         preferred_audio_language.as_deref(),
         &source_audio_streams,

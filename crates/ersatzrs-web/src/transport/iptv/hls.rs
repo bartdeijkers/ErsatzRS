@@ -3071,7 +3071,12 @@ captions.vtt
         state.pool = sqlx::SqlitePool::connect_lazy("sqlite::memory:").unwrap();
         state.pool.close().await;
 
-        let m3u = playlist::get_channels_m3u(State(state.clone()), HeaderMap::new()).await;
+        let m3u = playlist::get_channels_m3u(
+            State(state.clone()),
+            HeaderMap::new(),
+            Query(playlist::PlaylistQuery::default()),
+        )
+        .await;
         assert_eq!(m3u.status(), StatusCode::OK);
         let body = axum::body::to_bytes(m3u.into_body(), 65_536).await.unwrap();
         let text = std::str::from_utf8(&body).unwrap();

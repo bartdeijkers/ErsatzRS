@@ -41,12 +41,34 @@ pub fn channel_identifier(channel_number: &str) -> String {
 
 fn instance_id() -> String {
     #[allow(clippy::disallowed_methods)]
-    std::env::var("ETV_INSTANCE_ID").unwrap_or_default()
+    resolve_instance_id(|name| std::env::var(name).ok())
+}
+
+fn resolve_instance_id(read: impl Fn(&str) -> Option<String>) -> String {
+    read("ERS_INSTANCE_ID")
+        .or_else(|| read("ETV_INSTANCE_ID"))
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ers_instance_id_takes_precedence_even_when_explicitly_empty() {
+        for expected in ["primary", ""] {
+            let actual = resolve_instance_id(|key| match key {
+                "ERS_INSTANCE_ID" => Some(expected.to_owned()),
+                "ETV_INSTANCE_ID" => Some("legacy".to_owned()),
+                _ => None,
+            });
+            assert_eq!(actual, expected);
+        }
+        let legacy =
+            resolve_instance_id(|key| (key == "ETV_INSTANCE_ID").then(|| "legacy".to_owned()));
+        assert_eq!(legacy, "legacy");
+        assert!(resolve_instance_id(|_| None).is_empty());
+    }
 
     #[test]
     fn channel_identifier_matches_ersatztv_algorithm() {

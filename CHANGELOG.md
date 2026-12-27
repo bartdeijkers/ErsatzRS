@@ -15,6 +15,10 @@ release section when tagging a release.
 
 ### Added
 
+- IPTV players can request a uniform MPEG-TS or HLS playlist with
+  `/iptv/channels.m3u?mode=ts` or `?mode=segmenter`. Kodi receives matching
+  MIME types. Channel defaults stay unchanged.
+
 - The management API now covers all 19 general ErsatzTV operations, including
   channel reset, session stop and library scans. The memory operation releases
   idle SQLite caches.
@@ -24,6 +28,10 @@ release section when tagging a release.
   Python requires a configured interpreter and a trusted script directory.
 
 ### Changed
+
+- MPEG-TS streams identify their provider as ErsatzRS. Bundled scripts use
+  `ERS_*` variables, and M3U and XMLTV share `ERS_INSTANCE_ID`. Existing
+  `ETV_*` settings and customized wrapper scripts remain supported.
 
 - CI treats `CHANGELOG.md` edits as documentation. Updating release notes
   alone or alongside other documentation skips Clippy and application builds.
@@ -38,6 +46,9 @@ release section when tagging a release.
   when it cannot verify the required artifacts during selection.
 
 ### Fixed
+
+- HDHomeRun clients now receive MPEG-TS even on HLS channels. Refresh the
+  tuner lineup to pick up the dedicated stream URLs.
 
 - Scripted playouts honor playlist order for skips and pre-roll. A duration
   longer than the build window no longer stalls scheduling.

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use axum::{
-    extract::State,
+    extract::{Query, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
 };
@@ -16,7 +16,17 @@ use crate::host::state::AppState;
 use crate::transport::iptv::identifier::{channel_identifier, parse_channel_number};
 use crate::transport::iptv::streaming_specs::ChannelStreamingSpec;
 
-pub async fn get_channels_m3u(State(state): State<AppState>, headers: HeaderMap) -> Response {
+/// Request-local streaming override for the channel list.
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct PlaylistQuery {
+    pub mode: Option<String>,
+}
+
+pub async fn get_channels_m3u(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<PlaylistQuery>,
+) -> Response {
     let channels = match state.repositories.channel.list_enabled().await {
         Ok(channels) => channels,
         Err(error) => {
@@ -47,7 +57,15 @@ pub async fn get_channels_m3u(State(state): State<AppState>, headers: HeaderMap)
         .and_then(|value| value.to_str().ok())
         .unwrap_or("");
 
-    let body = build_m3u(&scheme, &host, user_agent, &channels, &specs, &logo_paths);
+    let body = build_m3u(
+        &scheme,
+        &host,
+        user_agent,
+        query.mode.as_deref(),
+        &channels,
+        &specs,
+        &logo_paths,
+    );
 
     let mut response = body.into_response();
     response.headers_mut().insert(
@@ -57,11 +75,14 @@ pub async fn get_channels_m3u(State(state): State<AppState>, headers: HeaderMap)
     response
 }
 
+/// Render enabled channels using the playlist aliases from
+/// `GetChannelPlaylistHandler.EnsureMode`. Unknown modes keep the channel defaults.
 #[must_use]
 pub fn build_m3u(
     scheme: &str,
     host: &str,
     user_agent: &str,
+    requested_mode: Option<&str>,
     channels: &[Channel],
     specs: &HashMap<i64, ChannelStreamingSpec>,
     logo_paths: &HashMap<i64, String>,
@@ -80,10 +101,21 @@ pub fn build_m3u(
         .get(..4)
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("kodi"));
 
+    let mode_override = match requested_mode
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "segmenter" | "hls-direct" => Some(StreamingMode::HttpLiveStreamingSegmenter),
+        "ts" | "ts-legacy" => Some(StreamingMode::TransportStreamHybrid),
+        _ => None,
+    };
+
     for channel in ordered {
+        let mode = mode_override.unwrap_or(channel.streaming_mode);
         if is_kodi {
             out.push_str("#KODIPROP:inputstream=inputstream.ffmpegdirect\n");
-            let mime = match channel.streaming_mode {
+            let mime = match mode {
                 StreamingMode::TransportStream | StreamingMode::TransportStreamHybrid => {
                     "video/mp2t"
                 }
@@ -96,9 +128,12 @@ pub fn build_m3u(
         let logo = channel_logo_url(scheme, host, channel, logo_paths);
         let short_id = short_unique_id(channel.unique_id);
         let tvg_id = channel_identifier(&channel.number);
-        let format_suffix = match channel.streaming_mode {
+        let format_suffix = match mode {
             StreamingMode::HttpLiveStreamingDirect => "m3u8?mode=hls-direct",
             StreamingMode::HttpLiveStreamingSegmenter => "m3u8?mode=segmenter",
+            // ChannelPlaylist.cs:71 emits bare .ts. Pin explicit overrides so
+            // cached playlists stay hybrid even if the channel mode changes.
+            StreamingMode::TransportStreamHybrid if mode_override.is_some() => "ts?mode=ts",
             StreamingMode::TransportStreamHybrid => "ts",
             StreamingMode::TransportStream => "ts?mode=ts-legacy",
         };
@@ -271,9 +306,8 @@ mod tests {
         specs
     }
 
-    #[test]
-    fn build_m3u_sorts_by_number_and_emits_mode_aware_urls() {
-        let channels = vec![
+    fn fixture_channels() -> Vec<Channel> {
+        vec![
             fixture_channel(
                 2,
                 "2",
@@ -306,7 +340,12 @@ mod tests {
                 StreamingMode::TransportStreamHybrid,
                 Uuid::from_u128(0x0000_0000_0000_0000_0000_0000_0000_0003),
             ),
-        ];
+        ]
+    }
+
+    #[test]
+    fn build_m3u_sorts_by_number_and_emits_mode_aware_urls() {
+        let channels = fixture_channels();
         let specs = fixture_specs();
         let logo_paths = HashMap::new();
 
@@ -314,11 +353,54 @@ mod tests {
             "http",
             "example.test:8080",
             "",
+            None,
             &channels,
             &specs,
             &logo_paths,
         );
         insta::assert_snapshot!("m3u_mode_aware", output);
+    }
+
+    #[test]
+    fn build_m3u_overrides_all_channel_urls_and_kodi_mime_types_per_request() {
+        let channels = fixture_channels();
+        let specs = fixture_specs();
+        let logos = HashMap::new();
+        let render = |mode| {
+            build_m3u(
+                "https",
+                "example.test",
+                "Kodi/21",
+                mode,
+                &channels,
+                &specs,
+                &logos,
+            )
+        };
+        let original = render(None);
+        for (alias, suffix, mime) in [
+            ("ts", "ts?mode=ts", "video/mp2t"),
+            ("TS-Legacy", "ts?mode=ts", "video/mp2t"),
+            ("segmenter", "m3u8?mode=segmenter", "application/x-mpegURL"),
+            ("HLS-Direct", "m3u8?mode=segmenter", "application/x-mpegURL"),
+        ] {
+            let body = render(Some(alias));
+            let mut urls = body.lines().filter(|line| line.starts_with("https://"));
+            for number in 1..=4 {
+                let expected = format!("https://example.test/iptv/channel/{number}.{suffix}");
+                assert_eq!(urls.next(), Some(expected.as_str()), "{alias}");
+            }
+            assert_eq!(urls.next(), None);
+            let expected = format!("#KODIPROP:mimetype={mime}");
+            assert_eq!(
+                body.lines().filter(|line| *line == expected).count(),
+                4,
+                "{alias}"
+            );
+        }
+        for mode in [None, Some(""), Some("mixed"), Some("unknown")] {
+            assert_eq!(render(mode), original);
+        }
     }
 
     #[test]
@@ -338,6 +420,7 @@ mod tests {
             "http",
             "example.test:8080",
             "Kodi/20.2 (Linux 6.6; x86_64)",
+            None,
             &channels,
             &specs,
             &logo_paths,
@@ -362,6 +445,7 @@ mod tests {
             "http",
             "example.test:8080",
             "",
+            None,
             &channels,
             &specs,
             &logo_paths,

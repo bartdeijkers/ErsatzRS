@@ -2,7 +2,7 @@
 # fine-grained execution state lives in milestones.toml.
 
 current_phase = 'Phase 11 — Channel Packages'
-current_focus = 'Post-Phase 11 — general REST API, management OIDC and Python scripted scheduling (ADR 0155).'
+current_focus = 'Post-Phase 11 — HDHomeRun and M3U client stream selection (ADR 0156).'
 
 summary = '''
 2026-12-20 — P11I complete. Stable v1.6.0 was published as GitHub Latest
@@ -172,6 +172,11 @@ backup, rollback, quarantine and expanded administration, not defers them.
 '''
 
 next_steps = '''
+HDHomeRun and M3U client stream selection (ADR 0156) passed Linux x64
+smoke and the TSDuck playback gate with native (139 checks) and Next
+0.2.12 copy (132 checks). Both used the advertised URLs for an HLS
+channel and retained the saved mode. No physical tuner was involved.
+
 The 19 general REST operations, management OIDC and Python schedules
 have focused local evidence under ADR 0155. No release or live identity
 provider acceptance is implied. Preserve the existing Lua and listener

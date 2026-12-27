@@ -72,7 +72,8 @@ use std::{
 
 use axum::{
     body::Body,
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    extract::{Path, Query, State},
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     response::{IntoResponse, Response},
 };
 use ersatzrs_core::hls::{HlsSessionHandle, HlsSessionRegistry};
@@ -185,17 +186,45 @@ struct MpegTsScriptRenderData {
     preserve_teletext_pts: bool,
 }
 
+/// `HDHomeRun` tuners need a transport stream even when the channel normally
+/// redirects to HLS. Only an explicit legacy request changes the TS wrapper.
+fn hdhr_transport_mode(requested: Option<&str>) -> &'static str {
+    match requested {
+        Some("ts-legacy") => "ts-legacy",
+        _ => "ts",
+    }
+}
+
+pub(crate) async fn get_hdhr_channel(
+    State(state): State<AppState>,
+    Path(file): Path<String>,
+    method: Method,
+    Query(query): Query<HlsQuery>,
+) -> Response {
+    let Some(channel_number) = file.strip_suffix(".ts").filter(|number| !number.is_empty()) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    Box::pin(serve_transport_stream_with_binding(
+        &state,
+        channel_number,
+        method,
+        Some(hdhr_transport_mode(query.mode.as_deref())),
+        None,
+    ))
+    .await
+}
+
 pub async fn serve_transport_stream(
     state: &AppState,
     channel_number: &str,
-    headers: &HeaderMap,
+    _headers: &HeaderMap,
     query: &HlsQuery,
 ) -> Response {
     Box::pin(serve_transport_stream_with_binding(
         state,
         channel_number,
-        headers,
-        query,
+        Method::GET,
+        query.mode.as_deref(),
         None,
     ))
     .await
@@ -206,15 +235,15 @@ pub async fn serve_transport_stream(
 pub async fn serve_transport_stream_with_teletext(
     state: &AppState,
     channel_number: &str,
-    headers: &HeaderMap,
+    _headers: &HeaderMap,
     query: &HlsQuery,
     binding: Arc<TeletextOutputBinding>,
 ) -> Response {
     Box::pin(serve_transport_stream_with_binding(
         state,
         channel_number,
-        headers,
-        query,
+        Method::GET,
+        query.mode.as_deref(),
         Some(binding),
     ))
     .await
@@ -223,8 +252,8 @@ pub async fn serve_transport_stream_with_teletext(
 async fn serve_transport_stream_with_binding(
     state: &AppState,
     channel_number: &str,
-    _headers: &HeaderMap,
-    query: &HlsQuery,
+    method: Method,
+    requested_mode: Option<&str>,
     binding: Option<Arc<TeletextOutputBinding>>,
 ) -> Response {
     let started = tokio::time::Instant::now();
@@ -257,7 +286,7 @@ async fn serve_transport_stream_with_binding(
         Ok(deadline) => deadline.into(),
         Err(response) => return response,
     };
-    let mode = channel_transport_stream_mode(query.mode.as_deref(), &channel);
+    let mode = channel_transport_stream_mode(requested_mode, &channel);
 
     if binding.is_some() && matches!(mode, TransportStreamMode::RedirectToHls) {
         return teletext_output_unavailable();
@@ -271,6 +300,13 @@ async fn serve_transport_stream_with_binding(
             super::validate_profile_output(state, channel.id, OutputFormat::MpegTs, deadline).await
         {
             return response;
+        }
+        // A tuner probe must not reserve a transcoder or start a playback session.
+        if method == Method::HEAD {
+            // Keep the live size unknown. An empty fixed body would make
+            // Axum advertise Content-Length: 0 before stripping the body.
+            let body = Body::from_stream(ReaderStream::new(tokio::io::empty()));
+            return mpegts_body_response(body);
         }
     }
 
@@ -2213,7 +2249,7 @@ async fn serve_channel_stream_admitted_inner(
             .into();
     }
     let metadata = playback_output_metadata(
-        Some("ErsatzTV"),
+        Some("ErsatzRS"),
         Some(&channel.name),
         preferred_audio_language.as_deref(),
         &source_audio_streams,
@@ -4244,7 +4280,7 @@ fn build_segmenter_wrapper_hls_url(address: std::net::SocketAddr, channel_number
 
 fn channel_stream_metadata(channel: &Channel) -> OutputMetadata {
     OutputMetadata {
-        service_provider: Some("ErsatzTV".to_owned()),
+        service_provider: Some("ErsatzRS".to_owned()),
         service_name: Some(channel.name.clone()),
         ..OutputMetadata::default()
     }
@@ -4619,14 +4655,19 @@ async fn render_mpegts_script_command(
 
     // MpegTsScriptService: environment values avoid cmd.exe's batch-file
     // code-page decoding of Unicode channel names and executable paths.
-    let environment = vec![
-        ersatzrs_ffmpeg::EnvironmentVariable::new("ETV_HLS_URL", &data.hls_url),
-        ersatzrs_ffmpeg::EnvironmentVariable::new(
-            "ETV_CHANNEL_NAME",
-            data.channel_name.replace('"', ""),
-        ),
-        ersatzrs_ffmpeg::EnvironmentVariable::new("ETV_FFMPEG_PATH", &data.ffmpeg_path),
-    ];
+    // Keep the legacy prefix available for existing custom scripts.
+    let channel_name = data.channel_name.replace('"', "");
+    let environment = ["ERS", "ETV"]
+        .into_iter()
+        .flat_map(|prefix| {
+            use ersatzrs_ffmpeg::EnvironmentVariable;
+            [
+                EnvironmentVariable::new(format!("{prefix}_HLS_URL"), &data.hls_url),
+                EnvironmentVariable::new(format!("{prefix}_CHANNEL_NAME"), &channel_name),
+                EnvironmentVariable::new(format!("{prefix}_FFMPEG_PATH"), &data.ffmpeg_path),
+            ]
+        })
+        .collect();
 
     if cfg!(windows) {
         Ok((
@@ -9156,7 +9197,7 @@ mod tests {
             None,
             StreamingMode::TransportStream,
             OutputMetadata {
-                service_provider: Some("ErsatzTV".to_owned()),
+                service_provider: Some("ErsatzRS".to_owned()),
                 service_name: Some("Cinema One".to_owned()),
                 audio_language: Some("eng".to_owned()),
                 subtitle_language: Some("nld".to_owned()),
@@ -9175,7 +9216,7 @@ mod tests {
             .arguments
             .join(" ");
 
-        assert!(arguments.contains("-metadata service_provider=\"ErsatzTV\""));
+        assert!(arguments.contains("-metadata service_provider=\"ErsatzRS\""));
         assert!(arguments.contains("-metadata service_name=\"Cinema One\""));
         assert!(arguments.contains("-metadata:s:a:0 language=eng"));
         assert!(arguments.contains("-metadata:s:s:0 language=nld"));
@@ -9664,6 +9705,38 @@ progress=end",
     }
 
     #[test]
+    fn hdhr_never_redirects_or_changes_the_channel_engine() {
+        use ersatzrs_domain::StreamingEngine;
+        for engine in [StreamingEngine::Legacy, StreamingEngine::Next] {
+            let channel = Channel {
+                streaming_mode: StreamingMode::HttpLiveStreamingSegmenter,
+                streaming_engine: engine,
+                ..Default::default()
+            };
+            for requested in [
+                None,
+                Some("mixed"),
+                Some("ts"),
+                Some("mpegts"),
+                Some("invalid"),
+                Some("ts-legacy"),
+            ] {
+                let expected =
+                    if engine == StreamingEngine::Legacy && requested == Some("ts-legacy") {
+                        TransportStreamMode::Legacy
+                    } else {
+                        TransportStreamMode::HybridWrapper
+                    };
+                assert_eq!(
+                    channel_transport_stream_mode(Some(hdhr_transport_mode(requested)), &channel),
+                    expected,
+                    "{engine:?} with requested mode {requested:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn next_transport_dispatch_preserves_engine_and_allows_hybrid_wrapper() {
         use ersatzrs_domain::StreamingEngine;
         let mut channel = Channel {
@@ -10005,9 +10078,9 @@ progress=end",
                 .unwrap();
             let rendered = render_mpegts_script_template(template, &data);
             assert!(rendered.trim_start_matches('\u{feff}').is_ascii());
-            assert!(rendered.contains("ETV_CHANNEL_NAME"));
-            assert!(rendered.contains("ETV_HLS_URL"));
-            assert!(rendered.contains("ETV_FFMPEG_PATH"));
+            assert!(rendered.contains("ERS_CHANNEL_NAME"));
+            assert!(rendered.contains("ERS_HLS_URL"));
+            assert!(rendered.contains("ERS_FFMPEG_PATH"));
             assert!(rendered.contains("-muxrate 9830400 -pcr_period 20"));
             assert!(rendered.contains("-readrate 1.0 -readrate_initial_burst 6 -i"));
             insta::assert_snapshot!(
@@ -10017,6 +10090,9 @@ progress=end",
         }
         let (command, cleanup) = render_mpegts_script_command(&script, &data).await.unwrap();
         for (name, value) in [
+            ("ERS_CHANNEL_NAME", "Télévision 日本語"),
+            ("ERS_HLS_URL", data.hls_url.as_str()),
+            ("ERS_FFMPEG_PATH", data.ffmpeg_path.as_str()),
             ("ETV_CHANNEL_NAME", "Télévision 日本語"),
             ("ETV_HLS_URL", data.hls_url.as_str()),
             ("ETV_FFMPEG_PATH", data.ffmpeg_path.as_str()),

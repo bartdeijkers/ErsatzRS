@@ -24,6 +24,7 @@ async fn legacy_streaming_key_blocks_iptv_and_hdhr_even_with_credentials() {
     ] {
         for path in [
             "/iptv/channels.m3u",
+            "/iptv/hdhr/channel/1.ts",
             "/iptv/xmltv.xml",
             "/iptv/logos/gen",
             "/discover.json",
@@ -131,6 +132,125 @@ async fn hdhr_routes_remain_available_without_jwt() {
             }
         }
     }
+}
+
+async fn hdhr_channel_fixture() -> AppState {
+    use ersatzrs_core::repositories::{ChannelRepository, FfmpegProfileRepository};
+    use ersatzrs_domain::{Channel, FFmpegProfile, StreamingEngine, StreamingMode};
+
+    let state = AppState::for_tests(false);
+    sqlx::migrate!("../../migrations")
+        .run(&state.pool)
+        .await
+        .unwrap();
+    sqlx::query(r#"INSERT INTO "Resolution" ("Id", "Name", "Width", "Height") VALUES (1, 'Synthetic', 320, 180)"#)
+        .execute(&state.pool).await.unwrap();
+    state
+        .repositories
+        .ffmpeg_profile
+        .upsert(&FFmpegProfile {
+            id: 1,
+            resolution_id: 1,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    for (id, number, is_enabled) in [(1, "7.2", true), (2, "8", false)] {
+        state
+            .repositories
+            .channel
+            .upsert(&Channel {
+                id,
+                number: number.into(),
+                name: format!("Test {number}"),
+                unique_id: uuid::Uuid::new_v4(),
+                ffmpeg_profile_id: 1,
+                streaming_engine: StreamingEngine::Legacy,
+                streaming_mode: StreamingMode::HttpLiveStreamingSegmenter,
+                is_enabled,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+    }
+    state
+}
+
+#[tokio::test]
+async fn hdhr_and_m3u_keep_public_stream_selection_request_local() {
+    use ersatzrs_core::repositories::ChannelRepository;
+    use ersatzrs_domain::{StreamingEngine, StreamingMode};
+
+    let state = hdhr_channel_fixture().await;
+    for app in [
+        super::build_app(state.clone()),
+        super::build_streaming_app(state.clone()),
+    ] {
+        let request = |method: &str, path: &str| {
+            app.clone().oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .header("host", "fixture.example:8409")
+                    .header("user-agent", "Kodi")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+        };
+        let response = request("HEAD", "/iptv/hdhr/channel/7.2.ts?mode=mixed")
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["content-type"], "video/mp2t");
+        assert!(!response.headers().contains_key("location"));
+        assert!(!response.headers().contains_key("content-length"));
+        for path in [
+            "/iptv/hdhr/channel/8.ts",
+            "/iptv/hdhr/channel/7.2.m3u8",
+            "/iptv/hdhr/channel/99.ts",
+        ] {
+            for method in ["GET", "HEAD"] {
+                assert_eq!(
+                    request(method, path).await.unwrap().status(),
+                    StatusCode::NOT_FOUND
+                );
+            }
+        }
+        let ordinary = request("GET", "/iptv/channel/7.2.ts").await.unwrap();
+        assert_eq!(ordinary.status(), StatusCode::TEMPORARY_REDIRECT);
+        assert_eq!(ordinary.headers()["location"], "/iptv/channel/7.2.m3u8");
+        for (mode, suffix, mime) in [
+            ("TS", "ts?mode=ts", "video/mp2t"),
+            ("ts-legacy", "ts?mode=ts", "video/mp2t"),
+            ("hls-direct", "m3u8?mode=segmenter", "application/x-mpegURL"),
+            ("segmenter", "m3u8?mode=segmenter", "application/x-mpegURL"),
+            ("mixed", "m3u8?mode=segmenter", "application/x-mpegURL"),
+        ] {
+            let path = format!("/iptv/channels.m3u?mode={mode}");
+            let response = request("GET", &path).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = axum::body::to_bytes(response.into_body(), 16384)
+                .await
+                .unwrap();
+            let text = std::str::from_utf8(&body).unwrap();
+            assert_eq!(text.matches("#EXTINF").count(), 1);
+            assert!(text.contains(&format!("#KODIPROP:mimetype={mime}")));
+            assert!(text.contains(&format!(
+                "http://fixture.example:8409/iptv/channel/7.2.{suffix}"
+            )));
+        }
+    }
+    let saved = state
+        .repositories
+        .channel
+        .get_by_number("7.2")
+        .await
+        .unwrap();
+    assert_eq!(saved.streaming_engine, StreamingEngine::Legacy);
+    assert_eq!(
+        saved.streaming_mode,
+        StreamingMode::HttpLiveStreamingSegmenter
+    );
 }
 
 #[tokio::test]

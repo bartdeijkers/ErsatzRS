@@ -1,9 +1,15 @@
 feature    = 'HDHomeRun HTTP endpoints'
-etv_source = '`$ERSATZTV_SRC/hdhr.md`, `$ERSATZTV_SRC/ErsatzTV.Core/Hdhr/Discover.cs`'
-rs_target  = '`crates/ersatzrs-web/src/transport/hdhr/http.rs`'
+etv_source = '`$ERSATZTV_SRC/hdhr.md`, `$ERSATZTV_SRC/ErsatzTV.Core/Hdhr/Discover.cs`, `ErsatzTV.Core/Hdhr/LineupItem.cs`, `ErsatzTV/Controllers/IptvController.cs`'
+rs_target  = '`crates/ersatzrs-web/src/transport/hdhr/http.rs`, `crates/ersatzrs-web/src/transport/iptv/stream.rs`'
 status     = 'Ported'
-adr        = []
+adr        = ['0156']
 summary    = '''
+The enabled-channel lineup advertises GET and HEAD on
+`/iptv/hdhr/channel/{number}.ts`. Tuner requests always select MPEG-TS.
+Native legacy channels request `ts-legacy` and Next retains its hybrid
+wrapper. HEAD validates the output without starting playback. The ordinary
+IPTV route still follows the saved channel mode.
+
 Row 302 retires streaming JWTs. A configured legacy signing key disables IPTV and HDHomeRun until removed. Generated stream and guide URLs omit access tokens.
 
 Ported: `/discover.json`, `/device.xml`, `/lineup_status.json`, and `/lineup.json` expose the HDHomeRun HTTP shape with verbatim C# field names (DeviceID/LineupURL/GuideNumber/...). Device UUID seeded into `ConfigElement` under `hdhr.uuid`; tuner count read from `hdhr.tuner_count`.

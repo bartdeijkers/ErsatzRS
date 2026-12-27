@@ -1,8 +1,15 @@
 feature    = 'IPTV M3U playlist'
-etv_source = '`$ERSATZTV_SRC/ErsatzTV/Controllers/IptvController.cs`'
+etv_source = '`$ERSATZTV_SRC/ErsatzTV/Controllers/IptvController.cs`, `ErsatzTV.Application/Channels/Queries/GetChannelPlaylistHandler.cs`, `ErsatzTV.Core/Iptv/ChannelPlaylist.cs`, `ErsatzTV.Core/Iptv/ChannelIdentifier.cs`'
 rs_target  = '`crates/ersatzrs-web/src/transport/iptv/playlist.rs`, `crates/ersatzrs-web/src/transport/iptv/logos.rs`'
 status     = 'Ported'
-adr        = []
+adr        = ['0156']
 summary    = '''
+Playlist mode overrides select hybrid TS for ts/ts-legacy or HLS segmenter
+for segmenter/hls-direct. Unknown and mixed modes use saved settings.
+Only enabled channels are listed. URLs and Kodi MIME types reflect the
+request without modifying channel records. ADR 0156 pins explicit TS links
+to prevent an HLS redirect. M3U and XMLTV share ERS_INSTANCE_ID with legacy
+fallback and unchanged identifier formatting.
+
 Ported: `/iptv/channels.m3u` emits the M3U playlist. Channel logo output prefers stored `ArtworkKind.Logo` rows from the channel editor and falls back to `/iptv/logos/gen?text=...` for generated SVG logos used by M3U output and the channel admin table.
 '''

@@ -1196,7 +1196,7 @@ impl HlsSessionWorker {
                     &playback_profile,
                     target_frame_rate,
                     OutputMetadata {
-                        service_provider: Some("ErsatzTV".to_owned()),
+                        service_provider: Some("ErsatzRS".to_owned()),
                         service_name: Some(channel_name),
                         ..OutputMetadata::default()
                     },
@@ -2222,7 +2222,7 @@ impl HlsSessionWorker {
                 continue;
             }
             let metadata = playback_output_metadata(
-                Some("ErsatzTV"),
+                Some("ErsatzRS"),
                 Some(&active.channel_name),
                 preferred_audio_language.as_deref(),
                 &source_audio_streams,
@@ -3039,7 +3039,7 @@ impl HlsSessionWorker {
                             playback_profile: &playback_profile,
                             target_frame_rate,
                             metadata: OutputMetadata {
-                                service_provider: Some("ErsatzTV".to_owned()),
+                                service_provider: Some("ErsatzRS".to_owned()),
                                 service_name: Some(active.channel_name.clone()),
                                 ..OutputMetadata::default()
                             },
@@ -3230,7 +3230,7 @@ impl HlsSessionWorker {
             playback_profile: &playback_profile,
             target_frame_rate,
             metadata: OutputMetadata {
-                service_provider: Some("ErsatzTV".to_owned()),
+                service_provider: Some("ErsatzRS".to_owned()),
                 service_name: Some(channel_name),
                 ..OutputMetadata::default()
             },
@@ -11352,7 +11352,7 @@ mod tests {
             &playback_profile(),
             Some(FrameRate::new(24, 1)),
             OutputMetadata {
-                service_provider: Some("ErsatzTV".to_owned()),
+                service_provider: Some("ErsatzRS".to_owned()),
                 service_name: Some("Channel One".to_owned()),
                 ..OutputMetadata::default()
             },
@@ -11363,7 +11363,7 @@ mod tests {
         assert!(arguments.contains("-f lavfi -i color=c=black:s=1920x1080:r=24/1:d=3"));
         assert!(arguments.contains("-f lavfi -i anullsrc=channel_layout=stereo:sample_rate=48000"));
         assert!(arguments.contains("-t 00:00:03.0000000"));
-        assert!(arguments.contains("-metadata service_provider=\"ErsatzTV\""));
+        assert!(arguments.contains("-metadata service_provider=\"ErsatzRS\""));
         assert!(arguments.contains("-metadata service_name=\"Channel One\""));
         assert!(arguments.contains("-hls_segment_options mpegts_flags=+initial_discontinuity"));
     }
@@ -11471,7 +11471,7 @@ mod tests {
             playback_profile: &playback_profile(),
             target_frame_rate: Some(FrameRate::new(30000, 1001)),
             metadata: OutputMetadata {
-                service_provider: Some("ErsatzTV".to_owned()),
+                service_provider: Some("ErsatzRS".to_owned()),
                 service_name: Some("Channel One".to_owned()),
                 ..OutputMetadata::default()
             },
@@ -11483,7 +11483,7 @@ mod tests {
         assert!(arguments.contains("-f lavfi -i anullsrc=channel_layout=stereo:sample_rate=48000"));
         assert!(arguments.contains("subtitles=/tmp/hls/error/error.ass"));
         assert!(arguments.contains("-t 00:00:04.0000000"));
-        assert!(arguments.contains("-metadata service_provider=\"ErsatzTV\""));
+        assert!(arguments.contains("-metadata service_provider=\"ErsatzRS\""));
         assert!(arguments.contains("-metadata service_name=\"Channel One\""));
         assert!(arguments.contains("-hls_segment_options mpegts_flags=+initial_discontinuity"));
     }
@@ -11536,7 +11536,7 @@ mod tests {
             playback_profile: &playback_profile(),
             target_frame_rate: Some(FrameRate::new(30000, 1001)),
             metadata: OutputMetadata {
-                service_provider: Some("ErsatzTV".to_owned()),
+                service_provider: Some("ErsatzRS".to_owned()),
                 service_name: Some("Channel One".to_owned()),
                 ..OutputMetadata::default()
             },
@@ -11555,7 +11555,7 @@ mod tests {
         );
         assert!(arguments.contains("-t 00:00:04.0000000"), "{arguments}");
         assert!(
-            arguments.contains("-metadata service_provider=\"ErsatzTV\""),
+            arguments.contains("-metadata service_provider=\"ErsatzRS\""),
             "{arguments}"
         );
         assert!(
@@ -11730,7 +11730,7 @@ mod tests {
             path: None,
         });
         let metadata = playback_output_metadata(
-            Some("ErsatzTV"),
+            Some("ErsatzRS"),
             Some("Cinema One"),
             Some("eng"),
             &[audio_stream.clone()],
@@ -11761,7 +11761,7 @@ mod tests {
         .expect("the fixture source is playable");
         let arguments = command.arguments.join(" ");
 
-        assert!(arguments.contains("-metadata service_provider=\"ErsatzTV\""));
+        assert!(arguments.contains("-metadata service_provider=\"ErsatzRS\""));
         assert!(arguments.contains("-metadata service_name=\"Cinema One\""));
         assert!(arguments.contains("-metadata:s:a:0 language=jpn"));
         assert!(arguments.contains("-metadata:s:s:0 language=nld"));

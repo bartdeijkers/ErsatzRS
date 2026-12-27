@@ -5,7 +5,7 @@ use axum::{
     Json,
 };
 use ersatzrs_core::repositories::ChannelRepository;
-use ersatzrs_domain::Channel;
+use ersatzrs_domain::{Channel, StreamingMode};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -75,10 +75,18 @@ pub struct LineupItem {
 impl LineupItem {
     #[must_use]
     pub fn from_channel(scheme: &str, host: &str, channel: &Channel) -> Self {
+        let query = if channel.streaming_mode == StreamingMode::TransportStream {
+            "?mode=ts-legacy"
+        } else {
+            ""
+        };
         Self {
             GuideNumber: channel.number.clone(),
             GuideName: channel.name.clone(),
-            URL: format!("{scheme}://{host}/iptv/channel/{}.ts", channel.number),
+            URL: format!(
+                "{scheme}://{host}/iptv/hdhr/channel/{}.ts{query}",
+                channel.number
+            ),
         }
     }
 }
@@ -211,8 +219,24 @@ mod tests {
     }
 
     #[test]
+    fn lineup_routes_hls_and_hybrid_channels_to_the_ts_only_endpoint() {
+        let mut channel = Channel::new(Uuid::nil());
+        channel.number = "5.2".into();
+        for mode in [
+            StreamingMode::HttpLiveStreamingDirect,
+            StreamingMode::HttpLiveStreamingSegmenter,
+            StreamingMode::TransportStreamHybrid,
+        ] {
+            channel.streaming_mode = mode;
+            let item = LineupItem::from_channel("https", "example.test", &channel);
+            assert_eq!(item.URL, "https://example.test/iptv/hdhr/channel/5.2.ts");
+        }
+    }
+
+    #[test]
     fn lineup_item_shape_is_stable() {
         let mut channel = Channel::new(Uuid::nil());
+        channel.streaming_mode = StreamingMode::TransportStream;
         channel.number = "5".into();
         channel.name = "Concert Classics".into();
         let item = LineupItem::from_channel("http", "example.test:8080", &channel);
