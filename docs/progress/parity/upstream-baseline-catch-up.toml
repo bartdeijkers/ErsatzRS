@@ -59,8 +59,9 @@ decoded/browser evidence for rows 23–30. ADR 0099 keeps converted text
 on HLS. ADR 0154 handles live and one-shot text with one source open.
 Unsupported selections retain ADR 0100 refusals. Earlier milestones cover
 Remote Stream/add-on sources, captions, preview and normal lifecycle,
-Classic/Plex continuity and NVIDIA overlays. AMD live/hardware and approved
-ARM/macOS application acceptance remain unverified. See milestone evidence.
+Classic/Plex continuity and NVIDIA overlays. ARM/macOS application acceptance remains
+unverified. UCU-12 retains Rockchip RKMPP/RGA and macOS VideoToolbox captions
+under the amended hardware scope in ADR 0128.
 """
 
 [[debt]]
@@ -88,11 +89,17 @@ evidence    = 'The maintainer explicitly approved ARM/macOS acceptance debt on 2
 
 [[debt]]
 id          = 'ucu-12-hardware-acceptance'
-description = 'Native UCU-12 hardware acceptance remains unverified for Rockchip RKMPP/RGA, Intel QSV HDR, AMD VAAPI and macOS VideoToolbox captions.'
+adr         = '0128'
+description = 'Native UCU-12 acceptance remains open for Rockchip RKMPP/RGA and macOS VideoToolbox captions.'
 discovered  = '2026-10-24'
 resolved    = false
-adr         = '0128'
-evidence    = 'The maintainer explicitly approved this bounded unverified hardware acceptance debt on 2026-10-24. It does not claim hardware passed or waive builds, software, checksum, source/provenance, no-device fallback or other acceptance requirements. Close each path only with exact candidate identity and native decoded behavior on the corresponding hardware/driver; cross-builds, emulation and another GPU do not qualify it. UCU-12 owns available evidence and the remaining non-deferred gates.'
+evidence    = '''
+ADR 0128 records the 2026-10-24 hardware exception as narrowed on
+2026-12-27. Require the exact candidate and driver, native decoded output,
+audio and caption evidence for the applicable paths. Cross-builds, emulation
+and another GPU cannot qualify them. macOS requires explicit resumption.
+Builds, software, checksums, provenance and no-device fallback remain required.
+'''
 
 [[debt]]
 id = 'ucu-12-macos-build-deferral'

@@ -15,6 +15,8 @@ release section when tagging a release.
 
 ### Changed
 
+- Hardware qualification no longer requires Intel QSV or AMD VAAPI/AMF
+  devices. Playback support, software fallback and health checks are unchanged.
 - IPTV now reads guides, playlists and playback settings through typed
   interfaces. Architecture checks reject any direct database pool access
   in production IPTV and HDHomeRun handlers.

@@ -203,7 +203,8 @@ and encoder ran in each case. Fusing tone mapping and scaling reduced elapsed
 time on that adapter, with smaller gains at 720p and a measurable difference
 between decoded pictures. Synthetic material alone cannot establish consistent
 tone mapping across programmes. The current defaults stand. See milestone
-`p8b-02` for the measurements and remaining VAAPI and AMF comparisons.
+`p8b-02` for the measurements. The AMD VAAPI and AMF comparisons remain
+unmeasured and were removed from the required scope on 2026-12-27.
 
 ## Finding 9: SDR output was leaking stale HDR static metadata
 
@@ -366,10 +367,10 @@ See `p8a-02` for the native Windows results and their hardware boundary.
 
 ## What is not yet characterized
 
-- QSV, VAAPI, AMF, `VideoToolbox`, RKMPP, and V4L2M2M HDR10 output. No Intel,
-  AMD, Apple, or Rockchip hardware was available. Those backends are *demoted
-  to software encoding* for HDR10 profiles rather than allowed to emit SDR, and
-  the `Output Dynamic Range` health check warns when that happens. See
-  `docs/progress/parity/ffmpeg-9-performance-and-support.toml`.
+- Hardware HDR10 output remains unverified on QSV, VAAPI, AMF, VideoToolbox,
+  RKMPP and V4L2M2M. All six use software HDR10 encoding and trigger an
+  `Output Dynamic Range` health warning. Under
+  [ADR 0064](../adr/0064-hdr-and-dolby-vision-input-output-contract.md),
+  only VideoToolbox, RKMPP and V4L2M2M remain in the qualification plan.
 - Dolby Vision passthrough and portable Profile 5 support beyond the measured
   NVIDIA configuration remain unproven.

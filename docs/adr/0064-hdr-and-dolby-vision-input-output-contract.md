@@ -67,11 +67,23 @@ its placeholder. They stand in only where the default would have — a source
 that carried its own grade still wins — so the field is the seeded default made
 editable, not a way to relabel a real grade.
 
-Not implemented, tracked as parity debt in
-`docs/progress/parity/hdr-dolby-vision-metadata.toml` and
-`docs/progress/parity/ffmpeg-9-performance-and-support.toml`: HDR10 is
-uncharacterized on QSV/VAAPI/AMF/VideoToolbox/RKMPP/V4L2M2M; Dolby Vision
-passthrough remains disabled pending a source/container/client matrix.
+HDR10 characterization and graph probes remain open for VideoToolbox, RKMPP
+and V4L2M2M. macOS work remains deferred. Dolby Vision passthrough stays
+disabled pending a source/container/client matrix.
+
+### Hardware qualification amendment (2026-12-27)
+
+The maintainer removed Intel QSV and AMD VAAPI/AMF device qualification
+from parity requirements because suitable hardware will remain unavailable.
+This covers functional graph probes, HDR10 output, the AMD VAAPI/OpenCL
+and AMF comparisons, QSV padding and device-specific UCU-09 and UCU-12
+validation. Earlier hardware lists in those milestones are historical.
+
+These paths remain unverified on hardware. Capability fixtures and command
+snapshots cannot prove driver behavior, decoded output or performance.
+Retain existing device support, software tests, build and package checks,
+no-device handling, HDR10 software fallback and health warnings. The
+evidence required to enable a new graph or change a default still applies.
 
 ## Context
 
