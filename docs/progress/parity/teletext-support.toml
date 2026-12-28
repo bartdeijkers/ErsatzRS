@@ -20,6 +20,8 @@ controls and fMP4 carriage are outside this TS transport change.
 
 ADR 0150 adds fair retries, explicit review recovery and verified static
 fallback for mixed guides. See the Hybrid trial in TEST.md.
+For the open TV-guide read capacity diagnostics follow-up see phase.toml
+next_steps (2026-12-28). The configured cumulative read limit still applies.
 
 Phase 9 accepted 2026-11-03 (P9A-04/P9B-01/P9B-02). Scope covers Level 1/1.5,
 lossless generic authoring/TTI/metadata, profiles/themes/zones/Lua, localized

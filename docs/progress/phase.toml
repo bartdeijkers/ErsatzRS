@@ -172,6 +172,24 @@ backup, rollback, quarantine and expanded administration, not defers them.
 '''
 
 next_steps = '''
+Open follow-up — TV-guide read capacity (2026-12-28, ADRs 0121 and 0150).
+An isolated replay using v1.8.0-beta.1 guide logic and a stable three-day
+source reproduced NeedsReview. Capture and two freshness checks shared a
+16,384-record budget. Each read charged 5,763 records, so the third exceeded
+the limit. With 24,576 records, all three completed (17,289 total) and the
+guide was promoted. Changing only that ceiling in both local policies restored
+automatic refreshes on Windows. The earlier incident lacks this evidence.
+
+Close when a synthetic regression covers a single read that fits but cumulative
+reads exceed the limit, an exact fit and a genuine source change. Show the
+limiting counter, attempted usage and configured maximum in redacted Health
+diagnostics and explain how to recover with a validated capacity change.
+Verify that recheck and the next automatic refresh succeed with sufficient
+capacity. Preserve the cumulative budgets, both freshness checks, existing
+operator settings, publication authority and last-good deadlines. Never
+truncate the guide or silently increase limits. The local adjustment leaves
+this product work open.
+
 Shared Plex discovery (ADR 0157) has focused Linux x64 coverage for opt-in,
 per-server credentials, library refresh, endpoint rotation, paused scans
 and connectivity polls, and restoration after opt-out. Emby and Jellyfin
