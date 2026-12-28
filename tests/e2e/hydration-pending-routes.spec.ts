@@ -1,5 +1,6 @@
 import { expect, Page, TestInfo, test } from '@playwright/test';
 import { createHash } from 'crypto';
+import { createServer } from 'node:http';
 import { execFileSync } from 'child_process';
 import { chmodSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'fs';
 import { dirname, join, relative } from 'path';
@@ -623,13 +624,38 @@ test.describe('pending hydration route parity', () => {
     await gotoHydrated(page, '/media/sources/emby');
     await expect(page.getByText(`E2E Emby ${testInfo.project.name}`)).toBeVisible();
     await gotoHydrated(page, '/media/sources/emby/edit');
-    await page.locator('input[type="url"]').fill('http://emby-updated-e2e.test:8096');
-    await page.locator('input[type="password"]').fill('updated-emby-key');
-    await page.getByRole('button', { name: /^save$/i }).click();
-    await expect(page).toHaveURL(/\/media\/sources\/emby$/);
-    expect(sqlite(`
+    // Saving a connection discovers the server and reconciles libraries by item ID.
+    const emby = createServer((request, response) => {
+      response.setHeader('Content-Type', 'application/json');
+      const path = new URL(request.url ?? '/', 'http://localhost').pathname;
+      if (path === '/System/Info') {
+        return response.end(JSON.stringify({ ServerName: `E2E Emby ${testInfo.project.name}`, OperatingSystem: 'Linux' }));
+      }
+      if (path === '/Library/VirtualFolders') {
+        return response.end(JSON.stringify([
+          { Name: `E2E Emby Movies ${testInfo.project.name}`, ItemId: 'emby-movies', CollectionType: 'movies' },
+        ]));
+      }
+      response.writeHead(404).end();
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        emby.once('error', reject);
+        emby.listen(0, '127.0.0.1', resolve);
+      });
+      const listener = emby.address();
+      if (!listener || typeof listener === 'string') throw new Error('Missing local Emby fixture');
+      const address = `http://127.0.0.1:${listener.port}`;
+      await page.locator('input[type="url"]').fill(address);
+      await page.locator('input[type="password"]').fill('updated-emby-key');
+      await page.getByRole('button', { name: /^save$/i }).click();
+      await expect(page).toHaveURL(/\/media\/sources\/emby$/);
+      expect(sqlite(`
 SELECT "Address" FROM "EmbyConnection" WHERE "EmbyMediaSourceId" = ${seed.embySourceId};
-`)).toBe('http://emby-updated-e2e.test:8096');
+`)).toBe(address);
+    } finally {
+      emby.close();
+    }
 
     for (const provider of [
       ['plex', seed.plexSourceId, seed.plexLibraryId, 'Plex'] as const,

@@ -16,6 +16,7 @@ test('Jellyfin connects, survives an outage and retries a failed list refresh wi
   page.on('pageerror', error => errors.push(error.name));
   const db = new DatabaseSync(host.databasePath);
   // Only serve the two discovery requests. Never record request headers or bodies.
+  let discoveryUnavailable = false;
   const provider = createServer((request, response) => {
     response.setHeader('Content-Type', 'application/json');
     switch (request.url) {
@@ -26,6 +27,10 @@ test('Jellyfin connects, survives an outage and retries a failed list refresh wi
           { Name: 'Studio movies', CollectionType: 'movies', ItemId: 'movies' },
           { Name: 'Studio series', CollectionType: 'tvshows', ItemId: 'series' },
         ]));
+      case '/offline/System/Info':
+        discoveryUnavailable = true;
+        response.statusCode = 503;
+        return response.end('{}');
       default:
         response.statusCode = 503;
         response.end('{}');
@@ -84,7 +89,10 @@ test('Jellyfin connects, survives an outage and retries a failed list refresh wi
     await url.fill(address + '/offline');
     await key.fill(randomUUID());
     await saveConnection();
-    await expect(main.getByText(/Save failed:.*503/i)).toBeVisible();
+    expect(discoveryUnavailable).toBe(true);
+    await expect(main.getByText('Save failed: Check the server address, API key and library access.', {
+      exact: true,
+    })).toBeVisible();
     await expect(url).toHaveValue(address + '/offline');
     expect(db.prepare('SELECT Address FROM JellyfinConnection').all()).toEqual([{ Address: address }]);
     expect(db.prepare(`SELECT 1 FROM ConfigElement WHERE Key = 'jellyfin.current_server_api_key'

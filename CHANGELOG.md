@@ -13,7 +13,7 @@ release section when tagging a release.
 
 ## [Unreleased]
 
-## [1.8.0-beta.1] - 2026-12-27
+## [1.8.0-beta.1] - 2026-12-28
 
 This prerelease contains the Windows x64 package only.
 
