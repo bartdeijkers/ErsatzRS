@@ -70,6 +70,7 @@ fn snapshot_status(reason: GuideSnapshotFailure) -> TeletextAuthoringStatus {
             Snapshot::ChangedSource | Snapshot::Superseded | Snapshot::Expired,
         )) => TeletextAuthoringStatus::GuideSourceChanged,
         // These are explicit document/read limits, distinct from a busy worker.
+        Reason::ReadLimit(limit) => TeletextAuthoringStatus::GuideReadLimit(limit),
         Reason::Admission
         | Reason::Accepted(
             Accepted::Budget { .. } | Accepted::Size | Accepted::Snapshot(Snapshot::TooLarge),
@@ -92,6 +93,23 @@ fn capture_error(error: TeletextGuideCaptureError) -> TeletextAuthoringError {
         E::Candidate(error) => return channel_error(error),
         E::TimedOut => TeletextAuthoringStatus::TimedOut,
         E::SourceChanged { .. } => TeletextAuthoringStatus::GuideSourceChanged,
+        E::Digest(ersatzrs_infra::xmltv::GuideSnapshotDigestError::Limit {
+            dimension,
+            count,
+            maximum,
+        }) => {
+            use ersatzrs_core::repositories::{GuideReadCounter, GuideReadLimit};
+            let counter = match dimension {
+                "fields" => GuideReadCounter::DigestFields,
+                "bytes" => GuideReadCounter::DigestBytes,
+                _ => return failure(TeletextAuthoringStatus::ResourceLimit),
+            };
+            TeletextAuthoringStatus::GuideReadLimit(GuideReadLimit {
+                counter,
+                attempted: count,
+                maximum,
+            })
+        }
         E::ChannelLimit | E::Digest(_) => TeletextAuthoringStatus::ResourceLimit,
         E::Snapshot(error) => snapshot_status(error.reason),
         E::Worker => TeletextAuthoringStatus::WorkerFailed,
@@ -602,6 +620,80 @@ mod tests {
         pool
     }
 
+    async fn capture_fixture(
+        pool: &DbPool,
+        now: ersatzrs_time::DateTime<Utc>,
+        max_records: usize,
+    ) -> (CapturedTeletextGuide, GuideReadBudget) {
+        let mut read = GuideReadBudget::new_with_expansion(
+            GuideReadLimits {
+                max_records,
+                max_source_bytes: 1_048_576,
+            },
+            GuideExpansionLimits {
+                max_nodes: 100_000,
+                max_bytes: 16_777_216,
+            },
+        );
+        let captured = crate::host::teletext_guide::capture_teletext_guide(
+            pool,
+            &[1],
+            now,
+            &mut read,
+            Instant::now() + std::time::Duration::from_secs(20),
+        )
+        .await
+        .unwrap();
+        (captured, read)
+    }
+
+    #[tokio::test]
+    async fn guide_read_limit_accounts_for_both_checks_and_distinguishes_drift() {
+        use ersatzrs_core::repositories::{GuideReadCounter, GuideReadLimit};
+        use sqlx::Executor as _;
+
+        let pool = guide_fixture().await;
+        let now = Utc::now();
+        let (_, probe) = capture_fixture(&pool, now, 1000).await;
+        let single = probe.usage().records;
+        assert!(single > 1);
+        let exact = single * 3;
+        let (captured, mut read) = capture_fixture(&pool, now, exact - 1).await;
+        captured.recheck_context(&mut read).await.unwrap();
+        assert_eq!(read.usage().records, single * 2);
+        let error = finish_candidate(Ok(()), &captured, &mut read, true)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            GuideRefreshNativeError::from_authoring(&error).failure(),
+            Failure::ReadLimit(GuideReadLimit {
+                counter: GuideReadCounter::Records,
+                attempted: exact,
+                maximum: exact - 1
+            })
+        );
+
+        let (captured, mut read) = capture_fixture(&pool, now, exact).await;
+        captured.recheck_context(&mut read).await.unwrap();
+        finish_candidate(Ok(()), &captured, &mut read, true)
+            .await
+            .unwrap();
+        assert_eq!(read.usage().records, exact);
+
+        let (captured, mut read) = capture_fixture(&pool, now, exact).await;
+        captured.recheck_context(&mut read).await.unwrap();
+        pool.execute(r#"UPDATE "Channel" SET "Name"='Updated' WHERE "Id"=1"#)
+            .await
+            .unwrap();
+        let changed = finish_candidate(Ok(()), &captured, &mut read, true)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            GuideRefreshNativeError::from_authoring(&changed).failure(),
+            Failure::SourceUnavailable
+        );
+    }
+
     #[tokio::test]
     async fn refresh_rechecks_failed_render_after_scan_and_playout_changes() {
         use ersatzrs_core::repositories::PlayoutRepository as _;
@@ -624,25 +716,7 @@ mod tests {
             ..Default::default()
         };
         repos.playout.upsert_item(&item).await.unwrap();
-        let mut read = GuideReadBudget::new_with_expansion(
-            GuideReadLimits {
-                max_records: 1000,
-                max_source_bytes: 1_048_576,
-            },
-            GuideExpansionLimits {
-                max_nodes: 100_000,
-                max_bytes: 16_777_216,
-            },
-        );
-        let captured = crate::host::teletext_guide::capture_teletext_guide(
-            &pool,
-            &[1],
-            now,
-            &mut read,
-            Instant::now() + std::time::Duration::from_secs(20),
-        )
-        .await
-        .unwrap();
+        let (captured, mut read) = capture_fixture(&pool, now, 1000).await;
         let failed = || Err::<(), _>(failure(TeletextAuthoringStatus::ResourceLimit));
         let classify = |error| GuideRefreshNativeError::from_authoring(&error).failure();
         assert_eq!(

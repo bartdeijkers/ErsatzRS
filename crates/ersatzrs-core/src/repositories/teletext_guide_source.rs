@@ -242,6 +242,40 @@ fn bounded_text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D:
     deserializer.deserialize_str(Text)
 }
 
+/// The policy field that rejected a read, never a provider-supplied label.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GuideReadCounter {
+    Records,
+    SourceBytes,
+    ModelNodes,
+    ModelBytes,
+    DigestFields,
+    DigestBytes,
+}
+
+impl GuideReadCounter {
+    #[must_use]
+    pub const fn policy_key(self) -> &'static str {
+        match self {
+            Self::Records => "max_records",
+            Self::SourceBytes => "max_source_bytes",
+            Self::ModelNodes => "max_model_nodes",
+            Self::ModelBytes => "max_model_bytes",
+            Self::DigestFields => "max_digest_fields",
+            Self::DigestBytes => "max_digest_bytes",
+        }
+    }
+}
+
+/// First rejected charge, not an estimate of the full operation's cost.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GuideReadLimit {
+    pub counter: GuideReadCounter,
+    pub attempted: usize,
+    pub maximum: usize,
+}
+
 /// Fresh, caller-owned SQL/model/fingerprint limits; never persisted in a receipt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TeletextGuideSourceCheckLimits {

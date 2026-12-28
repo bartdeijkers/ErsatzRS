@@ -104,6 +104,7 @@ pub enum TeletextAuthoringStatus {
     InvalidPolicy,
     InvalidInput,
     ResourceLimit,
+    GuideReadLimit(ersatzrs_core::repositories::GuideReadLimit),
     GuideSourceChanged,
     SelectionChanged,
     SelectionUnavailable,
@@ -156,7 +157,9 @@ impl TeletextAuthoringError {
             TeletextAuthoringStatus::WrongChannel => "foreign-channel",
             TeletextAuthoringStatus::WorkerFailed => "worker",
             TeletextAuthoringStatus::PreviewFailed => "preview",
-            TeletextAuthoringStatus::ResourceLimit => "limit",
+            TeletextAuthoringStatus::ResourceLimit | TeletextAuthoringStatus::GuideReadLimit(_) => {
+                "limit"
+            }
             TeletextAuthoringStatus::CustomPagesBlocked => "custom-pages",
             TeletextAuthoringStatus::InvalidPages
             | TeletextAuthoringStatus::ProducerFailed

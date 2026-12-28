@@ -101,7 +101,7 @@ impl super::state::AppState {
             Some("revoked")
         } else {
             meta.failure.map(|f| match f {
-                Failure::NeedsReview => "review",
+                Failure::NeedsReview | Failure::ReadLimit(_) => "review",
                 Failure::SourceUnavailable => "source",
                 Failure::PreparationFailed => "preparation",
                 Failure::Disabled => "revoked",

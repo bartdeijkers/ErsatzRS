@@ -1,6 +1,7 @@
 //! Shared legacy or transaction-borrowed source reads for XMLTV metadata.
 //! Source and optional modeled expansion costs remain separate from full guide projection.
 
+use ersatzrs_core::repositories::{GuideReadCounter, GuideReadLimit};
 use sqlx::Row as _;
 
 use crate::db::{assert_sql_safe, Db, DbPool, DbRow};
@@ -142,6 +143,15 @@ impl GuideReadBudget {
     }
 
     fn charge(&mut self, records: usize, source_bytes: usize) -> Result<(), sqlx::Error> {
+        self.usage = self.check_source(records, source_bytes)?;
+        Ok(())
+    }
+
+    pub(crate) fn check_source(
+        &self,
+        records: usize,
+        source_bytes: usize,
+    ) -> Result<GuideReadUsage, sqlx::Error> {
         let next = GuideReadUsage {
             records: self
                 .usage
@@ -160,13 +170,12 @@ impl GuideReadBudget {
             next.source_bytes,
             self.limits.max_source_bytes,
         )?;
-        self.usage = next;
-        Ok(())
+        Ok(next)
     }
 }
 
 #[derive(Debug, thiserror::Error)]
-enum GuideReadBudgetError {
+pub(super) enum GuideReadBudgetError {
     #[error("guide source {category} count {count} exceeds limit {maximum}")]
     Limit {
         category: &'static str,
@@ -175,6 +184,31 @@ enum GuideReadBudgetError {
     },
     #[error("guide source size arithmetic is invalid")]
     Arithmetic,
+}
+
+impl GuideReadBudgetError {
+    pub(super) fn read_limit(&self) -> Option<GuideReadLimit> {
+        let Self::Limit {
+            category,
+            count,
+            maximum,
+        } = *self
+        else {
+            return None;
+        };
+        let counter = match category {
+            "records" | "identifiers" => GuideReadCounter::Records,
+            "source bytes" => GuideReadCounter::SourceBytes,
+            "expansion nodes" => GuideReadCounter::ModelNodes,
+            "expansion bytes" => GuideReadCounter::ModelBytes,
+            _ => return None,
+        };
+        Some(GuideReadLimit {
+            counter,
+            attempted: count,
+            maximum,
+        })
+    }
 }
 
 fn arithmetic() -> sqlx::Error {

@@ -274,6 +274,14 @@ fn render_guide_job(job: GuideJob) -> AnyView {
     view! {
         <div data-guide-job=job.category>
             <a href=format!("/channels/{}/teletext?advanced=1",job.channel)>{line}</a>
+            {job.read_limit.map(|limit| {
+                let message = tr(TextKey::TeletextGuideReadLimit)
+                    .replace("{counter}", &limit.key)
+                    .replace("{attempted}", &limit.attempted.to_string())
+                    .replace("{maximum}", &limit.maximum.to_string())
+                    .replace("{recheck}", tr(TextKey::TeletextGuideRecheck));
+                view! {<p data-guide-read-limit=limit.key>{message}</p>}
+            })}
             <details>
                 <summary>{delivery}</summary>
                 <dl>

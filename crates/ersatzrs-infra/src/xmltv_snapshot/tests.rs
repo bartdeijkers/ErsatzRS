@@ -651,6 +651,59 @@ async fn accepted_document_byte_budget_precedes_hash_and_semantic_parse() {
 }
 
 #[tokio::test]
+async fn guide_read_limit_includes_prior_rows_and_external_snapshot_receipt() {
+    use ersatzrs_core::repositories::{GuideReadCounter, GuideReadLimit};
+
+    let (root, pool) = fixture().await;
+    external_fixture(
+        &pool,
+        &root.path().join("guide.json"),
+        r#"{"startTime":"2026-04-15T10:00:00Z","programs":[{"title":"First","duration":60000}]}"#,
+    )
+    .await;
+    let mut probe = budget();
+    context(&pool, &[1], &mut probe).await;
+    let usage = probe.usage();
+    for (counter, attempted) in [
+        (GuideReadCounter::Records, usage.records),
+        (GuideReadCounter::SourceBytes, usage.source_bytes),
+    ] {
+        let maximum = attempted - 1;
+        let mut read = GuideReadBudget::new_with_expansion(
+            GuideReadLimits {
+                max_records: if counter == GuideReadCounter::Records {
+                    maximum
+                } else {
+                    usage.records
+                },
+                max_source_bytes: if counter == GuideReadCounter::SourceBytes {
+                    maximum
+                } else {
+                    usage.source_bytes
+                },
+            },
+            GuideExpansionLimits {
+                max_nodes: 100_000,
+                max_bytes: 16 * 1024 * 1024,
+            },
+        );
+        let blocked = capture(&pool, &[1], now(), now() + Duration::hours(4), &mut read)
+            .await
+            .unwrap_err();
+        assert_eq!(blocked.playout_id, Some(1));
+        assert_eq!(
+            blocked.reason,
+            GuideSnapshotFailure::ReadLimit(GuideReadLimit {
+                counter,
+                attempted,
+                maximum,
+            })
+        );
+        assert!(read.usage().records < usage.records);
+    }
+}
+
+#[tokio::test]
 async fn external_capture_uses_exact_revision_counts_all_programs_and_never_reads_live_file() {
     let (root, pool) = fixture().await;
     let path = root.path().join("live.json");
@@ -736,7 +789,13 @@ async fn accepted_parse_is_admitted_before_allocating_invalid_semantic_programs(
     let blocked = capture(&pool, &[1], now(), now() + Duration::hours(1), &mut limited)
         .await
         .unwrap_err();
-    assert_eq!(blocked.reason, GuideSnapshotFailure::Admission);
+    assert!(matches!(
+        blocked.reason,
+        GuideSnapshotFailure::ReadLimit(ersatzrs_core::repositories::GuideReadLimit {
+            counter: ersatzrs_core::repositories::GuideReadCounter::ModelNodes,
+            maximum: 4, attempted
+        }) if attempted > 4
+    ));
     assert_eq!(blocked.channel_id, Some(1));
     assert_eq!(blocked.playout_id, Some(1));
     assert_eq!(limited.usage().records, 6);
