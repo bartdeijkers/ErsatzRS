@@ -1,8 +1,8 @@
 # Current program-level state. Feature/debt details live in parity/*.toml and
 # fine-grained execution state lives in milestones.toml.
 
-current_phase = 'Phase 11 — Channel Packages'
-current_focus = 'Post-Phase 11 — CI workflow separation verified. PR latency remains above the 30-minute goal.'
+current_phase = 'Phase 11 — Channel Packages (Complete)'
+current_focus = 'Post-Phase 11 — CI workflow separation verified. PR #365 took 38m31s to pass, above the 30-minute goal.'
 
 summary = '''
 2026-12-20 — P11I complete. Stable v1.6.0 was published as GitHub Latest
@@ -172,11 +172,11 @@ backup, rollback, quarantine and expanded administration, not defers them.
 '''
 
 next_steps = '''
-CI workflow separation is complete within its recorded scope. The next
-PR and applicable weekly run will exercise the local workflow refinements.
-The ten-code-PR observation averaged 78.9 minutes. The 30-minute goal is
-unmet. Keep required coverage intact. See ci-workflow-separation for the
-build and Next timing evidence and the limits of historical data.
+PR #365 verified the isolated Next tests and skipped an unused web build.
+Check SSR reuse on the next PR that needs both browser and Next coverage,
+and capacity evidence on the next applicable weekly verification. Keep
+required coverage intact. See ci-workflow-separation for the live timings
+and the earlier ten-PR observation.
 
 Shared Plex discovery (ADR 0157) has focused Linux x64 coverage for opt-in,
 per-server credentials, library refresh, endpoint rotation, paused scans

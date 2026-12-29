@@ -41638,10 +41638,10 @@ ended at 21:36:45 UTC on December 27, 68.5 minutes after creation. Its
 successful rerun is included. Post-green merge delays are excluded,
 notably 24.5 minutes for #359 and 1056.3 for #364.
 
-The 15–30 minute goal remains unmet. The recurring constraint is the
-required build followed by Next (28.5–31.8 minutes for Next alone on
+The ten-PR window missed the 15–30 minute goal. The recurring constraint
+was the build followed by Next (28.5–31.8 minutes for Next alone on
 successful attempts). Section 8 of plans/domain-scoped-pr-ci.md closes
-verified components on a miss. No tests were removed to meet the goal.
+verified components on a miss. All required tests stayed in scope.
 
 Local follow-up based on 7159dd320. Isolate workflow cancellation groups,
 require capacity evidence for weekly reuse and build matched web assets
@@ -41651,10 +41651,7 @@ matched-build steps took 13.25 minutes combined. This is measured work,
 not a predicted latency saving. #358–361 and #364 retain Chromium smoke.
 Source lint, full and recovery coverage remain required. Independent
 review, 244 Python regressions, Actionlint with the documented queue-only
-exception, whitespace and progress checks pass. These local follow-ups
-have no live GitHub execution yet. Their next verification is the normal
-PR gate and the next applicable scheduled qualification. No release,
-runner changes or acceptance of the latency target is implied.
+exception, whitespace and progress checks pass. The live PR result follows below.
 
 Compilation and Next follow-up (2026-12-29). Run 52336519920 on #364
 spent 7m45s on a separate native smoke build before the test archive and
@@ -41662,8 +41659,8 @@ the matched Leptos server. When native flags match, the same producer
 now packages the SSR server for smoke. Standalone and different-linker
 builds retain the locked native build. Local Linux x64 playback with the
 digest-verified web artifact passed native MPEG-TS/HLS, Next with HLS
-lifecycle and Next Convert. The former build cost is historical work
-removed on that path. Net compile savings await a live producer run.
+lifecycle and Next Convert. A live run building both products is still
+needed to measure the effect of SSR reuse.
 
 The two original nextest summaries reported 1500.618s for 568 cases
 and 13.587s for the background-gap case. The revised component step
@@ -41674,8 +41671,28 @@ hashes matched the original run. All 569 test identities matched, with
 report checks. Two isolated slots shared one archive extraction. The
 4K TrueHD test ran alone in 24.436s. A separate FFmpeg 9.1 trial also
 passed all 569 cases and retained 45 reports and five session logs.
-All 249 CI regressions passed. These local runs do not establish live
-end-to-end PR latency or change the 15–30 minute goal.
+All 249 CI regressions passed.
+
+Live follow-up on 2026-12-29, outside the fixed ten-PR window. PR #365
+at cbc781be4 passed on the first attempt against 7159dd320. Push run
+52515055072, PR run 52515108910 and post-merge run 52521474334 on
+2e312c285 all passed. From PR workflow creation at 11:54:48 UTC to
+CI ok at 12:33:19 UTC took 38m31s, 8m31s above the 30-minute goal.
+
+PR    Build wait   Build    Next job   Next tests   Total to CI ok
+#356      3m13s   23m11s     29m52s       25m22s            59m17s
+#364      7m47s   23m40s     29m27s       25m14s            61m05s
+#365      3m07s   18m35s     16m35s       12m51s            38m31s
+
+Next tests are included in the Next job. With FFmpeg 9.0.0, all 569
+test identities from #364 passed in 770.975s on two isolated slots,
+down 49.1% from 1514.205s. Both HTTP smoke runs passed. Elapsed time
+fell 22m34s (36.9%) against #364 and 20m46s (35.0%) against #356
+(run 52084868703), which also ran general Rust and Next without
+Playwright or teletext. Queue time, job overlap and selection differed.
+PR #365 skipped the unused web build and retained a 7m10s standalone
+smoke build. The next applicable weekly run can verify the capacity
+reuse gate. The original observation and latency goal remain unchanged.
 '''
 
 
