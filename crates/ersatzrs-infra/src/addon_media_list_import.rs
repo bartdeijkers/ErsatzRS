@@ -1260,6 +1260,23 @@ impl AddonMediaListImportCoordinator {
     }
 
     async fn recover_cancelled_imports(&self) -> Result<()> {
+        // A cancellation can be pending even for a paused or leased import.
+        // Leave the conditional UPDATE authoritative if a cancellation races us.
+        let pending: bool = sqlx::query_scalar(
+            r#"SELECT EXISTS(SELECT 1 FROM "AddonMediaListImportJob"
+               WHERE "CancellationRequested" = 1 AND "State" IN (?, ?, ?, ?, ?))"#,
+        )
+        .bind(encode_enum(AddonMediaListImportState::Queued))
+        .bind(encode_enum(AddonMediaListImportState::Discovering))
+        .bind(encode_enum(AddonMediaListImportState::Verifying))
+        .bind(encode_enum(AddonMediaListImportState::Paused))
+        .bind(encode_enum(AddonMediaListImportState::NeedsAttention))
+        .fetch_one(&self.pool)
+        .await
+        .repository()?;
+        if !pending {
+            return Ok(());
+        }
         sqlx::query(
             r#"UPDATE "AddonMediaListImportJob"
                SET "State" = ?, "LeaseOwner" = NULL, "LeaseExpiresAt" = NULL,
@@ -1282,6 +1299,24 @@ impl AddonMediaListImportCoordinator {
     async fn claim_import_job(&self) -> Result<Option<ImportJob>> {
         let now = Utc::now();
         let now_text = encode_datetime(now);
+        // Probe without reserving the writer. Only the transaction below selects a job.
+        let due: bool = sqlx::query_scalar(
+            r#"SELECT EXISTS(SELECT 1 FROM "AddonMediaListImportJob"
+               WHERE "State" IN (?, ?, ?) AND "CancellationRequested" = 0
+                 AND ("NextEligibleAt" IS NULL OR "NextEligibleAt" <= ?)
+                 AND ("LeaseExpiresAt" IS NULL OR "LeaseExpiresAt" <= ?))"#,
+        )
+        .bind(encode_enum(AddonMediaListImportState::Queued))
+        .bind(encode_enum(AddonMediaListImportState::Discovering))
+        .bind(encode_enum(AddonMediaListImportState::Verifying))
+        .bind(&now_text)
+        .bind(&now_text)
+        .fetch_one(&self.pool)
+        .await
+        .repository()?;
+        if !due {
+            return Ok(None);
+        }
         let lease_owner = Uuid::new_v4().to_string();
         let lease_expires = encode_datetime(now + Duration::seconds(IMPORT_LEASE_SECONDS));
         let mut tx = crate::db::begin_write(&self.pool).await.repository()?;
@@ -2989,12 +3024,13 @@ impl AddonMediaListImportCoordinator {
     /// A package can fix metadata mapping without changing overview identities.
     /// Reuse existing jobs and the shared cooldown; never reopen current-package failures.
     async fn requeue_one_changed_package_detail(&self) -> Result<()> {
-        let mut tx = crate::db::begin_write(&self.pool).await.repository()?;
-        let row: Option<(i64,i64)> = sqlx::query_as(r#"SELECT "detail"."AddonMediaListItemId", "list"."Id"
-            FROM "AddonMediaListDetailJob" AS "detail"
-            JOIN "AddonMediaList" AS "list" ON "list"."Id"="detail"."AddonMediaListId"
-            JOIN "AddonMediaListItem" AS "item" ON "item"."Id"="detail"."AddonMediaListItemId"
+        // Start from eligible lists so completed details of unrelated lists
+        // do not have their option JSON inspected on every poll.
+        const CANDIDATE: &str = r#"SELECT "detail"."AddonMediaListItemId", "list"."Id"
+            FROM "AddonMediaList" AS "list"
             JOIN "AddonInstallation" AS "addon" ON "addon"."AddonId"="list"."AddonId"
+            CROSS JOIN "AddonMediaListDetailJob" AS "detail" ON "list"."Id"="detail"."AddonMediaListId"
+            JOIN "AddonMediaListItem" AS "item" ON "item"."Id"="detail"."AddonMediaListItemId"
             WHERE "list"."RefreshPublicationPolicy"=2 AND "list"."DetailImportPolicy"=0
               AND "list"."DetailImportAuthorizedAt" IS NOT NULL AND "addon"."Enabled"=1
               AND "list"."ReviewState"<>3 AND "list"."PublicationJournalJson" IS NULL
@@ -3005,8 +3041,25 @@ impl AddonMediaListImportCoordinator {
               AND NOT EXISTS (SELECT 1 FROM "AddonMediaListPublicationJob" AS "job"
                 JOIN "ManagedLibraryOperation" AS "operation" ON "operation"."Id"="job"."OperationId"
                 WHERE "job"."AddonMediaListId"="list"."Id" AND "operation"."State" IN (0,1,2))
-            ORDER BY "detail"."UpdatedAt","detail"."AddonMediaListItemId" LIMIT 1"#)
-            .fetch_optional(&mut *tx).await.repository()?;
+            ORDER BY "detail"."UpdatedAt","detail"."AddonMediaListItemId" LIMIT 1"#;
+        // EXISTS stops on the first match. Recheck the ordered candidate under
+        // the writer lock in case the installed package or its list changed.
+        let mut probe = sqlx::QueryBuilder::<crate::db::Db>::new("SELECT EXISTS(");
+        let pending = probe
+            .push(CANDIDATE)
+            .push(")")
+            .build_query_scalar::<bool>()
+            .fetch_one(&self.pool)
+            .await
+            .repository()?;
+        if !pending {
+            return Ok(());
+        }
+        let mut tx = crate::db::begin_write(&self.pool).await.repository()?;
+        let row: Option<(i64, i64)> = sqlx::query_as(CANDIDATE)
+            .fetch_optional(&mut *tx)
+            .await
+            .repository()?;
         if let Some((item_id, list_id)) = row {
             let now = encode_datetime(Utc::now());
             sqlx::query(
@@ -3034,6 +3087,19 @@ impl AddonMediaListImportCoordinator {
     async fn apply_one_checkpointed_detail(&self) -> Result<bool> {
         let now = Utc::now();
         let now_text = encode_datetime(now);
+        let pending: bool = sqlx::query_scalar(
+            r#"SELECT EXISTS(SELECT 1 FROM "AddonMediaListDetailJob"
+               WHERE "State" = ? AND "ResultRecordJson" IS NOT NULL
+                 AND ("LeaseExpiresAt" IS NULL OR "LeaseExpiresAt" <= ?))"#,
+        )
+        .bind(encode_enum(AddonMediaListDetailState::Running))
+        .bind(&now_text)
+        .fetch_one(&self.pool)
+        .await
+        .repository()?;
+        if !pending {
+            return Ok(false);
+        }
         let lease_owner = Uuid::new_v4().to_string();
         let lease_expires = encode_datetime(now + Duration::seconds(DETAIL_LEASE_SECONDS));
         let mut tx = crate::db::begin_write(&self.pool).await.repository()?;
@@ -3199,6 +3265,27 @@ impl AddonMediaListImportCoordinator {
         )?;
         let now = Utc::now();
         let now_text = encode_datetime(now);
+        // Expired uncheckpointed work must be recovered even when no queued
+        // item is due. A NULL deadline alone never expires a running claim.
+        let pending: bool = sqlx::query_scalar(
+            r#"SELECT EXISTS(SELECT 1 FROM "AddonMediaListDetailJob"
+               WHERE "State" IN (?, ?, ?) AND "ResultRecordJson" IS NULL
+                 AND ("NextEligibleAt" IS NULL OR "NextEligibleAt" <= ?))
+               OR EXISTS(SELECT 1 FROM "AddonMediaListDetailJob"
+               WHERE "State" = ? AND "ResultRecordJson" IS NULL AND "LeaseExpiresAt" <= ?)"#,
+        )
+        .bind(encode_enum(AddonMediaListDetailState::Queued))
+        .bind(encode_enum(AddonMediaListDetailState::WaitingForSlot))
+        .bind(encode_enum(AddonMediaListDetailState::WaitingToRetry))
+        .bind(&now_text)
+        .bind(encode_enum(AddonMediaListDetailState::Running))
+        .bind(&now_text)
+        .fetch_one(&self.pool)
+        .await
+        .repository()?;
+        if !pending {
+            return Ok(None);
+        }
         let lease_owner = Uuid::new_v4().to_string();
         let lease_expires = encode_datetime(now + Duration::seconds(DETAIL_LEASE_SECONDS));
         let mut tx = crate::db::begin_write(&self.pool).await.repository()?;
@@ -4091,6 +4178,104 @@ mod tests {
             .expect("fixture add-on installation");
             let coordinator = AddonMediaListImportCoordinator::new(pool.clone());
             (temporary, pool, coordinator)
+        }
+
+        #[tokio::test]
+        async fn idle_import_and_detail_polls_do_not_compete_with_another_writer() {
+            let (directory, pool, coordinator) = fixture().await;
+            let options = sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(directory.path().join("import.db"))
+                .busy_timeout(std::time::Duration::ZERO);
+            let poller = AddonMediaListImportCoordinator::new(
+                sqlx::sqlite::SqlitePoolOptions::new()
+                    .max_connections(1)
+                    .connect_with(options)
+                    .await
+                    .unwrap(),
+            );
+            let writer = crate::db::begin_write(&pool).await.unwrap();
+            assert!(!poller.process_one_import_page().await.unwrap());
+            assert!(!poller.process_one_detail().await.unwrap());
+            writer.rollback().await.unwrap();
+
+            complete_single_page(
+                &coordinator,
+                "https://media.example.test/idle",
+                AddonMediaListDetailPolicy::Automatic,
+                "fixture/idle",
+                &["episode:1", "episode:2"],
+            )
+            .await;
+            sqlx::raw_sql(
+                r#"UPDATE "AddonMediaList" SET "RefreshPublicationPolicy"=2,
+                         "DetailImportAuthorizedAt"='2026-01-01T00:00:00Z';
+                   UPDATE "AddonMediaListDetailJob" SET "State"=5,
+                         "OptionContextJson"='{"package_content":"content"}';
+                   UPDATE "AddonMediaListDetailJob" SET "State"=3,
+                         "ResultRecordJson"='{}', "LeaseExpiresAt"='2099-01-01T00:00:00Z'
+                   WHERE "AddonMediaListItemId"=(SELECT MIN("Id") FROM "AddonMediaListItem");"#,
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            let pending = queue(
+                &coordinator,
+                "https://media.example.test/leased",
+                AddonMediaListDetailPolicy::ManualOnly,
+            )
+            .await;
+            coordinator.claim_import_job().await.unwrap().unwrap();
+            let writer = crate::db::begin_write(&pool).await.unwrap();
+            assert!(!poller.process_one_import_page().await.unwrap());
+            assert!(!poller.process_one_detail().await.unwrap());
+            writer.rollback().await.unwrap();
+
+            // Cancellation is independent of the import lease.
+            sqlx::query(
+                r#"UPDATE "AddonMediaListImportJob" SET "CancellationRequested"=1
+                           WHERE "AddonMediaListId"=?"#,
+            )
+            .bind(pending)
+            .execute(&pool)
+            .await
+            .unwrap();
+            assert!(!poller.process_one_import_page().await.unwrap());
+            assert_eq!(
+                poller.progress(pending).await.unwrap().unwrap().state,
+                AddonMediaListImportState::Cancelled
+            );
+        }
+
+        #[tokio::test]
+        async fn idle_detail_poll_reaps_only_expired_uncheckpointed_leases_before_next_retry() {
+            let (_directory, pool, coordinator) = fixture().await;
+            complete_single_page(
+                &coordinator,
+                "https://media.example.test/expired",
+                AddonMediaListDetailPolicy::Automatic,
+                "fixture/expired",
+                &["episode:1", "episode:2"],
+            )
+            .await;
+            sqlx::raw_sql(
+                r#"UPDATE "AddonMediaListDetailJob" SET "State"=3,
+                         "LeaseOwner"='prior', "LeaseExpiresAt"=NULL,
+                         "NextEligibleAt"='2099-01-01T00:00:00Z';
+                   UPDATE "AddonMediaListDetailJob" SET "LeaseExpiresAt"='2000-01-01T00:00:00Z'
+                   WHERE "AddonMediaListItemId"=(SELECT MIN("Id") FROM "AddonMediaListItem");"#,
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            assert!(coordinator.claim_detail_job().await.unwrap().is_none());
+            let rows: Vec<(i32, Option<String>)> = sqlx::query_as(
+                r#"SELECT "State", "LeaseOwner" FROM "AddonMediaListDetailJob"
+                   ORDER BY "AddonMediaListItemId""#,
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            assert_eq!(rows, vec![(4, None), (3, Some("prior".to_owned()))]);
         }
 
         #[tokio::test]

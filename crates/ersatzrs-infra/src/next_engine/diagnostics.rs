@@ -270,19 +270,9 @@ fn parse_json(line: &str) -> Option<(&'static str, String, String)> {
 }
 
 fn sanitize(value: &str, redactions: &[String]) -> String {
-    let value = redactions.iter().fold(value.to_owned(), |value, private| {
-        value.replace(private, "[redacted]")
-    });
-    crate::remote_stream::sanitize_remote_stream_diagnostic(&value)
-        .chars()
-        .map(|character| {
-            if character.is_control() {
-                ' '
-            } else {
-                character
-            }
-        })
-        .collect()
+    let redacted = crate::remote_stream::redact_exact_secrets(value, redactions);
+    // The shared sanitizer already replaces control characters before tokenizing.
+    crate::remote_stream::sanitize_remote_stream_diagnostic(&redacted)
 }
 
 #[cfg(test)]

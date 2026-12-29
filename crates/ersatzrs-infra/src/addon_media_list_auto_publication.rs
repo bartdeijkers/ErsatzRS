@@ -314,13 +314,7 @@ pub(crate) async fn load_hold(
 /// Discover saved changes independently of refresh admission. This also repairs
 /// pre-upgrade drafts and survives a crash between a save and worker admission.
 async fn admit_saved_changes(pool: &DbPool, now: DateTime<Utc>) -> Result<()> {
-    let now = encode_datetime(now);
-    let admitted: Option<i64> = sqlx::query_scalar(r#"INSERT INTO "AddonMediaListAutoPublication" (
-        "AddonMediaListId", "DraftRevision", "PublishedRevision", "State",
-        "RecordedAt", "FirstPendingAt")
-        SELECT "list"."Id", "list"."DraftRevision", "list"."PublishedRevision",
-               'ready', ?, ?
-        FROM "AddonMediaList" AS "list"
+    const ELIGIBLE: &str = r#"FROM "AddonMediaList" AS "list"
         JOIN "AddonMediaListLibrary" AS "library" ON "library"."AddonMediaListId" = "list"."Id"
         LEFT JOIN "AddonMediaListAutoPublication" AS "pending" ON "pending"."AddonMediaListId" = "list"."Id"
         WHERE "list"."RefreshPublicationPolicy" = 2 AND "list"."ReviewState" <> 3
@@ -332,8 +326,19 @@ async fn admit_saved_changes(pool: &DbPool, now: DateTime<Utc>) -> Result<()> {
               WHERE "import"."AddonMediaListId" = "list"."Id" AND "import"."State" IN (0, 1, 2, 4, 5))
           AND NOT EXISTS (SELECT 1 FROM "AddonMediaListPublicationJob" AS "job"
               JOIN "ManagedLibraryOperation" AS "operation" ON "operation"."Id" = "job"."OperationId"
-              WHERE "job"."AddonMediaListId" = "list"."Id" AND "operation"."State" IN (0, 1, 2))
-        ORDER BY "list"."Id" LIMIT 1
+              WHERE "job"."AddonMediaListId" = "list"."Id" AND "operation"."State" IN (0, 1, 2))"#;
+    // The INSERT repeats the same selection atomically if a revision is due.
+    static DUE: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| format!("SELECT EXISTS(SELECT 1 {ELIGIBLE})"));
+    static ADMIT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        format!(
+            r#"INSERT INTO "AddonMediaListAutoPublication" (
+        "AddonMediaListId", "DraftRevision", "PublishedRevision", "State",
+        "RecordedAt", "FirstPendingAt")
+        SELECT "list"."Id", "list"."DraftRevision", "list"."PublishedRevision",
+               'ready', ?, ?
+        {ELIGIBLE}
+ORDER BY "list"."Id" LIMIT 1
         ON CONFLICT ("AddonMediaListId") DO UPDATE SET
           "DraftRevision" = excluded."DraftRevision", "PublishedRevision" = excluded."PublishedRevision",
           "State" = 'ready', "Reason" = NULL, "InitialHoldReason" = NULL,
@@ -341,8 +346,23 @@ async fn admit_saved_changes(pool: &DbPool, now: DateTime<Utc>) -> Result<()> {
           "FirstPendingAt" = CASE WHEN "AddonMediaListAutoPublication"."State" IN ('ready', 'preparing')
             THEN COALESCE("AddonMediaListAutoPublication"."FirstPendingAt", excluded."FirstPendingAt")
             ELSE excluded."FirstPendingAt" END
-        RETURNING "AddonMediaListId""#)
-        .bind(&now).bind(&now).fetch_optional(pool).await.repository()?;
+        RETURNING "AddonMediaListId""#
+        )
+    });
+    if !sqlx::query_scalar::<_, bool>(DUE.as_str())
+        .fetch_one(pool)
+        .await
+        .repository()?
+    {
+        return Ok(());
+    }
+    let now = encode_datetime(now);
+    let admitted: Option<i64> = sqlx::query_scalar(ADMIT.as_str())
+        .bind(&now)
+        .bind(&now)
+        .fetch_optional(pool)
+        .await
+        .repository()?;
     if let Some(list_id) = admitted {
         crate::addon_list_selection::queue_missing_facts(pool, list_id).await?;
         crate::addon_media_list_import::AddonMediaListImportCoordinator::new(pool.clone())

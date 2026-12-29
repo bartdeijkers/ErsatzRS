@@ -15,6 +15,16 @@ release section when tagging a release.
 
 ### Changed
 
+- Health checks for zero duration and rotated video keep only the displayed
+  examples in memory while counting every affected file.
+- Next and FFmpeg diagnostics use fewer temporary strings when removing
+  sensitive data from log messages.
+- The log viewer reads files incrementally and keeps fewer messages in memory
+  for paginated results. Selecting all entries still returns every match.
+- Local movie scans use a SQLite path index to match extras with their parent
+  movies. The index is built once on upgrade and uses additional disk space.
+- Idle scanner and add-on workers check for work without reserving the SQLite
+  writer, reducing contention with library edits.
 - Local library scans look up folders faster in large libraries. The admin
   interface also checks for changes in media availability more efficiently.
   The first startup after upgrading builds two additional SQLite indexes.

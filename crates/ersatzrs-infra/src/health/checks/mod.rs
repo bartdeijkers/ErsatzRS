@@ -1,3 +1,7 @@
+// Drain SQLite results in bounded batches. This reduces contention between
+// the SQLx worker producing rows and the health check releasing their buffers.
+const ROW_BATCH_SIZE: usize = 512;
+
 mod block_playout_state;
 pub(super) use block_playout_state::BlockPlayoutStateHealthCheck;
 mod addon_list_disk_usage;

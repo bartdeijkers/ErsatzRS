@@ -2,6 +2,7 @@ use super::super::{
     async_trait, sqlx_error, Db, HealthCheck, HealthCheckResult, HealthCheckStatus, Pool, Result,
     Row,
 };
+use futures_util::TryStreamExt as _;
 use std::path::Path;
 
 pub(crate) struct ZeroDurationHealthCheck {
@@ -21,7 +22,7 @@ impl HealthCheck for ZeroDurationHealthCheck {
     }
 
     async fn check(&self) -> Result<HealthCheckResult> {
-        let rows = sqlx::query(
+        let mut rows = sqlx::query(
             r#"SELECT mf."Path", mv."ImageId"
                FROM "MediaVersion" mv
                INNER JOIN "MediaFile" mf ON mf."MediaVersionId" = mv."Id"
@@ -30,64 +31,67 @@ impl HealthCheck for ZeroDurationHealthCheck {
                  AND mv."RemoteStreamId" IS NULL
                ORDER BY mf."Path", mf."Id""#,
         )
-        .fetch_all(&self.pool)
-        .await
-        .map_err(sqlx_error)?;
+        .fetch(&self.pool)
+        .try_chunks(super::ROW_BATCH_SIZE);
 
-        let warning_rows = rows
-            .iter()
-            .filter(|row| {
-                let image_id = row.try_get::<Option<i64>, _>("ImageId").ok().flatten();
-                let path = row.try_get::<Option<String>, _>("Path").ok().flatten();
-                image_id.is_none() || !is_static_image_path(path.as_deref())
-            })
-            .collect::<Vec<_>>();
+        let mut count = 0_usize;
+        let mut paths = Vec::new();
+        while let Some(batch) = rows.try_next().await.map_err(|error| sqlx_error(error.1))? {
+            for row in &batch {
+                // Non-image files beyond the sample need no path decoding.
+                let image_id = row.try_get::<Option<i64>, _>(1).ok().flatten();
+                if image_id.is_some() || count < 5 {
+                    let path = row.try_get::<Option<&str>, _>(0).ok().flatten();
+                    if image_id.is_some() && is_static_image_path(path) {
+                        continue;
+                    }
+                    // Count missing path labels toward the five sample slots.
+                    if count < 5 {
+                        paths.extend(path.map(str::to_owned));
+                    }
+                }
+                count += 1;
+            }
+        }
+        drop(rows);
 
         // Static files can legitimately have no probed duration. Their folder
         // override must still be usable by scheduling, including after import.
-        let overrides =
+        let mut overrides =
             sqlx::query_scalar::<_, f64>(r#"SELECT "DurationSeconds" FROM "ImageFolderDuration""#)
-                .fetch_all(&self.pool)
-                .await
-                .map_err(sqlx_error)?;
-        let invalid = overrides
-            .into_iter()
-            .filter(|&value| {
-                value < 0.01
-                    || std::time::Duration::try_from_secs_f64(value)
-                        .ok()
-                        .and_then(|d| ersatzrs_time::Duration::from_std(d).ok())
-                        .is_none()
-            })
-            .count();
+                .fetch(&self.pool);
+        let mut invalid = 0_usize;
+        while let Some(value) = overrides.try_next().await.map_err(sqlx_error)? {
+            if value < 0.01
+                || std::time::Duration::try_from_secs_f64(value)
+                    .ok()
+                    .and_then(|d| ersatzrs_time::Duration::from_std(d).ok())
+                    .is_none()
+            {
+                invalid += 1;
+            }
+        }
         if invalid > 0 {
             return Ok(HealthCheckResult::new(
                 self.title(),
                 HealthCheckStatus::Warning,
-                format!("{invalid} invalid image folder durations. Set or clear them in the image browser. {} files with zero duration.", warning_rows.len()),
-                format!("{invalid} invalid image folder durations, {} files with zero duration", warning_rows.len()),
+                format!("{invalid} invalid image folder durations. Set or clear them in the image browser. {count} files with zero duration."),
+                format!("{invalid} invalid image folder durations, {count} files with zero duration"),
             ));
         }
 
-        if warning_rows.is_empty() {
+        if count == 0 {
             return Ok(HealthCheckResult::pass(self.title()));
         }
-
-        let paths = warning_rows
-            .iter()
-            .take(5)
-            .filter_map(|row| row.try_get::<Option<String>, _>("Path").ok().flatten())
-            .collect::<Vec<_>>();
 
         Ok(HealthCheckResult::new(
             self.title(),
             HealthCheckStatus::Warning,
             format!(
-                "There are {} files with zero duration, including the following: {}",
-                warning_rows.len(),
+                "There are {count} files with zero duration, including the following: {}",
                 paths.join(", ")
             ),
-            format!("There are {} files with zero duration", warning_rows.len()),
+            format!("There are {count} files with zero duration"),
         ))
     }
 }

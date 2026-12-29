@@ -2,6 +2,23 @@ use super::*;
 use tokio::io::AsyncWriteExt as _;
 
 #[test]
+fn diagnostic_redaction_preserves_order_spacing_and_mixed_case_urls() {
+    let secrets = ["private-session".to_owned(), "[redacted]-suffix".to_owned()];
+    let line = "  α\tprivate-session-suffix\nAuthorization: Bearer placeholder  \
+                HTTP://example.test/a?token=placeholder\tβ rTsP://stream.test/b \
+                file:///media/sample X-Api-Key=placeholder path=/media/sample";
+    assert_eq!(
+        sanitize(line, &secrets),
+        "α [redacted] authorization=[redacted] [redacted] [redacted] \
+         http://example.test β rtsp://stream.test [redacted URL] x-api-key=[redacted] path=[redacted path]"
+    );
+    assert_eq!(
+        sanitize("WARN\tcookie=placeholder \0 next /media/sample", &[]),
+        "WARN cookie=[redacted] next [redacted path]"
+    );
+}
+
+#[test]
 fn json_levels_channel_spans_and_ffmpeg_targets_are_preserved() {
     for level in ["TRACE", "DEBUG", "INFO", "WARN", "ERROR"] {
         let line = serde_json::json!({

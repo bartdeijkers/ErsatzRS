@@ -292,6 +292,25 @@ impl AddonMediaListSourceProbeCoordinator {
 
     #[allow(clippy::too_many_lines)] // Keep claim validation and terminal outcomes in one worker step.
     async fn process_one(&self, now: DateTime<Utc>) -> Result<bool> {
+        // Include expired final attempts for finish_exhausted as well as retryable work.
+        let time = encode_datetime(now);
+        let due: bool = sqlx::query_scalar(
+            r#"SELECT EXISTS(SELECT 1 FROM "AddonMediaListSourceProbeJob"
+               WHERE ("State" = ? AND "LeaseExpiresAt" <= ?)
+                  OR ("State" = ? AND "AttemptCount" < ?
+                      AND ("NextEligibleAt" IS NULL OR "NextEligibleAt" <= ?)))"#,
+        )
+        .bind(RUNNING_STATE)
+        .bind(&time)
+        .bind(QUEUED_STATE)
+        .bind(MAX_ATTEMPTS)
+        .bind(&time)
+        .fetch_one(&self.pool)
+        .await
+        .repository()?;
+        if !due {
+            return Ok(false);
+        }
         self.finish_exhausted(now).await?;
         let Some(job) = self.claim(now).await? else {
             return Ok(false);

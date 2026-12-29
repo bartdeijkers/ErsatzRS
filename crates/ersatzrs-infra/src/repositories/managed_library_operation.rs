@@ -194,6 +194,22 @@ const LEASE_SECONDS: i64 = 90;
 const PUBLICATION_HISTORY_LIMIT: i32 = 256;
 const PUBLICATION_TERMINAL_HISTORY_DAYS: i64 = 30;
 
+// Expired leases require cleanup even if no operation is due. Most operations
+// are roots, so likely() favors the state index over scanning all root history.
+const SCAN_CLAIM_DUE_SQL: &str = r#"SELECT EXISTS (
+        SELECT 1 FROM "ManagedLibraryLease" WHERE "LeaseExpiresAt" <= ?1
+    ) OR EXISTS (
+        SELECT 1 FROM "ManagedLibraryOperation" AS "operation"
+        WHERE "operation"."State" IN (?2, ?3, ?4)
+          AND likely("operation"."ParentOperationId" IS NULL)
+          AND ("operation"."NextEligibleAt" IS NULL OR "operation"."NextEligibleAt" <= ?1)
+          AND ("operation"."LeaseExpiresAt" IS NULL OR "operation"."LeaseExpiresAt" <= ?1)
+          AND NOT EXISTS (
+              SELECT 1 FROM "ManagedLibraryLease" AS "lease"
+              WHERE "lease"."LibraryId" = "operation"."LibraryId"
+          )
+    )"#;
+
 /// `SQLite` implementation of the AMM-J managed-library operation boundary.
 #[derive(Clone)]
 pub struct SqliteManagedLibraryOperationRepository(pub DbPool);
@@ -547,6 +563,19 @@ impl ManagedLibraryOperationRepository for SqliteManagedLibraryOperationReposito
 
     async fn claim_next(&self, now: DateTime<Utc>) -> Result<Option<ManagedLibraryOperationClaim>> {
         let now_text = encode_datetime(now);
+        // A poll only needs a write lock for recovery or a potential claim.
+        // Re-evaluate the queue under BEGIN IMMEDIATE before granting a lease.
+        let due = sqlx::query_scalar::<_, bool>(SCAN_CLAIM_DUE_SQL)
+            .bind(&now_text)
+            .bind(encode_enum(ManagedLibraryOperationState::Queued))
+            .bind(encode_enum(ManagedLibraryOperationState::Running))
+            .bind(encode_enum(ManagedLibraryOperationState::WaitingToRetry))
+            .fetch_one(&self.0)
+            .await
+            .repository()?;
+        if !due {
+            return Ok(None);
+        }
         let lease_expires = encode_datetime(now + Duration::seconds(LEASE_SECONDS));
         let lease_owner = Uuid::new_v4().to_string();
         let mut tx = crate::db::begin_write(&self.0).await.repository()?;
@@ -3485,6 +3514,78 @@ mod tests {
             show_id: None,
             deep_scan: true,
         }
+    }
+
+    #[tokio::test]
+    async fn idle_claim_next_does_not_compete_with_another_writer() {
+        let directory = tempfile::tempdir().unwrap();
+        let url = format!(
+            "sqlite://{}?mode=rwc",
+            directory.path().join("poll.db").display()
+        );
+        let pool = pool_with_library_at(&url).await;
+        let options = url
+            .parse::<sqlx::sqlite::SqliteConnectOptions>()
+            .unwrap()
+            .busy_timeout(std::time::Duration::ZERO);
+        let poller = SqliteManagedLibraryOperationRepository(
+            sqlx::sqlite::SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect_with(options)
+                .await
+                .unwrap(),
+        );
+        let now = Utc::now();
+        let writer = crate::db::begin_write(&pool).await.unwrap();
+        assert!(poller.claim_next(now).await.unwrap().is_none());
+        writer.rollback().await.unwrap();
+
+        // Both workers can see the same candidate, but only one may claim it.
+        let repository = SqliteManagedLibraryOperationRepository(pool);
+        for _ in 0..2 {
+            repository
+                .enqueue_scan(ManagedLibraryOperationKind::ManualScan, 1, scan(), false)
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        let (first, second) = tokio::join!(repository.claim_next(now), repository.claim_next(now));
+        assert_ne!(first.unwrap().is_some(), second.unwrap().is_some());
+
+        // The follow-up is queued behind a live lease on this library.
+        let writer = crate::db::begin_write(&repository.0).await.unwrap();
+        assert!(poller.claim_next(now).await.unwrap().is_none());
+        writer.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn claim_next_reaps_expired_lease_even_when_operation_is_not_due() {
+        let repository = SqliteManagedLibraryOperationRepository(pool_with_library().await);
+        repository
+            .enqueue_scan(ManagedLibraryOperationKind::ManualScan, 1, scan(), false)
+            .await
+            .unwrap()
+            .unwrap();
+        let now = Utc::now();
+        let claim = repository.claim_next(now).await.unwrap().unwrap();
+        let expiry = now + Duration::seconds(LEASE_SECONDS);
+        let retry = expiry + Duration::seconds(1);
+        sqlx::query(r#"UPDATE "ManagedLibraryOperation" SET "NextEligibleAt" = ? WHERE "Id" = ?"#)
+            .bind(encode_datetime(retry))
+            .bind(claim.operation.id)
+            .execute(&repository.0)
+            .await
+            .unwrap();
+
+        assert!(repository.claim_next(expiry).await.unwrap().is_none());
+        let leases: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM "ManagedLibraryLease""#)
+            .fetch_one(&repository.0)
+            .await
+            .unwrap();
+        assert_eq!(leases, 0);
+        let reclaimed = repository.claim_next(retry).await.unwrap().unwrap();
+        assert_eq!(reclaimed.operation.id, claim.operation.id);
+        assert_ne!(reclaimed.lease_owner, claim.lease_owner);
     }
 
     #[tokio::test]

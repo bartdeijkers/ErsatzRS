@@ -2,6 +2,7 @@ use super::super::{
     async_trait, sqlx_error, Db, HealthCheck, HealthCheckResult, HealthCheckStatus, Pool, Result,
     Row,
 };
+use futures_util::TryStreamExt as _;
 
 /// `MediaStreamKind` = `Video`.
 const MEDIA_STREAM_KIND_VIDEO: i32 = 1;
@@ -46,7 +47,7 @@ impl HealthCheck for SourceOrientationHealthCheck {
     }
 
     async fn check(&self) -> Result<HealthCheckResult> {
-        let rows = sqlx::query(
+        let mut rows = sqlx::query(
             // MediaVersion carries one nullable id per item type (ErsatzTV's
             // table-per-type layout), and exactly one is set, so coalescing
             // them yields the MediaItem id the playout references.
@@ -72,29 +73,28 @@ impl HealthCheck for SourceOrientationHealthCheck {
         )
         .bind(MEDIA_STREAM_KIND_VIDEO)
         .bind(VIDEO_FORMAT_COPY)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(sqlx_error)?;
+        .fetch(&self.pool)
+        .try_chunks(super::ROW_BATCH_SIZE);
 
-        if rows.is_empty() {
+        let mut count = 0_usize;
+        let mut examples = Vec::new();
+        while let Some(batch) = rows.try_next().await.map_err(|error| sqlx_error(error.1))? {
+            for row in &batch {
+                if count < MAX_NAMED_ITEMS {
+                    let number = row.try_get::<&str, _>("Number").unwrap_or_default();
+                    let path = row.try_get::<&str, _>("Path").unwrap_or_default();
+                    let rotation = row.try_get::<i32, _>("Rotation").unwrap_or_default();
+                    examples.push(format!("{path} ({rotation}° on channel {number})"));
+                }
+                count += 1;
+            }
+        }
+        if count == 0 {
             return Ok(HealthCheckResult::not_applicable(self.title()));
         }
 
-        let mut affected = Vec::new();
-        for row in &rows {
-            let number = row.try_get::<String, _>("Number").unwrap_or_default();
-            let path = row.try_get::<String, _>("Path").unwrap_or_default();
-            let rotation = row.try_get::<i32, _>("Rotation").unwrap_or_default();
-            affected.push(format!("{path} ({rotation}° on channel {number})"));
-        }
-
-        let named = affected
-            .iter()
-            .take(MAX_NAMED_ITEMS)
-            .cloned()
-            .collect::<Vec<_>>()
-            .join(", ");
-        let remainder = affected.len().saturating_sub(MAX_NAMED_ITEMS);
+        let named = examples.join(", ");
+        let remainder = count.saturating_sub(MAX_NAMED_ITEMS);
         let suffix = if remainder > 0 {
             format!(", and {remainder} more")
         } else {
@@ -106,9 +106,9 @@ impl HealthCheck for SourceOrientationHealthCheck {
             HealthCheckStatus::Warning,
             format!(
                 "{} rotated item{} scheduled on channels that copy video; MPEG-TS cannot carry a display matrix, so clients will show {} sideways: {named}{suffix}. Transcode the channel, or request the fMP4 HLS variant, which preserves rotation.",
-                affected.len(),
-                if affected.len() > 1 { "s are" } else { " is" },
-                if affected.len() > 1 { "them" } else { "it" },
+                count,
+                if count > 1 { "s are" } else { " is" },
+                if count > 1 { "them" } else { "it" },
             ),
             "Stream-copied rotation is lost in MPEG-TS",
         ))
