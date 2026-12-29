@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     db::Db,
-    external_json::snapshot::{checked_accepted_on, AcceptedSnapshotBudget},
+    external_json::snapshot::{checked_accepted_on, AcceptedSnapshotBudget, AcceptedSnapshotError},
     xmltv_read::{GuideReadBudget, Read},
 };
 use ersatzrs_core::{programme::ProgrammeGuideItem, xmltv::XmltvGuideItem};
@@ -192,20 +192,53 @@ fn validate_times(
     Ok(())
 }
 
+// External snapshots enforce the remaining allowance. Reconstruct the
+// rejected charge against the original shared ceiling, including the receipt.
+fn external_error(
+    error: AcceptedSnapshotError,
+    budget: &GuideReadBudget,
+    channel: i64,
+    playout: i64,
+) -> GuideSnapshotError {
+    use AcceptedSnapshotError::Budget;
+    let charge = match error {
+        Budget {
+            category: "programs",
+            count,
+            ..
+        } => count.checked_add(1).map(|total| (total, 0)),
+        Budget {
+            category: "total bytes" | "path bytes" | "document bytes",
+            count,
+            ..
+        } => Some((0, count)),
+        _ => None,
+    };
+    if let Some((records, bytes)) = charge {
+        if let Err(rejection) = admitted(
+            budget.check_source(records, bytes),
+            Some(channel),
+            Some(playout),
+        ) {
+            return rejection;
+        }
+    }
+    failure(
+        Some(channel),
+        Some(playout),
+        GuideSnapshotFailure::Accepted(error),
+    )
+}
+
 async fn external(
     transaction: &mut sqlx::Transaction<'_, Db>,
     budget: &mut GuideReadBudget,
     channel: &CapturedGuideChannel,
     playout: i64,
 ) -> Result<(Vec<ProgrammeGuideItem>, GuideSnapshotSource, String), GuideSnapshotError> {
+    // Reserve room for the snapshot receipt before subtracting it below.
+    admitted(budget.check_source(1, 0), Some(channel.id), Some(playout))?;
     let remaining = budget.remaining_source_limits();
-    if remaining.max_records < 1 {
-        return Err(failure(
-            Some(channel.id),
-            Some(playout),
-            GuideSnapshotFailure::Admission,
-        ));
-    }
     let checked = checked_accepted_on(
         transaction.as_mut(),
         playout,
@@ -217,13 +250,7 @@ async fn external(
         },
     )
     .await
-    .map_err(|error| {
-        failure(
-            Some(channel.id),
-            Some(playout),
-            GuideSnapshotFailure::Accepted(error),
-        )
-    })?
+    .map_err(|error| external_error(error, budget, channel.id, playout))?
     .ok_or_else(|| {
         failure(
             Some(channel.id),

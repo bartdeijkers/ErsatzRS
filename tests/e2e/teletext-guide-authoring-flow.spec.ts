@@ -1351,6 +1351,111 @@ async function publishRecoveryGuide(page: Page, channel: number, profile: number
   return historical;
 }
 
+test('TV-guide read limit shows the rejected charge and recovers through validated capacity import', async ({ browser, isolatedWebHost }) => {
+  test.skip(!process.env.FFMPEG_PATH, 'Requires pinned FFmpeg9.');
+  test.setTimeout(180_000);
+  const baseURL = isolatedWebHost.baseURL;
+  const fixture = new TeletextChannelFixture(isolatedWebHost.databasePath, {
+    authoredPages: true, playback: { ffmpeg: process.env.FFMPEG_PATH!, durationSeconds: 180 },
+  });
+  let context: BrowserContext | undefined;
+  try {
+    await installProduction(browser, baseURL, isolatedWebHost.databasePath);
+    fixture.configureScripted();
+    recoveryPolicy(fixture);
+    context = await browser.newContext({ baseURL, javaScriptEnabled: true });
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const text = translation('en_us');
+    const [channel, source] = fixture.channels;
+    const settings = `/channels/${channel}/teletext?advanced=1`;
+    await page.goto(settings); await ready(page, true);
+    const profile = await createProfile(page, fixture, 'classic', true);
+    for (const id of fixture.channels) await resetGuidePlayout(page, fixture, id);
+    await publishRecoveryGuide(page, channel, profile, source);
+    const original = originalBytes(fixture, channel);
+    const current = () => fixture.database.prepare(`SELECT RuntimeId, LastSuccessAt, Failure, ReadLimit
+      FROM TeletextGuideRefreshCurrent WHERE ChannelId=? AND Role=1`).get(channel) as {
+        RuntimeId: number | null; LastSuccessAt: string; Failure: number | null; ReadLimit: string | null;
+      };
+    // Advance only the disposable scheduler clock. The worker must claim and complete each run.
+    const makeDue = () => fixture.database.prepare(`UPDATE TeletextGuideRefreshCurrent SET NextDueAt=LastSuccessAt
+      WHERE ChannelId=? AND Role=1`).run(channel);
+    const importCapacity = async (maximum: number) => {
+      const check = page.getByTestId('teletext-broadcast-check');
+      if (await check.getAttribute('open') === null) await check.locator(':scope > summary').click();
+      const form = page.getByTestId('teletext-capacity-import');
+      await page.getByTestId('teletext-capacity').locator('summary').click();
+      for (const kind of ['authoring', 'output']) {
+        const name = `teletext.${kind}.policy`;
+        const policy = JSON.parse(fixture.setting(name)!);
+        policy.guide_limits.max_records = maximum;
+        await form.locator(`[name="${kind}"]`).setInputFiles({
+          name: name + '.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(policy)),
+        });
+      }
+      await form.locator('[name="confirm_scope"]').check();
+      await form.locator('[name="replace"]').check();
+      await submit(page, form, text('TeletextCapacityImport'), true);
+      for (const kind of ['authoring', 'output']) {
+        expect(JSON.parse(fixture.setting(`teletext.${kind}.policy`)!).guide_limits.max_records).toBe(maximum);
+      }
+    };
+    const health = async () => {
+      await page.goto('/system/health'); await ready(page, true);
+      const refreshed = page.waitForResponse(r => r.request().method() === 'POST'
+        && new URL(r.url()).pathname.startsWith('/admin-api/refresh_health_snapshot'));
+      const refresh = page.getByRole('button', { name: text('Refresh'), exact: true });
+      await refresh.click();
+      expect((await refreshed).status()).toBe(200);
+      await expect(refresh).toBeEnabled();
+    };
+    await page.goto(settings); await ready(page, true);
+    await importCapacity(16);
+    const initial = current();
+    makeDue();
+    // A new host without a policy at startup sleeps for a minute. Boot with
+    // the imported pair and an already due job, as on a normal restart.
+    await isolatedWebHost.restart();
+    await expect.poll(() => current().Failure, { timeout: 30_000 }).toBe(3);
+    const blocked = current();
+    expect(blocked.RuntimeId).toBe(initial.RuntimeId);
+    expect(blocked.LastSuccessAt).toBe(initial.LastSuccessAt);
+    const detail = JSON.parse(blocked.ReadLimit!);
+    expect(detail).toEqual({ counter: 'Records', attempted: expect.any(Number), maximum: 16 });
+    expect(detail.attempted).toBeGreaterThan(16);
+    await health();
+    const warning = page.locator('[data-guide-read-limit="max_records"]');
+    await expect(warning).toBeVisible();
+    await expect(warning).toHaveText(text('TeletextGuideReadLimit').replace('{counter}', 'max_records')
+      .replace('{attempted}', String(detail.attempted)).replace('{maximum}', '16')
+      .replace('{recheck}', text('TeletextGuideRecheck')));
+    await page.locator('[data-guide-job="review"] a').click();
+    await ready(page, true);
+    await importCapacity(1000);
+    await page.goto(settings); await ready(page, true);
+    const maintenance = page.getByTestId('guide-maintenance');
+    await expect(maintenance).toHaveAttribute('data-category', 'review');
+    await maintenance.getByRole('button').click();
+    await expect.poll(() => current().LastSuccessAt, { timeout: 30_000 }).not.toBe(initial.LastSuccessAt);
+    const first = current();
+    expect(first.RuntimeId).not.toBeNull();
+    expect(first.Failure).toBeNull();
+    expect(first.ReadLimit).toBeNull();
+    makeDue();
+    await expect.poll(() => current().LastSuccessAt, { timeout: 30_000 }).not.toBe(first.LastSuccessAt);
+    expect(current().Failure).toBeNull();
+    expect(originalBytes(fixture, channel)).toEqual(original);
+    await health();
+    await expect(warning).toHaveCount(0);
+    await expect(page.locator('[data-guide-job="scheduled"]')).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally {
+    try { await context?.close(); } finally { fixture.close(); }
+  }
+});
+
 test('production TV-guide retains last good on source failure and recovers before its original cap', async ({ browser, isolatedWebHost }, info) => {
   test.skip(!process.env.FFMPEG_PATH, 'Requires pinned FFmpeg9.');
   test.setTimeout(300_000);

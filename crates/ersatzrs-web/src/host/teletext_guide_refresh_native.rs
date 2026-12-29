@@ -46,6 +46,8 @@ pub(crate) use seed::reload_guide_refresh_seed;
 pub(crate) enum GuideRefreshNativeError {
     #[error("guide refresh requires review")]
     NeedsReview,
+    #[error("guide read limit exceeded: {0:?}")]
+    ReadLimit(ersatzrs_core::repositories::GuideReadLimit),
     #[error("guide refresh source is unavailable")]
     Unavailable,
     #[error("guide refresh operation expired")]
@@ -70,6 +72,7 @@ impl GuideRefreshNativeError {
 
     pub(super) fn from_authoring(error: &TeletextAuthoringError) -> Self {
         match error.status {
+            TeletextAuthoringStatus::GuideReadLimit(limit) => Self::ReadLimit(limit),
             TeletextAuthoringStatus::TimedOut => Self::TimedOut,
             TeletextAuthoringStatus::Busy => Self::Busy,
             TeletextAuthoringStatus::MissingPolicy | TeletextAuthoringStatus::InvalidPolicy => {
@@ -99,6 +102,7 @@ impl GuideRefreshNativeError {
 
     pub(crate) const fn failure(self) -> TeletextGuideRefreshFailure {
         match self {
+            Self::ReadLimit(limit) => TeletextGuideRefreshFailure::ReadLimit(limit),
             Self::NeedsReview => TeletextGuideRefreshFailure::NeedsReview,
             Self::Unavailable | Self::InvalidPolicy => {
                 TeletextGuideRefreshFailure::SourceUnavailable

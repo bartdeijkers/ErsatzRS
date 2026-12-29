@@ -172,24 +172,6 @@ backup, rollback, quarantine and expanded administration, not defers them.
 '''
 
 next_steps = '''
-Open follow-up — TV-guide read capacity (2026-12-28, ADRs 0121 and 0150).
-An isolated replay using v1.8.0-beta.1 guide logic and a stable three-day
-source reproduced NeedsReview. Capture and two freshness checks shared a
-16,384-record budget. Each read charged 5,763 records, so the third exceeded
-the limit. With 24,576 records, all three completed (17,289 total) and the
-guide was promoted. Changing only that ceiling in both local policies restored
-automatic refreshes on Windows. The earlier incident lacks this evidence.
-
-Close when a synthetic regression covers a single read that fits but cumulative
-reads exceed the limit, an exact fit and a genuine source change. Show the
-limiting counter, attempted usage and configured maximum in redacted Health
-diagnostics and explain how to recover with a validated capacity change.
-Verify that recheck and the next automatic refresh succeed with sufficient
-capacity. Preserve the cumulative budgets, both freshness checks, existing
-operator settings, publication authority and last-good deadlines. Never
-truncate the guide or silently increase limits. The local adjustment leaves
-this product work open.
-
 Shared Plex discovery (ADR 0157) has focused Linux x64 coverage for opt-in,
 per-server credentials, library refresh, endpoint rotation, paused scans
 and connectivity polls, and restoration after opt-out. Emby and Jellyfin
@@ -231,6 +213,24 @@ infrastructure repositories for local, Remote Stream playlist and provider scans
 
 # Preserved historical handoffs; excluded from progress next.
 handoff_history = '''
+TV-guide read capacity (PR #363, ADRs 0121 and 0150, 2026-12-28).
+An isolated replay using v1.8.0-beta.1 guide logic and a stable three-day
+source reproduced NeedsReview. Capture and two freshness checks shared a
+16,384-record budget. Each read charged 5,763 records, so the third exceeded
+the limit. With 24,576 records, all three completed (17,289 total) and the
+guide was promoted. Changing only that ceiling in both local policies restored
+automatic refreshes on Windows. The earlier incident lacks this evidence.
+
+The product follow-up is complete locally on Linux x64. Synthetic regression
+tests cover a refused third read, exact fit, real source drift, restart,
+stale writer rejection, redaction and unchanged last-good deadlines. The
+TV-guide read limit case in teletext-guide-authoring-flow.spec.ts used the
+0.1.8 add-on with independent Chromium and Firefox fixtures. Health reported
+18 attempted records against 16. After validated import of both policies,
+explicit recheck and a second worker run succeeded with the original intact.
+The fixture advanced only the due time. No operator defaults were raised.
+This evidence covers maintenance, not live playback or a Windows rollout.
+
 Channel Packages is the next user-facing expansion. Its scope is separate
 from the completed Linux x64 reliability work in reliability-parity-01.
 

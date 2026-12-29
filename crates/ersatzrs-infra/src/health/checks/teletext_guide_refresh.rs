@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use ersatzrs_core::{
     health::{HealthCheck, HealthCheckResult, HealthCheckStatus, Result},
     repositories::{
-        teletext_guide_refresh_stale_ceiling, teletext_guide_refresh_status,
+        teletext_guide_refresh_stale_ceiling, teletext_guide_refresh_status, GuideReadLimit,
         TeletextGuideJobHealth, TeletextGuideRefreshFailure, TeletextGuideRefreshStatus,
         MAX_TELETEXT_GUIDE_SOURCE_TEXT_BYTES,
     },
@@ -67,6 +67,7 @@ impl TeletextGuideRefreshHealthCheck {
         // No Document or Source BLOB is returned. SQLite extracts only a bounded
         // UTC capture scalar from the already stored private source association.
         let rows = sqlx::query(r#"SELECT c."ChannelId",c."Role",c."SeedId",c."LastFailureAt",c."NextDueAt",c."LastSuccessAt",c."FirstFailureAt",c."Failure",c."Revoked",c."LeaseUntil",
+            c."ReadLimit",
             CASE WHEN length(CAST(ch."Number" AS BLOB)) BETWEEN 1 AND 16
                 THEN ch."Number" END AS "ChannelNumber",
             CASE WHEN c."LeaseOwner" IS NOT NULL THEN 1 ELSE 0 END AS "Refreshing",
@@ -159,6 +160,25 @@ fn optional_date(
         .transpose()
 }
 
+fn review_reason(
+    row: &DbRow,
+    counts: &mut Counts,
+) -> std::result::Result<TeletextGuideRefreshFailure, ()> {
+    let detail = row
+        .try_get::<Option<&str>, _>("ReadLimit")
+        .map_err(|_| ())?;
+    let limit = detail
+        .and_then(|raw| serde_json::from_str::<GuideReadLimit>(raw).ok())
+        .filter(|value| value.attempted > value.maximum);
+    if detail.is_some() && limit.is_none() {
+        counts.invalid += 1;
+    }
+    Ok(limit.map_or(
+        TeletextGuideRefreshFailure::NeedsReview,
+        TeletextGuideRefreshFailure::ReadLimit,
+    ))
+}
+
 fn classify(row: &DbRow, now: DateTime<Utc>, counts: &mut Counts) -> std::result::Result<(), ()> {
     let captured = date(row, "CapturedAt")?;
     let last_success = date(row, "LastSuccessAt")?;
@@ -208,7 +228,7 @@ fn classify(row: &DbRow, now: DateTime<Utc>, counts: &mut Counts) -> std::result
         }
         let reason = match (revoked, failure) {
             (1, _) | (_, Some(4)) => Some(TeletextGuideRefreshFailure::Disabled),
-            (_, Some(3)) => Some(TeletextGuideRefreshFailure::NeedsReview),
+            (_, Some(3)) => Some(review_reason(row, counts)?),
             (_, Some(2)) => Some(TeletextGuideRefreshFailure::PreparationFailed),
             (_, Some(1)) => Some(TeletextGuideRefreshFailure::SourceUnavailable),
             _ => None,

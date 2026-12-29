@@ -211,6 +211,8 @@ pub struct GuideJob {
     pub effective: bool,
     pub status: String,
     pub category: String,
+    #[serde(default)]
+    pub read_limit: Option<GuideReadLimit>,
     pub overdue: bool,
     pub success_at: String,
     pub failure_at: Option<String>,
@@ -218,6 +220,13 @@ pub struct GuideJob {
     pub active: usize,
     pub delivered: usize,
     pub static_only: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GuideReadLimit {
+    pub key: String,
+    pub attempted: u64,
+    pub maximum: u64,
 }
 
 #[cfg(feature = "ssr")]
@@ -248,12 +257,22 @@ fn guide_job(
         .into(),
         category: match job.failure {
             Some(Failure::Disabled) => "revoked",
-            Some(Failure::NeedsReview) => "review",
+            Some(Failure::NeedsReview | Failure::ReadLimit(_)) => "review",
             Some(Failure::PreparationFailed) => "preparation",
             Some(Failure::SourceUnavailable) => "source",
             None => "scheduled",
         }
         .into(),
+        read_limit: match job.failure {
+            Some(Failure::ReadLimit(limit)) if limit.attempted > limit.maximum => {
+                Some(GuideReadLimit {
+                    key: limit.counter.policy_key().into(),
+                    attempted: limit.attempted as u64,
+                    maximum: limit.maximum as u64,
+                })
+            }
+            _ => None,
+        },
         overdue: job.overdue,
         success_at: job.success_at.to_rfc3339(),
         failure_at: job.failure_at.map(|at| at.to_rfc3339()),

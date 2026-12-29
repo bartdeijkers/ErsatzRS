@@ -91,7 +91,7 @@ fn failure_code(value: Failure) -> i64 {
     match value {
         Failure::SourceUnavailable => 1,
         Failure::PreparationFailed => 2,
-        Failure::NeedsReview => 3,
+        Failure::NeedsReview | Failure::ReadLimit(_) => 3,
         Failure::Disabled => 4,
     }
 }
@@ -366,7 +366,7 @@ pub(super) async fn register(
         ("ChannelId","Role","SeedId","RuntimeId","Revision","NextDueAt","LastSuccessAt","Revoked") VALUES (?,?,?,NULL,1,?,?,0)
         ON CONFLICT("ChannelId","Role") DO UPDATE SET "SeedId"=excluded."SeedId","RuntimeId"=NULL,
         "Revision"="TeletextGuideRefreshCurrent"."Revision"+1,"NextDueAt"=excluded."NextDueAt",
-        "LastSuccessAt"=excluded."LastSuccessAt","LastFailureAt"=NULL,"ChangedAt"=NULL,"FirstFailureAt"=NULL,"Failure"=NULL,
+        "LastSuccessAt"=excluded."LastSuccessAt","LastFailureAt"=NULL,"ChangedAt"=NULL,"FirstFailureAt"=NULL,"Failure"=NULL,"ReadLimit"=NULL,
         "Revoked"=0,"LeaseOwner"=NULL,"LeaseUntil"=NULL"#)
         .bind(generation.request.channel_id).bind(role.code()).bind(id).bind(next_due.to_rfc3339()).bind(captured.to_rfc3339())
         .execute(&mut **tx).await.repository()?;
@@ -528,7 +528,7 @@ impl TeletextGuideRefreshRepository for SqliteTeletextGenerationRepository {
         // can requalify the selection, replay edits and promote a new snapshot.
         let result = sqlx::query(
             r#"UPDATE "TeletextGuideRefreshCurrent" SET "NextDueAt"=?,
-            "Failure"=2,"Revision"="Revision"+1 WHERE "SeedId"=? AND "Revision"=? AND "Failure"=3
+            "Failure"=2,"ReadLimit"=NULL,"Revision"="Revision"+1 WHERE "SeedId"=? AND "Revision"=? AND "Failure"=3
             AND "LeaseOwner" IS NULL AND "Revoked"=0
             AND EXISTS (SELECT 1 FROM "Channel" WHERE "Id"=? AND "TeletextEnabled"=1)"#,
         )
@@ -725,11 +725,18 @@ impl TeletextGuideRefreshRepository for SqliteTeletextGenerationRepository {
         if next <= now || next > plus(now, Duration::minutes(5))? {
             return Ok(M::Rejected(invalid()));
         }
+        let detail = match failure {
+            Failure::ReadLimit(limit) if limit.attempted > limit.maximum => {
+                Some(serde_json::to_string(&limit).map_err(|_| corrupt("guide read limit"))?)
+            }
+            Failure::ReadLimit(_) => return Ok(M::Rejected(invalid())),
+            _ => None,
+        };
         let mut tx = crate::db::begin_write(&self.0).await.repository()?;
         let result=sqlx::query(r#"UPDATE "TeletextGuideRefreshCurrent" SET "FirstFailureAt"=COALESCE("FirstFailureAt",?),
-            "LastFailureAt"=?,"Failure"=?,"NextDueAt"=?,"Revoked"=?,"LeaseOwner"=NULL,"LeaseUntil"=NULL,"Revision"="Revision"+1
+            "LastFailureAt"=?,"Failure"=?,"ReadLimit"=?,"NextDueAt"=?,"Revoked"=?,"LeaseOwner"=NULL,"LeaseUntil"=NULL,"Revision"="Revision"+1
             WHERE "SeedId"=? AND "Revision"=? AND "RuntimeId" IS ? AND "LeaseOwner"=? AND "Revoked"=0"#)
-            .bind(now.to_rfc3339()).bind(now.to_rfc3339()).bind(failure_code(failure)).bind(next.to_rfc3339()).bind(i64::from(failure==Failure::Disabled))
+            .bind(now.to_rfc3339()).bind(now.to_rfc3339()).bind(failure_code(failure)).bind(detail).bind(next.to_rfc3339()).bind(i64::from(failure==Failure::Disabled))
             .bind(claim.seed.id).bind(claim.revision).bind(claim.expected_runtime_id).bind(&claim.lease_owner)
             .execute(&mut *tx).await.repository()?;
         if result.rows_affected() != 1 {
@@ -741,7 +748,7 @@ impl TeletextGuideRefreshRepository for SqliteTeletextGenerationRepository {
     async fn revoke(&self, seed_id: EntityId, _now: DateTime<Utc>) -> Result<M<()>> {
         let mut tx = crate::db::begin_write(&self.0).await.repository()?;
         let result = sqlx::query(
-            r#"UPDATE "TeletextGuideRefreshCurrent" SET "Revoked"=1,"LeaseOwner"=NULL,
+            r#"UPDATE "TeletextGuideRefreshCurrent" SET "Revoked"=1,"ReadLimit"=NULL,"LeaseOwner"=NULL,
             "LeaseUntil"=NULL,"Revision"="Revision"+1 WHERE "SeedId"=?"#,
         )
         .bind(seed_id)
@@ -998,7 +1005,7 @@ async fn stop_for_review(
     // A newer manual intent blocks NEW promotion, not already selected output.
     // No source loss is invented and no runtime snapshot or pointer changes.
     sqlx::query(
-        r#"UPDATE "TeletextGuideRefreshCurrent" SET "Failure"=3,"LastFailureAt"=?,
+        r#"UPDATE "TeletextGuideRefreshCurrent" SET "Failure"=3,"ReadLimit"=NULL,"LastFailureAt"=?,
         "LeaseOwner"=NULL,"LeaseUntil"=NULL,"Revision"="Revision"+1 WHERE "SeedId"=?"#,
     )
     .bind(now.to_rfc3339())
@@ -1025,7 +1032,7 @@ async fn insert_runtime(
     let id = crate::db::last_insert_id(inserted);
     let next = plus(now, Duration::minutes(5))?.min(saved.qualification.valid_until);
     sqlx::query(r#"UPDATE "TeletextGuideRefreshCurrent" SET "RuntimeId"=?,"Revision"="Revision"+1,
-        "NextDueAt"=?,"LastSuccessAt"=?,"ChangedAt"=NULL,"FirstFailureAt"=NULL,"Failure"=NULL,"LeaseOwner"=NULL,"LeaseUntil"=NULL
+        "NextDueAt"=?,"LastSuccessAt"=?,"ChangedAt"=NULL,"FirstFailureAt"=NULL,"Failure"=NULL,"ReadLimit"=NULL,"LeaseOwner"=NULL,"LeaseUntil"=NULL
         WHERE "SeedId"=?"#).bind(id).bind(next.to_rfc3339()).bind(now.to_rfc3339()).bind(claim.seed.id).execute(&mut *tx).await.repository()?;
     // Bound automatic history by successful generations, not background uptime.
     // Manual origins and the current plus previous complete snapshots survive.

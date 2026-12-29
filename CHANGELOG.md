@@ -13,6 +13,13 @@ release section when tagging a release.
 
 ## [Unreleased]
 
+### Fixed
+
+- Health now shows which TV-guide read limit stopped teletext maintenance,
+  the attempted count and the configured maximum. It explains how to adjust
+  both capacity files and recheck maintenance. Existing limits, publication
+  settings and the last good guide's expiry stay in effect.
+
 ## [1.8.0-beta.1] - 2026-12-28
 
 This prerelease contains the Windows x64 package only.

@@ -177,6 +177,9 @@ pub enum TeletextGuideRefreshFailure {
     /// Source freshness is unavailable; this does not imply producer failure.
     SourceUnavailable,
     PreparationFailed,
+    /// Detailed review reason for the failure writer and Health. Scheduling
+    /// sees the same `NeedsReview` state as every other manual intervention.
+    ReadLimit(super::GuideReadLimit),
     NeedsReview,
     Disabled,
 }

@@ -33,6 +33,30 @@ policy. The server validates both files with the runtime parsers and commits
 them in one transaction. Reimporting equivalent policies is idempotent.
 A valid pair that differs from a named profile appears as custom.
 
+## Recovering from a TV-guide read limit
+
+Open **System → Health** and refresh the results. A blocked maintenance job
+shows the `guide_limits` field, the attempted value at the first rejected
+charge and the configured maximum. The operation stops there, so the complete
+cost may be higher. Older review entries have no recorded charge.
+
+The initial capture and two freshness checks share the source and model
+budgets. The record count includes database rows such as channel settings,
+playout items and metadata, even when several rows describe one programme.
+For example, three reads of 400 records need 1,200 records in total. A limit
+of 1,000 stops the third read. Digest limits apply to the fingerprint itself.
+
+1. Follow the channel link in Health. Review the source size and the resources
+   available to all channels. Prepare copies of both current policy files,
+   allowing for the full operation and preserving unrelated settings.
+2. In **Teletext capacity**, choose **Import capacity files**. Confirm the
+   global scope and replacement. The server validates both files together.
+3. Choose **Recheck maintenance** for the affected guide. Refresh Health after
+   the worker finishes, then check the next scheduled refresh.
+
+A failed read leaves the published original intact. The last good guide keeps
+its existing expiry. Rechecking cannot extend it or publish a partial guide.
+
 ## `tvguide-16`: TV guide (Level 1/1.5), up to 16 pages per generation
 
 Source: `crates/ersatzrs-web/src/host/teletext_capacity/`.
@@ -59,7 +83,7 @@ never truncated, and ordinary playback continues.
 | `validation` / `composition` | 16 records/objects, 8,192 commands | Level 1/1.5 pages with X/26 enhancements. Level 2.5 resource banks are not this profile's purpose. |
 | `encoding.*work*`, `normalization.*` | per-stage work credits | Deterministic work meters for compilation. They are independent of channel count. |
 | `preview` | 16 pages, 168,000 pixels | Server-side preview of the same 16 pages. |
-| `guide_limits` | 1,000 records, 1 MiB source, 10,000 model nodes | Upper bound for one guide refresh read. 1,000 programme records cover a multi-channel window. |
+| `guide_limits` | 1,000 records, 1 MiB source, 10,000 model nodes | Cumulative source and model ceilings across capture and both freshness checks. See [recovery](#recovering-from-a-tv-guide-read-limit). |
 | `source.elementary_pid` | 512 (0x200) | Outside FFmpeg's default stream PIDs (0x100 upwards per stream) and PMT PID 0x1000. Collisions are still rejected at runtime. |
 | `source.max_hold_ms` / `playout_delay_ms` / `max_lateness_ms` | 2,000 / 100 / 100 | Bounded holding of the final MPEG-TS for PSI/PCR admission. These limits add no latency beyond the playout delay. |
 | `source.rate_tolerance_ppm`, `pcr_*` | 1,000 ppm, 14 ticks jitter, 36 packets slack | Constant-rate output from FFmpeg's CBR muxer. Deviations fail admission rather than producing timing errors. |

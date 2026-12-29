@@ -316,6 +316,8 @@ pub enum GuideSnapshotFailure {
     MissingAccepted,
     #[error("database access failed")]
     Database,
+    #[error("guide read limit exceeded: {0:?}")]
+    ReadLimit(ersatzrs_core::repositories::GuideReadLimit),
     #[error("source or expansion admission failed")]
     Admission,
     #[error("stored values are invalid")]
@@ -345,7 +347,13 @@ fn admitted<T>(
             channel,
             playout,
             match error {
-                sqlx::Error::Decode(_) => GuideSnapshotFailure::Admission,
+                sqlx::Error::Decode(reason) => reason
+                    .downcast_ref::<crate::xmltv_read::GuideReadBudgetError>()
+                    .and_then(crate::xmltv_read::GuideReadBudgetError::read_limit)
+                    .map_or(
+                        GuideSnapshotFailure::Admission,
+                        GuideSnapshotFailure::ReadLimit,
+                    ),
                 sqlx::Error::ColumnDecode { .. } | sqlx::Error::ColumnNotFound(_) => {
                     GuideSnapshotFailure::InvalidValue
                 }

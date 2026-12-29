@@ -114,6 +114,99 @@ async fn guide_maintenance_health_separates_review_from_serving_caps_and_bounds_
     assert!(!bounded.message.contains("private"));
 }
 
+#[tokio::test]
+async fn guide_read_limit_migration_preserves_review_and_recovers_on_recheck() {
+    use ersatzrs_core::repositories::{GuideReadCounter, GuideReadLimit};
+
+    let (fixture, repo, _) = seeded().await;
+    sqlx::query(r#"UPDATE "Channel" SET "TeletextEnabled"=1,"Number"='17.02' WHERE "Id"=1"#)
+        .execute(&repo.0)
+        .await
+        .unwrap();
+    sqlx::query(r#"INSERT OR REPLACE INTO "ConfigElement" ("Key","Value") VALUES ('teletext.output.policy','{"version":4}')"#)
+        .execute(&repo.0).await.unwrap();
+    let port = repo.guide_refresh().unwrap();
+    let current = base_current(port).await;
+    let id = current.seed.id;
+    let now = current.next_due_at;
+    let before = unchanged_manual(&repo).await;
+    let claim = claim_at(port, id, now).await;
+    let limit = TeletextGuideRefreshFailure::ReadLimit(GuideReadLimit {
+        counter: GuideReadCounter::Records,
+        attempted: 27,
+        maximum: 26,
+    });
+    let retry = now + ElapsedDuration::minutes(1);
+    assert_eq!(
+        port.fail(&claim, now, retry, limit).await.unwrap(),
+        M::Accepted(())
+    );
+    assert_ne!(
+        port.fail(&claim, now, retry, TeletextGuideRefreshFailure::NeedsReview)
+            .await
+            .unwrap(),
+        M::Accepted(())
+    );
+    assert!(port.due_key(retry, 0).await.unwrap().is_none());
+
+    let reopened = SqliteTeletextGenerationRepository(
+        open(&fixture.root.path().join("requests.sqlite")).await,
+    );
+    let health = TeletextGuideRefreshHealthCheck::new(reopened.0.clone());
+    let result = health.check_at(now).await.unwrap();
+    assert_eq!(result.status, HealthCheckStatus::Warning);
+    assert_eq!(result.guide_jobs[0].failure, Some(limit));
+    assert!(result.guide_jobs[0].next_at.is_none());
+    let port = reopened.guide_refresh().unwrap();
+    let review = base_current(port).await;
+    assert_eq!(
+        review.failure,
+        Some(TeletextGuideRefreshFailure::NeedsReview)
+    );
+
+    sqlx::query(r#"UPDATE "TeletextGuideRefreshCurrent" SET "ReadLimit"='{"counter":"private","attempted":27,"maximum":26}' WHERE "SeedId"=?"#)
+        .bind(id).execute(&repo.0).await.unwrap();
+    let invalid = health.check_at(now).await.unwrap();
+    assert_review_job(&invalid);
+    assert!(invalid.message.contains("invalid metadata=1"));
+    assert!(!format!("{invalid:?}").contains("private"));
+
+    assert!(port
+        .recheck(1, id, review.revision, now, MAXIMUM)
+        .await
+        .unwrap());
+    let pending = base_current(port).await;
+    assert_eq!(pending.available_until(), review.available_until());
+    assert_eq!(pending.first_failure_at, review.first_failure_at);
+    let detail: Option<String> = sqlx::query_scalar(
+        r#"SELECT "ReadLimit" FROM "TeletextGuideRefreshCurrent" WHERE "SeedId"=?"#,
+    )
+    .bind(id)
+    .fetch_one(&repo.0)
+    .await
+    .unwrap();
+    assert!(detail.is_none());
+
+    for _ in 0..2 {
+        let at = base_current(port).await.next_due_at;
+        assert_eq!(port.due_key(at, 0).await.unwrap().unwrap().0, id);
+        let claim = claim_at(port, id, at).await;
+        let candidate = candidate_at(&fixture, at).await;
+        assert!(matches!(
+            port.complete(&claim, &candidate, at, &check(), MAXIMUM)
+                .await
+                .unwrap(),
+            M::Accepted(_)
+        ));
+        assert_eq!(base_current(port).await.failure, None);
+        assert_eq!(
+            health.check_at(at).await.unwrap().status,
+            HealthCheckStatus::Pass
+        );
+    }
+    assert_eq!(unchanged_manual(&repo).await, before);
+}
+
 async fn add_bounded_health_origins(
     repo: &SqliteTeletextGenerationRepository,
     seed_id: i64,
