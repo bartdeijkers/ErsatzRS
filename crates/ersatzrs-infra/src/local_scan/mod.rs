@@ -46,6 +46,8 @@ mod local_date_added;
 mod local_scan_claim;
 mod local_teletext;
 pub mod local_television;
+#[cfg(test)]
+mod movie_parent_tests;
 pub mod nfo;
 pub mod remote_stream_playlist;
 mod repository;
@@ -2534,27 +2536,48 @@ async fn resolve_movie_extra_parent(
     }
 }
 
+// CROSS JOIN keeps MediaFile before MediaVersion so SQLite can seek the
+// expression index even before ANALYZE. The prefix is only a candidate filter.
+const MOVIE_PARENT_CANDIDATES: &str = r#"SELECT "m"."Id" AS "MovieId", "mf"."Path" AS "Path"
+           FROM "MediaFile" AS "mf"
+           CROSS JOIN "MediaVersion" AS "mv" ON "mv"."Id" = "mf"."MediaVersionId"
+           JOIN "Movie" AS "m" ON "m"."Id" = "mv"."MovieId"
+           JOIN "MediaItem" AS "mi" ON "mi"."Id" = "m"."Id"
+           WHERE substr(lower(replace(replace(replace(replace(replace(replace("mf"."Path", '\', ''), '/', ''), '.', ''), '?', ''), '*', ''), '[', '')), 1, 128) GLOB ?
+             AND "mi"."LibraryPathId" = ?
+             AND COALESCE("mi"."ContentKind", 0) = 0"#;
+
+fn movie_parent_pattern(owner_folder: &Path, primary_stem: Option<&str>) -> String {
+    // Path equality allows repeated separators and interior "." components.
+    // Strip both separator styles and dots on both sides. A matching stem
+    // must also prefix the filename. Never interpret path text as a glob.
+    let mut pattern: String = owner_folder
+        .to_string_lossy()
+        .chars()
+        .chain(primary_stem.unwrap_or_default().chars())
+        .filter(|c| !matches!(c, '/' | '\\' | '.' | '[' | '?' | '*'))
+        .take_while(|c| *c != '\0')
+        .take(128)
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    pattern.push('*');
+    pattern
+}
+
 async fn find_movie_parent_by_folder(
     pool: &DbPool,
     library_path_id: i64,
     owner_folder: &Path,
     primary_stem: Option<&str>,
 ) -> Result<Option<i64>> {
-    let rows = sqlx::query(
-        r#"SELECT "m"."Id" AS "MovieId", "mf"."Path" AS "Path"
-           FROM "Movie" AS "m"
-           JOIN "MediaItem" AS "mi" ON "mi"."Id" = "m"."Id"
-           JOIN "MediaVersion" AS "mv" ON "mv"."MovieId" = "m"."Id"
-           JOIN "MediaFile" AS "mf" ON "mf"."MediaVersionId" = "mv"."Id"
-           WHERE "mi"."LibraryPathId" = ?
-             AND COALESCE("mi"."ContentKind", 0) = 0"#,
-    )
-    .bind(library_path_id)
-    .fetch_all(pool)
-    .await?;
+    use futures_util::TryStreamExt as _;
 
-    let mut matches = Vec::new();
-    for row in rows {
+    let mut rows = sqlx::query(MOVIE_PARENT_CANDIDATES)
+        .bind(movie_parent_pattern(owner_folder, primary_stem))
+        .bind(library_path_id)
+        .fetch(pool);
+    let mut parent = None;
+    while let Some(row) = rows.try_next().await? {
         let path_text: Option<String> = row.get("Path");
         let Some(path_text) = path_text else {
             continue;
@@ -2569,14 +2592,13 @@ async fn find_movie_parent_by_folder(
                 continue;
             }
         }
-        matches.push(row.get::<i64, _>("MovieId"));
+        // A second file is ambiguous even if both belong to the same movie.
+        if parent.is_some() {
+            return Ok(None);
+        }
+        parent = Some(row.get::<i64, _>("MovieId"));
     }
-
-    if matches.len() == 1 {
-        Ok(matches.into_iter().next())
-    } else {
-        Ok(None)
-    }
+    Ok(parent)
 }
 
 pub(crate) async fn insert_media_item(

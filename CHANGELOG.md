@@ -15,6 +15,8 @@ release section when tagging a release.
 
 ### Changed
 
+- Local movie scans use a SQLite path index to match extras with their parent
+  movies. The index is built once on upgrade and uses additional disk space.
 - Idle scanner and add-on workers check for work without reserving the SQLite
   writer, reducing contention with library edits.
 - Local library scans look up folders faster in large libraries. The admin
