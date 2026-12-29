@@ -916,7 +916,7 @@ pub fn redact_remote_stream_output(value: &str, stream: &ResolvedRemoteStream) -
             FILE_SECRET_DIAGNOSTIC.to_owned()
         }
         RemoteStreamSource::Addon(command) => {
-            redact_exact_secrets(value, &remote_stream_environment_secrets(command))
+            redact_exact_secrets(value, &remote_stream_environment_secrets(command)).into_owned()
         }
     };
     sanitize_remote_stream_diagnostic(&source_redacted)
@@ -948,10 +948,17 @@ pub(crate) fn remote_stream_environment_secrets(command: &RemoteStreamCommand) -
     secrets
 }
 
-fn redact_exact_secrets(value: &str, secrets: &[String]) -> String {
-    secrets.iter().fold(value.to_owned(), |redacted, secret| {
-        redacted.replace(secret, "[redacted]")
-    })
+pub(crate) fn redact_exact_secrets<'a>(
+    value: &'a str,
+    secrets: &[String],
+) -> std::borrow::Cow<'a, str> {
+    let mut redacted = std::borrow::Cow::Borrowed(value);
+    for secret in secrets {
+        if redacted.contains(secret) {
+            redacted = std::borrow::Cow::Owned(redacted.replace(secret, "[redacted]"));
+        }
+    }
+    redacted
 }
 
 /// Sanitize and bound an operator-facing Remote Stream diagnostic excerpt.
@@ -961,59 +968,60 @@ fn redact_exact_secrets(value: &str, secrets: &[String]) -> String {
 /// class useful while ensuring those values never reach a log field.
 #[must_use]
 pub fn sanitize_remote_stream_diagnostic(value: &str) -> String {
-    let normalized = value
-        .chars()
-        .map(|character| {
-            if character.is_control() {
-                ' '
-            } else {
-                character
-            }
-        })
-        .collect::<String>();
+    use std::borrow::Cow;
+
+    let normalized = if value.contains(char::is_control) {
+        Cow::Owned(value.replace(char::is_control, " "))
+    } else {
+        Cow::Borrowed(value)
+    };
     let urls_redacted = redact_diagnostic_urls(&normalized);
-    let mut sanitized = Vec::new();
+    let mut sanitized = String::with_capacity(urls_redacted.len().min(STDERR_EXCERPT_LIMIT));
     let mut redact_following = 0_u8;
 
     for word in urls_redacted.split_whitespace() {
+        if !sanitized.is_empty() {
+            sanitized.push(' ');
+        }
         if redact_following > 0 {
-            sanitized.push("[redacted]".to_owned());
+            sanitized.push_str("[redacted]");
             redact_following = redact_following.saturating_sub(1);
             continue;
         }
 
-        let key = diagnostic_assignment_key(word);
-        if key.is_some_and(is_sensitive_diagnostic_key) {
+        if let Some(key) =
+            diagnostic_assignment_key(word).filter(|key| is_sensitive_diagnostic_key(key))
+        {
             let has_inline_value = word.contains('=')
                 || word
                     .split_once(':')
                     .is_some_and(|(_, value)| !value.is_empty());
-            sanitized.push(format!(
-                "{}=[redacted]",
-                key.unwrap_or("secret").to_ascii_lowercase()
-            ));
+            sanitized.push_str(&key.to_ascii_lowercase());
+            sanitized.push_str("=[redacted]");
             if !has_inline_value {
-                redact_following =
-                    if key.is_some_and(|value| value.eq_ignore_ascii_case("authorization")) {
-                        2
-                    } else {
-                        1
-                    };
+                redact_following = if key.eq_ignore_ascii_case("authorization") {
+                    2
+                } else {
+                    1
+                };
             }
         } else if looks_like_private_path(word) {
-            sanitized.push("[redacted path]".to_owned());
-        } else if let Some((key, value)) = diagnostic_assignment(word) {
-            if looks_like_private_path(value) {
-                sanitized.push(format!("{key}=[redacted path]"));
-            } else {
-                sanitized.push(word.to_owned());
-            }
+            sanitized.push_str("[redacted path]");
+        } else if let Some((key, _)) =
+            diagnostic_assignment(word).filter(|(_, value)| looks_like_private_path(value))
+        {
+            sanitized.push_str(key);
+            sanitized.push_str("=[redacted path]");
         } else {
-            sanitized.push(word.to_owned());
+            sanitized.push_str(word);
         }
     }
 
-    bounded_tail(&sanitized.join(" "), STDERR_EXCERPT_LIMIT)
+    if sanitized.len() > STDERR_EXCERPT_LIMIT {
+        bounded_tail(&sanitized, STDERR_EXCERPT_LIMIT)
+    } else {
+        sanitized
+    }
 }
 
 fn diagnostic_assignment_key(word: &str) -> Option<&str> {
@@ -1043,9 +1051,18 @@ fn diagnostic_assignment(word: &str) -> Option<(&str, &str)> {
 }
 
 fn is_sensitive_diagnostic_key(key: &str) -> bool {
-    let normalized = key.to_ascii_lowercase().replace('-', "_");
+    let normalized;
+    let key = if key
+        .bytes()
+        .any(|byte| byte.is_ascii_uppercase() || byte == b'-')
+    {
+        normalized = key.to_ascii_lowercase().replace('-', "_");
+        normalized.as_str()
+    } else {
+        key
+    };
     matches!(
-        normalized.as_str(),
+        key,
         "access_token"
             | "api_key"
             | "apikey"
@@ -1085,19 +1102,24 @@ fn looks_like_private_path(word: &str) -> bool {
     windows_drive || unc_path || unix_path
 }
 
-fn redact_diagnostic_urls(value: &str) -> String {
+fn redact_diagnostic_urls(value: &str) -> std::borrow::Cow<'_, str> {
     const SCHEMES: [&str; 11] = [
         "https://", "http://", "rtsps://", "rtsp://", "rtmps://", "rtmp://", "srt://", "rist://",
         "udp://", "tcp://", "file://",
     ];
+    if !value.contains("://") {
+        return std::borrow::Cow::Borrowed(value);
+    }
     let mut result = String::with_capacity(value.len());
     let mut remaining = value;
+    let lowercase = value.to_ascii_lowercase();
 
     loop {
-        let lowercase = remaining.to_ascii_lowercase();
+        // ASCII folding preserves every byte offset, including non-ASCII spans.
+        let suffix = &lowercase[value.len() - remaining.len()..];
         let Some((start, _)) = SCHEMES
             .iter()
-            .filter_map(|scheme| lowercase.find(scheme).map(|index| (index, *scheme)))
+            .filter_map(|scheme| suffix.find(scheme).map(|index| (index, *scheme)))
             .min_by_key(|(index, _)| *index)
         else {
             result.push_str(remaining);
@@ -1119,7 +1141,7 @@ fn redact_diagnostic_urls(value: &str) -> String {
         remaining = rest;
     }
 
-    result
+    std::borrow::Cow::Owned(result)
 }
 
 fn redacted_diagnostic_url(value: &str) -> String {

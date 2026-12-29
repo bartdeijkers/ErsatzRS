@@ -15,6 +15,8 @@ release section when tagging a release.
 
 ### Changed
 
+- Next and FFmpeg diagnostics use fewer temporary strings when removing
+  sensitive data from log messages.
 - The log viewer reads files incrementally and keeps fewer messages in memory
   for paginated results. Selecting all entries still returns every match.
 - Local movie scans use a SQLite path index to match extras with their parent
