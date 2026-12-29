@@ -32,7 +32,7 @@ concurrency:
   # Package qualification is independent of the heavy Rust/browser suite.
   # A label other than `heavy-checks` gets its own group, so it can never
   # cancel a heavy run that is already going.
-  group: ${{ inputs.qualify_packages && 'package-qualification' || 'heavy-checks' }}-${{ (github.event.action == 'labeled' && github.event.label.name != 'heavy-checks') && format('label-{0}', github.run_id) || github.head_ref || github.ref_name }}-${{ inputs.runner || 'self-hosted' }}
+  group: ${{ inputs.qualify_packages && 'package-qualification' || 'heavy-checks' }}-${{ (github.event.action == 'labeled' && github.event.label.name != 'heavy-checks') && format('label-{0}', github.run_id) || github.event.pull_request.number || github.ref }}-${{ inputs.runner || 'self-hosted' }}
   cancel-in-progress: true
 jobs:
   select:

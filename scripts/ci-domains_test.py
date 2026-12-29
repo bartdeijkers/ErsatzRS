@@ -598,12 +598,12 @@ class DomainSelection(unittest.TestCase):
 
     def test_build_products_follow_actual_consumers(self):
         for path, expected in (
-            ("tests/e2e/watermark-preview.spec.ts", (False, True, False)),
+            ("tests/e2e/watermark-preview.spec.ts", (False, False, False)),
             ("crates/ersatzrs-web/src/admin/pages/libraries/libraries.module.css", (False, True, False)),
             ("xtask/src/affected_checks.rs", (True, False, False)),
             ("crates/ersatzrs-web/src/admin/pages/libraries/mod.rs", (True, True, False)),
-            ("crates/ersatzrs-infra/src/next_engine/coordinator.rs", (True, True, True)),
-            ("Cargo.toml", (True, True, True)),
+            ("crates/ersatzrs-infra/src/next_engine/coordinator.rs", (True, False, True)),
+            ("Cargo.toml", (True, False, True)),
             ("plans/INDEX.md", (False, False, False)),
         ):
             with self.subTest(path=path):
@@ -685,11 +685,11 @@ class DomainSelection(unittest.TestCase):
             "tests/e2e/hydration-startup.spec.ts": dict(lane="pr", run_browser="true"),
             "tests/e2e/island-hydration.spec.ts": dict(lane="pr", run_browser="true"),
             "tests/e2e/admin-route-contract.spec.ts": dict(lane="pr", run_browser="true"),
-            "tests/e2e/collections.spec.ts": dict(lane="pr", run_browser="false"),
+            "tests/e2e/collections.spec.ts": dict(lane="light", run_browser="false", build_web="false", lint_hydration="true"),
             "docs/readme-only.md": dict(lane="light", run_browser="false"),
-            "Cargo.toml": dict(lane="pr", run_next="true", run_teletext="false", run_browser="false", build_web="true"),
+            "Cargo.toml": dict(lane="pr", run_next="true", run_teletext="false", run_browser="false", build_web="false", lint_hydration="true"),
             "crates/ersatzrs-domain/src/teletext/page.rs":
-                dict(lane="pr", run_next="true", run_teletext="true", run_browser="false", build_web="true"),
+                dict(lane="pr", run_next="true", run_teletext="true", run_browser="false", build_web="false", lint_hydration="true"),
         }
         with tempfile.TemporaryDirectory() as tmp:
             for path, expected in cases.items():
@@ -705,6 +705,8 @@ class DomainSelection(unittest.TestCase):
                     outputs = dict(line.split("=", 1) for line in out.splitlines())
                     for key, value in expected.items():
                         self.assertEqual(outputs[key], value, outputs)
+                    self.assertEqual(outputs["run_browser"], outputs["build_web"])
+                    self.assertEqual("build" in json.loads(outputs["deselected"]), outputs["lane"] == "light")
                     self.assertNotIn("pr_matrix", outputs)
                     self.assertEqual("hydration" in json.loads(outputs["deselected"]), outputs["run_browser"] == "false")
                     deselected = set(json.loads(outputs["deselected"]))

@@ -57,6 +57,7 @@ def report_jobs(repo, run, attempt, lane):
             "Lint pull request commits": "npx commitlint --from <base-sha> --to HEAD",
             "New Clippy allow policy": "python3 scripts/check_new_clippy_allows.py --base <base-sha>",
             "Validate changed progress records on light PRs": "cargo xtask progress check",
+            "Architecture lint": "cargo xtask architecture-lint",
             "Hydration lint": "cargo xtask hydration-lint -p ersatzrs-web",
             "Run cargo fmt --all -- --check": "cargo fmt --all -- --check",
         }

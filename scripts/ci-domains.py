@@ -764,7 +764,9 @@ def build_products(selection):
     """Demand follows consumers, including helpers inside each required product."""
     return {
         "rust": bool(selection["rust_packages"] or selection["next"] or selection["teletext_rust"]),
-        "web": bool(selection["pr_smoke"] or selection["general_specs"] or selection["teletext_specs"]),
+        # Affected specs inform full qualification. Only the scheduled
+        # Chromium smoke consumes a matched web bundle on an ordinary PR.
+        "web": selection["pr_smoke"],
         "smoke_server": selection["next"],
     }
 

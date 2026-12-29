@@ -10,6 +10,9 @@ weekly full run on main keep proving them.
 Usage:
   ci-capacity-proofs.py capable            exit 0 when this runner can run them
   ci-capacity-proofs.py nextest-exclude    nextest filter that leaves them out
+  ci-capacity-proofs.py next-threads       bounded concurrency for isolated cases
+  ci-capacity-proofs.py next-config        nextest configuration for those cases
+  ci-capacity-proofs.py verify-next REPORT   require the gap and eligible capacity cases
   ci-capacity-proofs.py browser-grep       Playwright --grep-invert pattern
   ci-capacity-proofs.py report next|browser   Markdown note for the job summary
 """
@@ -17,8 +20,15 @@ Usage:
 import os
 import re
 import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
 
 MIN_CPUS = 5
+
+BACKGROUND_GAP = (
+    "next_engine::process::runtime_tests::text_subtitle_runtime_tests::fallback_runtime_tests::"
+    "real_next_background_gap_is_silent_and_returns_to_scheduled_programme"
+)
 
 NEXT_TESTS = (
     "next_engine::process::runtime_tests::late_pgs_runtime_tests::"
@@ -41,8 +51,48 @@ def capable(cpus=None):
     return (available_cpus() if cpus is None else cpus) >= MIN_CPUS
 
 
+def next_threads(cpus=None):
+    # Limit the change to the measured 24-thread host and larger runners.
+    return 2 if (available_cpus() if cpus is None else cpus) >= 24 else 1
+
+
+def nextest_budget():
+    return " | ".join(f"test(={name})" for name in NEXT_TESTS)
+
+
 def nextest_exclude():
-    return "not (" + " | ".join(f"test(={name})" for name in NEXT_TESTS) + ")"
+    return f"not ({nextest_budget()})"
+
+
+def next_config():
+    # Keep the pinned runner's wrapper feature local to the Next job. Inherit
+    # all CI failure, retry and JUnit settings from the checked-in profile.
+    base = (Path(__file__).resolve().parents[1] / ".config/nextest.toml").read_text()
+    return f"""experimental = ["wrapper-scripts"]
+{base}
+[scripts.wrapper.next-case]
+command = {{ command-line = "scripts/ci-next-case.sh", relative-to = "workspace-root" }}
+
+[[profile.ci.scripts]]
+filter = 'all()'
+run-wrapper = 'next-case'
+
+[[profile.ci.overrides]]
+filter = '{nextest_budget()}'
+threads-required = 'num-test-threads'
+"""
+
+
+def verify_next(report_path, cpus=None):
+    """Guard the previously separate gap case and the capacity completion signal."""
+    required = (BACKGROUND_GAP, *NEXT_TESTS) if capable(cpus) else (BACKGROUND_GAP,)
+    cases = list(ET.parse(report_path).iter("testcase"))
+    for name in required:
+        matches = [case for case in cases if case.get("classname") == "ersatzrs-infra"
+                   and case.get("name") == name]
+        if len(matches) != 1 or any(matches[0].find(tag) is not None
+                                    for tag in ("skipped", "failure", "error")):
+            raise ValueError(f"Expected one successful Next test: {name}")
 
 
 def browser_grep():
@@ -63,6 +113,15 @@ def main(argv):
         return 0 if capable() else 1
     if len(argv) == 1 and argv[0] == "nextest-exclude":
         print(nextest_exclude())
+        return 0
+    if len(argv) == 2 and argv[0] == "verify-next":
+        verify_next(argv[1])
+        return 0
+    if argv == ["next-config"]:
+        sys.stdout.write(next_config())
+        return 0
+    if argv == ["next-threads"]:
+        print(next_threads())
         return 0
     if len(argv) == 1 and argv[0] == "browser-grep":
         print(browser_grep())

@@ -16,6 +16,7 @@ import sys
 import tarfile
 import tempfile
 import textwrap
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -1242,6 +1243,67 @@ def preflight(**outputs):
     return SimpleNamespace(preflight=SimpleNamespace(outputs=Outputs(**outputs)))
 
 
+class WorkflowConcurrency(unittest.TestCase):
+    """Evaluate the actual top-level cancellation keys, including reusable callers."""
+
+    def group(self, file="ci", *, workflow="PR checks", event="workflow_dispatch", ref="refs/heads/topic",
+              number="", run=1, label="", **inputs):
+        source = (Path(__file__).resolve().parents[1] / f".github/workflows/{file}.yml").read_text()
+        body = source.split("\nconcurrency:\n", 1)[1].split("\njobs:\n", 1)[0]
+        self.assertIn("  cancel-in-progress: true", body.splitlines())
+        template = body.split("  group: ", 1)[1].split("\n  cancel-in-progress:", 1)[0]
+        if template.startswith(">-"):
+            template = " ".join(line.strip() for line in template.splitlines()[1:])
+        payload = Outputs(pull_request=Outputs(number=number), action="labeled" if label else "",
+                          label=Outputs(name=label))
+        github = Outputs(event_name=event, event=payload, workflow=workflow, ref=ref, run_id=run,
+                         head_ref="topic" if number else "", ref_name=ref.removeprefix("refs/heads/"))
+
+        def render(match):
+            expression = match[1].strip().replace("&&", " and ").replace("||", " or ")
+            return str(eval(expression, {"__builtins__": {}}, {
+                "inputs": Outputs(**inputs), "github": github, "format": str.format,
+            }))
+
+        return re.sub(r"\$\{\{(.*?)\}\}", render, template).casefold()
+
+    def test_pr_number_separates_same_branch_names_and_replaces_superseded_runs(self):
+        for file, workflow, label in (("ci", "PR checks", ""), ("heavy-checks", "Heavy checks", "heavy-checks"),
+                                       ("ci", "Heavy checks", "heavy-checks")):
+            with self.subTest(file=file, workflow=workflow):
+                args = dict(file=file, workflow=workflow, event="pull_request", label=label)
+                first = self.group(**args, number=12, ref="refs/pull/12/merge")
+                self.assertEqual(first, self.group(**args, number=12, ref="refs/pull/12/merge", run=2))
+                self.assertNotEqual(first, self.group(**args, number=13, ref="refs/pull/13/merge"))
+                self.assertNotEqual(first, self.group(file=file, workflow=workflow))
+
+    def test_full_verification_is_independent_of_other_callers_and_events(self):
+        keys = []
+        for event in ("schedule", "workflow_dispatch"):
+            for file in ("full-verification", "ci"):
+                keys.append(self.group(file, workflow="Full verification", event=event))
+        keys.extend([self.group("ci-fast", workflow="CI", event="push"),
+                     self.group(workflow="CI", event="push", quick_only=True),
+                     self.group(event="push"), self.group(), self.group(workflow="Heavy checks", full_lane=True),
+                     self.group("heavy-checks"), self.group("heavy-checks", qualify_packages=True)])
+        self.assertEqual(len(keys), len(set(keys)), keys)
+
+    def test_manual_recoveries_and_candidate_qualifications_do_not_replace_full_checks(self):
+        modes = [{}, dict(test_only=True), dict(audit_only=True), dict(next_engine_only=True),
+                 dict(next_engine_only=True, next_case_set="subtitle-nul"),
+                 dict(teletext_only="1.5"), dict(teletext_only="1.5-rust"), dict(teletext_only="2.5"),
+                 dict(browser_only="both"), dict(browser_only="chromium"),
+                 dict(browser_only="both", browser_case_set="general"), dict(qualify_next_candidate=True),
+                 dict(release_candidate=True), dict(reuse_artifacts="manifest"),
+                 dict(reuse_artifacts="manifest", resume_run="123")]
+        keys = [self.group(**mode) for mode in modes]
+        self.assertEqual(len(keys), len(set(keys)), keys)
+        for mode, key in zip(modes, keys):
+            self.assertEqual(key, self.group(**mode, run=2, runner="self-hosted"))
+            self.assertNotEqual(key, self.group(**mode, runner="github-hosted"))
+            self.assertNotEqual(key, self.group(**mode, ref="refs/heads/another"))
+
+
 class HeavyChecks(unittest.TestCase):
     """The on-demand heavy run reuses the full lane without becoming `CI ok`."""
 
@@ -1498,8 +1560,7 @@ class FocusedAuditSelection(unittest.TestCase):
                 self.assertEqual(outputs["run_browser"], str(smoke).lower())
                 self.assertEqual("hydration" in omitted, not smoke)
                 self.assertNotIn("pr_matrix", outputs)
-                if "teletext_drafts" in path:
-                    self.assertEqual(outputs["build_web"], "true")
+                self.assertEqual(outputs["build_web"], outputs["run_browser"])
             data = json.loads(selection.read_text())
             data["products"]["web"] = False
             selection.write_text(json.dumps(data))
@@ -1606,9 +1667,60 @@ class FocusedAuditSelection(unittest.TestCase):
         for job, capability in (("test", "rust-tests"), ("next_engine", "smoke-server"),
                                 ("teletext", "rust-tests"), ("hydration", "matched-web")):
             self.assertIn(f"--require-capability {capability}", self.jobs[job])
+
+    def test_matched_server_covers_the_default_smoke_features(self):
+        manifest = tomllib.loads(Path("crates/ersatzrs-web/Cargo.toml").read_text())
+        leptos = manifest["package"]["metadata"]["leptos"]
+        self.assertFalse(leptos["bin-default-features"])
+        self.assertEqual(leptos["bin-features"], manifest["features"]["default"])
+        self.assertEqual(leptos["bin-features"], ["ssr"])
+
+    def test_smoke_server_source_and_capability(self):
         build = self.jobs["build"]
-        self.assertIn('if [[ "$BUILD_SMOKE" == \'true\' ]]; then\n            cargo build --locked --bin ersatzrs-web', build)
-        self.assertIn('capabilities+=(--capability smoke-server)', build)
+        pack = "      - name: Pack Rust tests and required smoke server"
+        lock = build.index("git diff --exit-code -- Cargo.lock")
+        self.assertLess(build.index("cargo leptos build"), lock)
+        self.assertLess(lock, build.index(pack))
+        step = build.split(pack, 1)[1].split("run: |\n", 1)[1].split("\n      - name:", 1)[0]
+        # Execute the actual selection and copy against a stale test executable.
+        stub = """
+        cargo() {
+          [[ "$*" == "build --locked --bin ersatzrs-web" ]]
+          echo native > "$CARGO_TARGET_DIR/debug/ersatzrs-web"
+        }
+        python3() { echo "$*"; }
+        """
+        for smoke, web, flags, expected in [
+            ("true", "true", "", "matched"),
+            ("true", "false", "", "native"),
+            ("true", "true", "-C link-arg=-fuse-ld=lld", "native"),
+            ("false", "true", "", None),
+            ("true", "true", "", "missing"),
+        ]:
+            with self.subTest(expected=expected, flags=flags), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                stale = root / "debug/ersatzrs-web"
+                matched = root / "ci-artifacts/build-web/bin/ersatzrs-web"
+                output = root / "ci-artifacts/build-rust/bin/ersatzrs-web-smoke"
+                output.parent.mkdir(parents=True)
+                for binary, content in ((stale, "stale"), (matched, "matched")):
+                    if binary == matched and expected == "missing":
+                        continue
+                    binary.parent.mkdir(parents=True)
+                    binary.write_text(content)
+                    binary.chmod(0o755)
+                env = dict(os.environ, BUILD_SMOKE=smoke, BUILD_WEB=web, RUSTFLAGS=flags,
+                           GITHUB_SHA=SHA, CARGO_TARGET_DIR=tmp)
+                result = subprocess.run(["bash", "-euc", stub + step], cwd=tmp, env=env,
+                                        capture_output=True, text=True)
+                if expected == "missing":
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(output.exists())
+                    continue
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(output.read_text().strip() if output.exists() else None, expected)
+                self.assertEqual("--capability smoke-server" in result.stdout, bool(expected))
+                self.assertIn("--capability rust-tests", result.stdout)
 
     def test_pr_smoke_and_qualification_browser_matrices(self):
         expression = re.search(r"^      matrix: (.+)$", self.jobs["hydration"], re.M)[1]
@@ -1661,7 +1773,7 @@ class FocusedAuditSelection(unittest.TestCase):
             flags = {key: job not in omitted for job, key in (("test", "run_test"), ("next_engine", "run_next"),
                      ("teletext", "run_teletext"), ("hydration", "run_browser"))}
             flags.update(build_rust=any(flags[key] for key in ("run_test", "run_next", "run_teletext")),
-                         build_web=True, build_smoke=flags["run_next"])
+                         build_web=flags["run_browser"], build_smoke=flags["run_next"])
             needs["preflight"]["outputs"].update({key: str(value).lower() for key, value in flags.items()})
             needs["preflight"]["outputs"]["required_jobs"] = json.dumps(sorted(set(needs) - omitted))
         needs["preflight"]["outputs"].update(outputs or {})
@@ -1788,22 +1900,35 @@ class FocusedAuditSelection(unittest.TestCase):
     def test_ci_ok_refuses_absent_contradictory_or_overbroad_selection(self):
         for lane in ("", "unknown"):
             self.assertNotEqual(self.ci_ok_exit(lane, {}), 0)
-        for outputs in ({"run_test": None}, {"run_browser": ""}, {"run_browser": "true", "build_web": "false"}, {"build_smoke": "false"},
+        for outputs in ({"run_test": None}, {"run_browser": ""}, {"run_browser": "true", "build_web": "false"},
+                        {"run_browser": "false", "build_web": "true"}, {"build_smoke": "false"},
                         {"required_jobs": "[]"}, {"required_jobs": None}, {"deselected": "null"},
                         {"skip": "true"}):
             with self.subTest(outputs=outputs):
                 self.assertNotEqual(self.ci_ok_exit("pr", {}, outputs=outputs), 0)
         self.assertNotEqual(self.ci_ok_exit("pr", {"fmt": "skipped"}, deselected='["fmt"]'), 0)
+        # A browser-only PR still needs the site. No products at all belongs to light.
         omitted = ["next_engine", "teletext", "test"]
+        self.assertNotEqual(self.ci_ok_exit("pr", {}, deselected=json.dumps(omitted)), 0)
         for result, expected in (("skipped", 0), ("failure", 1), ("cancelled", 1)):
             self.assertEqual(bool(self.ci_ok_exit("pr", {job: result for job in omitted},
+                                                 outputs={"run_browser": "true"},
                                                  deselected=json.dumps(omitted))), bool(expected))
+
+    def test_advisory_specs_keep_source_checks_without_a_web_bundle(self):
+        for job, lane in (("docs", "light"), ("build", "pr")):
+            body = self.jobs[job]
+            self.assertIn(f"needs.preflight.outputs.lane == '{lane}' && needs.preflight.outputs.lint_hydration == 'true'", body)
+            for check in ("progress check", "architecture-lint", "hydration-lint -p ersatzrs-web"):
+                self.assertIn(check, body)
+        self.assertIn("lint_hydration: ${{ steps.select.outputs.lint_hydration }}", self.jobs["preflight"])
+        self.assertNotEqual(self.ci_ok_exit("light", {"docs": "skipped"}), 0)
 
     def test_green_runs_record_the_tree_they_proved(self):
         body = self.jobs["ci_ok"]
         self.assertIn("name: ci-tree-${{ needs.preflight.outputs.tree }}", body)
         self.assertIn("name: ci-full-${{ needs.preflight.outputs.tree }}", body)
-        self.assertEqual(body.count("if: ${{ github.event_name == 'pull_request' && needs.preflight.outputs.tree != '' }}"), 2)
+        self.assertEqual(body.count("if: ${{ github.event_name == 'pull_request' && needs.preflight.outputs.lane != 'light' && needs.preflight.outputs.tree != '' }}"), 2)
         self.assertEqual(body.count("if: ${{ needs.preflight.outputs.lane == 'full' && needs.preflight.outputs.tree != '' }}"), 2)
         self.assertIn("provenBy('ci-tree', tree, ['pull_request'])", self.workflow)
         self.assertIn("provenBy('ci-full', tree, ['push', 'schedule', 'workflow_dispatch'])", self.workflow)
