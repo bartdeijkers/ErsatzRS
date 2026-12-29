@@ -15,6 +15,9 @@ release section when tagging a release.
 
 ### Changed
 
+- Local library scans look up folders faster in large libraries. The admin
+  interface also checks for changes in media availability more efficiently.
+  The first startup after upgrading builds two additional SQLite indexes.
 - Ordinary PRs build the web interface only for a scheduled Chromium smoke
   test. Changes to other browser specs retain source checks. Full and
   focused browser runs still use matched server and web assets.
