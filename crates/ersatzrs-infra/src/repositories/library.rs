@@ -14,6 +14,11 @@ use super::common::{decode_enum_column, encode_enum, load_ids, not_found};
 #[derive(Clone)]
 pub struct SqliteLibraryRepository(pub Pool<crate::db::Db>);
 
+// Match the partial index predicate explicitly. Only the three known
+// non-normal states contribute to the admin revision.
+const UNAVAILABLE_MEDIA_COUNT_SQL: &str =
+    r#"SELECT COUNT(*) FROM "MediaItem" WHERE "State" <> 0 AND "State" IN (1, 2, 3)"#;
+
 /// Attaches a path to its library without touching any other column.
 ///
 /// Deliberately assigns only `LibraryId`: a path that already exists keeps its
@@ -250,12 +255,10 @@ impl LibraryRepository for SqliteLibraryRepository {
                 .fetch_one(&self.0)
                 .await
                 .repository()?;
-        let unavailable_count = sqlx::query_scalar::<_, i64>(
-            r#"SELECT COUNT(*) FROM "MediaItem" WHERE "State" IN (1, 2, 3)"#,
-        )
-        .fetch_one(&self.0)
-        .await
-        .repository()?;
+        let unavailable_count = sqlx::query_scalar::<_, i64>(UNAVAILABLE_MEDIA_COUNT_SQL)
+            .fetch_one(&self.0)
+            .await
+            .repository()?;
         Ok(MediaStateRevision {
             latest_library_scan,
             latest_path_scan,
@@ -333,4 +336,45 @@ fn map_library(row: &DbRow) -> Result<Library> {
         folder_ids: Vec::new(),
         path_ids: Vec::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn media_state_revision_after_migration_uses_index_and_counts_only_known_states() {
+        let pool = crate::db::init("sqlite::memory:").await.unwrap();
+        let mut explain = sqlx::QueryBuilder::<crate::db::Db>::new("EXPLAIN QUERY PLAN ");
+        explain.push(UNAVAILABLE_MEDIA_COUNT_SQL);
+        let rows = explain.build().fetch_all(&pool).await.unwrap();
+        let details = rows
+            .iter()
+            .map(|row| row.get::<String, _>("detail"))
+            .collect::<Vec<_>>();
+        assert!(
+            details.iter().any(|d| d.contains("IX_MediaItem_State")),
+            "{details:?}"
+        );
+
+        sqlx::raw_sql(
+            r#"INSERT INTO "MediaSource" ("Id") VALUES (1);
+               INSERT INTO "Library" ("Id", "MediaKind", "MediaSourceId") VALUES (1, 7, 1);
+               INSERT INTO "LibraryPath" ("Id", "LibraryId") VALUES (1, 1);
+               INSERT INTO "MediaItem" ("Id", "LibraryPathId", "State") VALUES (1, 1, 0), (2, 1, 1);"#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let repository = SqliteLibraryRepository(pool);
+        for (state, expected) in [(1, 2), (2, 2), (3, 2), (42, 1), (0, 1)] {
+            sqlx::query(r#"UPDATE "MediaItem" SET "State" = ? WHERE "Id" = 1"#)
+                .bind(state)
+                .execute(&repository.0)
+                .await
+                .unwrap();
+            let revision = repository.media_state_revision_admin().await.unwrap();
+            assert_eq!(revision.unavailable_count, expected, "state {state}");
+        }
+    }
 }

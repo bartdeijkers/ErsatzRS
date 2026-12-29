@@ -131,20 +131,20 @@ async fn reconcile_folder_aliases(
     Ok(repaired)
 }
 
+const EXACT_FOLDER_SQL: &str = r#"SELECT "Id", "Path", "ParentId", "Etag" FROM "LibraryFolder"
+           WHERE "LibraryPathId" = ? AND "Path" = ? ORDER BY "Id" LIMIT 1"#;
+
 async fn find_library_folder(
     pool: &mut sqlx::SqliteConnection,
     library_path_id: i64,
     path: &str,
     case_insensitive: bool,
 ) -> Result<Option<sqlx::sqlite::SqliteRow>> {
-    let exact = sqlx::query(
-        r#"SELECT "Id", "Path", "ParentId", "Etag" FROM "LibraryFolder"
-           WHERE "LibraryPathId" = ? AND "Path" = ? ORDER BY "Id" LIMIT 1"#,
-    )
-    .bind(library_path_id)
-    .bind(path)
-    .fetch_optional(&mut *pool)
-    .await?;
+    let exact = sqlx::query(EXACT_FOLDER_SQL)
+        .bind(library_path_id)
+        .bind(path)
+        .fetch_optional(&mut *pool)
+        .await?;
     if exact.is_some() || !case_insensitive {
         return Ok(exact);
     }
@@ -678,6 +678,53 @@ pub(crate) mod tests {
             .await
             .unwrap();
         assert_ne!(first.id, second.id);
+    }
+
+    #[tokio::test]
+    async fn migration_indexes_exact_folder_lookup_and_preserves_duplicate_selection() {
+        let pool = test_db().await;
+        seed_library_path(&pool).await;
+        sqlx::raw_sql(
+            r#"INSERT INTO "Library" ("Id", "Name", "MediaKind", "MediaSourceId")
+               VALUES (2, 'Other', 2, 1);
+               INSERT INTO "LibraryPath" ("Id", "Path", "LibraryId") VALUES (2, '/lib', 2);
+               INSERT INTO "LibraryFolder" ("Id", "LibraryPathId", "Path") VALUES
+                   (1, 2, '/lib/Show'), (2, 1, '/lib/show'),
+                   (4, 1, '/lib/Show'), (3, 1, '/lib/Show');"#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        for (library_path_id, expected) in [(1, 3), (2, 1)] {
+            let folder =
+                get_or_add_library_folder(&pool, library_path_id, None, Path::new("/lib/Show"))
+                    .await
+                    .unwrap();
+            assert_eq!(folder.id, expected);
+        }
+
+        let mut explain = sqlx::QueryBuilder::<Db>::new("EXPLAIN QUERY PLAN ");
+        explain.push(EXACT_FOLDER_SQL);
+        let rows = explain
+            .build()
+            .bind(1_i64)
+            .bind("/lib/Show")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        let details = rows
+            .iter()
+            .map(|row| row.get::<String, _>("detail"))
+            .collect::<Vec<_>>();
+        assert!(
+            details
+                .iter()
+                .any(|d| d.contains("IX_LibraryFolder_LibraryPathId_Path")
+                    && d.contains("LibraryPathId=?")
+                    && d.contains("Path=?")),
+            "{details:?}"
+        );
     }
 
     #[tokio::test]
