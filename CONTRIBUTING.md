@@ -162,12 +162,16 @@ diff skips Clippy. Code changes retain workspace/all-target Clippy. Ready PRs
 add checks for changed behavior, its consumers and integration boundaries.
 Ordinary ready PRs run the required standard Chromium smoke set (route
 contract, hydration startup and whole-app island hydration) for admin UI or
-hydration changes. Use a focused dispatch for other browser tests. Heavy and full
-qualification cover the general and Level 1.5 suites in both browsers. `CI ok` remains
+hydration changes. Affected specs listed in the summary can require source
+checks without scheduling a browser or producing web assets. Use a focused
+dispatch for other browser tests. Heavy and full qualification cover the
+general and Level 1.5 suites in both browsers. `CI ok` remains
 required; a draft cannot carry a passing merge check into its ready run.
 Main pushes run small checks and report prior integration proof. A green small
-run is not full/release acceptance. Full verification runs weekly or explicitly;
-release candidates still require the exact-source full gate in
+run is not full/release acceptance. Weekly verification reuses a full result
+only when the Next and general browser jobs also confirm capacity coverage.
+Explicit full verification remains independent of scheduled and recovery runs.
+Release candidates still require the exact-source full gate in
 [BUILD.md](BUILD.md#release-candidate-ci-gate). See
 [CI lanes](BUILD.md#ci-lanes) for ownership, fallback and runner details.
 

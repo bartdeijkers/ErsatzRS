@@ -41412,7 +41412,7 @@ No new implementation, release, installation or later-row processing is included
 id = 'ci-workflow-separation'
 phase = 'Engineering — usable CI feedback'
 title = 'Separate development checks, affected PR proof and full qualification'
-status = 'In progress'
+status = 'Complete'
 feature = 'developer-surface-hardening'
 depends_on = []
 acceptance = '''
@@ -41572,6 +41572,110 @@ adjusted to finish both streams before propagating a failure from either one.
 These are different executions and do not establish a workflow speedup.
 Observe actual scheduling and time to first failure in the next applicable GitHub
 run; the reference predates these changes.
+
+2026-12-29 closeout of CIS-01 through CIS-04 on main through #364.
+The November draft, ready, superseding-push and small-main observations
+above stand. The following evidence supersedes the pending observations.
+
+CIS-01 browser isolation. At 5138bb42f on December 9 (UTC), PR run
+48325524976 queued browser job 148464191936 at 16:26:33. Heavy browser
+148434776447 ran on one self-hosted runner until 16:39:09. Teletext
+148440115738 used the other from 16:26:34 to 16:36:16 while the PR browser
+waited. It started at 16:39:11. Both slots did useful work during the wait.
+
+CIS-03 and CIS-04 live evidence:
+- First scheduled Full verification 43823444476 on November 16 failed.
+  The schedule was 01:00 UTC. PR #164 documented the failures by 12:06 UTC
+  and #166 corroborated the restart case. Hosted Firefox lacked playback
+  dependencies and hit a provisioning rate limit. Level 1.5 Chromium lost
+  the teletext PID. At c5aff430d the schedule required preflight, format,
+  Clippy, build, general tests, Next, base Teletext, both browser families,
+  deny and docs, with only commit lint optional. GitHub now returns 404 for
+  that run and its jobs. Its exact elapsed time cannot be recovered.
+- A retained full dispatch 48042640846 on a7a654a20 ran on December 8
+  from 10:43:34 to CI ok at 14:48:28 UTC (244.9 elapsed, 259.7 summed
+  job minutes). All 15 jobs that ran passed, including both general and
+  Level 1.5 Chromium and Firefox, Next, Test and Teletext 1.5. Candidate
+  packaging was inapplicable. This supplies measured full execution.
+- On December 19 full run 50554203896 started Next at 23:59:55 UTC,
+  one second after build completion and 27.6 minutes after creation.
+  CI ok passed after 326.7 minutes. Weekly runs 50743553107 and
+  52248554876 reused exact-tree results 50554203896 and 52208903347
+  respectively. Their 20 s and 18 s durations represent reuse only.
+- Main run 52506762339 on 7159dd320 recognized #364 PR run 52336519920
+  for tree a8a6d03de34de8fdfcf9d48f0a03ee24e6264850. Small checks passed
+  in 196 s without a build or full fallback.
+
+CIS-04 performance observation. The original November DCI result stands.
+This separate fixed window ends at #364 and contains the most recent ten
+consecutive code PRs by terminal outcome. The original rollout history
+is incomplete. This window cannot establish the first post-rollout mean.
+All ten merged green with self-hosted builds. Times in minutes run from
+ready workflow creation to successful CI ok on the final head/base,
+including dependencies, queueing and retries. Build wait is creation to
+first build start, including preflight. Groups follow primary impact.
+
+PR    head     base     Actions run   wait  build  total  group
+352   1cdb7f2b 965bc992 51996599595    4.5   22.1   55.5  backend
+353   415c0ed9 0018fbc5 52022599323    1.2   25.4   56.8  backend
+354   c549c8dc 3b4f84a8 52036391366    5.0   26.8  236.7  broad, full HDR
+356   22ce52f9 a920967c 52084868703    3.2   23.2   59.3  backend CI
+358   f1caf137 3efd87cd 52114762078    4.7   25.3   68.5  broad
+359   4913828f 662fb671 52127148722    8.4   24.3   70.9  broad
+360   8db6cb8a 55503451 52148212368    7.7   32.3   72.1  broad
+361   3c521b66 7cea207a 52166950306    8.0   32.8   99.4  broad, retry
+362   5fa91e3d 62aface1 52207628224    3.4    3.2    9.2  frontend specs
+364   902003d0 ebd9cea3 52336519920    7.8   23.7   61.1  teletext
+
+Mean 78.9, median 64.8, maximum 236.7, 1/10 within 30. Group means
+were backend 57.2, broad 109.5, frontend 9.2 and teletext 61.1. Only
+#362 met the target and it ran a build without runtime suites. The nine
+with behavioral tests averaged 86.7. No hosted performance claim.
+Documentation #355, #357 and #363 took 9.1, 2.0 and 2.0 minutes separately.
+No closed-without-green code PRs or superseded ready heads in this window.
+Draft run 52036358163 was cancelled. On #361 the first failed Next step
+ended at 21:36:45 UTC on December 27, 68.5 minutes after creation. Its
+successful rerun is included. Post-green merge delays are excluded,
+notably 24.5 minutes for #359 and 1056.3 for #364.
+
+The 15–30 minute goal remains unmet. The recurring constraint is the
+required build followed by Next (28.5–31.8 minutes for Next alone on
+successful attempts). Section 8 of plans/domain-scoped-pr-ci.md closes
+verified components on a miss. No tests were removed to meet the goal.
+
+Local follow-up based on 7159dd320. Isolate workflow cancellation groups,
+require capacity evidence for weekly reuse and build matched web assets
+only for actual PR browser consumers. Replaying changed paths for #352,
+#353, #356 and #362 removes four unused web builds. Their historical
+matched-build steps took 13.25 minutes combined. This is measured work,
+not a predicted latency saving. #358–361 and #364 retain Chromium smoke.
+Source lint, full and recovery coverage remain required. Independent
+review, 244 Python regressions, Actionlint with the documented queue-only
+exception, whitespace and progress checks pass. These local follow-ups
+have no live GitHub execution yet. Their next verification is the normal
+PR gate and the next applicable scheduled qualification. No release,
+runner changes or acceptance of the latency target is implied.
+
+Compilation and Next follow-up (2026-12-29). Run 52336519920 on #364
+spent 7m45s on a separate native smoke build before the test archive and
+the matched Leptos server. When native flags match, the same producer
+now packages the SSR server for smoke. Standalone and different-linker
+builds retain the locked native build. Local Linux x64 playback with the
+digest-verified web artifact passed native MPEG-TS/HLS, Next with HLS
+lifecycle and Next Convert. The former build cost is historical work
+removed on that path. Net compile savings await a live producer run.
+
+The two original nextest summaries reported 1500.618s for 568 cases
+and 13.587s for the background-gap case. The revised component step
+replayed the digest-verified Rust archive locally on 24 logical CPUs
+using the pinned FFmpeg v2.0.10 release (9.0.0). Both FFmpeg and ffprobe
+hashes matched the original run. All 569 test identities matched, with
+731.549s of nextest time and 790.684s wall time including extraction and
+report checks. Two isolated slots shared one archive extraction. The
+4K TrueHD test ran alone in 24.436s. A separate FFmpeg 9.1 trial also
+passed all 569 cases and retained 45 reports and five session logs.
+All 249 CI regressions passed. These local runs do not establish live
+end-to-end PR latency or change the 15–30 minute goal.
 '''
 
 

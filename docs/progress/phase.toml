@@ -2,7 +2,7 @@
 # fine-grained execution state lives in milestones.toml.
 
 current_phase = 'Phase 11 — Channel Packages'
-current_focus = 'Post-Phase 11 — shared Plex discovery and Emby/Jellyfin connection validation (ADR 0157).'
+current_focus = 'Post-Phase 11 — CI workflow separation verified. PR latency remains above the 30-minute goal.'
 
 summary = '''
 2026-12-20 — P11I complete. Stable v1.6.0 was published as GitHub Latest
@@ -111,8 +111,8 @@ engine, production TV-guide add-on, four required package/runtime scopes and
 three stable releases with exact-source CI and actual published downloads.
 Level2.5 remains experimental; retained enhanced-only, optionalQTM, macOS,
 nativeARM and current-release Docker scopes are Deferred, not accepted. The independent
-ci-workflow-separation maintainer task is active; its CIS-01–04 list owns the
-next implementation and verification steps.
+ci-workflow-separation milestone records the CIS-01–04 evidence and
+performance result.
 
 Earlier completed programme context is retained below:
 Phases 0–8 and the original AMM-A through AMM-G delivery are complete. Add-on
@@ -172,6 +172,12 @@ backup, rollback, quarantine and expanded administration, not defers them.
 '''
 
 next_steps = '''
+CI workflow separation is complete within its recorded scope. The next
+PR and applicable weekly run will exercise the local workflow refinements.
+The ten-code-PR observation averaged 78.9 minutes. The 30-minute goal is
+unmet. Keep required coverage intact. See ci-workflow-separation for the
+build and Next timing evidence and the limits of historical data.
+
 Shared Plex discovery (ADR 0157) has focused Linux x64 coverage for opt-in,
 per-server credentials, library refresh, endpoint rotation, paused scans
 and connectivity polls, and restoration after opt-out. Emby and Jellyfin
@@ -200,8 +206,7 @@ update. Dolby Vision passthrough remains disabled, including Profile 8.1.
 No open 1.6.0 qualification or publication steps remain.
 Use ADR 0154 for live and one-shot embedded text. Preserve ADR 0100 refusals
 when the selected source cannot supply a valid timed window.
-Keep the independent CI milestone, platform deferrals and experimental
-Level 2.5 boundary. ADR 0151 is proposed. Legacy MPEG-TS now preserves
+Keep the platform deferrals and experimental Level 2.5 boundary. ADR 0151 is proposed. Legacy MPEG-TS now preserves
 the opening and meets delivery checks across two finite add-on programmes.
 See legacy-finite-addon-handoff-delivery in the debt archive for the bounded
 provider delay proof. ADR 0092 still excludes the withdrawn service.
@@ -620,15 +625,10 @@ Preserve Native and the accepted v26.12.0 baseline until that acceptance;
 no later-tip chase, main merge, publication or installation is authorized.
 
 Independent CI programme (retained):
-Active maintainer task: milestone ci-workflow-separation, CIS-01–04. Local
-implementation and regression verification are complete within the recorded
-scope. The CI branch was published as7a8f408f and its small push run passed.
-Resume2026-11-12: Classic run43056494938 attempt2 is green on8e9720f1;
-its bounded infrastructure repair is complete. The separate CIS-01 browser
-queue repair and local verification are complete within their scope. Next:
-verify cross-run queueing on current revisions and remaining
-CIS-04 draft/ready/superseded/main/full acceptance and latency observations.
-Historical UCU and DCI paragraphs below do not supersede this finite list.
+Milestone ci-workflow-separation owns the CIS-01–04 closeout. The CI branch
+was published as 7a8f408f and its small push run passed. Classic run
+43056494938 attempt 2 passed on 8e9720f1 after the infrastructure repair.
+Cross-run browser isolation was observed on December 9.
 
 Completed prior catch-up context:
 UCU-13, UCU-14 and UCU-15 are Complete in order through fixed v26.12.0.
@@ -662,8 +662,8 @@ decision of 2026-12-01 it is Complete: selector suites, replays and the weekly
 run replace its cancelled candidate PR CI, and PR #201 is the first real
 page-scoped observation (11 Playwright minutes, no teletext or Next jobs).
 By maintainer decision of 2026-11-13, dci is Complete with that goal not met.
-Milestone ci-workflow-separation has every CIS-04 GitHub observation except the
-first Full verification run, awaited at its schedule (2026-11-16 01:00 UTC).
+The November 16 Full verification failure and later successful execution
+and timing are recorded in ci-workflow-separation.
 The historical Phase9 handoff below remains delivery history, not this goal's
 next action. Phase10 and recorded platform/enhanced deferrals are unchanged.
 

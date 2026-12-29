@@ -13,8 +13,21 @@ release section when tagging a release.
 
 ## [Unreleased]
 
+### Changed
+
+- Ordinary PRs build the web interface only for a scheduled Chromium smoke
+  test. Changes to other browser specs retain source checks. Full and
+  focused browser runs still use matched server and web assets.
+- Next smoke checks reuse the SSR server from the same build when its compiler
+  settings match. Runners with at least 24 available CPUs can run two
+  isolated Next tests at once. Capacity tests retain exclusive use of both
+  slots.
+
 ### Fixed
 
+- Independent PRs, recovery runs and weekly verification no longer cancel
+  one another. Weekly checks require evidence that a previous full run
+  included the Next and browser capacity tests before reusing its result.
 - Health now shows which TV-guide read limit stopped teletext maintenance,
   the attempted count and the configured maximum. It explains how to adjust
   both capacity files and recheck maintenance. Existing limits, publication

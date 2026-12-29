@@ -117,15 +117,22 @@ on:
         required: false
         default: ''
 
-# Bursty pushing is common here (44% of recent consecutive commits landed
-# <10 min apart). On the single self-hosted runner that queues full clippy+test
-# cycles nobody waits for, so cancel superseded runs per ref (PR branches and
-# main) within each runner pool. Keeping the pools independent also lets the
-# on-demand hosted fallback proceed if a self-hosted runner is unavailable,
-# and vice versa. Focused repairs use separate groups so they cannot cancel
-# a still-running full gate whose unaffected evidence must be preserved.
+# A new revision supersedes work for the same PR or ref, runner pool
+# and purpose. PR numbers are unique even when forks reuse a branch name.
+# Keep the caller in the key so a reusable run cannot cancel its caller or
+# another workflow. Never put artifact references in cancellation keys.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}-${{ inputs.runner == 'github-hosted' && 'github-hosted' || 'self-hosted' }}${{ (github.event_name == 'push' || inputs.quick_only) && '-quick' || github.event_name == 'schedule' && '-weekly' || github.event_name == 'workflow_dispatch' && '-qualification' || '-pr' }}${{ inputs.audit_only && '-audit-only' || inputs.browser_only && inputs.browser_only != 'none' && format('-browser-{0}{1}', inputs.browser_only, inputs.browser_case_set && inputs.browser_case_set != 'fixtures' && format('-{0}', inputs.browser_case_set) || '') || (inputs.teletext_only && inputs.teletext_only != 'none') && format('-teletext-{0}', inputs.teletext_only) || inputs.next_engine_only && format('-next-engine-only{0}', inputs.next_case_set == 'subtitle-nul' && '-subtitle-nul' || '') || '' }}
+  group: >-
+    ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.runner || 'self-hosted' }}${{
+    inputs.audit_only && '-audit-only' ||
+    inputs.test_only && '-test-only' ||
+    inputs.browser_only && inputs.browser_only != 'none' && format('-browser-{0}{1}', inputs.browser_only, inputs.browser_case_set && inputs.browser_case_set != 'fixtures' && format('-{0}', inputs.browser_case_set) || '') ||
+    inputs.teletext_only && inputs.teletext_only != 'none' && format('-teletext-{0}', inputs.teletext_only) ||
+    inputs.next_engine_only && format('-next-engine-only{0}', inputs.next_case_set == 'subtitle-nul' && '-subtitle-nul' || '') ||
+    inputs.qualify_next_candidate && '-next-candidate' ||
+    inputs.release_candidate && '-release-candidate' ||
+    inputs.quick_only && '-quick' || ''
+    }}${{ inputs.resume_run && '-resume' || inputs.reuse_artifacts && '-reuse' || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -192,6 +199,7 @@ jobs:
       resume_matrix: ${{ steps.resume.outputs.resume_matrix }}
       build_rust: ${{ steps.select.outputs.build_rust }}
       build_web: ${{ steps.select.outputs.build_web }}
+      lint_hydration: ${{ steps.select.outputs.lint_hydration }}
       build_smoke: ${{ steps.select.outputs.build_smoke }}
       nextest_filter: ${{ steps.select.outputs.nextest_filter }}
       archive_packages: ${{ steps.select.outputs.archive_packages }}
@@ -335,6 +343,18 @@ jobs:
               return;
             }
             const repository = `${context.repo.owner}/${context.repo.repo}`;
+            // A successful full run may have excluded CPU-bound checks. Only
+            // skip the weekly run with explicit evidence from all three jobs.
+            const capacityCovered = async (run) => {
+              const prefix = run.path === '.github/workflows/full-verification.yml' ? 'verify / ' : '';
+              const required = ['Next engine', 'Playwright E2E (general, chromium)', 'Playwright E2E (general, firefox)'];
+              const jobs = await github.paginate('GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs', {
+                ...context.repo, run_id: run.id, filter: 'latest', per_page: 100,
+              });
+              return required.every(name => jobs.some(job =>
+                job.name === prefix + name && job.conclusion === 'success' &&
+                job.steps?.some(step => step.name === 'Confirm capacity coverage' && step.conclusion === 'success')));
+            };
             // A `ci-tree-<tree>` / `ci-full-<tree>` marker is uploaded by
             // `CI ok` only after every selected job passed.
             const provenBy = async (prefix, tree, events) => {
@@ -357,18 +377,23 @@ jobs:
                 if (!['.github/workflows/ci.yml', '.github/workflows/full-verification.yml'].includes(run.path) || !events.includes(run.event)
                   || run.head_repository?.full_name !== repository
                   || run.status !== 'completed' || run.conclusion !== 'success') continue;
+                if (context.eventName === 'schedule' && !await capacityCovered(run)) continue;
                 return run;
               }
               return null;
             };
             if (context.eventName === 'schedule') {
               const tree = await treeOf(context.sha);
-              const run = await provenBy('ci-full', tree, ['push', 'schedule', 'workflow_dispatch']);
+              const run = await provenBy('ci-full', tree, ['push', 'schedule', 'workflow_dispatch']).catch(() => {
+                core.warning('Prior full verification could not be confirmed. Running all suites.');
+                return null;
+              });
               if (run) {
                 lane('skip');
                 core.notice(`Tree ${tree} already passed a full run (${run.html_url}); skipping the weekly run.`);
               } else {
-                await full();
+                lane('full');
+                core.setOutput('tree', tree);
               }
               return;
             }
@@ -506,13 +531,17 @@ jobs:
               raise ValueError("Invalid PR selection types or Rust filter")
           general = s["general_specs"] == "all" or bool(s["general_specs"])
           if s["products"] != {"rust": bool(s["rust_packages"] or s["next"] or s["teletext_rust"]),
-                               "web": s["pr_smoke"] or general or s["teletext_browser"], "smoke_server": s["next"]}:
+                               "web": s["pr_smoke"], "smoke_server": s["next"]}:
               raise ValueError("Selected products and consumers disagree")
           deselected = [job for job, on in (("clippy", not s["docs_only"]), ("test", bool(s["rust_packages"])), ("next_engine", s["next"]), ("teletext", s["teletext_rust"]),
                                             ("next_candidate_packages", s["next"] and os.environ.get("NEXT_CANDIDATE") == "true")) if not on]
           if not s["pr_smoke"]:
               deselected.append("hydration")
+          lint_hydration = s["pr_smoke"] or general or s["teletext_browser"]
+          print(f"lint_hydration={str(lint_hydration).lower()}")
           nothing = not (s["products"]["rust"] or s["products"]["web"])
+          if nothing:
+              deselected.append("build")
           print(f"lane={'light' if nothing else 'pr'}")
           print('skip=false')
           print(f"run_next={str(s['next']).lower()}")
@@ -856,15 +885,9 @@ jobs:
         run: |
           "$CARGO_TARGET_DIR/debug/xtask" progress check
           "$CARGO_TARGET_DIR/debug/xtask" architecture-lint
-      - name: Archive selected Rust tests and required smoke server
+      - name: Archive selected Rust tests
         if: env.BUILD_RUST == 'true'
         run: |
-          capabilities=(--capability rust-tests)
-          if [[ "$BUILD_SMOKE" == 'true' ]]; then
-            cargo build --locked --bin ersatzrs-web
-            cp "$CARGO_TARGET_DIR/debug/ersatzrs-web" ci-artifacts/build-rust/bin/ersatzrs-web-smoke
-            capabilities+=(--capability smoke-server)
-          fi
           cp "$(command -v cargo-nextest)" ci-artifacts/build-rust/bin/cargo-nextest
           # A `pr` lane run archives only the selected crates and every crate
           # depending on them; every other run archives the whole workspace.
@@ -885,10 +908,8 @@ jobs:
           read -r -a archive_targets <<< "$target_flags"
           echo "nextest archive scope: ${scope[*]}"
           cargo nextest archive --locked "${scope[@]}" "${archive_targets[@]}" --archive-file ci-artifacts/build-rust/nextest.tar.zst
-          python3 scripts/ci-build-artifacts.py pack --kind rust --directory ci-artifacts/build-rust \
-            --archive ci-artifacts/rust.tar.gz --sha "$GITHUB_SHA" "${capabilities[@]}"
-      - name: Lint hydration sources for the PR web build
-        if: needs.preflight.outputs.lane == 'pr' && env.BUILD_WEB == 'true'
+      - name: Hydration lint
+        if: needs.preflight.outputs.lane == 'pr' && needs.preflight.outputs.lint_hydration == 'true'
         run: '"$CARGO_TARGET_DIR/debug/xtask" hydration-lint -p ersatzrs-web'
       - name: Build matched server and complete Leptos site
         if: env.BUILD_WEB == 'true'
@@ -898,6 +919,7 @@ jobs:
           LEPTOS_SITE_ROOT: ${{ github.workspace }}/ci-artifacts/build-web/site
         run: |
           (cd crates/ersatzrs-web && stylance . --output-file public/bundle.css && cargo leptos build)
+          git diff --exit-code -- Cargo.lock
           cp "$CARGO_TARGET_DIR/debug/ersatzrs-web" ci-artifacts/build-web/bin/ersatzrs-web
           cp -R crates/ersatzrs-web/public/. ci-artifacts/build-web/site/
           # Keep the symbolized module for diagnosis outside the served site.
@@ -910,6 +932,25 @@ jobs:
           wc -c "$original" "$wasm"
           python3 scripts/ci-build-artifacts.py pack --kind web --directory ci-artifacts/build-web \
             --archive ci-artifacts/web.tar.gz --sha "$GITHUB_SHA"
+      - name: Pack Rust tests and required smoke server
+        if: env.BUILD_RUST == 'true'
+        run: |
+          capabilities=(--capability rust-tests)
+          if [[ "$BUILD_SMOKE" == 'true' ]]; then
+            # The matched server is the normal SSR binary. Never pick up the
+            # test graph's executable from a persistent target directory.
+            if [[ "$BUILD_WEB" == 'true' && -z "$RUSTFLAGS" ]]; then
+              server=ci-artifacts/build-web/bin/ersatzrs-web
+            else
+              cargo build --locked --bin ersatzrs-web
+              server="$CARGO_TARGET_DIR/debug/ersatzrs-web"
+            fi
+            test -x "$server"
+            cp "$server" ci-artifacts/build-rust/bin/ersatzrs-web-smoke
+            capabilities+=(--capability smoke-server)
+          fi
+          python3 scripts/ci-build-artifacts.py pack --kind rust --directory ci-artifacts/build-rust \
+            --archive ci-artifacts/rust.tar.gz --sha "$GITHUB_SHA" "${capabilities[@]}"
       - name: Record immutable artifact names
         id: identity
         if: ${{ !env.CI_REUSE_ARTIFACTS }}
@@ -1063,7 +1104,7 @@ jobs:
     env:
       CI_REUSE_ARTIFACTS: ${{ inputs.reuse_artifacts || needs.preflight.outputs.release_artifacts }}
       CARGO_BUILD_JOBS: ${{ (inputs.runner == 'github-hosted' || needs.preflight.outputs.pool == 'github-hosted') && '8' || '2' }}
-      # Runtime fixtures share channel1's report path in this owned app-data root.
+      # Candidate fixtures stay serial. Only isolated components opt into two slots.
       NEXTEST_TEST_THREADS: "1"
       ERSATZRS_FFMPEG_RELEASE_TAG: v2.0.10
     steps:
@@ -1170,18 +1211,24 @@ jobs:
             filter="($filter) & $(python3 scripts/ci-capacity-proofs.py nextest-exclude)"
             python3 scripts/ci-capacity-proofs.py report next | tee -a "$GITHUB_STEP_SUMMARY"
             echo "::notice title=Capacity proofs skipped::This runner has $(nproc) CPUs; the Next capacity proofs need more than four."
+          elif [[ "$NEXT_CASE_SET" == all ]]; then
+            echo "capacity=true" >> "$GITHUB_OUTPUT"
           fi
-          # This fixture requires a nonexistent app-data root, unlike the
-          # shared report directory used by the rest of this serial suite.
-          filter="($filter) & not test(=next_engine::process::runtime_tests::text_subtitle_runtime_tests::fallback_runtime_tests::real_next_background_gap_is_silent_and_returns_to_scheduled_programme)"
-          "$CI_NEXTEST" nextest run --archive-file "$CI_NEXTEST_ARCHIVE" --workspace-remap "$GITHUB_WORKSPACE" --profile ci --run-ignored all -E "$filter" 2>&1 | tee ci-artifacts/next-engine/tests.log
+          config="$TMPDIR/nextest.toml"
+          python3 scripts/ci-capacity-proofs.py next-config > "$config"
+          threads="$(python3 scripts/ci-capacity-proofs.py next-threads)"
+          echo "Running isolated Next components with $threads test slot(s)"
+          "$CI_NEXTEST" nextest run --archive-file "$CI_NEXTEST_ARCHIVE" --workspace-remap "$GITHUB_WORKSPACE" \
+            --profile ci --config-file "$config" --test-threads "$threads" --run-ignored all -E "$filter" 2>&1 | tee ci-artifacts/next-engine/tests.log
           report="target/nextest/ci/junit.xml"
           if [ ! -f "$report" ]; then report="$CARGO_TARGET_DIR/nextest/ci/junit.xml"; fi
-          if [ -f "$report" ]; then cp "$report" ci-artifacts/next-engine/components-junit.xml; fi
-      - name: Next background gap with fresh application data
-        if: ${{ !inputs.next_case_set || inputs.next_case_set == 'all' }}
-        run: |
-          ERSATZRS_APP_DATA_DIR="$TMPDIR/background-app-data" "$CI_NEXTEST" nextest run --archive-file "$CI_NEXTEST_ARCHIVE" --workspace-remap "$GITHUB_WORKSPACE" --profile ci --run-ignored all --test-threads 1 -E 'package(=ersatzrs-infra) & test(=next_engine::process::runtime_tests::text_subtitle_runtime_tests::fallback_runtime_tests::real_next_background_gap_is_silent_and_returns_to_scheduled_programme)' 2>&1 | tee ci-artifacts/next-engine/background-tests.log
+          cp "$report" ci-artifacts/next-engine/components-junit.xml
+          if [[ "$NEXT_CASE_SET" == all ]]; then
+            python3 scripts/ci-capacity-proofs.py verify-next "$report"
+          fi
+      - name: Confirm capacity coverage
+        if: steps.next_components.outputs.capacity == 'true'
+        run: echo "Full Next selection included fixed-budget checks."
       - name: Next HTTP playback, burned subtitles and preview
         run: |
           smoke_port="$(python3 -c 'import socket; sock = socket.socket(); sock.bind(("127.0.0.1", 0)); print(sock.getsockname()[1]); sock.close()')"
@@ -1233,9 +1280,12 @@ jobs:
               reports = pathlib.Path(data) / 'ffmpeg-reports'
               if reports.is_dir():
                   shutil.copytree(reports, destination / 'ffmpeg-reports', dirs_exist_ok=True)
-          background_reports = runtime / 'background-app-data/ffmpeg-reports'
-          if background_reports.is_dir():
-              shutil.copytree(background_reports, destination / 'background-ffmpeg-reports', dirs_exist_ok=True)
+          for case in runtime.glob('case-*'):
+              for index, log in enumerate(sorted(case.glob('.tmp*/session.log'))):
+                  shutil.copyfile(log, destination / f'{case.name}-session-{index}.log')
+              reports = case / 'app-data/ffmpeg-reports'
+              if reports.is_dir():
+                  shutil.copytree(reports, destination / case.name / 'ffmpeg-reports')
           PYCODE
       - name: Summarize Next cases
         if: always() && (steps.next_components.outcome == 'success' || steps.next_components.outcome == 'failure')
@@ -1524,10 +1574,14 @@ jobs:
           fi
           # CPU-bound real-time budgets run only on runners with more than four
           # CPUs; elsewhere they are reported as skipped, never relaxed.
-          if [[ "$BROWSER_SUITE" != smoke && ( -z "$BROWSER_ONLY" || "$BROWSER_ONLY" == 'none' ) ]] && ! python3 scripts/ci-capacity-proofs.py capable; then
-            playwright_args+=(--grep-invert "$(python3 scripts/ci-capacity-proofs.py browser-grep)")
-            python3 scripts/ci-capacity-proofs.py report browser | tee -a "$GITHUB_STEP_SUMMARY"
-            echo "::notice title=Capacity proofs skipped::This runner has $(nproc) CPUs; the browser capacity proofs need more than four."
+          if [[ "$BROWSER_SUITE" != smoke && ( -z "$BROWSER_ONLY" || "$BROWSER_ONLY" == 'none' ) ]]; then
+            if ! python3 scripts/ci-capacity-proofs.py capable; then
+              playwright_args+=(--grep-invert "$(python3 scripts/ci-capacity-proofs.py browser-grep)")
+              python3 scripts/ci-capacity-proofs.py report browser | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "::notice title=Capacity proofs skipped::This runner has $(nproc) CPUs; the browser capacity proofs need more than four."
+            elif [[ "$BROWSER_SUITE" == general && -z "$PR_GENERAL_FILTER" ]]; then
+              echo "capacity=true" >> "$GITHUB_OUTPUT"
+            fi
           fi
           # Both self-hosted runners share one machine: never run two browser
           # suites at once (it made results unreliable and their fixed ports
@@ -1541,6 +1595,9 @@ jobs:
                 tests/e2e/hdhr-jwt.spec.ts --project=chromium --output="$result_dir/artifacts"
             done
           fi
+      - name: Confirm capacity coverage
+        if: steps.browser_tests.outputs.capacity == 'true'
+        run: echo "Full general browser selection included fixed-budget checks."
       - name: Summarize browser cases
         if: always() && (steps.browser_tests.outcome == 'success' || steps.browser_tests.outcome == 'failure')
         continue-on-error: true
@@ -1647,8 +1704,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Validate changed progress records on light PRs
-        if: needs.preflight.outputs.lane == 'light' && needs.preflight.outputs.progress_changed == 'true'
+        if: needs.preflight.outputs.lane == 'light' && (needs.preflight.outputs.progress_changed == 'true' || needs.preflight.outputs.lint_hydration == 'true')
         run: cargo xtask progress check
+      - name: Architecture lint
+        if: needs.preflight.outputs.lane == 'light' && needs.preflight.outputs.lint_hydration == 'true'
+        run: cargo xtask architecture-lint
+      - name: Hydration lint
+        if: needs.preflight.outputs.lane == 'light' && needs.preflight.outputs.lint_hydration == 'true'
+        run: cargo xtask hydration-lint -p ersatzrs-web
       - name: Check Markdown files exist
         run: |
           test -f README.md
@@ -1785,7 +1848,7 @@ jobs:
                   sys.exit("::error::Missing or invalid PR selection flags")
               selected = {key: outputs[key] == "true" for key in flags}
               if (selected["build_rust"] != any(selected[key] for key in ("run_test", "run_next", "run_teletext"))
-                  or (selected["run_browser"] and not selected["build_web"])
+                  or selected["run_browser"] != selected["build_web"]
                   or selected["build_smoke"] != selected["run_next"]
                   or not (selected["build_rust"] or selected["build_web"])):
                   sys.exit("::error::PR consumers and build products disagree")
@@ -1827,7 +1890,7 @@ jobs:
           LANE: ${{ needs.preflight.outputs.lane || 'preflight incomplete' }}
         run: python3 scripts/ci-feedback.py jobs "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$LANE" >> "$GITHUB_STEP_SUMMARY"
       - name: Record the tested tree
-        if: ${{ github.event_name == 'pull_request' && needs.preflight.outputs.tree != '' }}
+        if: ${{ github.event_name == 'pull_request' && needs.preflight.outputs.lane != 'light' && needs.preflight.outputs.tree != '' }}
         env:
           TREE: ${{ needs.preflight.outputs.tree }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -1835,7 +1898,7 @@ jobs:
       # Read by Preflight on the push to main: the merged tree passed the PR
       # lane; main runs small checks and the weekly run covers the rest.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: ${{ github.event_name == 'pull_request' && needs.preflight.outputs.tree != '' }}
+        if: ${{ github.event_name == 'pull_request' && needs.preflight.outputs.lane != 'light' && needs.preflight.outputs.tree != '' }}
         with:
           name: ci-tree-${{ needs.preflight.outputs.tree }}
           path: ci-tree.txt

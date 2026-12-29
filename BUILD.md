@@ -164,6 +164,11 @@ On a smaller runner they leave them out, add a notice, and list them in the job
 summary as skipped. Their budgets are never relaxed. The self-hosted runners
 and the weekly full run on `main` keep proving them; a change merged from a
 hosted run is covered by the next weekly run on the self-hosted runners.
+Weekly reuse requires an exact-tree full marker and a successful
+`Confirm capacity coverage` step in Next and both general browser jobs.
+Each step records that the complete selection ran without CPU exclusions.
+A missing step, filtered replay or unavailable job record causes a fresh
+weekly run. Older markers alone cannot suppress the weekly check.
 
 **Heavy checks.** Ready PRs with the `heavy-checks` label or changes to HDR,
 tonemap, colorspace or hardware probes run full verification in PR checks,
@@ -247,6 +252,12 @@ all selected execution jobs on the selected Linux runner pool:
 - A Rust artifact is produced only for selected Rust/Next/teletext consumers.
   It contains their nextest archive, the pinned nextest executable and CI
   helpers. Only Next runtime smoke consumers require the ordinary smoke server.
+  When the same job builds the browser bundle with matching native flags, it
+  copies the Leptos SSR executable into the Rust artifact before publication.
+  The Leptos binary and default native build both select `ssr`. A regression
+  test checks those features. Next-only builds and hosted builds with separate
+  linker flags retain the locked native build. No smoke run uses a binary from
+  the nextest build or a previous job's target directory.
 - A web artifact contains one matched Leptos SSR server, WASM/JS, the complete
   site assets and CI helpers. It is produced only when browsers are selected;
   every selected Playwright job consumes that same matched product.
@@ -440,6 +451,16 @@ with their original runtime requirements. The ignored subprocess fixture remains
 helper-only.
 Local `test-closeout` still runs the complete ordinary workspace selection.
 
+The pinned nextest runner uses a job-specific configuration derived from
+`.config/nextest.toml`. Its wrapper gives each component a unique temporary
+folder and fresh application data and state paths. This keeps channel reports
+separate and lets the background-gap case run in the same archive extraction.
+Runners with at least 24 available CPUs use two test slots. Smaller runners
+use one. Fixed-budget cases reserve every slot when eligible. The full Next
+selection checks JUnit for the background-gap case and every eligible capacity
+case before recording success. Recovery selections retain their own filters.
+Candidate checks and the two HTTP smoke runs still execute serially.
+
 The job stages the published Next channel binary with the release staging
 script, retains its origin/digest metadata, and provisions FFmpeg through the
 production runtime manager (`provision_runtime` example, pinned release tag).
@@ -631,7 +652,10 @@ may still overlap small checks; no deduplication result counts as PR proof.
 The independent `.github/workflows/full-verification.yml` entry delegates to
 the same engine. Existing `ci.yml` manual full/focused recovery inputs remain
 available. Quick, PR, weekly, full-manual and focused-recovery concurrency groups
-are separate; repeated updates replace superseded work within their group.
+are separate. Supersession uses the PR number or full Git ref, event, runner
+pool and check mode. Two forks using the same branch name have separate
+groups. A test-only recovery leaves full verification running. Weekly and
+manual runs also have separate groups in the calling workflow.
 Format uses hosted Ubuntu in every lane. For a development push or ordinary PR, its full Git
 diff determines whether Clippy is needed. It checks both paths of a rename.
 An empty or unknown comparison keeps Clippy. Documentation ownership follows
@@ -666,9 +690,14 @@ completed successful PR/full proof, but runs only small checks either way.
 Missing proof means unverified integration, including direct pushes; run full
 qualification before release. A small green main run is never full acceptance.
 Playwright still requires the matched SSR/WASM build and successful selected
-Rust tests. Product artifacts are built only for selected consumers. Release
-qualification retains the exact-candidate requirements above; use the existing
-`ci.yml` full dispatch for its source-bound recovery/proof tooling.
+Rust tests. The affected browser spec list is advisory on ordinary PRs.
+Only a scheduled Chromium smoke needs a web artifact. Affected sources still
+receive hydration lint. A spec-only change outside the smoke set keeps
+progress, architecture and hydration checks in the light lane. This lane
+does not publish behavioral proof. Full qualification and focused browser
+recovery still require matched assets. Release qualification retains the
+exact-candidate requirements above. Use the existing `ci.yml` full dispatch
+for its source-bound recovery and proof tooling.
 
 **Behavioral relevance.** A PR must test changed behavior, direct consumers and
 the integration boundary where the credible failure becomes observable. Keep
@@ -1012,11 +1041,10 @@ Keep the edit loop cheap by **not** flipping configurations while iterating:
   60 seconds in the final summary. Large teletext carousel/output fixture suites
   share a single nextest test-group slot in local and CI profiles: each complete
   500-display service retains several GiB of semantic preview state. Other test
-  suites keep their normal concurrency. The self-hosted Test job additionally
-  limits compilation to one job and test execution to four slots. The dedicated
-  Next engine job limits execution to four test slots and compilation to two jobs
-  on the same self-hosted machine (eight on a hosted runner). Avoid overlapping
-  local heavy builds with CI builds:
+  suites keep their normal concurrency. The self-hosted Test job uses four
+  test slots. The [Next engine job](#next-engine-ci-check) uses at most two
+  slots for isolated components. Both jobs execute archived tests. Avoid
+  overlapping local heavy builds with CI builds because
   multiple web-crate compilers can exhaust the shared machine's memory and swap.
 - **UI work:** `./run.sh dev` (`cargo leptos watch`) — keeps the SSR binary and
   WASM bundle in lockstep; never pair a standalone `cargo leptos build` with a
