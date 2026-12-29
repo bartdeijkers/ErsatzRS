@@ -1590,6 +1590,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn zero_duration_check_counts_all_warnings_but_samples_only_the_first_five() {
+        let pool = test_pool().await;
+        seed_library_path(&pool).await;
+        seed_movie_with_zero_duration_and_missing_metadata(&pool).await;
+        seed_image_with_zero_duration(&pool, 23, "/media/0.JPG?size=full#still").await;
+        pool.execute(
+            r#"INSERT INTO "MediaFile" ("MediaVersionId", "Path", "PathHash") VALUES
+               (20, '/media/d.mkv', 'd'), (20, '/media/c.mkv', 'c'), (20, NULL, 'missing'),
+               (20, '/media/b.mkv', 'b'), (20, '/media/a.mkv', 'a')"#,
+        )
+        .await
+        .unwrap();
+
+        // A later batch must contribute to the total without replacing earlier examples.
+        pool.execute(
+            r#"WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 520)
+               INSERT INTO "MediaFile" ("MediaVersionId", "Path", "PathHash")
+               SELECT 20, '/media/z' || i || '.mkv', 'extra' || i FROM n"#,
+        )
+        .await
+        .unwrap();
+
+        let check = ZeroDurationHealthCheck::new(pool.clone());
+        let result = check.check().await.unwrap();
+        assert_eq!(result.status, HealthCheckStatus::Warning);
+        assert_eq!(
+            result.brief_message,
+            "There are 526 files with zero duration"
+        );
+        // The NULL path takes a sample slot but contributes no text.
+        assert_eq!(
+            result.message,
+            "There are 526 files with zero duration, including the following: /media/a.mkv, /media/b.mkv, /media/c.mkv, /media/d.mkv"
+        );
+
+        pool.execute(
+            r#"INSERT INTO "LibraryFolder" ("Id", "LibraryPathId", "Path") VALUES (9,10,'stills');
+               INSERT INTO "ImageFolderDuration" ("LibraryFolderId", "DurationSeconds") VALUES (9,0)"#,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            check.check().await.unwrap().brief_message,
+            "1 invalid image folder durations, 526 files with zero duration"
+        );
+    }
+
+    #[tokio::test]
     async fn vaapi_device_check_fails_when_device_is_missing() {
         let pool = test_pool().await;
         seed_library_path(&pool).await;
@@ -2187,6 +2235,33 @@ mod tests {
                 .status,
             HealthCheckStatus::NotApplicable
         );
+    }
+
+    #[tokio::test]
+    async fn source_orientation_check_samples_five_distinct_items_in_order() {
+        let pool = test_pool().await;
+        seed_rotated_item_on_channel(&pool, 92, 99, 0, 270).await;
+        // A second airing of the same movie must not double the count or consume sample slots.
+        pool.execute(
+            r#"INSERT INTO "PlayoutItem" (
+                   "DisableWatermarks", "FillerKind", "Finish", "GuideGroup", "InPoint",
+                   "MediaItemId", "OutPoint", "PlayoutId", "Start"
+               ) VALUES (0, 0, '2026-08-08T02:00:00Z', 0, '00:00:00', 92, '01:00:00', 92, '2026-08-08T01:00:00Z');
+               INSERT INTO "MediaFile" ("MediaVersionId", "Path", "PathHash") VALUES
+               (92, 'f.mp4', 'f'), (92, 'e.mp4', 'e'), (92, 'd.mp4', 'd'),
+               (92, 'c.mp4', 'c'), (92, 'b.mp4', 'b'), (92, 'a.mp4', 'a')"#,
+        )
+        .await
+        .unwrap();
+
+        let result = super::run_source_orientation_check(&pool).await.unwrap();
+        assert_eq!(result.status, HealthCheckStatus::Warning);
+        assert!(result.message.starts_with("7 rotated items are scheduled"));
+        assert!(result.message.contains(concat!(
+            "sideways: /media/portrait-92.mp4 (270° on channel 92), a.mp4 (270° on channel 92), ",
+            "b.mp4 (270° on channel 92), c.mp4 (270° on channel 92), d.mp4 (270° on channel 92), ",
+            "and 2 more."
+        )));
     }
 
     /// The same classification contract the `MySQL` integration test asserts.
