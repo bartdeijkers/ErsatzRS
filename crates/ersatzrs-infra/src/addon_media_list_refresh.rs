@@ -283,7 +283,53 @@ impl AddonMediaListRefreshCoordinator {
 
     #[allow(clippy::too_many_lines)] // Claiming, host pacing, and row decoding share one transaction.
     async fn claim_one(&self, now: DateTime<Utc>, delay: u32) -> Result<Option<RefreshWork>> {
+        const ELIGIBLE: &str = r#"FROM "AddonMediaListRefreshState" AS "refresh"
+               JOIN "AddonMediaList" AS "list"
+                 ON "list"."Id" = "refresh"."AddonMediaListId"
+               JOIN "AddonInstallation" AS "addon"
+                 ON "addon"."AddonId" = "list"."AddonId"
+               WHERE "addon"."Enabled" = 1
+                 AND "list"."RefreshCadence" <> ?
+                 AND NOT EXISTS (SELECT 1 FROM "AddonMediaListSelection" AS "selection"
+                     WHERE "selection"."AddonMediaListId"="list"."Id" AND "selection"."RefreshPaused"=1)
+                 AND "refresh"."State" IN (?, ?)
+                 AND ("refresh"."NextEligibleAt" IS NULL
+                      OR "refresh"."NextEligibleAt" <= ?)"#;
+        // A stale lease needs repair even on a paused or disabled list.
+        static DUE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+            format!(
+                r#"SELECT EXISTS(SELECT 1 FROM "AddonMediaListRefreshState"
+               WHERE "State" = ? AND "LeaseExpiresAt" <= ?)
+               OR EXISTS(SELECT 1 {ELIGIBLE})"#,
+            )
+        });
+        static CANDIDATES: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+            format!(
+                r#"SELECT "refresh"."AddonMediaListId", "refresh"."Generation",
+                      "refresh"."Validator", "refresh"."MissCount",
+                      "refresh"."AttemptCount",
+                      "refresh"."LastOutcome", "list"."AddonId", "list"."SourceUrl",
+                      "list"."RefreshCadence", "list"."ContentKindOverride",
+                      "list"."ChapterInput", "list"."DetailImportPolicy"
+               {ELIGIBLE}
+               ORDER BY "refresh"."NextEligibleAt", "refresh"."AddonMediaListId"
+               LIMIT 32"#,
+            )
+        });
         let now_text = encode_datetime(now);
+        let due: bool = sqlx::query_scalar(DUE.as_str())
+            .bind(encode_enum(AddonMediaListRefreshState::Running))
+            .bind(&now_text)
+            .bind(encode_enum(AddonMediaListRefreshCadence::Never))
+            .bind(encode_enum(AddonMediaListRefreshState::Queued))
+            .bind(encode_enum(AddonMediaListRefreshState::WaitingToRetry))
+            .bind(&now_text)
+            .fetch_one(&self.pool)
+            .await
+            .repository()?;
+        if !due {
+            return Ok(None);
+        }
         let lease_owner = Uuid::new_v4().to_string();
         let lease_expires = encode_datetime(now + TimeDelta::seconds(REFRESH_CLAIM_LEASE_SECONDS));
         let mut tx = crate::db::begin_write(&self.pool).await.repository()?;
@@ -301,35 +347,14 @@ impl AddonMediaListRefreshCoordinator {
         .execute(&mut *tx)
         .await
         .repository()?;
-        let rows = sqlx::query(
-            r#"SELECT "refresh"."AddonMediaListId", "refresh"."Generation",
-                      "refresh"."Validator", "refresh"."MissCount",
-                      "refresh"."AttemptCount",
-                      "refresh"."LastOutcome", "list"."AddonId", "list"."SourceUrl",
-                      "list"."RefreshCadence", "list"."ContentKindOverride",
-                      "list"."ChapterInput", "list"."DetailImportPolicy"
-               FROM "AddonMediaListRefreshState" AS "refresh"
-               JOIN "AddonMediaList" AS "list"
-                 ON "list"."Id" = "refresh"."AddonMediaListId"
-               JOIN "AddonInstallation" AS "addon"
-                 ON "addon"."AddonId" = "list"."AddonId"
-               WHERE "addon"."Enabled" = 1
-                 AND "list"."RefreshCadence" <> ?
-                 AND NOT EXISTS (SELECT 1 FROM "AddonMediaListSelection" AS "selection"
-                     WHERE "selection"."AddonMediaListId"="list"."Id" AND "selection"."RefreshPaused"=1)
-                 AND "refresh"."State" IN (?, ?)
-                 AND ("refresh"."NextEligibleAt" IS NULL
-                      OR "refresh"."NextEligibleAt" <= ?)
-               ORDER BY "refresh"."NextEligibleAt", "refresh"."AddonMediaListId"
-               LIMIT 32"#,
-        )
-        .bind(encode_enum(AddonMediaListRefreshCadence::Never))
-        .bind(encode_enum(AddonMediaListRefreshState::Queued))
-        .bind(encode_enum(AddonMediaListRefreshState::WaitingToRetry))
-        .bind(&now_text)
-        .fetch_all(&mut *tx)
-        .await
-        .repository()?;
+        let rows = sqlx::query(CANDIDATES.as_str())
+            .bind(encode_enum(AddonMediaListRefreshCadence::Never))
+            .bind(encode_enum(AddonMediaListRefreshState::Queued))
+            .bind(encode_enum(AddonMediaListRefreshState::WaitingToRetry))
+            .bind(&now_text)
+            .fetch_all(&mut *tx)
+            .await
+            .repository()?;
         for row in rows {
             let source_url: String = row.try_get("SourceUrl").repository()?;
             let host = provider_host(&source_url)?;
@@ -1181,6 +1206,51 @@ mod tests {
     #[cfg(unix)]
     use crate::repositories::common::decode_datetime;
 
+    async fn poller_pool(temporary: &tempfile::TempDir) -> crate::db::DbPool {
+        let url = format!("sqlite:{}", temporary.path().join("refresh.db").display());
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect(&url)
+            .await
+            .unwrap();
+        sqlx::query("PRAGMA busy_timeout = 0")
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool
+    }
+
+    #[tokio::test]
+    async fn idle_addon_workers_poll_without_taking_the_sqlite_writer() {
+        use crate::{
+            addon_media_list_import::AddonMediaListImportCoordinator,
+            addon_media_list_item_jobs::AddonMediaListItemJobQueue,
+            addon_media_list_source_probe::AddonMediaListSourceProbeCoordinator,
+        };
+        use ersatzrs_core::repositories::AddonMediaListSourceProbeRepository as _;
+
+        let (temporary, writer) = fixture_pool().await;
+        let pool = poller_pool(&temporary).await;
+        let lock = crate::db::begin_write(&writer).await.unwrap();
+        let now = Utc::now();
+        let refresh = AddonMediaListRefreshCoordinator::new(pool.clone());
+        let probe = AddonMediaListSourceProbeCoordinator::new(pool.clone());
+        let import = AddonMediaListImportCoordinator::new(pool.clone());
+        let queue = AddonMediaListItemJobQueue::new(pool.clone());
+
+        assert!(!refresh.process_one(now).await.unwrap());
+        assert!(!probe.process_one_source_probe(now).await.unwrap());
+        assert!(!import.process_one_import_page().await.unwrap());
+        assert!(!import.process_one_detail().await.unwrap());
+        assert!(
+            !crate::addon_media_list_auto_publication::process_one(&pool, now)
+                .await
+                .unwrap()
+        );
+        assert!(queue.claim(now, 60).await.unwrap().is_none());
+        lock.rollback().await.unwrap();
+    }
+
     async fn fixture_pool() -> (tempfile::TempDir, crate::db::DbPool) {
         let temporary = tempfile::tempdir().expect("temporary refresh database");
         let database_url = format!("sqlite:{}", temporary.path().join("refresh.db").display());
@@ -1403,11 +1473,16 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        assert!(coordinator
+        // A paused retry must stay queued without competing for the writer.
+        let poller = AddonMediaListRefreshCoordinator::new(poller_pool(&directory).await);
+        let lock = crate::db::begin_write(&pool).await.unwrap();
+        assert!(poller
             .claim_one(now + TimeDelta::hours(2), 7)
             .await
             .unwrap()
             .is_none());
+        lock.rollback().await.unwrap();
+        drop(poller);
         pool.close().await;
         let url = format!("sqlite:{}", directory.path().join("refresh.db").display());
         let pool = crate::db::init(&url).await.unwrap();

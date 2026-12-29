@@ -15,6 +15,8 @@ release section when tagging a release.
 
 ### Changed
 
+- Idle scanner and add-on workers check for work without reserving the SQLite
+  writer, reducing contention with library edits.
 - Local library scans look up folders faster in large libraries. The admin
   interface also checks for changes in media availability more efficiently.
   The first startup after upgrading builds two additional SQLite indexes.

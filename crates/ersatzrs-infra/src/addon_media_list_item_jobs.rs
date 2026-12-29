@@ -572,6 +572,29 @@ impl AddonMediaListItemJobQueue {
     ) -> Result<Option<ClaimedItemOperation>> {
         let expires = lease_deadline(now, lease_seconds)?;
         let time = encode_datetime(now);
+        // Reaping applies across kinds, including exhausted rows without a lease.
+        let due: bool = sqlx::query_scalar(
+            r#"SELECT EXISTS(SELECT 1 FROM "AddonMediaListItemOperationJob"
+               WHERE "State" IN (0,1) AND (
+                   ("AttemptCount" >= 3 AND ("LeaseExpiresAt" IS NULL OR "LeaseExpiresAt" <= ?))
+                   OR ("AttemptCount" < 3 AND (? IS NULL OR "Kind" = ?)
+                       AND ("Kind"<>2 OR NOT EXISTS (SELECT 1 FROM "ConfigElement" WHERE "Key"=?))
+                       AND (
+                       ("State" = 0 AND ("NextEligibleAt" IS NULL OR "NextEligibleAt" <= ?))
+                       OR ("State" = 1 AND "LeaseExpiresAt" <= ?)))))"#,
+        )
+        .bind(&time)
+        .bind(kind.map(ItemOperationKind::code))
+        .bind(kind.map(ItemOperationKind::code))
+        .bind(crate::addon_media_list_interval_metadata::PROCESS_RECOVERY_KEY)
+        .bind(&time)
+        .bind(&time)
+        .fetch_one(&self.pool)
+        .await
+        .repository()?;
+        if !due {
+            return Ok(None);
+        }
         let mut tx = crate::db::begin_write(&self.pool).await.repository()?;
         sqlx::query(
             r#"

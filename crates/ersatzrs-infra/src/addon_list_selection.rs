@@ -218,9 +218,30 @@ pub(crate) async fn queue_missing_facts(pool: &DbPool, list_id: i64) -> Result<(
 
 /// Reassess one rolling selection per worker tick, including unchanged sources.
 pub(crate) async fn reassess_due(pool: &DbPool, now: DateTime<Utc>) -> Result<()> {
+    const DUE: &str = r#"SELECT "selection"."AddonMediaListId"
+        FROM "AddonMediaListSelection" AS "selection"
+        JOIN "AddonMediaList" AS "list" ON "list"."Id"="selection"."AddonMediaListId"
+        WHERE "selection"."PolicyJson" IS NOT NULL AND "selection"."RefreshPaused"=0
+          AND ("selection"."EvaluatedAt" IS NULL OR "selection"."EvaluatedAt"<=?)
+          AND "list"."PublicationJournalJson" IS NULL
+          AND NOT EXISTS (SELECT 1 FROM "AddonMediaListImportJob" AS "import"
+              WHERE "import"."AddonMediaListId"="list"."Id" AND "import"."State" IN (0,1,2,4,5))
+          AND NOT EXISTS (SELECT 1 FROM "AddonMediaListPublicationJob" AS "job"
+              JOIN "ManagedLibraryOperation" AS "operation" ON "operation"."Id"="job"."OperationId"
+              WHERE "job"."AddonMediaListId"="list"."Id" AND "operation"."State" IN (0,1,2))
+        ORDER BY "selection"."EvaluatedAt", "selection"."AddonMediaListId" LIMIT 1"#;
+    let cutoff = encode_datetime(now - ersatzrs_time::Duration::hours(1));
+    let candidate = || sqlx::query_scalar::<_, i64>(DUE).bind(&cutoff);
+    if candidate()
+        .fetch_optional(pool)
+        .await
+        .repository()?
+        .is_none()
+    {
+        return Ok(());
+    }
     let mut tx = crate::db::begin_write(pool).await.repository()?;
-    let id: Option<i64> = sqlx::query_scalar(r#"SELECT "selection"."AddonMediaListId" FROM "AddonMediaListSelection" AS "selection" JOIN "AddonMediaList" AS "list" ON "list"."Id"="selection"."AddonMediaListId" WHERE "selection"."PolicyJson" IS NOT NULL AND "selection"."RefreshPaused"=0 AND ("selection"."EvaluatedAt" IS NULL OR "selection"."EvaluatedAt"<=?) AND "list"."PublicationJournalJson" IS NULL AND NOT EXISTS (SELECT 1 FROM "AddonMediaListImportJob" AS "import" WHERE "import"."AddonMediaListId"="list"."Id" AND "import"."State" IN (0,1,2,4,5)) AND NOT EXISTS (SELECT 1 FROM "AddonMediaListPublicationJob" AS "job" JOIN "ManagedLibraryOperation" AS "operation" ON "operation"."Id"="job"."OperationId" WHERE "job"."AddonMediaListId"="list"."Id" AND "operation"."State" IN (0,1,2)) ORDER BY "selection"."EvaluatedAt", "selection"."AddonMediaListId" LIMIT 1"#)
-        .bind(encode_datetime(now - ersatzrs_time::Duration::hours(1))).fetch_optional(&mut *tx).await.repository()?;
+    let id = candidate().fetch_optional(&mut *tx).await.repository()?;
     if let Some(id) = id {
         if apply_in_tx(&mut tx, id, now).await? {
             crate::repositories::addon_media_list::mark_list_ready_tx(&mut tx, id).await?;
