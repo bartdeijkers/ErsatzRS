@@ -39,7 +39,6 @@ pub async fn get_logs_page_size() -> Result<u32, ServerFnError> {
 }
 
 #[server(prefix = "/admin-api")]
-#[allow(clippy::unused_async, clippy::too_many_lines)]
 pub async fn load_recent_log_entries(
     filter: String,
     page: u32,
@@ -48,68 +47,6 @@ pub async fn load_recent_log_entries(
     sort_descending: Option<bool>,
 ) -> Result<AdminLogSnapshot, ServerFnError> {
     use crate::host::state::AppState;
-    use ersatzrs_time::Local;
-    use std::path::PathBuf;
-
-    fn newest_log_file() -> Option<PathBuf> {
-        let log_dir = ersatzrs_infra::logging::default_log_dir();
-        let mut files = std::fs::read_dir(log_dir)
-            .ok()?
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .filter(|path| path.is_file())
-            .collect::<Vec<_>>();
-        files.sort();
-        files.pop()
-    }
-
-    fn parse_serilog_line(line: &str) -> Option<ParsedEntry> {
-        let open = line.find('[')?;
-        let close = line[open..].find(']')? + open;
-        let timestamp =
-            ersatzrs_time::DateTime::parse_from_str(line[..open].trim(), "%Y-%m-%d %H:%M:%S%.f %z")
-                .or_else(|_| ersatzrs_time::DateTime::parse_from_rfc3339(line[..open].trim()))
-                .ok()?
-                .with_timezone(&Local);
-        let level = match &line[open + 1..close] {
-            "DBG" => "Debug",
-            "INF" => "Information",
-            "WRN" => "Warning",
-            "ERR" => "Error",
-            "FTL" => "Fatal",
-            _ => return None,
-        };
-
-        Some(ParsedEntry {
-            timestamp,
-            level,
-            message: line[close + 1..].trim().to_owned(),
-        })
-    }
-
-    fn parse_tracing_line(line: &str) -> Option<ParsedEntry> {
-        let timestamp_end = line.find(char::is_whitespace)?;
-        let timestamp = line[..timestamp_end].trim();
-        let rest = line[timestamp_end..].trim_start();
-        let level_end = rest.find(char::is_whitespace)?;
-        let level = match &rest[..level_end] {
-            "DEBUG" => "Debug",
-            "INFO" => "Information",
-            "WARN" => "Warning",
-            "ERROR" => "Error",
-            _ => return None,
-        };
-        let timestamp = ersatzrs_time::DateTime::parse_from_rfc3339(timestamp)
-            .ok()?
-            .with_timezone(&Local);
-
-        Some(ParsedEntry {
-            timestamp,
-            level,
-            message: rest[level_end..].trim().to_owned(),
-        })
-    }
-
     let state = expect_context::<AppState>();
     crate::admin::server_fns::settings::save_config_value(
         state.application.ports().admin_settings(),
@@ -118,27 +55,36 @@ pub async fn load_recent_log_entries(
     )
     .await?;
 
-    let Some(log_file) = newest_log_file() else {
+    let snapshot = tokio::task::spawn_blocking(move || {
+        let log_dir = ersatzrs_infra::logging::default_log_dir();
+        let log_file = std::fs::read_dir(log_dir)
+            .ok()?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.is_file())
+            .max()?;
+        // A missing file and a read failure keep their existing distinct paths.
+        let result = std::fs::File::open(log_file).and_then(|file| {
+            read_log_page(
+                std::io::BufReader::new(file),
+                &filter,
+                page,
+                page_size,
+                sort_field,
+                sort_descending,
+            )
+        });
+        Some(result.unwrap_or_default())
+    })
+    .await
+    .map_err(ServerFnError::new)?;
+    let Some((total_count, entries)) = snapshot else {
         return Ok(AdminLogSnapshot {
             page,
             page_size: usize::try_from(page_size).unwrap_or(usize::MAX),
             ..AdminLogSnapshot::default()
         });
     };
-
-    let entries = std::fs::read_to_string(log_file)
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| parse_serilog_line(line).or_else(|| parse_tracing_line(line)))
-        .collect::<Vec<_>>();
-    let (total_count, entries) = sort_filter_page_entries(
-        entries,
-        &filter,
-        page,
-        page_size,
-        sort_field,
-        sort_descending,
-    );
 
     let settings = state.application.ports().admin_settings();
     let language = crate::admin::server_fns::settings::load_ui_language_for_api(settings).await?;
@@ -171,60 +117,141 @@ struct ParsedEntry {
     message: String,
 }
 
-fn sort_filter_page_entries(
-    mut entries: Vec<ParsedEntry>,
+fn parse_serilog_line(line: &str) -> Option<ParsedEntry> {
+    let open = line.find('[')?;
+    let close = line[open..].find(']')? + open;
+    let timestamp =
+        ersatzrs_time::DateTime::parse_from_str(line[..open].trim(), "%Y-%m-%d %H:%M:%S%.f %z")
+            .or_else(|_| ersatzrs_time::DateTime::parse_from_rfc3339(line[..open].trim()))
+            .ok()?
+            .with_timezone(&ersatzrs_time::Local);
+    let level = match &line[open + 1..close] {
+        "DBG" => "Debug",
+        "INF" => "Information",
+        "WRN" => "Warning",
+        "ERR" => "Error",
+        "FTL" => "Fatal",
+        _ => return None,
+    };
+
+    Some(ParsedEntry {
+        timestamp,
+        level,
+        message: line[close + 1..].trim().to_owned(),
+    })
+}
+
+fn parse_tracing_line(line: &str) -> Option<ParsedEntry> {
+    let timestamp_end = line.find(char::is_whitespace)?;
+    let timestamp = line[..timestamp_end].trim();
+    let rest = line[timestamp_end..].trim_start();
+    let level_end = rest.find(char::is_whitespace)?;
+    let level = match &rest[..level_end] {
+        "DEBUG" => "Debug",
+        "INFO" => "Information",
+        "WARN" => "Warning",
+        "ERROR" => "Error",
+        _ => return None,
+    };
+    let timestamp = ersatzrs_time::DateTime::parse_from_rfc3339(timestamp)
+        .ok()?
+        .with_timezone(&ersatzrs_time::Local);
+
+    Some(ParsedEntry {
+        timestamp,
+        level,
+        message: rest[level_end..].trim().to_owned(),
+    })
+}
+
+fn read_log_page(
+    mut reader: impl std::io::BufRead,
     filter: &str,
     page: u32,
     page_size: u32,
     sort_field: AdminLogSortField,
     sort_descending: Option<bool>,
-) -> (usize, Vec<ParsedEntry>) {
-    let filter = filter.trim().to_lowercase();
-    entries.retain(|entry| {
-        if filter.is_empty() {
-            return true;
-        }
-        entry.level.to_lowercase().contains(&filter)
-            || entry.message.to_lowercase().contains(&filter)
-    });
-
-    match sort_descending {
-        Some(descending) => match sort_field {
-            AdminLogSortField::Timestamp => {
-                if descending {
-                    entries.sort_by_key(|entry| std::cmp::Reverse(entry.timestamp));
-                } else {
-                    entries.sort_by_key(|entry| entry.timestamp);
+) -> std::io::Result<(usize, Vec<ParsedEntry>)> {
+    let mut line = String::new();
+    let entries = std::iter::from_fn(|| loop {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) => return None,
+            Err(error) => return Some(Err(error)),
+            Ok(_) => {
+                // Match str::lines exactly, including its treatment of CRLF.
+                let text = line.lines().next().unwrap_or_default();
+                if let Some(entry) = parse_serilog_line(text).or_else(|| parse_tracing_line(text)) {
+                    return Some(Ok(entry));
                 }
             }
-            AdminLogSortField::Level => {
-                entries.sort_by(|left, right| {
-                    let level_order = level_rank(left.level).cmp(&level_rank(right.level));
-                    let ordering = if descending {
-                        level_order.reverse()
-                    } else {
-                        level_order
-                    };
-                    ordering.then_with(|| right.timestamp.cmp(&left.timestamp))
-                });
-            }
-        },
-        None => entries.sort_by_key(|entry| std::cmp::Reverse(entry.timestamp)),
-    }
+        }
+    });
+    select_log_page(
+        entries,
+        filter,
+        page,
+        page_size,
+        sort_field,
+        sort_descending,
+    )
+}
 
-    let total_count = entries.len();
-    let start = if page_size == 0 {
-        0
-    } else {
-        usize::try_from(u64::from(page) * u64::from(page_size)).unwrap_or(usize::MAX)
-    };
-    let page_size = if page_size == 0 {
+fn select_log_page(
+    entries: impl IntoIterator<Item = std::io::Result<ParsedEntry>>,
+    filter: &str,
+    page: u32,
+    page_size: u32,
+    sort_field: AdminLogSortField,
+    sort_descending: Option<bool>,
+) -> std::io::Result<(usize, Vec<ParsedEntry>)> {
+    let filter = filter.trim().to_lowercase();
+    let start = usize::try_from(u64::from(page) * u64::from(page_size)).unwrap_or(usize::MAX);
+    let limit = if page_size == 0 {
         usize::MAX
     } else {
-        usize::try_from(page_size).unwrap_or(usize::MAX)
+        start.saturating_add(usize::try_from(page_size).unwrap_or(usize::MAX))
     };
-    let page = entries.into_iter().skip(start).take(page_size).collect();
-    (total_count, page)
+    // Include input position so selection and sorting both preserve file order on ties.
+    let compare = |(i, a): &(usize, ParsedEntry), (j, b): &(usize, ParsedEntry)| {
+        match (sort_field, sort_descending) {
+            (AdminLogSortField::Level, Some(descending)) => {
+                let rank = level_rank(a.level).cmp(&level_rank(b.level));
+                (if descending { rank.reverse() } else { rank })
+                    .then_with(|| b.timestamp.cmp(&a.timestamp))
+            }
+            (_, Some(false)) => a.timestamp.cmp(&b.timestamp),
+            _ => b.timestamp.cmp(&a.timestamp),
+        }
+        .then_with(|| i.cmp(j))
+    };
+
+    let mut count = 0;
+    let mut best = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if !filter.is_empty()
+            && !entry.level.to_lowercase().contains(&filter)
+            && !entry.message.to_lowercase().contains(&filter)
+        {
+            continue;
+        }
+        best.push((count, entry));
+        count += 1;
+        // Discard the worse half in batches. Never reserve from an unchecked page number.
+        if best.len() == limit.saturating_mul(2) {
+            best.select_nth_unstable_by(limit, compare);
+            best.truncate(limit);
+        }
+    }
+    best.sort_unstable_by(compare);
+    let page = best
+        .into_iter()
+        .skip(start)
+        .take(limit.saturating_sub(start))
+        .map(|(_, entry)| entry)
+        .collect();
+    Ok((count, page))
 }
 
 fn level_rank(level: &str) -> u8 {
@@ -240,9 +267,32 @@ fn level_rank(level: &str) -> u8 {
 }
 
 #[cfg(test)]
+#[path = "log_page_tests.rs"]
+mod log_page_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use ersatzrs_time::{Local, TimeZone};
+
+    fn sort_filter_page_entries(
+        entries: Vec<ParsedEntry>,
+        filter: &str,
+        page: u32,
+        page_size: u32,
+        sort_field: AdminLogSortField,
+        descending: Option<bool>,
+    ) -> (usize, Vec<ParsedEntry>) {
+        select_log_page(
+            entries.into_iter().map(Ok),
+            filter,
+            page,
+            page_size,
+            sort_field,
+            descending,
+        )
+        .unwrap()
+    }
 
     fn entry(second: u32, level: &'static str, message: &str) -> ParsedEntry {
         ParsedEntry {

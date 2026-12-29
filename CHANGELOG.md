@@ -15,6 +15,8 @@ release section when tagging a release.
 
 ### Changed
 
+- The log viewer reads files incrementally and keeps fewer messages in memory
+  for paginated results. Selecting all entries still returns every match.
 - Local movie scans use a SQLite path index to match extras with their parent
   movies. The index is built once on upgrade and uses additional disk space.
 - Idle scanner and add-on workers check for work without reserving the SQLite
