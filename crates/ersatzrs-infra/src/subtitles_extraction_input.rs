@@ -11,21 +11,21 @@ pub(super) struct ExtractionInput {
     indexes: Option<source_indexes::StreamIndexes>,
 }
 
+pub(super) const EXTRACTION_INPUT_SQL: &str = r#"SELECT mf."Path",mf."Id" AS "File",mv."Id" AS "Version"
+        FROM "MediaVersion" mv JOIN "MediaFile" mf ON mf."MediaVersionId"=mv."Id"
+        WHERE COALESCE(mv."EpisodeId",mv."MovieId",mv."MusicVideoId",mv."OtherVideoId")=?
+        AND mf."Path" IS NOT NULL ORDER BY mv."Id",mf."Id" LIMIT 1"#;
+
 pub(super) async fn resolve_input_path(
     pool: &Pool<Db>,
     item: i64,
     replacements: &[PathReplacement],
 ) -> Result<Option<ExtractionInput>> {
-    let row = sqlx::query(
-        r#"SELECT mf."Path",mf."Id" AS "File",mv."Id" AS "Version"
-        FROM "MediaVersion" mv JOIN "MediaFile" mf ON mf."MediaVersionId"=mv."Id"
-        WHERE COALESCE(mv."EpisodeId",mv."MovieId",mv."MusicVideoId",mv."OtherVideoId")=?
-        AND mf."Path" IS NOT NULL ORDER BY mv."Id",mf."Id" LIMIT 1"#,
-    )
-    .bind(item)
-    .fetch_optional(pool)
-    .await
-    .repository()?;
+    let row = sqlx::query(EXTRACTION_INPUT_SQL)
+        .bind(item)
+        .fetch_optional(pool)
+        .await
+        .repository()?;
     let Some(row) = row else { return Ok(None) };
     let original: String = row.try_get("Path").repository()?;
     let version = row.try_get("Version").repository()?;

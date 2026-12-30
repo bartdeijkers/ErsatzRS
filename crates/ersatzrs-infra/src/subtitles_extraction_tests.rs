@@ -16,6 +16,74 @@ async fn fixture() -> Pool<Db> {
     pool
 }
 
+#[tokio::test]
+async fn extraction_item_migration_preserves_file_and_font_order() {
+    let pool = fixture().await;
+    for sql in [extraction_input::EXTRACTION_INPUT_SQL, FONT_ATTACHMENTS_SQL] {
+        let mut explain = sqlx::QueryBuilder::<Db>::new("EXPLAIN QUERY PLAN ");
+        explain.push(sql);
+        let plan: Vec<(i64, i64, i64, String)> = explain
+            .build_query_as()
+            .bind(10_i64)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert!(
+            plan.iter()
+                .any(|(_, _, _, detail)| detail.contains("SEARCH mv")
+                    && detail.contains("IX_MediaVersion_ExtractionItem")),
+            "{plan:?}"
+        );
+    }
+
+    // Version 100 deliberately has two owners. The episode takes precedence.
+    sqlx::raw_sql(
+        r#"INSERT INTO "MediaItem" ("Id","LibraryPathId","State") VALUES
+            (11,1,0),(12,1,0),(13,1,0),(14,1,0),(15,1,0),(16,1,0);
+        INSERT INTO "Show" ("Id") VALUES (11);
+        INSERT INTO "Season" ("Id","ShowId") VALUES (12,11);
+        INSERT INTO "Episode" ("Id","SeasonId") VALUES (13,12);
+        INSERT INTO "Artist" ("Id") VALUES (14);
+        INSERT INTO "MusicVideo" ("Id","ArtistId") VALUES (15,14);
+        INSERT INTO "OtherVideo" ("Id") VALUES (16);
+        INSERT INTO "MediaVersion" ("Id","EpisodeId","MovieId","MusicVideoId","OtherVideoId",
+            "DateAdded","DateUpdated","Duration","Height","Width","VideoScanKind") VALUES
+            (100,13,10,NULL,NULL,'2026-12-30','2026-12-30','00:01:00',180,320,0),
+            (101,NULL,10,NULL,NULL,'2026-12-30','2026-12-30','00:01:00',180,320,0),
+            (102,NULL,10,NULL,NULL,'2026-12-30','2026-12-30','00:01:00',180,320,0),
+            (103,NULL,NULL,15,NULL,'2026-12-30','2026-12-30','00:01:00',180,320,0),
+            (104,NULL,NULL,NULL,16,'2026-12-30','2026-12-30','00:01:00',180,320,0);
+        INSERT INTO "MediaFile" ("Id","MediaVersionId","Path","PathHash") VALUES
+            (1,100,'episode.mkv','a'), (2,102,'newer.mkv','b'), (3,101,NULL,'c'),
+            (5,101,'extra.mkv','d'), (4,101,'movie.mkv','e'),
+            (6,103,'music.mkv','f'), (7,104,'other.mkv','g');
+        INSERT INTO "MediaStream" ("MediaVersionId","Index","MediaStreamKind","FileName",
+            "Channels","Default","Forced") VALUES
+            (100,2,4,'episode.ttf',0,0,0), (102,1,4,'third.ttf',0,0,0),
+            (101,8,4,'second.ttf',0,0,0), (101,3,4,'first.ttf',0,0,0),
+            (101,2,3,'other.srt',0,0,0);"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    for (item, path) in [
+        (10_i64, "movie.mkv"),
+        (13, "episode.mkv"),
+        (15, "music.mkv"),
+        (16, "other.mkv"),
+    ] {
+        let input = resolve_input_path(&pool, item, &[]).await.unwrap().unwrap();
+        assert_eq!(input.path, path);
+    }
+    let fonts: Vec<String> = sqlx::query_scalar(FONT_ATTACHMENTS_SQL)
+        .bind(10_i64)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(fonts, ["first.ttf", "second.ttf", "third.ttf"]);
+}
+
 async fn seed(
     pool: &Pool<Db>,
     index: i32,

@@ -1538,6 +1538,15 @@ async fn extraction_cache_lease(cache: &Path) -> Option<std::fs::File> {
     }
 }
 
+const FONT_ATTACHMENTS_SQL: &str = r#"SELECT ms."FileName" AS "FileName", ms."MimeType" AS "MimeType"
+           FROM "MediaVersion" mv
+           JOIN "MediaStream" ms ON ms."MediaVersionId" = mv."Id"
+           WHERE COALESCE(
+                     mv."EpisodeId", mv."MovieId", mv."MusicVideoId", mv."OtherVideoId"
+                 ) = ?
+             AND ms."MediaStreamKind" = 4
+           ORDER BY mv."Id" ASC, ms."Index" ASC"#;
+
 /// Extract this media item's font attachments. Ports `ExtractFonts`. ffmpeg exits
 /// non-zero even on a successful dump, so success is detected by the output
 /// file existing.
@@ -1549,20 +1558,11 @@ async fn extract_fonts(
 ) -> Result<()> {
     // Attachment streams for the episode head version, ordered by Index. The
     // 0-based position in this list is the `-dump_attachment:t:<i>` index.
-    let rows = sqlx::query(
-        r#"SELECT ms."FileName" AS "FileName", ms."MimeType" AS "MimeType"
-           FROM "MediaVersion" mv
-           JOIN "MediaStream" ms ON ms."MediaVersionId" = mv."Id"
-           WHERE COALESCE(
-                     mv."EpisodeId", mv."MovieId", mv."MusicVideoId", mv."OtherVideoId"
-                 ) = ?
-             AND ms."MediaStreamKind" = 4
-           ORDER BY mv."Id" ASC, ms."Index" ASC"#,
-    )
-    .bind(media_item_id)
-    .fetch_all(pool)
-    .await
-    .repository()?;
+    let rows = sqlx::query(FONT_ATTACHMENTS_SQL)
+        .bind(media_item_id)
+        .fetch_all(pool)
+        .await
+        .repository()?;
 
     let fonts_dir = fonts_cache_folder();
     for (attachment_index, row) in rows.iter().enumerate() {
