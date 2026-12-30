@@ -4,7 +4,7 @@
 //! repository-pinned packages. Both list and play operations use the same
 //! out-of-process host runner and manifest capability contract.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
@@ -460,6 +460,16 @@ impl PlaylistSidecarEntry {
             .filter(|value| !value.trim().is_empty())
             .unwrap_or(&self.id)
     }
+}
+
+// Publication reuses the first exact match, including inactive sidecar rows.
+// Only the selected entries determine output order.
+fn first_by_id<T>(items: &[T], id: impl Fn(&T) -> &str) -> HashMap<&str, &T> {
+    let mut index = HashMap::with_capacity(items.len());
+    for item in items {
+        index.entry(id(item)).or_insert(item);
+    }
+    index
 }
 
 fn active_entries_by_provider(
@@ -1090,13 +1100,14 @@ pub async fn stage_playlist_files(
     let mut folder_listing = None;
     let mut managed_names = ManagedNameIndex::new(existing.as_ref());
     let artwork_client = artwork_client()?;
+    let previous_entries = existing
+        .as_ref()
+        .map_or_default(|state| first_by_id(&state.entries, |entry| &entry.id));
+    let previous_items = previous_metadata
+        .as_ref()
+        .map_or_default(|snapshot| first_by_id(&snapshot.items, |item| &item.provider_id));
     for entry in &selected {
-        let previous_entry = existing.as_ref().and_then(|state| {
-            state
-                .entries
-                .iter()
-                .find(|previous| previous.id == entry.id)
-        });
+        let previous_entry = previous_entries.get(entry.id.as_str()).copied();
         let file = match previous_entry.filter(|previous| {
             staged_selection.is_some() && is_valid_managed_definition_name(&previous.file)
         }) {
@@ -1226,13 +1237,7 @@ pub async fn stage_playlist_files(
         )?;
         let baseline = previous_metadata
             .as_ref()
-            .and_then(|snapshot| {
-                snapshot
-                    .items
-                    .iter()
-                    .find(|item| item.provider_id == provider_id)
-                    .map(|item| (snapshot, item))
-            })
+            .zip(previous_items.get(provider_id).copied())
             .map(|(snapshot, item)| {
                 legacy_projected_metadata(manifest, entry, snapshot, item, previous_entry)
             })
@@ -4703,6 +4708,28 @@ create_playlist: true
             artwork_roles: BTreeMap::new(),
             subtitles: Vec::new(),
         }
+    }
+
+    #[test]
+    fn publication_lookups_keep_first_exact_matches_and_separate_id_spaces() {
+        let mut inactive = membership_entry("provider", "generated", "first");
+        inactive.active = false;
+        let entries = [
+            inactive,
+            membership_entry("other", "generated", "duplicate-file"),
+            membership_entry("provider", "other", "duplicate-provider"),
+            membership_entry("Provider", "Generated", "different-case"),
+        ];
+        let files = first_by_id(&entries, |entry| &entry.id);
+        let providers = first_by_id(&entries, PlaylistSidecarEntry::provider_entry_id);
+        assert_eq!(files.get("generated").copied(), Some(&entries[0]));
+        assert_eq!(providers.get("provider").copied(), Some(&entries[0]));
+        assert_eq!(files.get("other").copied(), Some(&entries[2]));
+        assert_eq!(providers.get("other").copied(), Some(&entries[1]));
+        assert_eq!(files.get("Generated").copied(), Some(&entries[3]));
+        assert_eq!(providers.get("Provider").copied(), Some(&entries[3]));
+        assert!(!files.contains_key("provider"));
+        assert!(!providers.contains_key("generated"));
     }
 
     fn membership_entry_from_outputs(

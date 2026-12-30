@@ -23,6 +23,7 @@ use sqlx::Row;
 use crate::db::{assert_sql_safe, DbPool};
 
 pub(crate) mod jellyfin_emby;
+pub(crate) mod persistence;
 pub(crate) mod teletext;
 
 /// Preserve a provider integer's presence without accepting an explicit null.

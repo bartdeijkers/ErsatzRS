@@ -1485,32 +1485,32 @@ async fn trashed_episode_disables_etag_skip_and_restores_normal() {
         1
     );
 
-    // Mark the episode MediaItem as trashed (FileNotFound = 1).
-    sqlx::query(
-        r#"UPDATE "MediaItem" SET "State" = 1
-           WHERE "Id" IN (SELECT "Id" FROM "Episode")"#,
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
+    // Both FileNotFound and Unavailable must disable the unchanged-season
+    // fast path so the episode can be re-probed and restored to Normal.
+    for trashed_state in [1, 2] {
+        sqlx::query(
+            r#"UPDATE "MediaItem" SET "State" = ?
+               WHERE "Id" IN (SELECT "Id" FROM "Episode")"#,
+        )
+        .bind(trashed_state)
+        .execute(&pool)
+        .await
+        .unwrap();
 
-    // The season folder etag is unchanged, but the restore guard must
-    // disable the fast path: the episode is re-probed.
-    let rescan = scan_local_library(&pool, &config).await.unwrap();
-    assert_eq!(
-        rescan.scanned_files, 1,
-        "trashed episode must disable the etag skip"
-    );
-
-    // And the episode is restored to Normal (State 0).
-    let state: i32 = sqlx::query(
-        r#"SELECT "State" FROM "MediaItem" WHERE "Id" IN (SELECT "Id" FROM "Episode")"#,
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap()
-    .get("State");
-    assert_eq!(state, 0, "restored episode must return to Normal");
+        let rescan = scan_local_library(&pool, &config).await.unwrap();
+        assert_eq!(
+            rescan.scanned_files, 1,
+            "episode in state {trashed_state} must disable the etag skip"
+        );
+        let state: i32 = sqlx::query(
+            r#"SELECT "State" FROM "MediaItem" WHERE "Id" IN (SELECT "Id" FROM "Episode")"#,
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+        .get("State");
+        assert_eq!(state, 0, "restored episode must return to Normal");
+    }
 }
 
 /// Step 7 parity: `clean_library_folders_for_path` runs after a library-path

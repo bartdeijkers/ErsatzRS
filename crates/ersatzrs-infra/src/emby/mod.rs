@@ -1,8 +1,8 @@
 use crate::db::DbPool;
 use crate::media_server::jellyfin_emby::{
     encode_datetime, ensure_media_file, ensure_media_version, is_anamorphic, item_etag_matches,
-    nonempty_strings, replace_chapters, replace_streams, sort_title, JellyfinEmbyProvider,
-    PageProgress, ProviderItemTable, VersionMediaItem, VersionOwner, VersionPlayback,
+    nonempty_strings, replace_chapters, sort_title, JellyfinEmbyProvider, PageProgress,
+    ProviderItemTable, VersionMediaItem, VersionOwner, VersionPlayback,
 };
 use crate::repositories::common::decode_enum_column;
 use crate::repositories::SqlxResultExt as _;
@@ -14,7 +14,7 @@ use ersatzrs_core::repositories::{
     EmbySeasonPage, EmbyService as EmbyServiceTrait, EmbyShowItem, EmbyShowPage, RepositoryError,
     Result,
 };
-use ersatzrs_domain::{LibraryMediaKind, MediaChapter, MediaStream, MediaStreamKind};
+use ersatzrs_domain::{LibraryMediaKind, MediaStream, MediaStreamKind};
 use ersatzrs_time::{DateTime, Duration, Utc};
 use reqwest::Client;
 use serde::Deserialize;

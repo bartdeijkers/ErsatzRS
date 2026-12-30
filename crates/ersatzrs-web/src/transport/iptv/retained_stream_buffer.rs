@@ -155,6 +155,19 @@ impl Pacer {
     }
 }
 
+fn read_batch(buffer: &mut VecDeque<u8>, outgoing: &mut [u8]) -> Result<usize, ReserveError> {
+    let length = buffer.len().min(outgoing.len()) / PACKET_BYTES * PACKET_BYTES;
+    let batch = &mut outgoing[..length];
+    std::io::Read::read_exact(buffer, batch).map_err(|_| ReserveError::InvalidOutput)?;
+    if batch
+        .chunks_exact(PACKET_BYTES)
+        .any(|packet| packet[0] != 0x47)
+    {
+        return Err(ReserveError::InvalidOutput);
+    }
+    Ok(length)
+}
+
 /// The caller owns the input body and drops it on error, cancelling its encoder.
 /// This function owns only bounded encoded bytes, not provider/source media.
 #[allow(clippy::too_many_lines)]
@@ -200,11 +213,7 @@ pub(super) async fn forward_retained_ts(
             () = cancel.notified() => return Err(ReserveError::Cancelled),
             () = tokio::time::sleep_until(deadline), if !ready => return Err(ReserveError::Deadline),
             () = tokio::time::sleep_until(pacer.next), if ready && buffer.len() >= PACKET_BYTES => {
-                let length = buffer.len().min(policy.batch_bytes) / PACKET_BYTES * PACKET_BYTES;
-                for (index, byte) in buffer.drain(..length).enumerate() { outgoing[index] = byte; }
-                if outgoing[..length].chunks_exact(PACKET_BYTES).any(|packet| packet[0] != 0x47) {
-                    return Err(ReserveError::InvalidOutput);
-                }
+                let length = read_batch(&mut buffer, &mut outgoing[..policy.batch_bytes])?;
                 tokio::select! {
                     biased;
                     () = cancel.notified() => return Err(ReserveError::Cancelled),
@@ -237,6 +246,61 @@ mod tests {
             packet[0] = 0x47;
         }
         bytes
+    }
+
+    #[test]
+    fn wrapped_batches_preserve_packet_order_and_leave_partial_bytes_buffered() {
+        let mut bytes = packets(3);
+        bytes[1] = 1;
+        bytes[PACKET_BYTES + 1] = 2;
+        bytes[2 * PACKET_BYTES + 1] = 3;
+        bytes.extend([0x47, 4]);
+
+        // Wrap inside the first packet, so copying it requires both slices.
+        let mut buffer = VecDeque::with_capacity(bytes.len());
+        let padding = buffer.capacity() - 13;
+        buffer.resize(padding, 0);
+        buffer.extend(&bytes[..13]);
+        buffer.drain(..padding);
+        buffer.extend(&bytes[13..]);
+        assert_eq!(buffer.as_slices().0.len(), 13);
+
+        let mut outgoing = [0; 2 * PACKET_BYTES];
+        let first = read_batch(&mut buffer, &mut outgoing).unwrap();
+        assert_eq!(first, outgoing.len());
+        assert_eq!(outgoing, bytes[..first]);
+        let last = read_batch(&mut buffer, &mut outgoing).unwrap();
+        assert_eq!(last, PACKET_BYTES);
+        assert_eq!(outgoing[..last], bytes[first..first + last]);
+        assert_eq!(buffer, [0x47, 4]);
+    }
+
+    #[tokio::test]
+    async fn malformed_packet_or_partial_eof_fails_before_writing_a_short_batch() {
+        let mut malformed = packets(2);
+        malformed[PACKET_BYTES] = 0;
+        let mut partial = packets(2);
+        partial.pop();
+        for bytes in [malformed, partial] {
+            let mut source = bytes.as_slice();
+            let mut writer = Vec::new();
+            let policy = ReservePolicy::new(
+                (PACKET_BYTES * 8_000) as u64,
+                Some(Duration::from_millis(2)),
+            )
+            .unwrap();
+            let result = forward_retained_ts(
+                &mut source,
+                &mut writer,
+                policy,
+                &AtomicU8::new(TERMINAL_SUCCESS),
+                Instant::now() + Duration::from_secs(15),
+                &Notify::new(),
+            )
+            .await;
+            assert!(matches!(result, Err(ReserveError::InvalidOutput)));
+            assert!(writer.is_empty());
+        }
     }
 
     #[test]

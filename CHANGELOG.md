@@ -24,6 +24,18 @@ release section when tagging a release.
 - Smart Shuffle reuses the loaded tag lists when choosing items in Classic,
   YAML and Scripted schedules. After a collection changes, the scheduler uses
   an index to match saved items with their track and chapter preferences.
+- For ungrouped lists, Smart Shuffle stops at the first unblocked choice.
+  If every choice is blocked, it still considers the full list. Playlists
+  that repeat a collection share playback progress with fewer copies.
+- Buffered MPEG-TS streams copy complete packets in batches while keeping
+  the same output timing and memory limits.
+- Republishing Remote Stream playlists looks up existing entries and
+  previously published metadata by ID once per item. Local TV scans check
+  sorted paths for previously removed episodes before skipping a season.
+- Building the TV guide reuses programme metadata while combining split
+  items and calculating XMLTV time slots.
+- The schedule, block and playlist editors read the current row and list
+  length without copying all entries for each button.
 - Removing media from collections and looking up files and fonts for subtitle
   extraction use two indexes built on upgrade. Both use additional disk space.
 - The media browser narrows searches by media type where possible, loads

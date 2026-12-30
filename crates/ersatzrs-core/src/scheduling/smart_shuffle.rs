@@ -364,38 +364,42 @@ impl SchedulingSmartShuffleState {
         if candidates.is_empty() {
             return None;
         }
+        self.select_candidate_iter(policy, scope_key, scheduled_at, candidates.iter().copied())
+    }
+
+    pub(super) fn select_candidate_iter<'a>(
+        &self,
+        policy: &SchedulingSmartShufflePolicy,
+        scope_key: &str,
+        scheduled_at: DateTime<Utc>,
+        mut candidates: impl Iterator<Item = SchedulingSmartShuffleCandidate<'a>>,
+    ) -> Option<usize> {
         if !policy.is_active() {
-            return Some(0);
+            return candidates.next().map(|_| 0);
         }
 
         let empty_bucket = SchedulingSmartShuffleBucket::default();
         let bucket = self.buckets.get(scope_key).unwrap_or(&empty_bucket);
-        let selected =
-            candidates
-                .iter()
-                .enumerate()
-                .min_by(|(left_rank, left), (right_rank, right)| {
-                    candidate_score(bucket, scheduled_at, *left_rank, left).cmp(&candidate_score(
-                        bucket,
-                        scheduled_at,
-                        *right_rank,
-                        right,
-                    ))
-                });
-        if let Some((base_rank, candidate)) = selected {
-            let score = candidate_score(bucket, scheduled_at, base_rank, candidate);
-            if score.blocked_tags > 0 {
-                tracing::warn!(
-                    scope = scope_key,
-                    media_item_id = candidate.media_item_id,
-                    blocked_tags = score.blocked_tags,
-                    "all Smart Shuffle candidates were blocked; selected deterministic soft fallback"
-                );
+        let mut fallback = None;
+        for (base_rank, candidate) in candidates.enumerate() {
+            let score = candidate_score(bucket, scheduled_at, base_rank, &candidate);
+            // Unblocked candidates have no release penalties, so base rank
+            // always favors the first one in the existing playback order.
+            if score.blocked_tags == 0 {
+                return Some(base_rank);
             }
-            Some(base_rank)
-        } else {
-            None
+            if fallback.is_none_or(|best| score < best) {
+                fallback = Some(score);
+            }
         }
+        let score = fallback?;
+        tracing::warn!(
+            scope = scope_key,
+            media_item_id = score.media_item_id,
+            blocked_tags = score.blocked_tags,
+            "all Smart Shuffle candidates were blocked; selected deterministic soft fallback"
+        );
+        Some(score.base_rank)
     }
 
     /// Advance shared playout spacing and activate tags for a randomized unit.
@@ -497,32 +501,32 @@ fn candidate_score(
     base_rank: usize,
     candidate: &SchedulingSmartShuffleCandidate<'_>,
 ) -> CandidateScore {
-    let blocked = candidate
+    let mut score = CandidateScore {
+        blocked_tags: 0,
+        latest_release_at: None,
+        largest_item_distance: 0,
+        base_rank,
+        media_item_id: candidate.media_item_id,
+    };
+    for entry in candidate
         .tags
         .iter()
         .filter_map(|tag| bucket.active.get(tag))
-        .filter(|entry| {
-            entry
-                .release_after_items
-                .is_some_and(|release| bucket.completed_items < release)
-                || entry
-                    .release_at
-                    .is_some_and(|release| scheduled_at < release)
-        })
-        .collect::<Vec<_>>();
-
-    CandidateScore {
-        blocked_tags: blocked.len(),
-        latest_release_at: blocked.iter().filter_map(|entry| entry.release_at).max(),
-        largest_item_distance: blocked
-            .iter()
-            .filter_map(|entry| entry.release_after_items)
-            .map(|release| release.saturating_sub(bucket.completed_items))
-            .max()
-            .unwrap_or_default(),
-        base_rank,
-        media_item_id: candidate.media_item_id,
+    {
+        let distance = entry
+            .release_after_items
+            .map_or(0, |release| release.saturating_sub(bucket.completed_items));
+        if distance > 0
+            || entry
+                .release_at
+                .is_some_and(|release| scheduled_at < release)
+        {
+            score.blocked_tags += 1;
+            score.latest_release_at = score.latest_release_at.max(entry.release_at);
+            score.largest_item_distance = score.largest_item_distance.max(distance);
+        }
     }
+    score
 }
 
 #[cfg(test)]
@@ -626,6 +630,99 @@ mod tests {
             Some(0)
         );
         assert_eq!(state, SchedulingSmartShuffleState::default());
+    }
+
+    #[test]
+    fn selection_stops_at_first_clear_candidate_and_handles_empty_orders() {
+        let policy = custom_policy(Some(2), None);
+        let mut state = SchedulingSmartShuffleState::default();
+        let unit = SchedulingSmartShuffleUnit::single(1, tags(&["artist:1"]), Duration::minutes(1));
+        state.record_unit(&policy, 1, "playout:1", at(0), &unit, primary(true));
+        for mode in [
+            &policy,
+            &SchedulingSmartShufflePolicy::default(),
+            &custom_policy(None, Some("9223372036854775807")),
+        ] {
+            assert_eq!(state.select_candidate(mode, "playout:1", at(1), &[]), None);
+        }
+
+        let empty = tags(&[]);
+        let mut visited = Vec::new();
+        let candidates = [3, 2, 1].into_iter().map(|id| {
+            visited.push(id);
+            SchedulingSmartShuffleCandidate {
+                media_item_id: id,
+                tags: if id == 3 { &unit.tags } else { &empty },
+            }
+        });
+        assert_eq!(
+            state.select_candidate_iter(&policy, "playout:1", at(1), candidates),
+            Some(1)
+        );
+        assert_eq!(visited, [3, 2]);
+    }
+
+    #[test]
+    fn media_selection_wraps_to_untagged_items_in_cursor_order() {
+        use crate::scheduling::{MediaEnumerator, SchedulingMediaItem};
+        use ersatzrs_domain::PlaybackOrder;
+
+        let policy = custom_policy(Some(2), None);
+        let mut state = SchedulingSmartShuffleState::default();
+        let unit = SchedulingSmartShuffleUnit::single(3, tags(&["artist:1"]), Duration::minutes(1));
+        state.record_unit(&policy, 1, "playout:1", at(0), &unit, primary(true));
+        let rows = [2, 1, 3].map(|id| SchedulingMediaItem::new(id, unit.duration));
+        let mut source =
+            MediaEnumerator::new("source", rows.into()).with_playback_order(PlaybackOrder::Shuffle);
+        source.set_index(2);
+        source.select_with_smart_shuffle(
+            &policy,
+            &state,
+            "playout:1",
+            at(1),
+            &BTreeMap::from([(3, unit.tags)]),
+        );
+        assert_eq!(source.current_index(), 2);
+        assert_eq!(
+            source.items.iter().map(|row| row.id).collect::<Vec<_>>(),
+            [3, 1, 2]
+        );
+    }
+
+    #[test]
+    fn blocked_order_preserves_time_distance_and_base_rank_ties() {
+        let policy = custom_policy(Some(5), Some("00:05:00"));
+        let mut state = SchedulingSmartShuffleState::default();
+        let bucket = state.buckets.entry("playout:1".to_owned()).or_default();
+        bucket.completed_items = 10;
+        for (tag, count, minute) in [("time", 9, 8), ("far", 14, 2), ("near", 12, 2)] {
+            bucket.active.insert(
+                tag.to_owned(),
+                SchedulingSmartShuffleEntry {
+                    release_after_items: Some(count),
+                    release_at: Some(at(minute)),
+                },
+            );
+        }
+        // A time-only block still competes with count-only blocks. Preserve
+        // the release timestamp even when only the count remains active.
+        let sets = [
+            tags(&["time"]),
+            tags(&["far"]),
+            tags(&["near"]),
+            tags(&["near"]),
+        ];
+        let candidates = [4, 3, 2, 1]
+            .into_iter()
+            .zip(&sets)
+            .map(|(media_item_id, tags)| SchedulingSmartShuffleCandidate {
+                media_item_id,
+                tags,
+            });
+        assert_eq!(
+            state.select_candidate_iter(&policy, "playout:1", at(3), candidates),
+            Some(2)
+        );
     }
 
     #[test]

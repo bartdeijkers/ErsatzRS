@@ -201,6 +201,62 @@ fn repeated_playlist_source_shares_child_progress() {
 }
 
 #[test]
+fn repeated_playlist_sources_copy_only_the_active_enumerator_in_both_directions() {
+    for current in [0, 2, 4] {
+        let mut playlist = PlaylistEnumerator::new(vec![
+            child(1, &[10, 11], false),
+            child(2, &[20], true),
+            child(1, &[10, 11], true),
+            child(3, &[30], false),
+            child(1, &[10, 11], false),
+        ]);
+        for (index, slot) in playlist.children.iter_mut().enumerate() {
+            slot.items_taken_from_current = index;
+        }
+        playlist.child_index = current;
+        let source = &mut playlist.children[current].enumerator;
+        source.items.swap(0, 1);
+        source.items[1].preferred_audio_language_code = Some("nld".into());
+        source.items[1].preferred_subtitle_language_code = Some("eng".into());
+        source.set_index(1);
+        let expected = source.items.clone();
+
+        playlist.synchronize_current_source();
+        assert_eq!(playlist.child_index, current);
+        for (index, slot) in playlist.children.iter().enumerate() {
+            assert_eq!(slot.playlist_index, index);
+            assert_eq!(slot.items_taken_from_current, index);
+            assert_eq!(slot.play_all, matches!(index, 1 | 2));
+            if matches!(index, 0 | 2 | 4) {
+                assert_eq!(slot.enumerator.current_index(), 1);
+                assert_eq!(slot.enumerator.items, expected);
+            } else {
+                assert_eq!(slot.enumerator.current_index(), 0);
+                assert_eq!(
+                    slot.enumerator.current().unwrap().id,
+                    if index == 1 { 20 } else { 30 }
+                );
+            }
+        }
+        let duplicate = if current == 0 { 2 } else { 0 };
+        playlist.children[duplicate].enumerator.items.clear();
+        assert_eq!(playlist.children[current].enumerator.items, expected);
+    }
+}
+
+#[test]
+fn invalid_playlist_cursor_does_not_wrap_during_source_synchronization() {
+    let mut playlist = PlaylistEnumerator::new(vec![child(1, &[10, 11], false); 2]);
+    playlist.children[0].enumerator.set_index(1);
+    for invalid in [playlist.children.len(), usize::MAX] {
+        playlist.child_index = invalid;
+        playlist.synchronize_current_source();
+        assert_eq!(playlist.children[0].enumerator.current_index(), 1);
+        assert_eq!(playlist.children[1].enumerator.current_index(), 0);
+    }
+}
+
+#[test]
 fn repeated_playlist_history_keeps_current_slot_and_batch_count() {
     let mut first = child(1, &[10, 11, 12, 13], false);
     first.count = Some(2);

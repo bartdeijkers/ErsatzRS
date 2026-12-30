@@ -9,7 +9,7 @@ use ersatzrs_domain::{FillerKind, PlayoutScheduleKind};
 use ersatzrs_time::{DateTime, Duration, Utc};
 use jiff::{tz::TimeZone, Span, Timestamp};
 
-use crate::xmltv::{project_programmes, XmltvBlockBehavior, XmltvGuideItem, XmltvProgramme};
+use crate::xmltv::{project_guide_items, XmltvBlockBehavior, XmltvGuideItem, XmltvProgramme};
 
 /// A guide row retaining the source identity discarded by XML serialization.
 #[derive(Debug, Clone)]
@@ -172,52 +172,43 @@ fn block_occurrences(
         if guide_finish <= guide_start {
             continue;
         }
-        let mut guides: Vec<XmltvGuideItem> = Vec::new();
-        let mut members: Vec<Vec<ProgrammeSegment>> = Vec::new();
-        let mut identities = Vec::new();
+        let mut members: Vec<(&ProgrammeGuideItem, Vec<ProgrammeSegment>)> = Vec::new();
         for row in group {
-            let continues = members
-                .last()
-                .and_then(|members| members.last())
-                .is_some_and(|last| {
+            if let Some((_, segments)) = members.last_mut().filter(|(_, segments)| {
+                segments.last().is_some_and(|last| {
                     last.media_item_id.is_some()
                         && last.media_item_id == row.media_item_id
                         && last.out_point == row.in_point
                         && row.in_point > Duration::zero()
                         && last.finish <= row.guide.start
-                });
-            if continues {
-                let guide = guides
-                    .last_mut()
-                    .expect("members and guides remain aligned");
-                guide.finish = row.guide.finish;
-                members
-                    .last_mut()
-                    .expect("continuation has a segment")
-                    .push(segment(row));
+                })
+            }) {
+                segments.push(segment(row));
             } else {
-                guides.push(row.guide.clone());
-                members.push(vec![segment(row)]);
-                identities.push((row.playout_id, row.item_id));
+                members.push((row, vec![segment(row)]));
             }
         }
         // Preserve the configured guide-window math after coalescing proven
         // source-contiguous fragments. A repeated film starting at zero is separate.
         if behavior == XmltvBlockBehavior::SplitTimeEvenly
             && usize::try_from((guide_finish - guide_start).num_milliseconds())
-                .is_ok_and(|milliseconds| milliseconds < guides.len())
+                .is_ok_and(|milliseconds| milliseconds < members.len())
         {
             continue;
         }
-        for ((programme, segments), (playout_id, first_item_id)) in
-            project_programmes(&guides, behavior)
-                .into_iter()
-                .zip(members)
-                .zip(identities)
+        let guides = members.iter().map(|(first, segments)| {
+            let last = segments
+                .last()
+                .expect("each programme starts with a segment");
+            (&first.guide, last.finish)
+        });
+        for (programme, (first, segments)) in project_guide_items(guides, behavior)
+            .into_iter()
+            .zip(members)
         {
             result.push(ProgrammeOccurrence {
-                playout_id,
-                first_item_id,
+                playout_id: first.playout_id,
+                first_item_id: first.item_id,
                 programme,
                 segments,
             });

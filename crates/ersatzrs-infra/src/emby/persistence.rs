@@ -1,4 +1,5 @@
 use super::*;
+use crate::media_server::persistence::{ensure_library_path, replace_streams};
 
 pub(super) async fn upsert_emby_movie(
     pool: &DbPool,
@@ -442,28 +443,6 @@ pub(super) async fn ensure_emby_library(
     .await
     .repository()?;
     Ok(())
-}
-
-pub(super) async fn ensure_library_path(
-    tx: &mut Transaction<'_, crate::db::Db>,
-    library_id: i64,
-    path: &str,
-) -> Result<i64> {
-    if let Some(row) = sqlx::query(r#"SELECT "Id" FROM "LibraryPath" WHERE "LibraryId" = ?"#)
-        .bind(library_id)
-        .fetch_optional(&mut **tx)
-        .await
-        .repository()?
-    {
-        return Ok(row.get("Id"));
-    }
-    let result = sqlx::query(r#"INSERT INTO "LibraryPath" ("LibraryId", "Path") VALUES (?, ?)"#)
-        .bind(library_id)
-        .bind(path)
-        .execute(&mut **tx)
-        .await
-        .repository()?;
-    Ok(crate::db::last_insert_id(result))
 }
 
 pub(super) async fn ensure_emby_movie_item(
