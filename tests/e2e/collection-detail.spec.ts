@@ -170,6 +170,42 @@ test.describe('collection detail parity', () => {
     expect(runtimeErrors).toEqual([]);
   });
 
+  test('moves repeated movies independently after a previous reorder', async ({ page }, testInfo) => {
+    const seed = seedForProject(testInfo);
+    const duplicate = sqlite(`
+      UPDATE "Collection" SET "UseCustomPlaybackOrder" = 1 WHERE "Id" = ${seed.collectionId};
+      INSERT INTO "CollectionItem" (
+        "CollectionId", "MediaItemId", "CustomIndex", "PreferredAudioTitle", "PreferredSubtitleLanguageCode"
+      ) VALUES (${seed.collectionId}, ${seed.firstMovieId}, 2, 'Director Commentary', 'nld');
+      SELECT last_insert_rowid();
+    `);
+    const order = () => sqlite(`
+      SELECT "Id" FROM "CollectionItem" WHERE "CollectionId" = ${seed.collectionId}
+      ORDER BY "CustomIndex";
+    `).split('\n');
+    const [first, second] = order();
+    await forceEnglish(page);
+    await gotoHydrated(page, `/media/collections/${seed.collectionId}`);
+    const cards = page.locator('[data-collection-item-id]');
+    const repeat = page.locator(`[data-collection-item-id="${duplicate}"]`);
+    await expect(cards).toHaveCount(3);
+    await expect(repeat).toContainText('Director Commentary');
+    await expect(repeat).toHaveAttribute('draggable', 'true');
+    await repeat.getByRole('button', { name: 'Move Up' }).click();
+    await expect.poll(order).toEqual([first, duplicate, second]);
+    await expect(cards.nth(1)).toHaveAttribute('data-collection-item-id', duplicate);
+    await expect(repeat).toHaveAttribute('draggable', 'true');
+    // The target changed position. Reusing the pre-save order would put the first row last.
+    await page.locator(`[data-collection-item-id="${first}"]`).dragTo(repeat);
+    await expect.poll(order).toEqual([duplicate, first, second]);
+    await page.reload();
+    await waitForHydration(page);
+    await expect(cards.first()).toHaveAttribute('data-collection-item-id', duplicate);
+    await expect(cards.first()).toContainText('Director Commentary');
+    await expect(cards.first()).toContainText('nld');
+    await expect(cards.nth(1)).not.toContainText('Director Commentary');
+  });
+
   test('drags posters, excludes overlapping saves and preserves selection mode', async ({ page }, testInfo) => {
     const seed = seedForProject(testInfo);
     const errors: string[] = [];

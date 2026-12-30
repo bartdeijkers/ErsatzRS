@@ -21,6 +21,8 @@ release section when tagging a release.
 
 ### Changed
 
+- Large manual collections use less memory when displaying posters and
+  moving items in custom playback order.
 - Update the XML parser and writer (quick-xml 0.43), rustix, jsonschema and
   other dependencies. NFO files keep their two-space indentation.
 - Smart Shuffle reuses the loaded tag lists when choosing items in Classic,
