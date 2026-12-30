@@ -49,6 +49,17 @@ const MAX_IMPORT_ATTEMPTS: i32 = 5;
 const MAX_DETAIL_ATTEMPTS: i32 = 5;
 const MAX_UNVERSIONED_VERIFICATION_PASS: i32 = 2;
 
+// A single inequality scans all completed details on every idle tick.
+// Two disjoint ranges let EXISTS stop at the first eligible mismatch.
+const CHANGED_PACKAGE_PENDING: &str = concat!(
+    include_str!("addon_media_list_package_candidate.sql"),
+    r#"SELECT EXISTS(
+        SELECT 1 FROM Eligible WHERE "Captured" < "ContentSha256"
+        UNION ALL
+        SELECT 1 FROM Eligible WHERE "Captured" > "ContentSha256"
+    )"#,
+);
+
 /// Host coordinator for durable import and detail jobs.
 #[derive(Clone)]
 pub struct AddonMediaListImportCoordinator {
@@ -3024,31 +3035,15 @@ impl AddonMediaListImportCoordinator {
     /// A package can fix metadata mapping without changing overview identities.
     /// Reuse existing jobs and the shared cooldown; never reopen current-package failures.
     async fn requeue_one_changed_package_detail(&self) -> Result<()> {
-        // Start from eligible lists so completed details of unrelated lists
-        // do not have their option JSON inspected on every poll.
-        const CANDIDATE: &str = r#"SELECT "detail"."AddonMediaListItemId", "list"."Id"
-            FROM "AddonMediaList" AS "list"
-            JOIN "AddonInstallation" AS "addon" ON "addon"."AddonId"="list"."AddonId"
-            CROSS JOIN "AddonMediaListDetailJob" AS "detail" ON "list"."Id"="detail"."AddonMediaListId"
-            JOIN "AddonMediaListItem" AS "item" ON "item"."Id"="detail"."AddonMediaListItemId"
-            WHERE "list"."RefreshPublicationPolicy"=2 AND "list"."DetailImportPolicy"=0
-              AND "list"."DetailImportAuthorizedAt" IS NOT NULL AND "addon"."Enabled"=1
-              AND "list"."ReviewState"<>3 AND "list"."PublicationJournalJson" IS NULL
-              AND "item"."Included"=1 AND "item"."Availability"<>1 AND "detail"."State" IN (5,6,7)
-              AND json_valid("detail"."OptionContextJson")
-              AND json_extract("detail"."OptionContextJson",'$.package_content') IS NOT NULL
-              AND json_extract("detail"."OptionContextJson",'$.package_content')<>"addon"."ContentSha256"
-              AND NOT EXISTS (SELECT 1 FROM "AddonMediaListPublicationJob" AS "job"
-                JOIN "ManagedLibraryOperation" AS "operation" ON "operation"."Id"="job"."OperationId"
-                WHERE "job"."AddonMediaListId"="list"."Id" AND "operation"."State" IN (0,1,2))
-            ORDER BY "detail"."UpdatedAt","detail"."AddonMediaListItemId" LIMIT 1"#;
-        // EXISTS stops on the first match. Recheck the ordered candidate under
-        // the writer lock in case the installed package or its list changed.
-        let mut probe = sqlx::QueryBuilder::<crate::db::Db>::new("SELECT EXISTS(");
-        let pending = probe
-            .push(CANDIDATE)
-            .push(")")
-            .build_query_scalar::<bool>()
+        // Recheck the oldest candidate under the writer lock. The package or
+        // publication policy may have changed since the read-only probe.
+        const CANDIDATE: &str = concat!(
+            include_str!("addon_media_list_package_candidate.sql"),
+            r#"SELECT "AddonMediaListItemId", "ListId" FROM Eligible
+               WHERE "Captured" <> "ContentSha256"
+               ORDER BY "UpdatedAt", "AddonMediaListItemId" LIMIT 1"#,
+        );
+        let pending = sqlx::query_scalar::<_, bool>(CHANGED_PACKAGE_PENDING)
             .fetch_one(&self.pool)
             .await
             .repository()?;
@@ -4178,6 +4173,24 @@ mod tests {
             .expect("fixture add-on installation");
             let coordinator = AddonMediaListImportCoordinator::new(pool.clone());
             (temporary, pool, coordinator)
+        }
+
+        #[tokio::test]
+        async fn migration_supports_both_changed_package_range_probes() {
+            let (_temporary, pool, _) = fixture().await;
+            let mut query = sqlx::QueryBuilder::<crate::db::Db>::new("EXPLAIN QUERY PLAN ");
+            query.push(CHANGED_PACKAGE_PENDING);
+            let plan: Vec<(i64, i64, i64, String)> =
+                query.build_query_as().fetch_all(&pool).await.unwrap();
+            for range in ["<expr><?", "<expr>>?"] {
+                assert!(
+                    plan.iter().any(|(_, _, _, detail)| {
+                        detail.contains("IX_AddonMediaListDetailJob_ListPackage")
+                            && detail.contains(range)
+                    }),
+                    "{plan:?}"
+                );
+            }
         }
 
         #[tokio::test]
@@ -8566,6 +8579,78 @@ mod tests {
             let state:(i32,i32)=sqlx::query_as(r#"SELECT "State","AttemptCount" FROM "AddonMediaListDetailJob" WHERE "AddonMediaListId"=?"#)
                 .bind(list_id).fetch_one(&pool).await.unwrap();
             assert_eq!(state, (7, 4));
+        }
+
+        #[tokio::test]
+        async fn automatic_package_update_requeues_only_the_oldest_eligible_change_per_poll() {
+            let (_temporary, pool, coordinator) = fixture().await;
+            complete_single_page(
+                &coordinator,
+                "https://media.example.test/package-order",
+                AddonMediaListDetailPolicy::Automatic,
+                "fixture/package-order",
+                &[
+                    "episode:a",
+                    "episode:z",
+                    "episode:unchanged",
+                    "episode:malformed",
+                    "episode:null",
+                    "episode:missing",
+                    "episode:no-context",
+                    "episode:excluded",
+                    "episode:unavailable",
+                ],
+            )
+            .await;
+            // Both sides of "new" must compete by age. All ineligible rows are older.
+            sqlx::raw_sql(
+                r#"UPDATE "AddonInstallation" SET "ContentSha256"='new';
+                   UPDATE "AddonMediaList" SET "RefreshPublicationPolicy"=2,
+                       "DetailImportAuthorizedAt"='2026-09-16T00:00:00Z';
+                   UPDATE "AddonMediaListItem" SET "Included"=0 WHERE "Rank"=7;
+                   UPDATE "AddonMediaListItem" SET "Availability"=1 WHERE "Rank"=8;
+                   UPDATE "AddonMediaListDetailJob" AS detail SET
+                       "State"=CASE item."Rank" WHEN 0 THEN 6 WHEN 1 THEN 7 ELSE 5 END,
+                       "UpdatedAt"=CASE item."Rank"
+                           WHEN 0 THEN '2026-09-19T00:00:00Z'
+                           WHEN 1 THEN '2026-09-18T00:00:00Z'
+                           ELSE '2026-09-17T00:00:00Z' END,
+                       "OptionContextJson"=CASE item."Rank"
+                           WHEN 0 THEN '{"package_content":"a"}'
+                           WHEN 1 THEN '{"package_content":"z"}'
+                           WHEN 2 THEN '{"package_content":"new"}'
+                           WHEN 3 THEN '{'
+                           WHEN 4 THEN '{"package_content":null}'
+                           WHEN 5 THEN '{}'
+                           WHEN 6 THEN NULL
+                           ELSE '{"package_content":"a"}' END
+                   FROM "AddonMediaListItem" AS item WHERE item."Id"=detail."AddonMediaListItemId";"#,
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+
+            for (enabled, expected) in [(0, vec![]), (1, vec![1]), (1, vec![0, 1]), (1, vec![0, 1])]
+            {
+                sqlx::query(r#"UPDATE "AddonInstallation" SET "Enabled"=?"#)
+                    .bind(enabled)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+                coordinator
+                    .requeue_one_changed_package_detail()
+                    .await
+                    .unwrap();
+                let queued: Vec<i32> = sqlx::query_scalar(
+                    r#"SELECT item."Rank" FROM "AddonMediaListDetailJob" detail
+                       JOIN "AddonMediaListItem" item ON item."Id"=detail."AddonMediaListItemId"
+                       WHERE detail."State"=1 ORDER BY item."Rank""#,
+                )
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+                assert_eq!(queued, expected);
+            }
         }
 
         #[tokio::test]

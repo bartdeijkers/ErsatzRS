@@ -15,6 +15,8 @@ release section when tagging a release.
 
 ### Changed
 
+- Automatically published add-on lists use an index to detect changed
+  packages without repeatedly parsing unchanged detail records.
 - Local TV scans use a folder index to narrow the series checked for each
   directory, reducing repeated reads while SQLite is locked for writing.
 - Health checks for zero duration and rotated video keep only the displayed
