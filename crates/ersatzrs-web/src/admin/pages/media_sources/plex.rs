@@ -1,29 +1,18 @@
 use leptos::prelude::*;
 use leptos_router::hooks::use_params_map;
 
-use crate::admin::i18n::{
-    media_kind_label, media_source_error_message, provider_libraries_title, provider_path_label,
-    provider_path_replacements_title, save_failed, tr, TextKey,
-};
+use crate::admin::i18n::{tr, TextKey};
 use crate::admin::server_fns::media_sources::{
-    check_plex_pin, delete_missing_plex_source, has_plex_token, list_plex_libraries,
-    list_plex_paths, list_plex_sources, refresh_plex_libraries, save_plex_library_prefs,
-    save_plex_paths, sign_out_plex, start_plex_pin_flow, LibraryPrefRow, PathReplacementRow,
-    PlexSourceRow,
+    check_plex_pin, delete_missing_plex_source, has_plex_token, list_plex_sources,
+    refresh_plex_libraries, sign_out_plex, start_plex_pin_flow, PlexSourceRow,
 };
 use crate::admin::ui::primitives::dialog::{DeleteDialog, Modal};
-use crate::admin::ui::primitives::toast::{load_failed_message, load_or_notify, use_toast};
+use crate::admin::ui::primitives::toast::{load_or_notify, use_toast};
 
-use super::jellyfin::PathsEditor;
-
-// `shared.module.css` is shared across the media-source pages (emby, jellyfin,
-// local, plex); not every class is used by this particular page.
-#[allow(dead_code)]
-mod style_mod {
-    stylance::import_crate_style!(s, "src/admin/pages/media_sources/shared.module.css");
-    pub use s::*;
-}
-use style_mod as style;
+use super::{
+    remote_editors::{self, Provider},
+    style,
+};
 
 #[cfg(target_arch = "wasm32")]
 fn set_browser_location(path: &str) {
@@ -384,117 +373,7 @@ pub fn PlexLibrariesPage() -> impl IntoView {
 
 #[island]
 fn PlexLibrariesIsland(source_id: i64) -> impl IntoView {
-    let libs: Resource<Result<Vec<LibraryPrefRow>, String>> = Resource::new(
-        move || source_id,
-        move |id| async move { list_plex_libraries(id).await.map_err(load_failed_message) },
-    );
-    // A failed load must stay visible and must not offer to persist an empty
-    // list over real data. The toast channel cannot do that here: this loader
-    // runs during SSR, where `ToastStore::push` is inert by construction
-    // (hydration-lint rule-3).
-    let load_error: RwSignal<Option<String>> = RwSignal::new(None);
-
-    let prefs: RwSignal<Vec<LibraryPrefRow>> = RwSignal::new(vec![]);
-    Effect::new(move |_| match libs.get() {
-        Some(Ok(list)) => {
-            load_error.set(None);
-            prefs.set(list);
-        }
-        Some(Err(message)) => load_error.set(Some(message)),
-        None => {}
-    });
-
-    let err: RwSignal<Option<String>> = RwSignal::new(None);
-    let saved = RwSignal::new(false);
-
-    let save_action = Action::new(move |p: &Vec<LibraryPrefRow>| {
-        let p = p.clone();
-        async move { save_plex_library_prefs(p).await }
-    });
-
-    Effect::new(move |_| match save_action.value().get() {
-        Some(Ok(())) => saved.set(true),
-        Some(Err(e)) => err.set(Some(save_failed(media_source_error_message(e)))),
-        None => {}
-    });
-
-    view! {
-        <div class=style::page>
-            <div class=style::toolbar>
-                <div>
-                    <a href="/media/sources/plex" class=style::back_link>"← Plex"</a>
-                    <h1 class=style::page_title>{provider_libraries_title("Plex")}</h1>
-                </div>
-                <div class=style::toolbar_actions>
-                    <button
-                        class=style::btn_primary
-                        disabled=move || load_error.get().is_some()
-                        on:click=move |_| {
-                            saved.set(false);
-                            save_action.dispatch(prefs.get_untracked());
-                        }
-                    >{tr(TextKey::Save)}</button>
-                </div>
-            </div>
-
-            <Suspense fallback=|| view! { <p class=style::cell_muted>{tr(TextKey::Loading)}</p> }>
-                {move || {
-                    let list = prefs.get();
-                    view! {
-                        <table style="width:100%;border-collapse:collapse">
-                            <thead>
-                                <tr>
-                                    <th style="text-align:left;padding:0.5rem;font-weight:600;font-size:0.875rem">{tr(TextKey::Library)}</th>
-                                    <th style="text-align:left;padding:0.5rem;font-weight:600;font-size:0.875rem">{tr(TextKey::Kind)}</th>
-                                    <th style="text-align:center;padding:0.5rem;font-weight:600;font-size:0.875rem">{tr(TextKey::Sync)}</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {list.into_iter().enumerate().map(|(i, lib)| {
-                                    view! {
-                                        <tr>
-                                            <td style="padding:0.5rem;font-size:0.875rem">{lib.name.clone()}</td>
-                                            <td style="padding:0.5rem;font-size:0.875rem" class=style::cell_muted>
-                                                {media_kind_label(i64::from(lib.media_kind))}
-                                            </td>
-                                            <td style="padding:0.5rem;text-align:center">
-                                                <input
-                                                    type="checkbox"
-                                                    prop:checked=move || prefs.get().get(i).is_some_and(|p| p.should_sync)
-                                                    on:change=move |e| {
-                                                        prefs.update(|list| {
-                                                            if let Some(p) = list.get_mut(i) {
-                                                                p.should_sync = event_target_checked(&e);
-                                                            }
-                                                        });
-                                                    }
-                                                />
-                                            </td>
-                                        </tr>
-                                    }
-                                }).collect::<Vec<_>>()}
-                            </tbody>
-                        </table>
-                    }
-                }}
-            </Suspense>
-
-            <p
-                class=style::form_error
-                style:display=move || {
-                    if load_error.get().or_else(|| err.get()).is_some() { "" } else { "none" }
-                }
-            >
-                {move || load_error.get().or_else(|| err.get()).unwrap_or_default()}
-            </p>
-            <p
-                class=style::success_msg
-                style:display=move || if saved.get() { "" } else { "none" }
-            >
-                {tr(TextKey::Saved)}
-            </p>
-        </div>
-    }
+    remote_editors::libraries(Provider::Plex, source_id)
 }
 
 // ─── Path replacements editor ─────────────────────────────────────────────────
@@ -508,100 +387,5 @@ pub fn PlexPathsPage() -> impl IntoView {
 
 #[island]
 fn PlexPathsIsland(source_id: i64) -> impl IntoView {
-    let loaded: Resource<Result<Vec<PathReplacementRow>, String>> = Resource::new(
-        move || source_id,
-        move |id| async move { list_plex_paths(id).await.map_err(load_failed_message) },
-    );
-    // A failed load must stay visible and must not offer to persist an empty
-    // list over real data. The toast channel cannot do that here: this loader
-    // runs during SSR, where `ToastStore::push` is inert by construction
-    // (hydration-lint rule-3).
-    let load_error: RwSignal<Option<String>> = RwSignal::new(None);
-
-    let paths: RwSignal<Vec<PathReplacementRow>> = RwSignal::new(vec![]);
-    Effect::new(move |_| match loaded.get() {
-        Some(Ok(list)) => {
-            load_error.set(None);
-            paths.set(list);
-        }
-        Some(Err(message)) => load_error.set(Some(message)),
-        None => {}
-    });
-
-    let new_remote = RwSignal::new(String::new());
-    let new_local = RwSignal::new(String::new());
-    let err: RwSignal<Option<String>> = RwSignal::new(None);
-    let saved = RwSignal::new(false);
-
-    let save_action = Action::new(move |args: &(i64, Vec<PathReplacementRow>)| {
-        let (id, list) = args.clone();
-        async move { save_plex_paths(id, list).await }
-    });
-
-    Effect::new(move |_| match save_action.value().get() {
-        Some(Ok(())) => saved.set(true),
-        Some(Err(e)) => err.set(Some(save_failed(media_source_error_message(e)))),
-        None => {}
-    });
-
-    let on_add = move |_: leptos::ev::MouseEvent| {
-        let r = new_remote.get_untracked().trim().to_string();
-        let l = new_local.get_untracked().trim().to_string();
-        if r.is_empty() || l.is_empty() {
-            return;
-        }
-        paths.update(|list| {
-            list.push(PathReplacementRow {
-                id: 0,
-                remote_path: r,
-                local_path: l,
-            });
-        });
-        new_remote.set(String::new());
-        new_local.set(String::new());
-    };
-
-    view! {
-        <div class=style::page>
-            <div class=style::toolbar>
-                <div>
-                    <a href="/media/sources/plex" class=style::back_link>"← Plex"</a>
-                    <h1 class=style::page_title>{provider_path_replacements_title("Plex")}</h1>
-                </div>
-                <div class=style::toolbar_actions>
-                    <button
-                        class=style::btn_primary
-                        disabled=move || load_error.get().is_some()
-                        on:click=move |_| {
-                            saved.set(false);
-                            save_action.dispatch((source_id, paths.get_untracked()));
-                        }
-                    >{tr(TextKey::Save)}</button>
-                </div>
-            </div>
-
-            <PathsEditor
-                paths=paths
-                new_remote=new_remote
-                new_local=new_local
-                on_add=on_add
-                remote_label=provider_path_label("Plex")
-            />
-
-            <p
-                class=style::form_error
-                style:display=move || {
-                    if load_error.get().or_else(|| err.get()).is_some() { "" } else { "none" }
-                }
-            >
-                {move || load_error.get().or_else(|| err.get()).unwrap_or_default()}
-            </p>
-            <p
-                class=style::success_msg
-                style:display=move || if saved.get() { "" } else { "none" }
-            >
-                {tr(TextKey::Saved)}
-            </p>
-        </div>
-    }
+    remote_editors::paths(Provider::Plex, source_id)
 }
