@@ -6,7 +6,7 @@ mod preservation_tests;
 mod preservation;
 pub use preservation::validate_block_history_through;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use ersatzrs_domain::{
     BlockStopScheduling, CollectionType, DecoBreakPlacement, EntityId, FillerKind, PlaybackOrder,
@@ -816,30 +816,35 @@ fn collection_etags(
     blocks: &[EffectiveBlock],
 ) -> BTreeMap<String, String> {
     let mut result = BTreeMap::new();
+    // Templates can repeat a direct source across many blocks. Cache by source
+    // for this build only. Different sources can share a collection key, so
+    // every occurrence still writes its ETag in the original traversal order.
+    let mut by_content = HashMap::<&str, String>::new();
+    let mut record = |content, key: &SchedulingCollectionKey| {
+        let etag = by_content.entry(content).or_insert_with(|| {
+            let items = reference_data
+                .media_by_key
+                .get(content)
+                .map_or_default(Vec::as_slice);
+            collection_etag_for_items(items)
+        });
+        result.insert(collection_key_json(key), etag.clone());
+    };
     for block in blocks {
         for item in &block.items {
-            let media_items = lookup_media(reference_data, &item.content).items;
-            result.insert(
-                collection_key_json(&item.collection_key),
-                collection_etag_for_items(&media_items),
-            );
+            record(item.content.as_str(), &item.collection_key);
         }
         if let Some(deco) = &block.deco {
             if let (Some(content), Some(collection_key)) = (
-                &deco.default_filler_content,
+                deco.default_filler_content.as_deref(),
                 &deco.default_filler_collection_key,
             ) {
-                let media_items = lookup_media(reference_data, content).items;
-                result.insert(
-                    collection_key_json(collection_key),
-                    collection_etag_for_items(&media_items),
-                );
+                record(content, collection_key);
             }
             for break_content in &deco.break_content {
-                let media_items = lookup_media(reference_data, &break_content.content).items;
-                result.insert(
-                    collection_key_json(&break_content.collection_key),
-                    collection_etag_for_items(&media_items),
+                record(
+                    break_content.content.as_str(),
+                    &break_content.collection_key,
                 );
             }
         }
@@ -2184,6 +2189,61 @@ mod tests {
 
         assert_ne!(base_etag, commentary_etag);
         assert_ne!(commentary_etag, alternate_etag);
+    }
+
+    #[test]
+    fn collection_etags_preserve_write_order_across_shared_keys_and_missing_breaks() {
+        let start = utc("2026-04-15T08:00:00Z");
+        let mut block = effective_block(1, 1, "main", start);
+        block.deco = Some(test_deco(1, "ads"));
+        let mut reference = SchedulingReferenceData::default();
+        for (content, id) in [("main", 1), ("ads", 2)] {
+            reference.media_by_key.insert(
+                content.into(),
+                vec![SchedulingMediaItem::new(id, Duration::minutes(10))],
+            );
+        }
+        let key = |id| collection_key_json(&collection_key(CollectionType::Collection, id));
+        let tags = collection_etags(&reference, std::slice::from_ref(&block));
+        assert_eq!(
+            tags[&key(1)],
+            collection_etag_for_items(&reference.media_by_key["ads"])
+        );
+        assert_eq!(tags[&key(10)], collection_etag_for_items(&[]));
+
+        // A cache hit for the original source must still overwrite the filler.
+        let later = effective_block(1, 2, "main", start + Duration::hours(1));
+        let tags = collection_etags(&reference, &[block, later]);
+        assert_eq!(
+            tags[&key(1)],
+            collection_etag_for_items(&reference.media_by_key["main"])
+        );
+    }
+
+    #[test]
+    fn collection_etags_refresh_shared_media_after_track_preferences_change() {
+        let start = utc("2026-04-15T08:00:00Z");
+        let blocks = [
+            effective_block(1, 1, "series", start),
+            effective_block(2, 2, "series", start + Duration::hours(1)),
+        ];
+        let mut reference = SchedulingReferenceData::default();
+        let mut item = SchedulingMediaItem::new(1, Duration::minutes(10));
+        reference
+            .media_by_key
+            .insert("series".into(), vec![item.clone()]);
+        let before = collection_etags(&reference, &blocks);
+        item.preferred_audio_language_code = Some("nld".into());
+        item.preferred_subtitle_language_code = Some("eng".into());
+        item.subtitle_mode = Some(ersatzrs_domain::ChannelSubtitleMode::Forced);
+        reference.media_by_key.insert("series".into(), vec![item]);
+        let after = collection_etags(&reference, &blocks);
+        let expected = collection_etag_for_items(&reference.media_by_key["series"]);
+        for block in &blocks {
+            let key = collection_key_json(&block.items[0].collection_key);
+            assert_ne!(before[&key], after[&key]);
+            assert_eq!(after[&key], expected);
+        }
     }
 
     #[test]

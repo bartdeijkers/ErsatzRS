@@ -31,6 +31,8 @@ release section when tagging a release.
 - For ungrouped lists, Smart Shuffle stops at the first unblocked choice.
   If every choice is blocked, it still considers the full list. Playlists
   that repeat a collection share playback progress with fewer copies.
+- Block schedules check each distinct source once per build when detecting
+  collection changes, including changes to audio and subtitle preferences.
 - Buffered MPEG-TS streams copy complete packets in batches while keeping
   the same output timing and memory limits.
 - Republishing Remote Stream playlists looks up existing entries and
