@@ -335,14 +335,11 @@ fn record_smart_shuffle_unit(
         .unwrap_or(PlaybackOrder::None);
     let policy = context
         .reference_data
-        .smart_shuffle_policy_for_unit(content)
-        .clone();
+        .smart_shuffle_policy_for_unit(content);
     let scope_key = policy.scope_key(context.playout.id, None, Some(content));
-    let tags = context
-        .reference_data
-        .smart_shuffle_tags_for_unit(content)
-        .clone();
-    let unit = context.playlist_enumerator(content).map_or_else(
+    let tags = context.reference_data.smart_shuffle_tags_for_unit(content);
+    // Selection already initialized the source, including any restored playlist state.
+    let unit = context.playlist_enumerators.get(content).map_or_else(
         || {
             Some(SchedulingSmartShuffleUnit::single(
                 media_item.id,
@@ -350,11 +347,11 @@ fn record_smart_shuffle_unit(
                 duration,
             ))
         },
-        |playlist| playlist.smart_shuffle_unit(&tags),
+        |playlist| playlist.smart_shuffle_unit(tags),
     );
     if let Some(unit) = unit {
         context.smart_shuffle_state.record_unit(
-            &policy,
+            policy,
             context.playout.id,
             &scope_key,
             item.start,

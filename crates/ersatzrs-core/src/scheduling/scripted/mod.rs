@@ -713,35 +713,33 @@ impl ScriptState {
         &mut self,
         key: &str,
     ) -> Option<(super::SchedulingMediaItem, CurrentHistoryContext)> {
-        let policy = self
-            .reference_data
-            .smart_shuffle_policy_for_unit(key)
-            .clone();
-        let smart_shuffle_state = self.smart_shuffle_state.clone();
-        let tags_by_media_id = self.reference_data.smart_shuffle_tags_for_unit(key).clone();
+        // Load an undeclared source and restore its checkpoint before borrowing shuffle data.
+        if !self.enumerators.contains_key(key) && !self.playlist_enumerators.contains_key(key) {
+            self.enumerator(key);
+        }
+        let policy = self.reference_data.smart_shuffle_policy_for_unit(key);
+        let tags_by_media_id = self.reference_data.smart_shuffle_tags_for_unit(key);
         let scope_key = policy.scope_key(self.playout_id, None, Some(key));
         let scheduled_at = self.current_time;
-        if self.playlist_enumerators.contains_key(key) {
-            let playlist = self.playlist_enumerators.get_mut(key).unwrap();
+        if let Some(playlist) = self.playlist_enumerators.get_mut(key) {
             playlist.select_with_smart_shuffle(
-                &policy,
-                &smart_shuffle_state,
+                policy,
+                &self.smart_shuffle_state,
                 &scope_key,
                 scheduled_at,
-                &tags_by_media_id,
+                tags_by_media_id,
             );
             let media_item = playlist.current().cloned()?;
             let ctx = playlist.current_history_context();
             Some((media_item, ctx))
         } else {
-            // lazy-load from media_by_key, mirroring the old enumerator() behaviour
-            let e = self.enumerator(key);
+            let e = self.enumerators.get_mut(key)?;
             e.select_with_smart_shuffle(
-                &policy,
-                &smart_shuffle_state,
+                policy,
+                &self.smart_shuffle_state,
                 &scope_key,
                 scheduled_at,
-                &tags_by_media_id,
+                tags_by_media_id,
             );
             let media_item = e.current().cloned()?;
             let idx = e.current_index();
@@ -760,10 +758,7 @@ impl ScriptState {
                     .map(MediaEnumerator::playback_order)
             })
             .unwrap_or(PlaybackOrder::None);
-        let policy = self
-            .reference_data
-            .smart_shuffle_policy_for_unit(key)
-            .clone();
+        let policy = self.reference_data.smart_shuffle_policy_for_unit(key);
         let tags_by_media_id = self.reference_data.smart_shuffle_tags_for_unit(key);
         let scope_key = policy.scope_key(self.playout_id, None, Some(key));
         let unit = if let Some(playlist) = self.playlist_enumerators.get(key) {
@@ -781,7 +776,7 @@ impl ScriptState {
             )
         };
         self.smart_shuffle_state.record_unit(
-            &policy,
+            policy,
             self.playout_id,
             &scope_key,
             item.start,

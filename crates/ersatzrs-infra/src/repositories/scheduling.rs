@@ -1207,7 +1207,7 @@ impl SqliteSchedulingContentRepository {
             }
         }
 
-        let documents = self.search_documents(&hydration).await?;
+        let documents = self.search_documents(&hydration, None).await?;
         let mut result = BTreeMap::<EntityId, BTreeSet<String>>::new();
         for document in documents.iter().filter(|document| {
             target_ids.is_empty() || target_ids.contains(&document.media_item_id)
@@ -2245,17 +2245,15 @@ impl SqliteSchedulingContentRepository {
             .await?;
         let expression = SearchExpression::parse(&expanded_query);
         let hydration = SearchHydrationNeeds::for_expression(&expression);
-        let documents = self.search_documents(&hydration).await?;
+        let documents = self
+            .search_documents(&hydration, required_search_kind(&expression))
+            .await?;
         let mut hits = documents
             .into_iter()
             .filter(|document| expression.matches(document))
             .collect::<Vec<_>>();
 
-        hits.sort_by(|left, right| {
-            search_sort_title(left)
-                .cmp(&search_sort_title(right))
-                .then_with(|| left.media_item_id.cmp(&right.media_item_id))
-        });
+        sort_search_hits(&mut hits);
 
         let total_count = hits.len();
         let page_map = (limit > 0 && limit < 10_000).then(|| search_page_map(hits.iter(), limit));
@@ -2333,18 +2331,85 @@ impl SqliteSchedulingContentRepository {
     async fn search_documents(
         &self,
         hydration: &SearchHydrationNeeds,
+        kind: Option<AdminSearchKind>,
     ) -> Result<Vec<SearchDocument>> {
-        let rows = sqlx::query(SEARCH_DOCUMENT_SQL)
-            .fetch_all(&self.0)
-            .await
-            .repository()?;
+        let condition = if kind.is_some() {
+            r#"WHERE "documents"."media_kind" = ?"#
+        } else {
+            ""
+        };
+        let sql = format!(
+            r#"{SEARCH_DOCUMENT_SQL} {condition} ORDER BY COALESCE("sort_title", "title"), "item_id""#
+        );
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
+        if let Some(kind) = kind {
+            query = query.bind(kind.media_kind());
+        }
+        let rows = query.fetch_all(&self.0).await.repository()?;
 
         let mut documents = Vec::with_capacity(rows.len());
+        // IDs are local to each metadata table. A join can project the same
+        // metadata more than once, so retain every document position.
+        let mut owners = BTreeMap::<_, BTreeMap<_, Vec<usize>>>::new();
         for row in rows {
-            documents.push(self.search_document_from_row(&row, hydration).await?);
+            let metadata_id = row.try_get::<EntityId, _>("metadata_id").repository()?;
+            let document = self
+                .search_document_from_row(&row, hydration, metadata_id)
+                .await?;
+            if hydration.contains(SEARCH_NEED_GENRES | SEARCH_NEED_TAGS) {
+                if let Some(fk) = metadata_fk(&document.metadata_kind) {
+                    owners
+                        .entry(fk)
+                        .or_default()
+                        .entry(metadata_id)
+                        .or_default()
+                        .push(documents.len());
+                }
+            }
+            documents.push(document);
         }
-
+        for (fk, positions) in owners {
+            self.load_search_facets(fk, &positions, hydration, &mut documents)
+                .await?;
+        }
         Ok(documents)
+    }
+
+    async fn load_search_facets(
+        &self,
+        fk: &'static str,
+        positions: &BTreeMap<EntityId, Vec<usize>>,
+        hydration: &SearchHydrationNeeds,
+        documents: &mut [SearchDocument],
+    ) -> Result<()> {
+        let ids = positions.keys().copied().collect::<Vec<_>>();
+        for batch in ids.chunks(400) {
+            let placeholders = vec!["?"; batch.len()].join(",");
+            for (table, flag) in [("Genre", SEARCH_NEED_GENRES), ("Tag", SEARCH_NEED_TAGS)] {
+                if !hydration.contains(flag) {
+                    continue;
+                }
+                let filter = search_tag_filter(table);
+                let sql = format!(
+                    r#"SELECT "{fk}" AS "OwnerId", "Name" FROM "{table}"
+                       WHERE "{fk}" IN ({placeholders}){filter}
+                       ORDER BY "{fk}", "Name""#
+                );
+                for row in fetch_admin_search_rows(&self.0, &sql, batch).await? {
+                    let owner: EntityId = row.try_get("OwnerId").repository()?;
+                    for &index in &positions[&owner] {
+                        let document = &mut documents[index];
+                        let values = if flag == SEARCH_NEED_GENRES {
+                            &mut document.genres
+                        } else {
+                            &mut document.tags
+                        };
+                        values.push(row.try_get("Name").repository()?);
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     #[allow(clippy::too_many_lines)]
@@ -2352,9 +2417,9 @@ impl SqliteSchedulingContentRepository {
         &self,
         row: &DbRow,
         hydration: &SearchHydrationNeeds,
+        metadata_id: EntityId,
     ) -> Result<SearchDocument> {
         let metadata_kind = row.try_get::<String, _>("metadata_kind").repository()?;
-        let metadata_id = row.try_get::<EntityId, _>("metadata_id").repository()?;
         let show_id = row.try_get::<Option<EntityId>, _>("show_id").repository()?;
         let release_date = row
             .try_get::<Option<String>, _>("release_date")
@@ -2421,32 +2486,8 @@ impl SqliteSchedulingContentRepository {
             year: row.try_get("year").repository()?,
             release_date,
             added_date,
-            genres: if hydration.contains(SEARCH_NEED_GENRES) {
-                self.metadata_lookup_values_fk(
-                    "Genre",
-                    "MovieMetadataId",
-                    "EpisodeMetadataId",
-                    "ShowMetadataId",
-                    &metadata_kind,
-                    metadata_id,
-                )
-                .await?
-            } else {
-                Vec::new()
-            },
-            tags: if hydration.contains(SEARCH_NEED_TAGS) {
-                self.metadata_lookup_values_fk(
-                    "Tag",
-                    "MovieMetadataId",
-                    "EpisodeMetadataId",
-                    "ShowMetadataId",
-                    &metadata_kind,
-                    metadata_id,
-                )
-                .await?
-            } else {
-                Vec::new()
-            },
+            genres: Vec::new(),
+            tags: Vec::new(),
             collections: if hydration.contains(SEARCH_NEED_COLLECTIONS) {
                 self.collection_values(item_id).await?
             } else {
@@ -2726,11 +2767,7 @@ impl SqliteSchedulingContentRepository {
             "RemoteStream" => "RemoteStreamMetadataId",
             _ => return Ok(Vec::new()),
         };
-        let tag_filter = if table == "Tag" {
-            r#" AND ("ExternalTypeId" IS NULL OR "ExternalTypeId" NOT IN ('319', 'nfo/country'))"#
-        } else {
-            ""
-        };
+        let tag_filter = search_tag_filter(table);
         let sql = format!(
             r#"SELECT "Name" FROM "{table}" WHERE "{fk_column}" = ?{tag_filter} ORDER BY "Name""#
         );
@@ -4124,6 +4161,60 @@ fn program_schedule_item_filler_ids(item: &ProgramScheduleItem) -> impl Iterator
     .flatten()
 }
 
+fn search_tag_filter(table: &str) -> &'static str {
+    if table == "Tag" {
+        r#" AND ("ExternalTypeId" IS NULL OR "ExternalTypeId" NOT IN ('319', 'nfo/country'))"#
+    } else {
+        ""
+    }
+}
+
+// Only positive terms required by every match can restrict the SQL input.
+// Evaluate the actual search matcher to preserve fuzzy and wildcard semantics.
+// Full expression matching still takes place on the hydrated documents.
+fn required_search_kind(expression: &SearchExpression) -> Option<AdminSearchKind> {
+    match expression {
+        SearchExpression::Term(term) if term.field == SearchField::MediaKind => {
+            let mut matching = AdminSearchKind::ALL.into_iter().filter(|kind| {
+                term.matches(&SearchDocument {
+                    media_kind: kind.media_kind().to_owned(),
+                    ..Default::default()
+                })
+            });
+            let kind = matching.next()?;
+            matching.next().is_none().then_some(kind)
+        }
+        SearchExpression::And(terms) => terms.iter().find_map(required_search_kind),
+        _ => None,
+    }
+}
+
+#[test]
+fn search_scope_only_uses_required_single_kind_terms() {
+    let scope = |query| required_search_kind(&SearchExpression::parse(query));
+    assert_eq!(
+        scope("type:movie AND (title:prime OR tag:fresh)"),
+        Some(AdminSearchKind::Movie)
+    );
+    assert_eq!(scope("type:movie OR type:show"), None);
+    assert_eq!(scope("NOT type:movie"), None);
+    assert_eq!(scope("type:m*"), None);
+    assert_eq!(scope("title:movie"), None);
+
+    let media_kinds = SEARCH_DOCUMENT_SQL
+        .lines()
+        .filter_map(|line| line.trim().strip_suffix(r#" AS "media_kind","#))
+        .map(|literal| literal.trim_matches('\''))
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        media_kinds,
+        AdminSearchKind::ALL
+            .into_iter()
+            .map(AdminSearchKind::media_kind)
+            .collect()
+    );
+}
+
 const SEARCH_DOCUMENT_SQL: &str = r#"
 SELECT
     "documents".*,
@@ -4343,8 +4434,7 @@ LEFT JOIN "MediaItem" AS "mi" ON "mi"."Id" = "documents"."item_id"
 LEFT JOIN "RemoteStream" AS "rs"
     ON "rs"."Id" = "documents"."item_id" AND "documents"."metadata_kind" = 'RemoteStream'
 LEFT JOIN "LibraryPath" AS "lp" ON "lp"."Id" = "mi"."LibraryPathId"
-LEFT JOIN "Library" AS "l" ON "l"."Id" = "lp"."LibraryId"
-ORDER BY COALESCE("sort_title", "title"), "item_id""#;
+LEFT JOIN "Library" AS "l" ON "l"."Id" = "lp"."LibraryId""#;
 
 fn collection_key_from_row(row: &DbRow) -> Result<SchedulingCollectionKey> {
     Ok(SchedulingCollectionKey {
@@ -5007,13 +5097,64 @@ fn video_dynamic_range_from_row(row: &DbRow) -> &'static str {
     }
 }
 
-fn search_sort_title(document: &SearchDocument) -> String {
+fn search_sort_title(document: &SearchDocument) -> &str {
     document
         .sort_title
         .as_deref()
         .or(document.title.as_deref())
         .unwrap_or_default()
-        .to_ascii_lowercase()
+}
+
+fn sort_search_hits(hits: &mut [SearchDocument]) {
+    // SQLite already orders by the original title and ID. Check the folded
+    // order without allocating keys for a page that is already sorted.
+    fn folded(document: &SearchDocument) -> impl Iterator<Item = u8> + '_ {
+        search_sort_title(document)
+            .bytes()
+            .map(|byte| byte.to_ascii_lowercase())
+    }
+    if !hits.is_sorted_by(|left, right| {
+        folded(left)
+            .cmp(folded(right))
+            .then_with(|| left.media_item_id.cmp(&right.media_item_id))
+            .is_le()
+    }) {
+        hits.sort_by_cached_key(|document| {
+            (
+                search_sort_title(document).to_ascii_lowercase(),
+                document.media_item_id,
+            )
+        });
+    }
+}
+
+#[test]
+fn search_hits_keep_ascii_title_order_and_stable_id_ties() {
+    let mut hits = [
+        (3, None, "ångström"),
+        (4, Some("Alpha"), "beta"),
+        (5, Some(""), "alpha"),
+        (3, None, "ALPHA"),
+        (4, Some("alpha"), "second"),
+        (7, None, "Ångström"),
+    ]
+    .map(|(media_item_id, sort, title)| SearchDocument {
+        media_item_id,
+        sort_title: sort.map(str::to_owned),
+        title: Some(title.to_owned()),
+        ..Default::default()
+    });
+    let mut expected = hits.clone();
+    expected.sort_by_key(|doc| {
+        (
+            search_sort_title(doc).to_ascii_lowercase(),
+            doc.media_item_id,
+        )
+    });
+    sort_search_hits(&mut hits);
+    assert_eq!(hits, expected);
+    sort_search_hits(&mut hits);
+    assert_eq!(hits, expected);
 }
 
 fn normalize_graphics_path(path: &str) -> String {
@@ -5032,11 +5173,20 @@ impl AdminSearchRepository for SqliteSchedulingContentRepository {
         Ok(documents)
     }
 
-    #[allow(clippy::too_many_lines)]
     async fn enrich_admin_search(
         &self,
         kind: AdminSearchKind,
         ids: &[EntityId],
+    ) -> Result<AdminSearchEnrichment> {
+        self.enrich_admin_page(kind, ids, ids).await
+    }
+
+    #[allow(clippy::too_many_lines)] // Keep the existing per-kind enrichment rules together.
+    async fn enrich_admin_page(
+        &self,
+        kind: AdminSearchKind,
+        ids: &[EntityId],
+        all_ids: &[EntityId],
     ) -> Result<AdminSearchEnrichment> {
         let mut enrichment = AdminSearchEnrichment::default();
         if ids.is_empty() {
@@ -5061,18 +5211,33 @@ impl AdminSearchRepository for SqliteSchedulingContentRepository {
 
         match kind {
             AdminSearchKind::Movie => {
-                let sql = format!(
-                    r#"SELECT mm."MovieId" AS "ItemId", a."Id" AS "ArtworkId"
-                       FROM "MovieMetadata" mm
-                       JOIN "Artwork" a
-                         ON a."MovieMetadataId" = mm."Id" AND a."ArtworkKind" = 0
-                       WHERE mm."MovieId" IN ({placeholders})"#
-                );
+                let poster_query = |parameters: &str| {
+                    format!(
+                        r#"SELECT mm."MovieId" AS "ItemId", a."Id" AS "ArtworkId"
+                           FROM "MovieMetadata" mm
+                           JOIN "Artwork" a
+                             ON a."MovieMetadataId" = mm."Id" AND a."ArtworkKind" = 0
+                           WHERE mm."MovieId" IN ({parameters})"#
+                    )
+                };
+                let sql = poster_query(&placeholders);
+                let mut ambiguous = false;
                 for row in fetch_admin_search_rows(&self.0, &sql, ids).await? {
-                    poster_ids.insert(
-                        row.try_get("ItemId").repository()?,
-                        row.try_get("ArtworkId").repository()?,
-                    );
+                    let id = row.try_get("ItemId").repository()?;
+                    let artwork = row.try_get("ArtworkId").repository()?;
+                    ambiguous |= poster_ids.insert(id, artwork).is_some();
+                }
+                // Legacy movie artwork uses the last matching row. The join
+                // order can change with the number of placeholders, even if
+                // only one metadata title matched the original search.
+                if ambiguous && ids.len() < all_ids.len() {
+                    let sql = poster_query(&vec!["?"; all_ids.len()].join(","));
+                    for row in fetch_admin_search_rows(&self.0, &sql, all_ids).await? {
+                        let id: EntityId = row.try_get("ItemId").repository()?;
+                        if let Some(selected) = poster_ids.get_mut(&id) {
+                            *selected = row.try_get("ArtworkId").repository()?;
+                        }
+                    }
                 }
             }
             AdminSearchKind::Show => {

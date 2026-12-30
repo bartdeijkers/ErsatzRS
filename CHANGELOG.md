@@ -21,12 +21,24 @@ release section when tagging a release.
 
 ### Changed
 
+- Smart Shuffle reuses the loaded tag lists when choosing items in Classic,
+  YAML and Scripted schedules. After a collection changes, the scheduler uses
+  an index to match saved items with their track and chapter preferences.
+- Removing media from collections and looking up files and fonts for subtitle
+  extraction use two indexes built on upgrade. Both use additional disk space.
+- The media browser narrows searches by media type where possible, loads
+  genres and tags in batches and fetches card details for the requested page.
+  State filters still apply before pagination.
+- Playback looks up subtitle tracks through the existing media indexes, reducing
+  work on large libraries.
 - CI and release bundle checks now use managed ErsatzRS-FFmpeg 2.1.1
   (FFmpeg 9.1). This is also the fallback package when the latest release
   cannot be resolved. Local tests prefer the installed 9.1 pair and still
   support explicit overrides.
-- The log viewer converts only selected entries to local time. HLS and
-  MPEG-TS share a bounded buffer for the last 16 KiB of FFmpeg diagnostics.
+- The log viewer filters messages before parsing timestamps, converts only
+  selected entries to local time and skips saving an unchanged page size.
+  HLS and MPEG-TS share a bounded buffer for the last 16 KiB of FFmpeg
+  diagnostics.
 - Windows TV scans look up case variants of episode paths through an index.
   The three new SQLite indexes for TV scans and add-on lists are built on
   upgrade and use additional disk space.

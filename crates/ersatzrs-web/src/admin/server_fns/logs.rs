@@ -48,12 +48,11 @@ pub async fn load_recent_log_entries(
 ) -> Result<AdminLogSnapshot, ServerFnError> {
     use crate::host::state::AppState;
     let state = expect_context::<AppState>();
-    crate::admin::server_fns::settings::save_config_value(
-        state.application.ports().admin_settings(),
-        LOGS_PAGE_SIZE_KEY,
-        &page_size.to_string(),
-    )
-    .await?;
+    let settings = state.application.ports().admin_settings();
+    let display =
+        ersatzrs_app::commands::remember_page_size(LOGS_PAGE_SIZE_KEY, page_size, settings)
+            .await
+            .map_err(ServerFnError::new)?;
 
     let snapshot = tokio::task::spawn_blocking(move || {
         let active = ersatzrs_infra::logging::default_log_file_path();
@@ -90,9 +89,21 @@ pub async fn load_recent_log_entries(
         });
     };
 
-    let settings = state.application.ports().admin_settings();
-    let language = crate::admin::server_fns::settings::load_ui_language_for_api(settings).await?;
-    let notation = crate::admin::datetime::load_date_time_preferences(settings).await?;
+    let (language, notation) = if let Some(display) = display {
+        use crate::admin::datetime::{ClockFormat, DateOrder, DateTimePreferences};
+        (
+            crate::admin::i18n::UiLanguage::from_config(&display.language),
+            DateTimePreferences {
+                date: DateOrder::from_config(&display.date_format),
+                clock: ClockFormat::from_config(&display.time_format),
+            },
+        )
+    } else {
+        (
+            crate::admin::server_fns::settings::load_ui_language_for_api(settings).await?,
+            crate::admin::datetime::load_date_time_preferences(settings).await?,
+        )
+    };
     // Page size zero selects every entry. Keep even that conversion off
     // the async executor, and resolve local time only for the selected rows.
     let entries = tokio::task::spawn_blocking(move || {
@@ -146,13 +157,27 @@ struct ParsedEntry {
     message: String,
 }
 
-fn parse_serilog_line(line: &str) -> Option<ParsedEntry> {
+// The filter is already trimmed and lowercased. Bound the work per window
+// for repeated prefixes, and preserve Unicode's full lowercase mappings.
+fn matches_filter(level: &str, message: &str, filter: &str) -> bool {
+    if filter.is_empty() {
+        return true;
+    }
+    let contains = |text: &str| {
+        if filter.len() <= 16 && filter.is_ascii() && text.is_ascii() {
+            text.as_bytes()
+                .windows(filter.len())
+                .any(|part| part.eq_ignore_ascii_case(filter.as_bytes()))
+        } else {
+            text.to_lowercase().contains(filter)
+        }
+    };
+    contains(level) || contains(message)
+}
+
+fn parse_serilog_line(line: &str, filter: &str) -> Option<ParsedEntry> {
     let open = line.find('[')?;
     let close = line[open..].find(']')? + open;
-    let timestamp =
-        ersatzrs_time::DateTime::parse_from_str(line[..open].trim(), "%Y-%m-%d %H:%M:%S%.f %z")
-            .or_else(|_| ersatzrs_time::DateTime::parse_from_rfc3339(line[..open].trim()))
-            .ok()?;
     let level = match &line[open + 1..close] {
         "DBG" => "Debug",
         "INF" => "Information",
@@ -161,15 +186,22 @@ fn parse_serilog_line(line: &str) -> Option<ParsedEntry> {
         "FTL" => "Fatal",
         _ => return None,
     };
-
+    let message = line[close + 1..].trim();
+    if !matches_filter(level, message, filter) {
+        return None;
+    }
+    let timestamp = line[..open].trim();
+    let timestamp = ersatzrs_time::DateTime::parse_from_str(timestamp, "%Y-%m-%d %H:%M:%S%.f %z")
+        .or_else(|_| ersatzrs_time::DateTime::parse_from_rfc3339(timestamp))
+        .ok()?;
     Some(ParsedEntry {
         timestamp,
         level,
-        message: line[close + 1..].trim().to_owned(),
+        message: message.to_owned(),
     })
 }
 
-fn parse_tracing_line(line: &str) -> Option<ParsedEntry> {
+fn parse_tracing_line(line: &str, filter: &str) -> Option<ParsedEntry> {
     let timestamp_end = line.find(char::is_whitespace)?;
     let timestamp = line[..timestamp_end].trim();
     let rest = line[timestamp_end..].trim_start();
@@ -181,12 +213,15 @@ fn parse_tracing_line(line: &str) -> Option<ParsedEntry> {
         "ERROR" => "Error",
         _ => return None,
     };
+    let message = rest[level_end..].trim();
+    if !matches_filter(level, message, filter) {
+        return None;
+    }
     let timestamp = ersatzrs_time::DateTime::parse_from_rfc3339(timestamp).ok()?;
-
     Some(ParsedEntry {
         timestamp,
         level,
-        message: rest[level_end..].trim().to_owned(),
+        message: message.to_owned(),
     })
 }
 
@@ -198,6 +233,7 @@ fn read_log_page(
     sort_field: AdminLogSortField,
     sort_descending: Option<bool>,
 ) -> std::io::Result<(usize, Vec<ParsedEntry>)> {
+    let filter = filter.trim().to_lowercase();
     let mut line = String::new();
     let entries = std::iter::from_fn(|| loop {
         line.clear();
@@ -207,31 +243,25 @@ fn read_log_page(
             Ok(_) => {
                 // Match str::lines exactly, including its treatment of CRLF.
                 let text = line.lines().next().unwrap_or_default();
-                if let Some(entry) = parse_serilog_line(text).or_else(|| parse_tracing_line(text)) {
+                // A tracing message may itself contain a Serilog level marker.
+                if let Some(entry) =
+                    parse_serilog_line(text, &filter).or_else(|| parse_tracing_line(text, &filter))
+                {
                     return Some(Ok(entry));
                 }
             }
         }
     });
-    select_log_page(
-        entries,
-        filter,
-        page,
-        page_size,
-        sort_field,
-        sort_descending,
-    )
+    select_log_page(entries, page, page_size, sort_field, sort_descending)
 }
 
 fn select_log_page(
     entries: impl IntoIterator<Item = std::io::Result<ParsedEntry>>,
-    filter: &str,
     page: u32,
     page_size: u32,
     sort_field: AdminLogSortField,
     sort_descending: Option<bool>,
 ) -> std::io::Result<(usize, Vec<ParsedEntry>)> {
-    let filter = filter.trim().to_lowercase();
     let start = usize::try_from(u64::from(page) * u64::from(page_size)).unwrap_or(usize::MAX);
     let limit = if page_size == 0 {
         usize::MAX
@@ -256,12 +286,6 @@ fn select_log_page(
     let mut best = Vec::new();
     for entry in entries {
         let entry = entry?;
-        if !filter.is_empty()
-            && !entry.level.to_lowercase().contains(&filter)
-            && !entry.message.to_lowercase().contains(&filter)
-        {
-            continue;
-        }
         best.push((count, entry));
         count += 1;
         // Discard the worse half in batches. Never reserve from an unchecked page number.
@@ -309,9 +333,12 @@ mod tests {
         sort_field: AdminLogSortField,
         descending: Option<bool>,
     ) -> (usize, Vec<ParsedEntry>) {
+        let filter = filter.trim().to_lowercase();
         select_log_page(
-            entries.into_iter().map(Ok),
-            filter,
+            entries
+                .into_iter()
+                .filter(|entry| matches_filter(entry.level, &entry.message, &filter))
+                .map(Ok),
             page,
             page_size,
             sort_field,
