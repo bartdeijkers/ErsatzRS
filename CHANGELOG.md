@@ -15,6 +15,9 @@ release section when tagging a release.
 
 ### Changed
 
+- Windows TV scans look up case variants of episode paths through an index.
+  The three new SQLite indexes for TV scans and add-on lists are built on
+  upgrade and use additional disk space.
 - Next scheduling and season pages load related graphics, watermarks and
   credits in batches to reduce database calls.
 - Watch builds the guide for the selected channel without grouping jukebox

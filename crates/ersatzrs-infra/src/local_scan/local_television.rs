@@ -2055,6 +2055,13 @@ async fn probe_local_episode(
     })
 }
 
+const EPISODE_CASE_ALIASES: &str = r#"SELECT mf."Id" AS "MediaFileId", mf."MediaVersionId", mv."EpisodeId" AS "MediaItemId", mf."Path"
+       FROM "MediaFile" mf
+       JOIN "MediaVersion" mv ON mv."Id" = mf."MediaVersionId"
+       JOIN "MediaItem" mi ON mi."Id" = mv."EpisodeId"
+       WHERE mi."LibraryPathId" = ? AND mf."Path" = ? COLLATE NOCASE
+       ORDER BY mf."Id""#;
+
 async fn find_existing_local_episode(
     tx: &mut Transaction<'_, Db>,
     library_path_id: i64,
@@ -2077,18 +2084,11 @@ async fn find_existing_local_episode(
     if exact.is_some() || !case_insensitive {
         return Ok(exact);
     }
-    let aliases = sqlx::query(
-        r#"SELECT mf."Id" AS "MediaFileId", mf."MediaVersionId", mv."EpisodeId" AS "MediaItemId", mf."Path"
-           FROM "MediaFile" mf
-           JOIN "MediaVersion" mv ON mv."Id" = mf."MediaVersionId"
-           JOIN "MediaItem" mi ON mi."Id" = mv."EpisodeId"
-           WHERE mi."LibraryPathId" = ? AND mf."Path" = ? COLLATE NOCASE
-           ORDER BY mf."Id""#,
-    )
-    .bind(library_path_id)
-    .bind(path)
-    .fetch_all(&mut **tx)
-    .await?;
+    let aliases = sqlx::query(EPISODE_CASE_ALIASES)
+        .bind(library_path_id)
+        .bind(path)
+        .fetch_all(&mut **tx)
+        .await?;
     Ok(aliases.into_iter().find(|row| {
         row.get::<Option<String>, _>("Path")
             .is_some_and(|stored| library_folder::same_local_path(&stored, path))
@@ -2640,6 +2640,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn migration_case_alias_episode_lookup_seeks_by_path() {
+        let pool = reconciliation_test_db().await;
+        let mut query = sqlx::QueryBuilder::<Db>::new("EXPLAIN QUERY PLAN ");
+        query.push(EPISODE_CASE_ALIASES);
+        let plan: Vec<(i64, i64, i64, String)> = query
+            .build_query_as()
+            .bind(1_i64)
+            .bind("/library/show/season/episode.mkv")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert!(
+            plan.iter().any(|(_, _, _, detail)| {
+                detail.contains("SEARCH mf")
+                    && detail.contains("IX_MediaFile_PathNoCase")
+                    && detail.contains("Path=?")
+            }),
+            "{plan:?}"
+        );
+    }
+
+    #[tokio::test]
     async fn case_alias_episode_lookup_preserves_identity_and_library_scope() {
         let pool = reconciliation_test_db().await;
         seed_merged_kids_in_the_hall(&pool).await;
@@ -2691,6 +2713,22 @@ mod tests {
                 .unwrap()
                 .unwrap();
         assert_eq!(exact.get::<i64, _>("MediaItemId"), 1000);
+
+        // Case variants can coexist. An exact hash outranks a lower-id alias.
+        sqlx::query(
+            r#"UPDATE "MediaFile" SET "Path" = ?, "PathHash" = ? WHERE "MediaVersionId" = 11001"#,
+        )
+        .bind(upper_text.as_ref())
+        .bind(path_hash(&upper_text))
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        let exact =
+            find_existing_local_episode(&mut tx, 1, &upper_text, &path_hash(&upper_text), true)
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(exact.get::<i64, _>("MediaItemId"), 1001);
     }
 
     #[allow(clippy::too_many_lines)] // The regression needs two series and their children in a single merged tree.
