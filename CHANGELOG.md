@@ -21,6 +21,8 @@ release section when tagging a release.
 
 ### Changed
 
+- Building the TV guide reuses programme metadata while combining split
+  items and calculating XMLTV time slots.
 - The schedule, block and playlist editors read the current row and list
   length without copying all entries for each button.
 - Smart Shuffle reuses loaded tags and stops at the first unblocked choice

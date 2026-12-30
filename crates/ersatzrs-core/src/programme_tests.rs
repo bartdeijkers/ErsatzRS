@@ -115,12 +115,26 @@ fn block_counts_proven_fragments_once_but_keeps_repeated_films() {
         row.guide.guide_group = 1;
     }
     rows.last_mut().unwrap().media_item_id = Some(1);
+    rows[1].guide.custom_title = Some("First airing".into());
+    rows[1].guide.content.description = Some("Opening fragment".into());
+    rows[3].guide.content.description = Some("Resume fragment".into());
     for behavior in [
         XmltvBlockBehavior::SplitTimeEvenly,
         XmltvBlockBehavior::UseActualTimes,
     ] {
         let programmes = project_occurrences(&rows, behavior);
         assert_eq!(programmes.len(), 2, "{behavior:?}");
+        assert_eq!(programmes[0].first_item_id, 2);
+        assert_eq!(
+            programmes[0].programme.custom_title,
+            rows[1].guide.custom_title
+        );
+        assert_eq!(programmes[0].programme.content, rows[1].guide.content);
+        assert_eq!(programmes[1].first_item_id, 7);
+        assert_eq!(
+            programmes[1].programme.content,
+            rows.last().unwrap().guide.content
+        );
         assert_eq!(programmes[0].segments.len(), 2);
         assert_eq!(programmes[1].segments.len(), 1);
         assert_eq!(programmes[1].segments[0].in_point, Duration::zero());
@@ -132,6 +146,32 @@ fn block_counts_proven_fragments_once_but_keeps_repeated_films() {
             assert_eq!(programmes[1].programme.start, at(125));
         }
     }
+}
+
+#[test]
+fn narrow_guide_windows_count_coalesced_programmes_before_splitting() {
+    let mut rows = split_film();
+    for row in &mut rows {
+        row.schedule_kind = PlayoutScheduleKind::None;
+        row.guide.guide_start = Some(at(0));
+        row.guide.guide_finish = Some(at(0) + Duration::milliseconds(1));
+        row.guide.guide_group = 1;
+    }
+    assert!(project_occurrences(&rows, XmltvBlockBehavior::SplitTimeEvenly).is_empty());
+    assert_eq!(
+        project_occurrences(&rows, XmltvBlockBehavior::UseActualTimes).len(),
+        2
+    );
+
+    // Both fragments of the first film fit as a single one-millisecond slot.
+    rows.pop();
+    let programmes = project_occurrences(&rows, XmltvBlockBehavior::SplitTimeEvenly);
+    assert_eq!(programmes.len(), 1);
+    assert_eq!(programmes[0].segments.len(), 2);
+    assert_eq!(
+        programmes[0].programme.stop,
+        at(0) + Duration::milliseconds(1)
+    );
 }
 
 #[test]

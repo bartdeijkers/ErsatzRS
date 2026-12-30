@@ -172,38 +172,45 @@ pub fn project_programmes(
     items: &[XmltvGuideItem],
     behavior: XmltvBlockBehavior,
 ) -> Vec<XmltvProgramme> {
+    project_guide_items(items.iter().map(|item| (item, item.finish)), behavior)
+}
+
+/// Coalesced blocks use the first fragment's metadata and the last one's finish.
+pub(crate) fn project_guide_items<'a>(
+    items: impl Iterator<Item = (&'a XmltvGuideItem, DateTime<Utc>)>,
+    behavior: XmltvBlockBehavior,
+) -> Vec<XmltvProgramme> {
+    let items = items.filter(|(item, _)| item.filler_kind == FillerKind::None);
     match behavior {
         XmltvBlockBehavior::UseActualTimes => items
-            .iter()
-            .filter(|item| item.filler_kind == FillerKind::None)
-            .map(|item| XmltvProgramme {
-                channel_number: item.channel_number.clone(),
-                start: item.start,
-                stop: item.finish,
-                custom_title: item.custom_title.clone(),
-                title: item.title.clone(),
-                content: item.content.clone(),
-            })
+            .map(|(item, finish)| programme(item, item.start, finish))
             .collect(),
         XmltvBlockBehavior::SplitTimeEvenly => split_time_evenly(items),
     }
 }
 
-fn split_time_evenly(items: &[XmltvGuideItem]) -> Vec<XmltvProgramme> {
-    type GuideGroupKey = (String, DateTime<Utc>, DateTime<Utc>, i32);
+fn programme(item: &XmltvGuideItem, start: DateTime<Utc>, stop: DateTime<Utc>) -> XmltvProgramme {
+    XmltvProgramme {
+        channel_number: item.channel_number.clone(),
+        start,
+        stop,
+        custom_title: item.custom_title.clone(),
+        title: item.title.clone(),
+        content: item.content.clone(),
+    }
+}
 
-    let mut groups: BTreeMap<GuideGroupKey, Vec<&XmltvGuideItem>> = BTreeMap::new();
-
-    for item in items {
-        if item.filler_kind != FillerKind::None {
-            continue;
-        }
-
+fn split_time_evenly<'a>(
+    items: impl Iterator<Item = (&'a XmltvGuideItem, DateTime<Utc>)>,
+) -> Vec<XmltvProgramme> {
+    type GuideGroupKey<'a> = (&'a str, DateTime<Utc>, DateTime<Utc>, i32);
+    let mut groups: BTreeMap<GuideGroupKey<'_>, Vec<&XmltvGuideItem>> = BTreeMap::new();
+    for (item, finish) in items {
         let guide_start = item.guide_start.unwrap_or(item.start);
-        let guide_finish = item.guide_finish.unwrap_or(item.finish);
+        let guide_finish = item.guide_finish.unwrap_or(finish);
         groups
             .entry((
-                item.channel_number.clone(),
+                item.channel_number.as_str(),
                 guide_start,
                 guide_finish,
                 item.guide_group,
@@ -213,21 +220,14 @@ fn split_time_evenly(items: &[XmltvGuideItem]) -> Vec<XmltvProgramme> {
     }
 
     let mut result = Vec::new();
-    for ((channel_number, group_start, group_finish, _), group_items) in groups {
+    for ((_, group_start, group_finish, _), group_items) in groups {
         let count = i32::try_from(group_items.len()).unwrap_or(i32::MAX).max(1);
         let per_item = divide_duration(group_finish - group_start, count);
         let mut current_start = group_start;
 
         for item in group_items {
             let current_stop = current_start + per_item;
-            result.push(XmltvProgramme {
-                channel_number: channel_number.clone(),
-                start: current_start,
-                stop: current_stop,
-                custom_title: item.custom_title.clone(),
-                title: item.title.clone(),
-                content: item.content.clone(),
-            });
+            result.push(programme(item, current_start, current_stop));
             current_start = current_stop;
         }
     }
