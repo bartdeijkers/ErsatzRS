@@ -300,7 +300,7 @@ pub async fn list_jellyfin_paths(source_id: i64) -> Result<Vec<PathReplacementRo
     .await
 }
 
-#[server(prefix = "/admin-api")]
+#[server(prefix = "/admin-api", input = leptos::server_fn::codec::Json)]
 pub async fn save_jellyfin_paths(
     source_id: i64,
     paths: Vec<PathReplacementRow>,
@@ -418,7 +418,7 @@ pub async fn list_emby_paths(source_id: i64) -> Result<Vec<PathReplacementRow>, 
     .await
 }
 
-#[server(prefix = "/admin-api")]
+#[server(prefix = "/admin-api", input = leptos::server_fn::codec::Json)]
 pub async fn save_emby_paths(
     source_id: i64,
     paths: Vec<PathReplacementRow>,
@@ -561,7 +561,7 @@ pub async fn list_plex_paths(source_id: i64) -> Result<Vec<PathReplacementRow>, 
     .await
 }
 
-#[server(prefix = "/admin-api")]
+#[server(prefix = "/admin-api", input = leptos::server_fn::codec::Json)]
 pub async fn save_plex_paths(
     source_id: i64,
     paths: Vec<PathReplacementRow>,
@@ -673,5 +673,31 @@ pub fn media_kind_label(kind: i32) -> &'static str {
         6 => "Images",
         7 => "Remote Streams",
         _ => "Unknown",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use leptos::server_fn::{codec::Json, Http, ServerFn};
+    use serde::{de::DeserializeOwned, Serialize};
+    use serde_json::json;
+
+    use super::{SaveEmbyPaths, SaveJellyfinPaths, SavePlexPaths};
+
+    #[test]
+    fn path_replacements_require_an_explicit_list_even_when_clearing() {
+        // Form encoding drops empty sequences. Check the actual server function
+        // protocols and argument types, not just the individual row DTO.
+        fn check<T: ServerFn<Protocol = Http<Json, Json>> + Serialize + DeserializeOwned>() {
+            let clear = json!({"source_id": 17, "paths": []});
+            let args = serde_json::from_value::<T>(clear.clone()).unwrap();
+            assert_eq!(serde_json::to_value(args).unwrap(), clear);
+            assert!(serde_json::from_value::<T>(json!({"source_id": 17})).is_err());
+            assert!(serde_json::from_value::<T>(json!({"source_id": 17, "paths": null})).is_err());
+        }
+
+        check::<SaveEmbyPaths>();
+        check::<SaveJellyfinPaths>();
+        check::<SavePlexPaths>();
     }
 }
