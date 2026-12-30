@@ -1626,24 +1626,16 @@ impl PlaylistEnumerator {
     // ErsatzTV shares one enumerator for repeated collection references. Keep
     // our owned copies synchronized so candidate snapshots stay independent.
     fn synchronize_current_source(&mut self) {
-        let Some(current) = self.children.get(self.child_index) else {
+        let Some((before, rest)) = self.children.split_at_mut_checked(self.child_index) else {
             return;
         };
-        let duplicates = self
-            .children
-            .iter()
-            .enumerate()
-            .filter_map(|(index, child)| {
-                (index != self.child_index && child.collection_key == current.collection_key)
-                    .then_some(index)
-            })
-            .collect::<Vec<_>>();
-        if duplicates.is_empty() {
+        let Some((current, after)) = rest.split_first_mut() else {
             return;
-        }
-        let enumerator = current.enumerator.clone();
-        for index in duplicates {
-            self.children[index].enumerator.clone_from(&enumerator);
+        };
+        for child in before.iter_mut().chain(after) {
+            if child.collection_key == current.collection_key {
+                child.enumerator.clone_from(&current.enumerator);
+            }
         }
     }
 

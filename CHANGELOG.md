@@ -33,7 +33,8 @@ release section when tagging a release.
 - Smart Shuffle reuses loaded tags and stops at the first unblocked choice
   in an ungrouped list. If every choice is blocked, it still considers the
   full list. After a collection changes, the scheduler uses an index to
-  match saved items with their track and chapter preferences.
+  match saved items with their track and chapter preferences. Playlists that
+  repeat a collection share playback progress with fewer copies.
 - Removing media from collections and looking up files and fonts for subtitle
   extraction use two indexes built on upgrade. Both use additional disk space.
 - The media browser narrows searches by media type where possible, loads
