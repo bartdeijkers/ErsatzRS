@@ -1025,6 +1025,7 @@ jobs:
     env:
       CI_REUSE_ARTIFACTS: ${{ inputs.reuse_artifacts || needs.preflight.outputs.release_artifacts }}
       NEXTEST_TEST_THREADS: "4"
+      ERSATZRS_FFMPEG_RELEASE_TAG: 2.1.1
       # Set only by a `pr` lane run: the touched crates and their dependents.
       NEXTEST_FILTER: ${{ needs.preflight.outputs.nextest_filter }}
     steps:
@@ -1049,9 +1050,26 @@ jobs:
           python3 scripts/ci-build-artifacts.py restore --kind rust --archive ci-input/rust.tar.gz \
             --directory "$RUNNER_TEMP/ci-build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB" \
             --sha "$GITHUB_SHA" --env-file "$GITHUB_ENV" --require-capability rust-tests
+      - name: Stage managed FFmpeg on the test search path
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The extractor invokes ffprobe via PATH. Keep explicit tool overrides
+          # out of runtime-manager tests so they still exercise acquisition.
+          runtime_tmp="$(mktemp -d "$RUNNER_TEMP/general-ffmpeg.XXXXXXXX")"
+          source scripts/test-ffmpeg.sh
+          clear_ci_ffmpeg_overrides
+          "$CI_PROVISION_RUNTIME" "$runtime_tmp/ffmpeg" "$runtime_tmp/tools.env"
       - name: General Rust regressions
         id: general_tests
         run: |
+          source scripts/test-ffmpeg.sh
+          clear_ci_ffmpeg_overrides
+          # Hosted checkouts omit the large local video fixture. Exercise the
+          # actual ffprobe extractor with a small clip from the managed pair.
+          export ERSATZRS_TEST_FFPROBE_FIXTURE="$RUNNER_TEMP/ffprobe-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.mkv"
+          ffmpeg -nostdin -v error -f lavfi -i color=blue:s=64x64:r=2:d=1 \
+            -c:v libx264 -threads 1 -y "$ERSATZRS_TEST_FFPROBE_FIXTURE"
           rm -f target/nextest/ci/junit.xml "$CARGO_TARGET_DIR/nextest/ci/junit.xml"
           # A `pr` lane run narrows the selection to the touched crates and
           # every crate that depends on them; other lanes run it whole.
@@ -1106,7 +1124,7 @@ jobs:
       CARGO_BUILD_JOBS: ${{ (inputs.runner == 'github-hosted' || needs.preflight.outputs.pool == 'github-hosted') && '8' || '2' }}
       # Candidate fixtures stay serial. Only isolated components opt into two slots.
       NEXTEST_TEST_THREADS: "1"
-      ERSATZRS_FFMPEG_RELEASE_TAG: v2.0.10
+      ERSATZRS_FFMPEG_RELEASE_TAG: 2.1.1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Fetch local rust artifact
@@ -1188,6 +1206,8 @@ jobs:
           sha256sum "$TMPDIR/next/ersatztv-channel" > ci-artifacts/next-engine/next-sha256.txt
           echo "ETV_NEXT_FOLDER=$TMPDIR/next" >> "$GITHUB_ENV"
           echo "ERSATZRS_NEXT_TEST_BIN=$TMPDIR/next/ersatztv-channel" >> "$GITHUB_ENV"
+          source scripts/test-ffmpeg.sh
+          clear_ci_ffmpeg_overrides
           "$CI_PROVISION_RUNTIME" "$TMPDIR/ffmpeg" "$GITHUB_ENV" | tee ci-artifacts/next-engine/ffmpeg-runtime.log
           python3 scripts/e2e/stage-rtsp-test-server.py --output "$TMPDIR/rtsp-server" | tee ci-artifacts/next-engine/rtsp-test-server.log
           echo "ERSATZRS_NEXT_TEST_RTSP_SERVER=$TMPDIR/rtsp-server/mediamtx" >> "$GITHUB_ENV"
@@ -1328,7 +1348,7 @@ jobs:
       CARGO_BUILD_JOBS: "1"
       TELETEXT_LEVEL: ${{ matrix.level }}
       NEXTEST_TEST_THREADS: "4"
-      ERSATZRS_FFMPEG_RELEASE_TAG: v2.0.10
+      ERSATZRS_FFMPEG_RELEASE_TAG: 2.1.1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Fetch local rust artifact
@@ -1368,6 +1388,8 @@ jobs:
           sha256sum "$TMPDIR/next/ersatztv-channel" > ci-artifacts/teletext-${{ matrix.level }}/next-sha256.txt
           echo "ETV_NEXT_FOLDER=$TMPDIR/next" >> "$GITHUB_ENV"
           echo "ERSATZRS_NEXT_TEST_BIN=$TMPDIR/next/ersatztv-channel" >> "$GITHUB_ENV"
+          source scripts/test-ffmpeg.sh
+          clear_ci_ffmpeg_overrides
           "$CI_PROVISION_RUNTIME" "$TMPDIR/ffmpeg" "$GITHUB_ENV" | tee ci-artifacts/teletext-${{ matrix.level }}/ffmpeg-runtime.log
           python3 scripts/e2e/stage-rtsp-test-server.py --output "$TMPDIR/rtsp-server" | tee ci-artifacts/teletext-${{ matrix.level }}/rtsp-test-server.log
           echo "ERSATZRS_NEXT_TEST_RTSP_SERVER=$TMPDIR/rtsp-server/mediamtx" >> "$GITHUB_ENV"
@@ -1476,12 +1498,12 @@ jobs:
       # Keep each project's result JSON and host log separate; both jobs upload
       # from test-results/.
       ERSATZRS_E2E_RESULT_DIR: test-results/${{ matrix.suite }}-${{ matrix.project }}
-      ERSATZRS_FFMPEG_RELEASE_TAG: v2.0.10
-      # Independently qualified Linux x64 2.0.10 payloads; never infer the
+      ERSATZRS_FFMPEG_RELEASE_TAG: 2.1.1
+      # Independently qualified Linux x64 2.1.1 payloads. Never infer the
       # expected capability or identity from the Health result under test.
       ERSATZRS_TELETEXT_E2E_ORIGINAL_PTS: "true"
-      ERSATZRS_TELETEXT_E2E_FFMPEG_SHA256: bb2f58a41e252d115f878e84340317a17caa440e801a4c54126b60b9dcff8cb4
-      ERSATZRS_TELETEXT_E2E_FFPROBE_SHA256: 926fa9331508b8b8b20695fa749ea3fb70a0d17cf0877778420faf711719e403
+      ERSATZRS_TELETEXT_E2E_FFMPEG_SHA256: f0830aaed076d4d4965eb678a0194d22d188e502ce1dd85581978f878e76601b
+      ERSATZRS_TELETEXT_E2E_FFPROBE_SHA256: e454c998a128c1f5b3dedee9a3c9d5179c39138448a87f1c736186e8914276d9
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Fetch local web artifact
@@ -1532,9 +1554,10 @@ jobs:
           runtime_tmp="$RUNNER_TEMP/browser-runtime-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-${{ matrix.suite }}-${{ matrix.project }}"
           mkdir -p "$runtime_tmp"
           python3 scripts/release/stage-next.py --rid linux-x64 --output "$runtime_tmp/next"
+          source scripts/test-ffmpeg.sh
+          clear_ci_ffmpeg_overrides
           "$CI_PROVISION_RUNTIME" "$runtime_tmp/ffmpeg" "$GITHUB_ENV"
           echo "ETV_NEXT_FOLDER=$runtime_tmp/next" >> "$GITHUB_ENV"
-          echo "ERSATZRS_FFMPEG_DIR=$runtime_tmp/ffmpeg" >> "$GITHUB_ENV"
       - name: Playwright E2E suite or bounded fixture recovery
         id: browser_tests
         env:
@@ -1555,8 +1578,9 @@ jobs:
         run: |
           export ErsatzRS_FFMPEG__PATH="$FFMPEG_PATH"
           export ErsatzRS_FFPROBE__PATH="$FFPROBE_PATH"
-          ffmpeg_bin_dir="$(dirname "$FFMPEG_PATH")"
-          export PATH="$ffmpeg_bin_dir:$PATH"
+          # Verify both binaries even when the selected suite omits decoder health.
+          printf '%s  %s\n' "$ERSATZRS_TELETEXT_E2E_FFMPEG_SHA256" "$FFMPEG_PATH" \
+            "$ERSATZRS_TELETEXT_E2E_FFPROBE_SHA256" "$FFPROBE_PATH" | sha256sum --check
           playwright_args=(--project="$BROWSER_PROJECT")
           if [[ "$BROWSER_SUITE" == 'smoke' ]]; then
             # Standard admin smoke set (SMOKE_SPECS in scripts/ci-domains.py):
@@ -1731,6 +1755,7 @@ jobs:
           python3 scripts/e2e/host-lock_test.py
           python3 scripts/ci-capacity-proofs_test.py
           python3 scripts/ci-build-artifacts_test.py
+          scripts/test-ffmpeg-selection.sh
           python3 scripts/e2e/playwright-e2e_test.py
           python3 scripts/release/test-docker-recovery.py
       - name: Check CI trigger contract
