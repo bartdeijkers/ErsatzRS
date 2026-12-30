@@ -76,6 +76,8 @@ pub async fn save_ffmpeg_settings_form(State(state): State<AppState>, body: Byte
 pub async fn save_logging_settings_form(State(state): State<AppState>, body: Bytes) -> Response {
     let fields = parse_form(&body);
     let form = LoggingSettingsForm {
+        events_per_file: optional_log_limit(&fields, "events_per_file"),
+        retained_files: optional_log_limit(&fields, "retained_files"),
         default_minimum_log_level: field(&fields, "default_minimum_log_level"),
         scanning_minimum_log_level: field(&fields, "scanning_minimum_log_level"),
         scheduling_minimum_log_level: field(&fields, "scheduling_minimum_log_level"),
@@ -322,6 +324,16 @@ fn parse_i32(fields: &[(String, String)], name: &str) -> i32 {
     field(fields, name).parse().unwrap_or_default()
 }
 
+// Only an absent control preserves the previous limit. Invalid input goes
+// through the same application validation as an explicit zero.
+fn optional_log_limit(fields: &[(String, String)], name: &str) -> Option<u32> {
+    fields
+        .iter()
+        .rev()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.parse().unwrap_or_default())
+}
+
 fn parse_i64(fields: &[(String, String)], name: &str) -> i64 {
     field(fields, name).parse().unwrap_or_default()
 }
@@ -338,6 +350,30 @@ fn parse_optional_i64(fields: &[(String, String)], name: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logging_settings_distinguish_omitted_limits_from_invalid_input() {
+        assert_eq!(optional_log_limit(&[], "retained_files"), None);
+        let valid = parse_form(b"retained_files=1&events_per_file=4294967295");
+        assert_eq!(optional_log_limit(&valid, "retained_files"), Some(1));
+        assert_eq!(
+            optional_log_limit(&valid, "events_per_file"),
+            Some(u32::MAX)
+        );
+        for invalid in ["", "-1", "0", "1.5", "4294967296", "none"] {
+            let fields = parse_form(format!("retained_files={invalid}").as_bytes());
+            assert_eq!(optional_log_limit(&fields, "retained_files"), Some(0));
+        }
+        for field in ["events_per_file", "retained_files"] {
+            let error: leptos::server_fn::ServerFnError = leptos::server_fn::ServerFnError::new(
+                format!("invalid {field}: Log rotation limits must be positive integers"),
+            );
+            assert_eq!(
+                settings_error_text(UiLanguage::Dutch, &error.to_string()),
+                text(UiLanguage::Dutch, TextKey::InvalidLogRotationLimits)
+            );
+        }
+    }
 
     #[test]
     fn checkboxes_default_to_false_when_missing() {

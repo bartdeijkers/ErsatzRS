@@ -1456,7 +1456,7 @@ async fn erase_items_and_history_admin(pool: &crate::db::DbPool, id: EntityId) -
     Ok(())
 }
 
-const ITEM_TITLE_QUERY_BATCH_SIZE: usize = 500;
+const ITEM_QUERY_BATCH_SIZE: usize = 500;
 
 pub(super) async fn load_item_titles_admin(
     pool: &crate::db::DbPool,
@@ -1469,7 +1469,7 @@ pub(super) async fn load_item_titles_admin(
     unique_ids.dedup();
 
     let mut titles = HashMap::new();
-    for batch in unique_ids.chunks(ITEM_TITLE_QUERY_BATCH_SIZE) {
+    for batch in unique_ids.chunks(ITEM_QUERY_BATCH_SIZE) {
         titles.extend(load_item_title_batch_admin(pool, batch).await?);
     }
     Ok(titles)
@@ -2072,32 +2072,6 @@ fn map_playout_item(row: &DbRow) -> Result<PlayoutItem> {
     })
 }
 
-async fn load_playout_item_graphics_elements(
-    connection: &mut sqlx::SqliteConnection,
-    playout_item_id: EntityId,
-) -> Result<Vec<PlayoutItemGraphicsElement>> {
-    let rows = sqlx::query(
-        r#"SELECT "GraphicsElementId", "Variables"
-           FROM "PlayoutItemGraphicsElement"
-           WHERE "PlayoutItemId" = ?
-           ORDER BY "GraphicsElementId""#,
-    )
-    .bind(playout_item_id)
-    .fetch_all(connection)
-    .await
-    .repository()?;
-
-    rows.iter()
-        .map(|row| {
-            Ok(PlayoutItemGraphicsElement {
-                playout_item_id,
-                graphics_element_id: row.try_get("GraphicsElementId").repository()?,
-                variables: row.try_get("Variables").repository()?,
-            })
-        })
-        .collect()
-}
-
 async fn replace_playout_item_graphics_elements(
     tx: &mut Transaction<'_, crate::db::Db>,
     playout_item_id: EntityId,
@@ -2574,16 +2548,69 @@ async fn replace_playout_templates(
     Ok(())
 }
 
-async fn read_item_ids(
+fn attachment_query(
+    items: &[PlayoutItem],
+    select: &'static str,
+    order: &'static str,
+) -> sqlx::QueryBuilder<crate::db::Db> {
+    let mut query = sqlx::QueryBuilder::new(select);
+    query.push(r#" WHERE "PlayoutItemId" IN ("#);
+    let mut ids = query.separated(", ");
+    for item in items {
+        ids.push_bind(item.id);
+    }
+    query.push(r#") ORDER BY "PlayoutItemId", "#).push(order);
+    query
+}
+
+// Keep the two one-to-many relations separate and read both on the caller's
+// connection so an unpublished build sees its own attachments.
+async fn load_item_attachments(
     connection: &mut sqlx::SqliteConnection,
-    query: &'static str,
-    item_id: EntityId,
-) -> Result<Vec<EntityId>> {
-    sqlx::query_scalar(query)
-        .bind(item_id)
+    items: &mut [PlayoutItem],
+) -> Result<()> {
+    let mut watermarks = attachment_query(
+        items,
+        r#"SELECT "PlayoutItemId", "WatermarkId" FROM "PlayoutItemWatermark""#,
+        r#""WatermarkId""#,
+    );
+    let mut graphics = attachment_query(
+        items,
+        r#"SELECT "PlayoutItemId", "GraphicsElementId", "Variables" FROM "PlayoutItemGraphicsElement""#,
+        r#""GraphicsElementId""#,
+    );
+    let mut by_id = items
+        .iter_mut()
+        .map(|item| (item.id, item))
+        .collect::<std::collections::HashMap<_, _>>();
+    for (item_id, watermark_id) in watermarks
+        .build_query_as::<(EntityId, EntityId)>()
+        .fetch_all(&mut *connection)
+        .await
+        .repository()?
+    {
+        let item = by_id
+            .get_mut(&item_id)
+            .ok_or_else(|| decode_message("playout watermark", "unknown playout item"))?;
+        item.watermark_ids.push(watermark_id);
+    }
+    for (playout_item_id, graphics_element_id, variables) in graphics
+        .build_query_as::<(EntityId, EntityId, Option<String>)>()
         .fetch_all(connection)
         .await
-        .repository()
+        .repository()?
+    {
+        let item = by_id
+            .get_mut(&playout_item_id)
+            .ok_or_else(|| decode_message("playout graphics", "unknown playout item"))?;
+        item.graphics_element_ids.push(graphics_element_id);
+        item.graphics_elements.push(PlayoutItemGraphicsElement {
+            playout_item_id,
+            graphics_element_id: Some(graphics_element_id),
+            variables,
+        });
+    }
+    Ok(())
 }
 
 async fn read_items(
@@ -2604,24 +2631,12 @@ async fn read_items(
     .fetch_all(&mut *connection)
     .await
     .repository()?;
-    let mut items = Vec::with_capacity(rows.len());
-    for row in &rows {
-        let item_id: EntityId = row.try_get("Id").repository()?;
-        let mut item = map_playout_item(row)?;
-        item.watermark_ids = read_item_ids(
-                connection,
-                r#"SELECT "WatermarkId" FROM "PlayoutItemWatermark" WHERE "PlayoutItemId" = ? ORDER BY "WatermarkId""#,
-                item_id,
-            )
-            .await?;
-        item.graphics_element_ids = read_item_ids(
-                connection,
-                r#"SELECT "GraphicsElementId" FROM "PlayoutItemGraphicsElement" WHERE "PlayoutItemId" = ? ORDER BY "GraphicsElementId""#,
-                item_id,
-            )
-            .await?;
-        item.graphics_elements = load_playout_item_graphics_elements(connection, item_id).await?;
-        items.push(item);
+    let mut items = rows
+        .into_iter()
+        .map(|row| map_playout_item(&row))
+        .collect::<Result<Vec<_>>>()?;
+    for batch in items.chunks_mut(ITEM_QUERY_BATCH_SIZE) {
+        load_item_attachments(connection, batch).await?;
     }
     Ok(items)
 }

@@ -562,6 +562,9 @@ pub struct ChangeCollectionItem {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SaveLoggingSettings {
+    /// Omitted by older clients. Preserve the stored value in that case.
+    pub events_per_file: Option<u32>,
+    pub retained_files: Option<u32>,
     pub default_minimum_log_level: String,
     pub scanning_minimum_log_level: String,
     pub scheduling_minimum_log_level: String,
@@ -4214,14 +4217,30 @@ pub async fn save_logging_settings(
             &["Debug", "Information", "Warning", "Error"],
         )?;
     }
-    repository
-        .apply_mutations(
-            levels
-                .into_iter()
-                .map(|(key, value)| setting(key, value))
-                .collect(),
-        )
-        .await?;
+    let mut mutations: Vec<_> = levels
+        .into_iter()
+        .map(|(key, value)| setting(key, value))
+        .collect();
+    for (field, key, value) in [
+        (
+            "events_per_file",
+            ersatzrs_domain::CONFIG_KEY_LOG_EVENTS_PER_FILE,
+            command.events_per_file,
+        ),
+        (
+            "retained_files",
+            ersatzrs_domain::CONFIG_KEY_LOG_RETAINED_FILES,
+            command.retained_files,
+        ),
+    ] {
+        if let Some(value) = value {
+            if value == 0 {
+                return validation_error(field, "Log rotation limits must be positive integers");
+            }
+            mutations.push(setting(key, value.to_string()));
+        }
+    }
+    repository.apply_mutations(mutations).await?;
     reload_settings_logging(runtime).await
 }
 
@@ -8733,6 +8752,8 @@ mod tests {
 
     fn logging_settings(level: &str) -> SaveLoggingSettings {
         SaveLoggingSettings {
+            events_per_file: Some(12_345),
+            retained_files: Some(7),
             default_minimum_log_level: level.to_owned(),
             scanning_minimum_log_level: level.to_owned(),
             scheduling_minimum_log_level: level.to_owned(),
@@ -9266,13 +9287,22 @@ mod tests {
         let repository = RecordingSettingsRepository::default();
         let runtime = RecordingSettingsRuntime::default();
 
-        let result =
-            save_logging_settings(logging_settings("Verbose"), &repository, &runtime).await;
-
-        assert!(matches!(
-            result,
-            Err(crate::ApplicationError::Validation { .. })
-        ));
+        for command in [
+            logging_settings("Verbose"),
+            SaveLoggingSettings {
+                events_per_file: Some(0),
+                ..logging_settings("Warning")
+            },
+            SaveLoggingSettings {
+                retained_files: Some(0),
+                ..logging_settings("Warning")
+            },
+        ] {
+            assert!(matches!(
+                save_logging_settings(command, &repository, &runtime).await,
+                Err(crate::ApplicationError::Validation { .. })
+            ));
+        }
         assert!(repository
             .batches
             .lock()
@@ -9296,11 +9326,66 @@ mod tests {
 
         let batches = repository.batches.lock().expect("settings batches");
         assert_eq!(batches.len(), 1);
-        assert_eq!(batches[0].len(), 6);
+        assert_eq!(batches[0].len(), 8);
+        assert!(batches[0].contains(&SettingsMutation::Set {
+            key: "log.events_per_file".to_owned(),
+            value: "12345".to_owned(),
+        }));
+        assert!(batches[0].contains(&SettingsMutation::Set {
+            key: "log.retained_files".to_owned(),
+            value: "7".to_owned(),
+        }));
         assert_eq!(
             *runtime.events.lock().expect("settings runtime events"),
             ["reload_logging"]
         );
+    }
+
+    #[tokio::test]
+    async fn logging_settings_keep_omitted_limits_and_default_invalid_stored_values() {
+        let repository = RecordingSettingsRepository::default();
+        let runtime = RecordingSettingsRuntime::default();
+        let load = || crate::queries::load_logging_settings(&repository);
+        let initial = load().await.unwrap();
+        assert_eq!(
+            (initial.events_per_file, initial.retained_files),
+            (10_000, 50)
+        );
+        repository
+            .set_string("log.events_per_file", "123")
+            .await
+            .unwrap();
+        repository
+            .set_string("log.retained_files", "4")
+            .await
+            .unwrap();
+        save_logging_settings(
+            SaveLoggingSettings {
+                events_per_file: None,
+                retained_files: None,
+                ..logging_settings("Debug")
+            },
+            &repository,
+            &runtime,
+        )
+        .await
+        .unwrap();
+        let saved = load().await.unwrap();
+        assert_eq!(saved.default_minimum_log_level, "Debug");
+        assert_eq!((saved.events_per_file, saved.retained_files), (123, 4));
+        for invalid in ["", "0", "-1", "4294967296", "invalid"] {
+            repository
+                .set_string("log.events_per_file", invalid)
+                .await
+                .unwrap();
+            let loaded = load().await.unwrap();
+            assert_eq!((loaded.events_per_file, loaded.retained_files), (10_000, 4));
+        }
+        repository
+            .set_string("log.retained_files", "0")
+            .await
+            .unwrap();
+        assert_eq!(load().await.unwrap().retained_files, 50);
     }
 
     #[tokio::test]

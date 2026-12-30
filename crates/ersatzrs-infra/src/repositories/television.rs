@@ -148,6 +148,9 @@ impl TelevisionRepository for SqliteTelevisionRepository {
         .repository()?;
 
         let artwork = load_projected_artwork(&self.0, &rows, &["Thumbnail"]).await?;
+        let metadata_ids = distinct_metadata_ids(&rows)?;
+        let directors = load_episode_people(&self.0, "Director", &metadata_ids).await?;
+        let writers = load_episode_people(&self.0, "Writer", &metadata_ids).await?;
         let mut episodes = Vec::with_capacity(rows.len());
         let mut replacements_by_library_path = HashMap::new();
         for row in rows {
@@ -185,8 +188,8 @@ impl TelevisionRepository for SqliteTelevisionRepository {
                 state: row.try_get("State").repository()?,
                 local_path,
                 file_path,
-                directors: load_people(&self.0, "Director", metadata_id).await?,
-                writers: load_people(&self.0, "Writer", metadata_id).await?,
+                directors: directors.get(&metadata_id).cloned().unwrap_or_default(),
+                writers: writers.get(&metadata_id).cloned().unwrap_or_default(),
                 show_title: row.try_get("ShowTitle").repository()?,
                 show_id: row.try_get("ShowId").repository()?,
                 season_id: row.try_get("SeasonId").repository()?,
@@ -374,25 +377,43 @@ fn target_platform() -> PathPlatform {
     PathPlatform::Unix
 }
 
-async fn load_people(
-    pool: &Pool<crate::db::Db>,
-    table: &str,
-    metadata_id: EntityId,
-) -> Result<Vec<String>> {
-    let sql = format!(
-        r#"SELECT "Name"
-           FROM "{table}"
-           WHERE "EpisodeMetadataId" = ?
-           ORDER BY "Id""#
-    );
-    let rows = sqlx::query(crate::db::assert_sql_safe(&sql))
-        .bind(metadata_id)
-        .fetch_all(pool)
-        .await
-        .repository()?;
-    Ok(rows
+fn distinct_metadata_ids(rows: &[crate::db::DbRow]) -> Result<Vec<EntityId>> {
+    let mut ids = rows
         .iter()
-        .filter_map(|row| row.try_get::<Option<String>, _>("Name").ok().flatten())
-        .filter(|name| !name.trim().is_empty())
-        .collect())
+        .map(|row| row.try_get("MetadataId").repository())
+        .collect::<Result<Vec<EntityId>>>()?;
+    // Repeated projections must not fetch the same credits in multiple batches.
+    ids.sort_unstable();
+    ids.dedup();
+    Ok(ids)
+}
+
+async fn load_episode_people(
+    pool: &Pool<crate::db::Db>,
+    table: &'static str,
+    metadata_ids: &[EntityId],
+) -> Result<HashMap<EntityId, Vec<String>>> {
+    let mut people = HashMap::<EntityId, Vec<String>>::new();
+    for batch in metadata_ids.chunks(400) {
+        let placeholders = vec!["?"; batch.len()].join(",");
+        let sql = format!(
+            r#"SELECT "EpisodeMetadataId", "Name" FROM "{table}"
+               WHERE "EpisodeMetadataId" IN ({placeholders})
+               ORDER BY "EpisodeMetadataId", "Id""#
+        );
+        let mut query = sqlx::query(crate::db::assert_sql_safe(&sql));
+        for id in batch {
+            query = query.bind(id);
+        }
+        for row in query.fetch_all(pool).await.repository()? {
+            let Ok(Some(name)) = row.try_get::<Option<String>, _>("Name") else {
+                continue;
+            };
+            if !name.trim().is_empty() {
+                let id = row.try_get("EpisodeMetadataId").repository()?;
+                people.entry(id).or_default().push(name);
+            }
+        }
+    }
+    Ok(people)
 }

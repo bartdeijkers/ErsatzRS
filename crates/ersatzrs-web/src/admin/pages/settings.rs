@@ -398,6 +398,18 @@ fn render_logging(form: LoggingSettingsForm) -> impl IntoView {
                 <SelectField label=tr(TextKey::SearchingMinimumLogLevel) name="searching_minimum_log_level" selected=form.searching_minimum_log_level options=searching_levels include_none=false/>
                 <SelectField label=tr(TextKey::StreamingMinimumLogLevel) name="streaming_minimum_log_level" selected=form.streaming_minimum_log_level options=levels include_none=false/>
             </SettingsSection>
+            <SettingsSection title=tr(TextKey::LogRotation)>
+                <Field label=tr(TextKey::LogEventsPerFile)>
+                    <input class=style::input name="events_per_file" type="number" min="1" max=u32::MAX step="1" required
+                        value=form.events_per_file.unwrap_or(ersatzrs_domain::DEFAULT_LOG_EVENTS_PER_FILE)/>
+                    <p class=style::help>{tr(TextKey::LogEventsPerFileHelp)}</p>
+                </Field>
+                <Field label=tr(TextKey::LogRetainedFiles)>
+                    <input class=style::input name="retained_files" type="number" min="1" max=u32::MAX step="1" required
+                        value=form.retained_files.unwrap_or(ersatzrs_domain::DEFAULT_LOG_RETAINED_FILES)/>
+                    <p class=style::help>{tr(TextKey::LogRetainedFilesHelp)}</p>
+                </Field>
+            </SettingsSection>
         </SettingsForm>
     }
 }
@@ -739,6 +751,57 @@ fn log_level_options() -> Vec<SelectOption> {
 mod tests {
     use super::*;
     use crate::admin::server_fns::settings::FfmpegSettingsForm;
+
+    #[test]
+    fn logging_settings_render_positive_rotation_limits_and_accept_legacy_forms() {
+        let mut payload = serde_json::json!({
+            "default_minimum_log_level": "Information",
+            "http_minimum_log_level": "Information",
+            "scanning_minimum_log_level": "Information",
+            "scheduling_minimum_log_level": "Information",
+            "searching_minimum_log_level": "Information",
+            "streaming_minimum_log_level": "Information"
+        });
+        let legacy: LoggingSettingsForm = serde_json::from_value(payload.clone()).unwrap();
+        assert_eq!(
+            (legacy.events_per_file, legacy.retained_files),
+            (None, None)
+        );
+        assert_eq!(serde_json::to_value(legacy).unwrap(), payload);
+        for invalid in [
+            serde_json::Value::Null,
+            serde_json::json!(""),
+            serde_json::json!(-1),
+            serde_json::json!(4_294_967_296_u64),
+        ] {
+            payload["events_per_file"] = invalid;
+            assert!(serde_json::from_value::<LoggingSettingsForm>(payload.clone()).is_err());
+        }
+        payload["events_per_file"] = serde_json::json!(12345);
+        payload["retained_files"] = serde_json::json!(7);
+        let html = render_logging(serde_json::from_value(payload).unwrap())
+            .into_view()
+            .to_html();
+        for (name, value) in [("events_per_file", "12345"), ("retained_files", "7")] {
+            let input = html
+                .split("<input")
+                .filter_map(|part| part.split_once('>'))
+                .map(|(tag, _)| tag)
+                .find(|tag| tag.contains(&format!(r#"name="{name}""#)))
+                .unwrap();
+            for constraint in [
+                r#"type="number""#,
+                r#"min="1""#,
+                r#"max="4294967295""#,
+                r#"step="1""#,
+                "required",
+            ] {
+                assert!(input.contains(constraint), "{input}");
+            }
+            assert!(input.contains(&format!(r#"value="{value}""#)), "{input}");
+        }
+        assert!(html.contains("This includes the active file."));
+    }
 
     #[test]
     fn ui_language_options_follow_the_generated_registry() {

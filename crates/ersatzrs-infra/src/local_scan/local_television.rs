@@ -579,28 +579,46 @@ fn season_etag_match(
     true
 }
 
-async fn load_owned_episodes(
-    tx: &mut Transaction<'_, Db>,
-    library_path_id: i64,
-) -> Result<Vec<OwnedEpisode>> {
-    let rows = sqlx::query(
+fn owned_episode_query(library_path_id: i64, show_id: Option<i64>) -> sqlx::QueryBuilder<Db> {
+    let mut query = sqlx::QueryBuilder::new(
         r#"SELECT season."ShowId", season."Id" AS "SeasonId",
                   season."SeasonNumber", episode."Id" AS "EpisodeId",
                   season_folder."Id" AS "SeasonFolderId",
                   show_folder."Path" AS "ShowFolderPath"
            FROM "Season" season
-           JOIN "Episode" episode ON episode."SeasonId" = season."Id"
-           JOIN "MediaItem" media ON media."Id" = episode."Id"
+           JOIN "Episode" episode ON episode."SeasonId" = season."Id" "#,
+    );
+    if show_id.is_some() {
+        // Start with the show's seasons rather than every item in the library.
+        // Full-library reconciliation must remain free to start with MediaItem.
+        query.push("CROSS ");
+    }
+    query
+        .push(
+            r#"JOIN "MediaItem" media ON media."Id" = episode."Id"
            JOIN "MediaVersion" version ON version."EpisodeId" = episode."Id"
            JOIN "MediaFile" file ON file."MediaVersionId" = version."Id"
            JOIN "LibraryFolder" season_folder ON season_folder."Id" = file."LibraryFolderId"
            JOIN "LibraryFolder" show_folder ON show_folder."Id" = season_folder."ParentId"
-           WHERE media."LibraryPathId" = ?
-           ORDER BY season."ShowId", season."Id", episode."Id", file."Id""#,
-    )
-    .bind(library_path_id)
-    .fetch_all(&mut **tx)
-    .await?;
+           WHERE media."LibraryPathId" = "#,
+        )
+        .push_bind(library_path_id);
+    if let Some(show_id) = show_id {
+        query.push(r#" AND season."ShowId" = "#).push_bind(show_id);
+    }
+    query.push(r#" ORDER BY season."ShowId", season."Id", episode."Id", file."Id""#);
+    query
+}
+
+async fn load_owned_episodes(
+    tx: &mut Transaction<'_, Db>,
+    library_path_id: i64,
+    show_id: Option<i64>,
+) -> Result<Vec<OwnedEpisode>> {
+    let rows = owned_episode_query(library_path_id, show_id)
+        .build()
+        .fetch_all(&mut **tx)
+        .await?;
 
     let mut seen = BTreeSet::new();
     let mut episodes = Vec::new();
@@ -677,19 +695,52 @@ async fn find_identity_candidate(
     }))
 }
 
+// Match IX_LibraryFolder_ShowPath. Always include the fallback bucket:
+// Unicode lowercasing can turn a non-ASCII path into an ASCII match.
+const SHOW_PARENT_FOLDERS: &str = r#"SELECT "Id", "Path" FROM "LibraryFolder" parent
+    WHERE CASE WHEN instr("Path", char(0)) > 0 OR "Path" GLOB '*[^ -~]*' THEN ''
+               ELSE lower(rtrim(replace("Path", '\', '/'), '/')) END IN ('', ?)
+      AND EXISTS (SELECT 1 FROM "LibraryFolder" child WHERE child."ParentId" = parent."Id")"#;
+
+// The parent folder is only a hint: a show may span folders, and the first
+// file of an episode decides ownership. Validate each candidate below.
+const FOLDER_SHOW_IDS: &str = r#"SELECT DISTINCT season."ShowId"
+    FROM "LibraryFolder" season_folder
+    CROSS JOIN "MediaFile" file ON file."LibraryFolderId" = season_folder."Id"
+    CROSS JOIN "MediaVersion" version ON version."Id" = file."MediaVersionId"
+    CROSS JOIN "Episode" episode ON episode."Id" = version."EpisodeId"
+    CROSS JOIN "Season" season ON season."Id" = episode."SeasonId"
+    WHERE season_folder."ParentId" = ?"#;
+
+async fn folder_show_candidates(
+    tx: &mut Transaction<'_, Db>,
+    normalized_folder: &str,
+) -> Result<BTreeSet<i64>> {
+    // Apply the original Unicode and separator rules in Rust. Library scope
+    // belongs to the episode's MediaItem, not the folder's LibraryPathId.
+    let parents = sqlx::query_as::<_, (i64, String)>(SHOW_PARENT_FOLDERS)
+        .bind(normalized_folder)
+        .fetch_all(&mut **tx)
+        .await?;
+    let mut candidates = BTreeSet::new();
+    for (id, path) in parents {
+        if normalize_folder_path(Path::new(&path)) == normalized_folder {
+            let ids = sqlx::query_scalar::<_, i64>(FOLDER_SHOW_IDS)
+                .bind(id)
+                .fetch_all(&mut **tx)
+                .await?;
+            candidates.extend(ids);
+        }
+    }
+    Ok(candidates)
+}
+
 async fn resolve_show_id(
     tx: &mut Transaction<'_, Db>,
     library_path_id: i64,
     identity: &LocalShowIdentity,
 ) -> Result<Option<i64>> {
-    let owned = load_owned_episodes(tx, library_path_id).await?;
-    let mut folders_by_show: BTreeMap<i64, BTreeSet<String>> = BTreeMap::new();
-    for episode in owned {
-        folders_by_show
-            .entry(episode.show_id)
-            .or_default()
-            .insert(episode.normalized_show_folder);
-    }
+    let mut folder_candidates = folder_show_candidates(tx, &identity.normalized_folder).await?;
     let extra_rows = sqlx::query(
         r#"SELECT COALESCE(parent_show."Id", season."ShowId") AS "ShowId", file."Path"
            FROM "MediaItem" extra
@@ -714,21 +765,23 @@ async fn resolve_show_id(
                 .push(normalize_folder_path(Path::new(&path)));
         }
     }
-    let mut folder_candidates = folders_by_show.keys().copied().collect::<BTreeSet<_>>();
     folder_candidates.extend(extras_by_show.keys().copied());
+    let prefix = format!("{}/", identity.normalized_folder);
     for show_id in folder_candidates {
-        let episode_folders = folders_by_show.get(&show_id);
-        let episodes_match = episode_folders.is_none_or(|folders| {
-            folders.len() == 1 && folders.contains(&identity.normalized_folder)
-        });
         let extra_paths = extras_by_show.get(&show_id);
-        let extras_match = extra_paths.is_none_or(|paths| {
-            paths.iter().all(|path| {
-                path == &identity.normalized_folder
-                    || path.starts_with(&format!("{}/", identity.normalized_folder))
-            })
-        });
-        if episodes_match && extras_match && (episode_folders.is_some() || extra_paths.is_some()) {
+        if extra_paths.is_some_and(|paths| {
+            paths
+                .iter()
+                .any(|path| path != &identity.normalized_folder && !path.starts_with(&prefix))
+        }) {
+            continue;
+        }
+        let owned = load_owned_episodes(tx, library_path_id, Some(show_id)).await?;
+        if (!owned.is_empty() || extra_paths.is_some())
+            && owned
+                .iter()
+                .all(|episode| episode.normalized_show_folder == identity.normalized_folder)
+        {
             return Ok(Some(show_id));
         }
     }
@@ -1089,7 +1142,7 @@ async fn reconcile_merged_local_shows(
     // `begin()` here — `begin_write` would take the write lock and serialise
     // readers that WAL otherwise runs concurrently. See `crate::db::begin_write`.
     let mut tx = pool.begin().await?;
-    let owned = load_owned_episodes(&mut tx, library_path.id).await?;
+    let owned = load_owned_episodes(&mut tx, library_path.id, None).await?;
     tx.commit().await?;
 
     let mut by_show: BTreeMap<i64, Vec<OwnedEpisode>> = BTreeMap::new();
@@ -2002,6 +2055,13 @@ async fn probe_local_episode(
     })
 }
 
+const EPISODE_CASE_ALIASES: &str = r#"SELECT mf."Id" AS "MediaFileId", mf."MediaVersionId", mv."EpisodeId" AS "MediaItemId", mf."Path"
+       FROM "MediaFile" mf
+       JOIN "MediaVersion" mv ON mv."Id" = mf."MediaVersionId"
+       JOIN "MediaItem" mi ON mi."Id" = mv."EpisodeId"
+       WHERE mi."LibraryPathId" = ? AND mf."Path" = ? COLLATE NOCASE
+       ORDER BY mf."Id""#;
+
 async fn find_existing_local_episode(
     tx: &mut Transaction<'_, Db>,
     library_path_id: i64,
@@ -2024,18 +2084,11 @@ async fn find_existing_local_episode(
     if exact.is_some() || !case_insensitive {
         return Ok(exact);
     }
-    let aliases = sqlx::query(
-        r#"SELECT mf."Id" AS "MediaFileId", mf."MediaVersionId", mv."EpisodeId" AS "MediaItemId", mf."Path"
-           FROM "MediaFile" mf
-           JOIN "MediaVersion" mv ON mv."Id" = mf."MediaVersionId"
-           JOIN "MediaItem" mi ON mi."Id" = mv."EpisodeId"
-           WHERE mi."LibraryPathId" = ? AND mf."Path" = ? COLLATE NOCASE
-           ORDER BY mf."Id""#,
-    )
-    .bind(library_path_id)
-    .bind(path)
-    .fetch_all(&mut **tx)
-    .await?;
+    let aliases = sqlx::query(EPISODE_CASE_ALIASES)
+        .bind(library_path_id)
+        .bind(path)
+        .fetch_all(&mut **tx)
+        .await?;
     Ok(aliases.into_iter().find(|row| {
         row.get::<Option<String>, _>("Path")
             .is_some_and(|stored| library_folder::same_local_path(&stored, path))
@@ -2466,6 +2519,149 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn show_lookup_rechecks_mixed_ownership_and_keeps_identity_fallback() {
+        let pool = reconciliation_test_db().await;
+        seed_merged_kids_in_the_hall(&pool).await;
+        let mut tx = pool.begin().await.unwrap();
+        tx.execute(
+            r#"UPDATE "MediaFile" SET "Path" = NULL WHERE "MediaVersionId" IN (13000, 13001);
+               UPDATE "LibraryFolder" SET "Path" = '\Library\Été\' WHERE "Id" = 10;"#,
+        )
+        .await
+        .unwrap();
+        let folder = identity("/library/été", "unrelated", None, &[]);
+        assert_eq!(resolve_show_id(&mut tx, 1, &folder).await.unwrap(), None);
+        let by_guid = identity("/other", "renamed", None, &[("imdb", "tt11921588")]);
+        assert_eq!(
+            resolve_show_id(&mut tx, 1, &by_guid).await.unwrap(),
+            Some(100)
+        );
+
+        tx.execute(
+            r#"INSERT INTO "MediaFile" ("LibraryFolderId", "MediaVersionId", "Path", "PathHash")
+               VALUES (21, 11000, '/library/reboot/alternate.mkv', 'alternate');
+               UPDATE "LibraryFolder" SET "Path" = NULL WHERE "Id" = 20;"#,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            resolve_show_id(&mut tx, 1, &folder).await.unwrap(),
+            Some(100)
+        );
+        assert_eq!(resolve_show_id(&mut tx, 2, &folder).await.unwrap(), None);
+        // U+212A (Kelvin sign) lowercases to the ASCII letter k.
+        tx.execute(r#"UPDATE "LibraryFolder" SET "Path" = '\Library\' || char(8490) || 'ids\' WHERE "Id" = 10"#)
+            .await
+            .unwrap();
+        let ascii = identity("/library/kids", "unrelated", None, &[]);
+        assert_eq!(
+            resolve_show_id(&mut tx, 1, &ascii).await.unwrap(),
+            Some(100)
+        );
+        // A later matching file cannot override the first file's folder, even
+        // when the first folder path is NULL.
+        tx.execute(
+            r#"UPDATE "LibraryFolder" SET "Path" = NULL WHERE "Id" = 10;
+               UPDATE "LibraryFolder" SET "Path" = '/library/été' WHERE "Id" = 20;
+               UPDATE "MediaFile" SET "LibraryFolderId" = NULL WHERE "MediaVersionId" BETWEEN 12001 AND 12008;"#,
+        )
+        .await
+        .unwrap();
+        assert_eq!(resolve_show_id(&mut tx, 1, &folder).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn show_lookup_preserves_extra_only_ownership_and_lowest_id() {
+        let pool = reconciliation_test_db().await;
+        seed_merged_kids_in_the_hall(&pool).await;
+        pool.execute(
+            r#"UPDATE "MediaFile" SET "LibraryFolderId" = NULL;
+               INSERT INTO "MediaItem" ("Id", "LibraryPathId") VALUES (400, 1), (401, 1);
+               INSERT INTO "Show" ("Id") VALUES (400);
+               INSERT INTO "Season" ("Id", "ShowId") VALUES (401, 400);"#,
+        )
+        .await
+        .unwrap();
+        seed_episode(&pool, 4000, 401, 21, "/library/reboot/Season 01/new.mkv").await;
+        let mut tx = pool.begin().await.unwrap();
+        let folder = identity("/library/reboot", "unrelated", None, &[]);
+        assert_eq!(
+            resolve_show_id(&mut tx, 1, &folder).await.unwrap(),
+            Some(100)
+        );
+        tx.execute(
+            r#"UPDATE "MediaFile" SET "Path" = '/library/reboot-other/trailer.mkv'
+               WHERE "MediaVersionId" = 13001"#,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            resolve_show_id(&mut tx, 1, &folder).await.unwrap(),
+            Some(400)
+        );
+    }
+
+    #[tokio::test]
+    async fn migration_show_lookup_uses_folder_and_show_indexes() {
+        let pool = reconciliation_test_db().await;
+        let owned = owned_episode_query(1, Some(100)).into_string();
+        for (sql, indexes) in [
+            (
+                SHOW_PARENT_FOLDERS,
+                ["IX_LibraryFolder_ShowPath", "IX_LibraryFolder_ParentId"],
+            ),
+            (
+                FOLDER_SHOW_IDS,
+                ["IX_LibraryFolder_ParentId", "IX_MediaFile_LibraryFolderId"],
+            ),
+            (owned.as_str(), ["IX_Season_ShowId", "IX_Episode_SeasonId"]),
+        ] {
+            let mut query = sqlx::QueryBuilder::<Db>::new("EXPLAIN QUERY PLAN ");
+            query.push(sql);
+            let mut statement = query.build_query_as();
+            if sql == SHOW_PARENT_FOLDERS {
+                statement = statement.bind("/library/show");
+            } else {
+                statement = statement.bind(1_i64);
+                if sql == owned {
+                    statement = statement.bind(100_i64);
+                }
+            }
+            let plan: Vec<(i64, i64, i64, String)> = statement.fetch_all(&pool).await.unwrap();
+            for index in indexes {
+                assert!(
+                    plan.iter().any(|(_, _, _, detail)| {
+                        detail.starts_with("SEARCH ") && detail.contains(index)
+                    }),
+                    "{plan:?}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn migration_case_alias_episode_lookup_seeks_by_path() {
+        let pool = reconciliation_test_db().await;
+        let mut query = sqlx::QueryBuilder::<Db>::new("EXPLAIN QUERY PLAN ");
+        query.push(EPISODE_CASE_ALIASES);
+        let plan: Vec<(i64, i64, i64, String)> = query
+            .build_query_as()
+            .bind(1_i64)
+            .bind("/library/show/season/episode.mkv")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert!(
+            plan.iter().any(|(_, _, _, detail)| {
+                detail.contains("SEARCH mf")
+                    && detail.contains("IX_MediaFile_PathNoCase")
+                    && detail.contains("Path=?")
+            }),
+            "{plan:?}"
+        );
+    }
+
+    #[tokio::test]
     async fn case_alias_episode_lookup_preserves_identity_and_library_scope() {
         let pool = reconciliation_test_db().await;
         seed_merged_kids_in_the_hall(&pool).await;
@@ -2517,6 +2713,22 @@ mod tests {
                 .unwrap()
                 .unwrap();
         assert_eq!(exact.get::<i64, _>("MediaItemId"), 1000);
+
+        // Case variants can coexist. An exact hash outranks a lower-id alias.
+        sqlx::query(
+            r#"UPDATE "MediaFile" SET "Path" = ?, "PathHash" = ? WHERE "MediaVersionId" = 11001"#,
+        )
+        .bind(upper_text.as_ref())
+        .bind(path_hash(&upper_text))
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        let exact =
+            find_existing_local_episode(&mut tx, 1, &upper_text, &path_hash(&upper_text), true)
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(exact.get::<i64, _>("MediaItemId"), 1001);
     }
 
     #[allow(clippy::too_many_lines)] // The regression needs two series and their children in a single merged tree.

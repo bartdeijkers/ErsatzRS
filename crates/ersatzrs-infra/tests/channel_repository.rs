@@ -128,6 +128,71 @@ async fn channel_watch_state_selects_current_playout_and_two_hour_programmes() {
 }
 
 #[tokio::test]
+async fn channel_watch_state_groups_whole_jukebox_windows_only_on_the_selected_playout() {
+    let pool = common::test_db().await;
+    let repos = make_repositories(pool.clone());
+    common::seed_profile_and_channel(&repos, 10).await;
+    common::seed_media_graph(&pool).await;
+    pool.execute(
+        r#"INSERT INTO "Collection" ("Id", "Name", "UseCustomPlaybackOrder", "IsJukebox")
+               VALUES (51, 'Requests', 0, 1), (52, 'Regular', 0, 0);
+           INSERT INTO "JukeboxChannel" ("ChannelId", "CollectionId") VALUES (10, 51);
+           INSERT INTO "Playout" ("Id", "ChannelId", "ScheduleKind", "Seed")
+               VALUES (19, 10, 2, 0), (20, 10, 2, 0);
+           INSERT INTO "Movie" ("Id") VALUES (1);
+           INSERT INTO "MovieMetadata"
+               ("Id", "DateAdded", "DateUpdated", "MetadataKind", "MovieId", "Title")
+               VALUES (1, '2026-04-15', '2026-04-15', 0, 1, 'Clip')"#,
+    )
+    .await
+    .unwrap();
+
+    let now = common::fixed_time();
+    let at = |minutes| now + Duration::minutes(minutes);
+    // Same guide group and times on another playout must not affect the current block.
+    for (id, playout, start, finish, guide_start, guide_finish, source) in [
+        (29, 19, -20, 20, -20, 20, 52),
+        (30, 20, -20, -5, -20, 20, 51),
+        (31, 20, 0, 20, -20, 20, 51),
+        (32, 20, 20, 30, 20, 40, 51),
+        (33, 20, 30, 40, 20, 40, 52),
+    ] {
+        let mut item = common::playout_item(id, playout, 1);
+        item.start = at(start);
+        item.finish = at(finish);
+        item.guide_group = 7;
+        item.guide_start = Some(at(guide_start));
+        item.guide_finish = Some(at(guide_finish));
+        item.collection_key = Some(format!(r#"{{"CollectionType":0,"CollectionId":{source}}}"#));
+        repos.playout.upsert_item(&item).await.unwrap();
+    }
+    pool.execute(
+        r#"INSERT INTO "PlayoutGap" ("PlayoutId", "Start", "Finish")
+           SELECT 20, a."Finish", b."Start" FROM "PlayoutItem" a, "PlayoutItem" b
+           WHERE a."Id"=30 AND b."Id"=31"#,
+    )
+    .await
+    .unwrap();
+
+    // Clip 30 ends at the left edge, and the regular clip 33 starts at the right.
+    // Both still determine the grouping. The internal gap stays hidden.
+    let watch = repos
+        .channel
+        .get_watch_state(10, now, at(-5), at(30))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(watch.playout_id, Some(20));
+    assert_eq!(watch.programmes.len(), 2);
+    let block = &watch.programmes[0];
+    assert_eq!((block.id, block.start, block.finish), (30, at(-20), at(20)));
+    assert_eq!(block.title, "Channel 10");
+    let clip = &watch.programmes[1];
+    assert_eq!((clip.id, clip.start, clip.finish), (32, at(20), at(30)));
+    assert_eq!(clip.title, "Clip");
+}
+
+#[tokio::test]
 async fn delayed_mirror_reuses_source_playout_for_admin_watch_and_epg() {
     let pool = common::test_db().await;
     let repos = make_repositories(pool.clone());

@@ -1697,16 +1697,22 @@ async fn copy_remote_producer_to_stdin(
 }
 
 pub async fn read_stderr_tail(stderr: tokio::process::ChildStderr) -> String {
-    let mut stderr = stderr;
     let mut tail = RollingStderrTail::default();
-    let mut chunk = [0_u8; 4096];
-    loop {
-        match stderr.read(&mut chunk).await {
-            Ok(0) | Err(_) => break,
-            Ok(read) => tail.push(&chunk[..read]),
-        }
-    }
+    // A producer can close its pipe abruptly. Preserve any diagnostics so far.
+    let _ = tail.read_from(stderr).await;
     String::from_utf8_lossy(&tail.into_bytes()).into_owned()
+}
+
+/// Collect the final 16 KiB from `FFmpeg`, retaining the read error for troubleshooting.
+/// Callers still apply source-specific redaction before displaying the result.
+pub async fn read_ffmpeg_stderr_tail(stderr: impl tokio::io::AsyncRead + Unpin) -> String {
+    let mut tail = RollingStderrTail::default();
+    if let Err(error) = tail.read_from(stderr).await {
+        return format!("failed to read ffmpeg stderr: {error}");
+    }
+    String::from_utf8_lossy(&tail.into_bytes())
+        .trim()
+        .to_owned()
 }
 
 #[derive(Debug, Default)]
@@ -1715,6 +1721,17 @@ struct RollingStderrTail {
 }
 
 impl RollingStderrTail {
+    async fn read_from(&mut self, mut stderr: impl tokio::io::AsyncRead + Unpin) -> io::Result<()> {
+        let mut chunk = [0_u8; 4096];
+        loop {
+            let count = stderr.read(&mut chunk).await?;
+            if count == 0 {
+                return Ok(());
+            }
+            self.push(&chunk[..count]);
+        }
+    }
+
     fn push(&mut self, chunk: &[u8]) {
         if chunk.len() >= STDERR_TAIL_LIMIT {
             self.bytes.clear();
@@ -1732,7 +1749,7 @@ impl RollingStderrTail {
     }
 
     fn into_bytes(self) -> Vec<u8> {
-        self.bytes.into_iter().collect()
+        self.bytes.into()
     }
 }
 
@@ -2881,6 +2898,35 @@ content_rating: PG
             .await
             .expect("producer cancellation timed out")
             .expect("kill consumer and producer");
+    }
+
+    #[tokio::test]
+    async fn ffmpeg_stderr_tail_keeps_the_final_bytes_across_chunk_boundaries() {
+        let mut input = vec![b'x'; STDERR_TAIL_LIMIT + 4095];
+        input.extend_from_slice("€ done  \n".as_bytes());
+        let expected = String::from_utf8_lossy(&input[input.len() - STDERR_TAIL_LIMIT..]);
+        assert_eq!(read_ffmpeg_stderr_tail(&input[..]).await, expected.trim());
+        assert_eq!(read_ffmpeg_stderr_tail(&b"  \xffbad\n"[..]).await, "�bad");
+        assert!(read_ffmpeg_stderr_tail(tokio::io::empty()).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn ffmpeg_stderr_tail_reports_read_failure_after_partial_output() {
+        struct BrokenPipe;
+        impl tokio::io::AsyncRead for BrokenPipe {
+            fn poll_read(
+                self: std::pin::Pin<&mut Self>,
+                _: &mut std::task::Context<'_>,
+                _: &mut tokio::io::ReadBuf<'_>,
+            ) -> std::task::Poll<io::Result<()>> {
+                std::task::Poll::Ready(Err(io::Error::other("broken pipe")))
+            }
+        }
+        let input = (&b"partial"[..]).chain(BrokenPipe);
+        assert_eq!(
+            read_ffmpeg_stderr_tail(input).await,
+            "failed to read ffmpeg stderr: broken pipe"
+        );
     }
 
     #[test]

@@ -13,8 +13,27 @@ release section when tagging a release.
 
 ## [Unreleased]
 
+### Added
+
+- Settings → Logging now controls server log rotation. By default a new file
+  starts after 10,000 events. The server keeps 50 files including the active
+  log. Lowering retention can remove older archives immediately.
+
 ### Changed
 
+- The log viewer converts only selected entries to local time. HLS and
+  MPEG-TS share a bounded buffer for the last 16 KiB of FFmpeg diagnostics.
+- Windows TV scans look up case variants of episode paths through an index.
+  The three new SQLite indexes for TV scans and add-on lists are built on
+  upgrade and use additional disk space.
+- Next scheduling and season pages load related graphics, watermarks and
+  credits in batches to reduce database calls.
+- Watch builds the guide for the selected channel without grouping jukebox
+  programmes from other channels.
+- Automatically published add-on lists use an index to detect changed
+  packages without repeatedly parsing unchanged detail records.
+- Local TV scans use a folder index to narrow the series checked for each
+  directory, reducing repeated reads while SQLite is locked for writing.
 - Health checks for zero duration and rotated video keep only the displayed
   examples in memory while counting every affected file.
 - Next and FFmpeg diagnostics use fewer temporary strings when removing

@@ -56,24 +56,28 @@ pub async fn load_recent_log_entries(
     .await?;
 
     let snapshot = tokio::task::spawn_blocking(move || {
-        let log_dir = ersatzrs_infra::logging::default_log_dir();
-        let log_file = std::fs::read_dir(log_dir)
-            .ok()?
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .filter(|path| path.is_file())
-            .max()?;
-        // A missing file and a read failure keep their existing distinct paths.
-        let result = std::fs::File::open(log_file).and_then(|file| {
-            read_log_page(
-                std::io::BufReader::new(file),
-                &filter,
-                page,
-                page_size,
-                sort_field,
-                sort_descending,
-            )
-        });
+        let active = ersatzrs_infra::logging::default_log_file_path();
+        let log_file = viewer_log_path(&active)?;
+        // A rotation can rename the selected file before we open it. Resolve
+        // once more only on a missing file, then read the same open handle.
+        let result = ersatzrs_infra::logging::open_log_readonly(&log_file)
+            .or_else(|error| {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    return Err(error);
+                }
+                let path = viewer_log_path(&active).ok_or(error)?;
+                ersatzrs_infra::logging::open_log_readonly(&path)
+            })
+            .and_then(|file| {
+                read_log_page(
+                    std::io::BufReader::new(file),
+                    &filter,
+                    page,
+                    page_size,
+                    sort_field,
+                    sort_descending,
+                )
+            });
         Some(result.unwrap_or_default())
     })
     .await
@@ -89,18 +93,24 @@ pub async fn load_recent_log_entries(
     let settings = state.application.ports().admin_settings();
     let language = crate::admin::server_fns::settings::load_ui_language_for_api(settings).await?;
     let notation = crate::admin::datetime::load_date_time_preferences(settings).await?;
-    let entries = entries
-        .into_iter()
-        .map(|entry| AdminLogEntry {
-            timestamp: crate::admin::datetime::format_date_time(
-                &entry.timestamp,
-                language,
-                notation,
-            ),
-            level: entry.level.to_owned(),
-            message: entry.message,
-        })
-        .collect();
+    // Page size zero selects every entry. Keep even that conversion off
+    // the async executor, and resolve local time only for the selected rows.
+    let entries = tokio::task::spawn_blocking(move || {
+        entries
+            .into_iter()
+            .map(|entry| AdminLogEntry {
+                timestamp: crate::admin::datetime::format_date_time(
+                    &entry.timestamp.with_timezone(&ersatzrs_time::Local),
+                    language,
+                    notation,
+                ),
+                level: entry.level.to_owned(),
+                message: entry.message,
+            })
+            .collect()
+    })
+    .await
+    .map_err(ServerFnError::new)?;
 
     Ok(AdminLogSnapshot {
         total_count,
@@ -110,9 +120,28 @@ pub async fn load_recent_log_entries(
     })
 }
 
+#[cfg(feature = "ssr")]
+fn viewer_log_path(active: &std::path::Path) -> Option<std::path::PathBuf> {
+    if active.symlink_metadata().is_ok_and(|meta| meta.is_file()) {
+        return Some(active.to_owned());
+    }
+    // A restart or rotation may temporarily leave only archived logs. Keep
+    // legacy log directories readable without ever opening the rotation state.
+    std::fs::read_dir(active.parent()?)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("log"))
+        })
+        .max_by_key(|path| (ersatzrs_infra::logging::is_log_archive(path), path.clone()))
+}
+
 #[derive(Debug, Clone)]
 struct ParsedEntry {
-    timestamp: ersatzrs_time::DateTime<ersatzrs_time::Local>,
+    timestamp: ersatzrs_time::DateTime<ersatzrs_time::FixedOffset>,
     level: &'static str,
     message: String,
 }
@@ -123,8 +152,7 @@ fn parse_serilog_line(line: &str) -> Option<ParsedEntry> {
     let timestamp =
         ersatzrs_time::DateTime::parse_from_str(line[..open].trim(), "%Y-%m-%d %H:%M:%S%.f %z")
             .or_else(|_| ersatzrs_time::DateTime::parse_from_rfc3339(line[..open].trim()))
-            .ok()?
-            .with_timezone(&ersatzrs_time::Local);
+            .ok()?;
     let level = match &line[open + 1..close] {
         "DBG" => "Debug",
         "INF" => "Information",
@@ -153,9 +181,7 @@ fn parse_tracing_line(line: &str) -> Option<ParsedEntry> {
         "ERROR" => "Error",
         _ => return None,
     };
-    let timestamp = ersatzrs_time::DateTime::parse_from_rfc3339(timestamp)
-        .ok()?
-        .with_timezone(&ersatzrs_time::Local);
+    let timestamp = ersatzrs_time::DateTime::parse_from_rfc3339(timestamp).ok()?;
 
     Some(ParsedEntry {
         timestamp,
@@ -273,7 +299,7 @@ mod log_page_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ersatzrs_time::{Local, TimeZone};
+    use ersatzrs_time::{FixedOffset, TimeZone};
 
     fn sort_filter_page_entries(
         entries: Vec<ParsedEntry>,
@@ -296,7 +322,10 @@ mod tests {
 
     fn entry(second: u32, level: &'static str, message: &str) -> ParsedEntry {
         ParsedEntry {
-            timestamp: Local.with_ymd_and_hms(2026, 6, 17, 12, 0, second).unwrap(),
+            timestamp: FixedOffset::east_opt(0)
+                .unwrap()
+                .with_ymd_and_hms(2026, 6, 17, 12, 0, second)
+                .unwrap(),
             level,
             message: message.to_owned(),
         }

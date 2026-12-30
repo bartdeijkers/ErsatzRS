@@ -619,37 +619,40 @@ async fn select_watch_playout(
     .repository()
 }
 
+// Watch knows the source playout. Group its entire blocks before applying the
+// time window. EPG and XMLTV use the shared SQL without the playout filter.
+static WATCH_PROGRAMMES_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    concat!(
+        include_str!("../viewer_guide_items.sql"),
+        r#"SELECT * FROM (
+                   SELECT CASE WHEN pi."BlockTitle" IS NULL THEN 'item' ELSE 'block' END AS "Kind", pi."BlockTitle" AS "BlockTitle", pi."Id" AS "Id", pi."Start" AS "Start",
+                          pi."Finish" AS "Finish", pi."FillerKind" AS "FillerKind"
+                   FROM ViewerGuideItem pi
+                   WHERE pi."PlayoutId" = ?1 AND pi."Finish" > ?2 AND pi."Start" < ?3
+                   UNION ALL
+                   SELECT 'gap' AS "Kind", NULL AS "BlockTitle", pg."Id" AS "Id", pg."Start" AS "Start",
+                          pg."Finish" AS "Finish", -1 AS "FillerKind"
+                   FROM ViewerGuideGap pg
+                   WHERE pg."PlayoutId" = ?1 AND pg."Finish" > ?2 AND pg."Start" < ?3
+               ) AS combined
+               ORDER BY "Start", "Kind", "Id""#
+    )
+    .replace("/* WATCH_PLAYOUT_FILTER */", r#"AND pi."PlayoutId" = ?1"#)
+});
+
 async fn load_watch_programmes(
     pool: &Pool<crate::db::Db>,
     playout_id: EntityId,
     start: DateTime<Utc>,
     finish: DateTime<Utc>,
 ) -> Result<Vec<ChannelWatchProgramme>> {
-    let encoded_start = encode_datetime(start);
-    let rows = sqlx::query(concat!(
-        include_str!("../viewer_guide_items.sql"),
-        r#"SELECT * FROM (
-                   SELECT CASE WHEN pi."BlockTitle" IS NULL THEN 'item' ELSE 'block' END AS "Kind", pi."BlockTitle" AS "BlockTitle", pi."Id" AS "Id", pi."Start" AS "Start",
-                          pi."Finish" AS "Finish", pi."FillerKind" AS "FillerKind"
-                   FROM ViewerGuideItem pi
-                   WHERE pi."PlayoutId" = ? AND pi."Finish" > ? AND pi."Start" < ?
-                   UNION ALL
-                   SELECT 'gap' AS "Kind", NULL AS "BlockTitle", pg."Id" AS "Id", pg."Start" AS "Start",
-                          pg."Finish" AS "Finish", -1 AS "FillerKind"
-                   FROM ViewerGuideGap pg
-                   WHERE pg."PlayoutId" = ? AND pg."Finish" > ? AND pg."Start" < ?
-               ) AS combined
-               ORDER BY "Start", "Kind", "Id""#
-    ))
-    .bind(playout_id)
-    .bind(&encoded_start)
-    .bind(encode_datetime(finish))
-    .bind(playout_id)
-    .bind(&encoded_start)
-    .bind(encode_datetime(finish))
-    .fetch_all(pool)
-    .await
-    .repository()?;
+    let rows = sqlx::query(WATCH_PROGRAMMES_SQL.as_str())
+        .bind(playout_id)
+        .bind(encode_datetime(start))
+        .bind(encode_datetime(finish))
+        .fetch_all(pool)
+        .await
+        .repository()?;
     let item_ids = rows
         .iter()
         .filter_map(|row| {
@@ -1828,4 +1831,21 @@ fn map_channel(row: &DbRow) -> Result<Channel> {
         teletext_enabled: decode_bool_column(row, "TeletextEnabled")?,
         show_in_epg: decode_bool_column(row, "ShowInEpg")?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WATCH_PROGRAMMES_SQL;
+
+    #[test]
+    fn watch_scopes_jukebox_windows_before_grouping() {
+        // Even an unscoped query can seek the playout index once per channel.
+        // Check the bound filter itself, independent of SQLite's join order.
+        let (_, windows) = WATCH_PROGRAMMES_SQL
+            .split_once("WITH JukeboxWindow AS (")
+            .unwrap();
+        let (source, _) = windows.split_once("GROUP BY").unwrap();
+        assert!(source.contains(r#"AND pi."PlayoutId" = ?1"#));
+        assert!(!source.contains("?2") && !source.contains("?3"));
+    }
 }
