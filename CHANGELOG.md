@@ -21,6 +21,8 @@ release section when tagging a release.
 
 ### Changed
 
+- Removing media from large collections uses a restored lookup index.
+  The index is built on upgrade and uses additional disk space.
 - The media browser narrows searches by media type where possible, loads
   genres and tags in batches and fetches card details for the requested page.
   State filters still apply before pagination.
