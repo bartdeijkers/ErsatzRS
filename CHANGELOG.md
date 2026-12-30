@@ -21,6 +21,8 @@ release section when tagging a release.
 
 ### Changed
 
+- Local test runners now prefer the managed ErsatzRS-FFmpeg 9.1 pair for
+  media fixtures, scanning and playback checks. Explicit overrides still work.
 - The log viewer converts only selected entries to local time. HLS and
   MPEG-TS share a bounded buffer for the last 16 KiB of FFmpeg diagnostics.
 - Windows TV scans look up case variants of episode paths through an index.

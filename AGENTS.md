@@ -246,10 +246,16 @@ cargo clippy --workspace --all-targets -- -D warnings
 # primitive changes. If a focused check misses important parity coverage, add a
 # targeted regression instead of repeatedly using the full gate as the only
 # signal.
-# For streaming/runtime parity, run `cargo xtask smoke` locally before marking
+# Default to managed ErsatzRS-FFmpeg 9.1 for local tests. Use the matching
+# ffmpeg and ffprobe in $ERSATZRS_APP_STATE_DIR/ffmpeg/current/bin (state
+# defaults to ~/.ersatzrs). Keep explicit package and CI overrides intact.
+# The test wrappers select the pair automatically. For direct media commands
+# use scripts/test-ffmpeg.sh so fixtures and the isolated server agree.
+# For streaming/runtime parity, run this locally before marking
 # playback-sensitive work done. It boots the real web host against a temporary
 # SQLite database, seeds a tiny local library, probes IPTV MPEG-TS and HLS
 # endpoints, and fails on known FFmpeg/segmenter runtime signatures.
+#   scripts/test-ffmpeg.sh cargo xtask smoke
 
 # For deeper playback-correctness confirmation, run the TSDuck end-to-end
 # playback gate (a required manual gate, NOT part of CI; pairs with `smoke`):
@@ -287,9 +293,8 @@ curl http://127.0.0.1:8409/healthz
 # Defaults to ~/.ersatzrs/ErsatzRS.db when DATABASE_URL is unset.
 cargo run --bin ersatzrs-scanner -- --provider local --library-id 1
 
-# The ignored scanner integration tests need LD_LIBRARY_PATH pointed at the
-# FFmpeg 9 libs, or they silently skip exercising ffprobe:
-#   LD_LIBRARY_PATH=<ffmpeg-9>/lib ./run.sh test -p ersatzrs-scanner --run-ignored ignored-only
+# Exercise real ffprobe with the Big Buck Bunny fixtures in testdata/.
+#   ./run.sh test -p ersatzrs-scanner --test local_music_video --run-ignored ignored-only
 
 # Dependency audit
 cargo deny check
@@ -334,7 +339,7 @@ cargo xtask progress check                # validate the text sources (CI gate)
 cargo xtask affected-checks               # recommend one focused Cargo/test graph for the diff
 cargo xtask runtime-audit --db <path> --redact  # read-only SQLite incident aggregates
 cargo xtask architecture-lint             # enforce app boundary + admin debt ratchets
-cargo xtask smoke                         # boot temp web host and probe IPTV/HLS playback
+scripts/test-ffmpeg.sh cargo xtask smoke  # boot temp web host and probe IPTV/HLS playback
 ```
 
 ## Language Contract

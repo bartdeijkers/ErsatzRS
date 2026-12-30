@@ -14,7 +14,7 @@ For build commands and the dev loop, see [BUILD.md](BUILD.md).
 | Snapshot         | `insta` in `ersatzrs-ffmpeg`, `ersatzrs-infra`           | Generated FFmpeg argv, filter graphs, playout build round-trips.                |
 | Integration      | `tests/` per crate                                       | Database repositories, external clients (Plex/Jellyfin/Emby/Trakt), ffprobe.    |
 | Hydration smoke  | CI-gated lint plus Playwright specs or browser probes.    | Admin UI islands actually attach handlers and the round-trip server fn fires.   |
-| Runtime smoke    | `cargo xtask smoke`                                      | Real web host, seeded SQLite fixture, IPTV MPEG-TS and HLS startup playback.    |
+| Runtime smoke    | `scripts/test-ffmpeg.sh cargo xtask smoke`                                      | Real web host, seeded SQLite fixture, IPTV MPEG-TS and HLS startup playback.    |
 | CI               | `.github/workflows/ci.yml`                               | fmt, clippy, test, architecture/hydration lint, scoped hydration smoke, cargo-deny, commitlint, docs. |
 
 References:
@@ -57,7 +57,7 @@ References:
   attached browser tool is acceptable, but it is not the only documented path.
   Query `cargo xtask progress routes` for the canonical per-route evidence and
   expected interactions.
-- **Runtime smoke**: `cargo xtask smoke` builds `ersatzrs-web`, starts it
+- **Runtime smoke**: `scripts/test-ffmpeg.sh cargo xtask smoke` builds `ersatzrs-web`, starts it
   against a temporary SQLite database, seeds a tiny local media library, probes
   `/iptv/channel/<n>.ts?mode=ts`, `/iptv/channel/<n>.m3u8?mode=segmenter`, and
   `/iptv/session/<n>/hls.m3u8`, then scans the server log for known
@@ -83,8 +83,7 @@ Run the `published custom fields report` cases in
 with qualified FFmpeg9 and `--grep 'published custom fields report' --headed --workers=1`.
 Select the qualified managed package explicitly with `ERSATZRS_FFMPEG_DIR`
 (the directory containing `bin/`), `FFMPEG_PATH` and `FFPROBE_PATH`; record
-their executable hashes. The wrapper's optional local FFmpeg override can be
-an older build without the accepted concat-clock fixes. Leave browser `TMPDIR`
+their executable hashes. Leave browser `TMPDIR`
 at its ordinary short system path; application fixtures stay under repo `tmp/`.
 They cover Chromium/Firefox, hydrated English and no-JS Dutch, actual page-local
 projection failure, retained Health/recovery, independently decoded pages and AV,
@@ -636,11 +635,10 @@ scripts/e2e/hydration-smoke.sh
 
 The runner is self-contained: it builds the Leptos hydration assets, boots
 `ersatzrs-web` on a throwaway SQLite database (isolated `HOME`, never touches
-`~/.ersatzrs`), waits for `/healthz`, runs the spec, and tears everything down.
-An FFmpeg operator override (`~/.local/ffmpeg-9.0`, like `run.sh`) is used when
-present so startup skips the managed runtime download. If startup acquires a
-managed runtime instead, the wrapper also exposes that exact FFmpeg binary to
-browser fixtures that generate calibration media. Useful env knobs:
+the live database), waits for `/healthz`, runs the spec, and tears everything down.
+The wrapper selects managed ErsatzRS-FFmpeg 9.1 before isolating the server.
+If needed, startup acquires the pair in the temporary state directory.
+Browser fixtures use the same binaries as the server. Useful env knobs:
 `ERSATZRS_SKIP_LEPTOS_BUILD=1` (reuse existing assets), `ERSATZRS_E2E_KEEP_TEMP=1`
 (keep the temp DB/log), `ERSATZRS_E2E_PORT=NNNN`.
 

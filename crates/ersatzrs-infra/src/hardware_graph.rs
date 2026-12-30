@@ -600,8 +600,7 @@ mod tests {
     /// binary and a working NVIDIA stack; CI machines have neither.
     ///
     /// Run with:
-    /// `ERSATZRS_FFMPEG=$HOME/.local/ffmpeg-9.0/bin/ffmpeg \
-    ///  ./run.sh test -p ersatzrs-infra --run-ignored ignored-only hardware_graph`
+    /// `./run.sh test -p ersatzrs-infra --run-ignored ignored-only hardware_graph`
     ///
     /// This is the probe that separates "advertised" from "works here". On the
     /// maintainer's WSL2 host (RTX 3080 Ti, driver 610.47) it denies
@@ -1027,7 +1026,7 @@ mod tests {
         let device = report.hardware_graph_device();
         report.prove_hardware_graph(HardwareGraphOperation::NvencCudaScale, &device);
         report.deny_hardware_graph(denial(&device));
-        persist_hardware_graph_denials(&pool, "/opt/ffmpeg-9.0", &report)
+        persist_hardware_graph_denials(&pool, "/opt/previous/ffmpeg", &report)
             .await
             .expect("persist");
 

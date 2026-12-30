@@ -55,14 +55,7 @@ CAPTURE_MONITOR_LOG=""
 die() { printf 'tsduck-gate: %s\n' "$*" >&2; exit 2; }
 need() { command -v "$1" >/dev/null 2>&1 || die "missing required tool: $1"; }
 
-# A local FFmpeg build can fail silently without its lib dir; the server (and our
-# frame grabs) need it. Derive it from ffmpeg on PATH.
-setup_ffmpeg_env() {
-  FFMPEG_BIN="$(command -v ffmpeg || true)"
-  [ -n "$FFMPEG_BIN" ] || return 0
-  local libdir; libdir="$(cd "$(dirname "$FFMPEG_BIN")/../lib" 2>/dev/null && pwd || true)"
-  [ -n "$libdir" ] && export LD_LIBRARY_PATH="$libdir:${LD_LIBRARY_PATH:-}"
-}
+source "$SCRIPT_DIR/../test-ffmpeg.sh"
 
 resolve_target_dir() {
   if [ -n "${CARGO_TARGET_DIR:-}" ]; then echo "$CARGO_TARGET_DIR"; return; fi
@@ -158,10 +151,9 @@ validate_ts() {
 
 grab_frames() { # TSFILE PREFIX  — visual evidence so a human can confirm 1→2→3
   [ "$FRAMES" = 1 ] || return 0
-  command -v ffmpeg >/dev/null 2>&1 || { warn "ffmpeg not found — skipping frame evidence"; return 0; }
   local ts="$1" prefix="$2" i
   for i in 1 4 7 10 13 16 19; do
-    ffmpeg -hide_banner -loglevel error -y -ss "$i" -i "$ts" -frames:v 1 "${prefix}_t${i}.png" 2>/dev/null || true
+    "$FFMPEG_PATH" -hide_banner -loglevel error -y -ss "$i" -i "$ts" -frames:v 1 "${prefix}_t${i}.png" 2>/dev/null || true
   done
   info "frame evidence: ${prefix}_t*.png"
 }
@@ -178,11 +170,10 @@ python_cmd() {
 
 check_audio_pip_cadence() { # TSFILE LABEL
   local ts="$1" label="$2"
-  command -v ffmpeg >/dev/null 2>&1 || { fail "$label · audio pip cadence" "ffmpeg not found"; return 1; }
   local py; py="$(python_cmd)" || { fail "$label · audio pip cadence" "python not found"; return 1; }
   local safe="${label//[^A-Za-z0-9]/_}"
   local wav="${WORKDIR:-/tmp}/${safe}_mono48.wav"
-  if ! ffmpeg -hide_banner -loglevel error -y -i "$ts" -map 0:a:0 -vn -ac 1 -ar 48000 -c:a pcm_s16le "$wav" >/dev/null 2>&1; then
+  if ! "$FFMPEG_PATH" -hide_banner -loglevel error -y -i "$ts" -map 0:a:0 -vn -ac 1 -ar 48000 -c:a pcm_s16le "$wav" >/dev/null 2>&1; then
     fail "$label · audio pip cadence" "could not decode mono PCM"
     return 1
   fi
@@ -582,8 +573,6 @@ mode_gate() {
 usage() { sed -nE 's/^# ?//p' "${BASH_SOURCE[0]}" | sed -n '1,38p'; }
 
 main() {
-  need tsanalyze; need tsp; need jq; need curl
-  setup_ffmpeg_env
   local cmd="" args=()
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -597,6 +586,8 @@ main() {
       *) args+=("$1"); shift ;;
     esac
   done
+  need tsanalyze; need tsp; need jq; need curl
+  configure_test_ffmpeg || die "could not select FFmpeg and ffprobe"
   case "$cmd" in
     baseline) mode_baseline "${args[@]:-}" ;;
     url)      mode_url "${args[@]}" ;;

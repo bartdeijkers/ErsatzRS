@@ -102,15 +102,9 @@ native_env_path() {
   fi
 }
 
-LOCAL_FFMPEG_DIR="${ERSATZRS_FFMPEG_DIR:-$HOME/.local/ffmpeg-9.0}"
-if [[ -x "$LOCAL_FFMPEG_DIR/bin/ffmpeg" ]]; then
-  export LD_LIBRARY_PATH="$LOCAL_FFMPEG_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-  export ErsatzRS_FFMPEG__PATH="$LOCAL_FFMPEG_DIR/bin/ffmpeg"
-  export ErsatzRS_FFPROBE__PATH="$LOCAL_FFMPEG_DIR/bin/ffprobe"
-  log "using FFmpeg override at $LOCAL_FFMPEG_DIR"
-else
-  log "no FFmpeg override at $LOCAL_FFMPEG_DIR; startup may acquire the managed runtime"
-fi
+# Resolve the caller's managed pair before switching to isolated server state.
+source "$REPO_ROOT/scripts/test-ffmpeg.sh"
+configure_test_ffmpeg server
 
 resolve_target_dir() {
   if [[ -n "${CARGO_TARGET_DIR:-}" ]]; then
@@ -267,6 +261,8 @@ HOME="$TMP_HOME_ENV" \
 ERSATZRS_APP_STATE_DIR="$APP_STATE_DIR_ENV" \
 ERSATZRS_APP_DATA_DIR="$APP_DATA_DIR_ENV" \
 DATABASE_URL="sqlite:$DB_PATH_ENV" \
+ErsatzRS_DATABASE__URL="sqlite:$DB_PATH_ENV" \
+ERSATZRS_DATABASE__URL="sqlite:$DB_PATH_ENV" \
 LEPTOS_SITE_ROOT="$SITE_ROOT_ENV" \
 LEPTOS_OUTPUT_NAME="ersatzrs-web" \
 CARGO_MANIFEST_DIR="$REPO_ROOT/$WEB_CRATE" \
@@ -298,16 +294,9 @@ fi
 # Existing-channel editor, health and teletext tests share a disposable fixture.
 bash "$REPO_ROOT/scripts/e2e/seed-channel.sh" "$DB_PATH" 1
 
-# Startup may acquire the managed FFmpeg runtime after this wrapper has already
-# resolved its environment. Reuse that exact binary for browser fixtures when
-# the caller did not provide an override and the runner has no FFmpeg on PATH.
-MANAGED_FFMPEG="$TMP_ROOT/home/.ersatzrs/ffmpeg/current/bin/ffmpeg"
-if [[ -z "${ErsatzRS_FFMPEG__PATH:-}" && \
-      -z "${ERSATZRS_FFMPEG__PATH:-}" && \
-      -z "${FFMPEG_PATH:-}" && \
-      -x "$MANAGED_FFMPEG" ]]; then
-  export FFMPEG_PATH="$(native_env_path "$MANAGED_FFMPEG")"
-  log "using acquired managed FFmpeg for browser fixtures"
+# Reuse both tools acquired by startup for browser-generated fixtures.
+if [[ -z "${FFMPEG_PATH:-}" ]]; then
+  ERSATZRS_APP_STATE_DIR="$TMP_ROOT/home/.ersatzrs" configure_test_ffmpeg acquired
 fi
 
 if [[ "${ERSATZRS_SKIP_PW_INSTALL:-0}" != "1" ]]; then

@@ -22,14 +22,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
-configure_local_ffmpeg() {
-  local ffmpeg_root="$HOME/.local/ffmpeg-9.0"
-  if [[ -x "$ffmpeg_root/bin/ffmpeg" && -x "$ffmpeg_root/bin/ffprobe" ]]; then
-    export LD_LIBRARY_PATH="$ffmpeg_root/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-    export ErsatzRS_FFMPEG__PATH="$ffmpeg_root/bin/ffmpeg"
-    export ErsatzRS_FFPROBE__PATH="$ffmpeg_root/bin/ffprobe"
-  fi
-}
+source scripts/test-ffmpeg.sh
 
 # Opt-in sccache (caches dependency compiles on fast ext4 so config switches
 # don't recompile on the slow 9p target). Enabled here only — NOT forced
@@ -92,7 +85,7 @@ cmd="${1:-dev}"
 case "$cmd" in
   dev)
     check_target_size
-    configure_local_ffmpeg
+    configure_test_ffmpeg app
     cd crates/ersatzrs-web
     cargo build --package ersatzrs-scanner --bin ersatzrs-scanner
     exec cargo leptos watch
@@ -125,9 +118,11 @@ case "$cmd" in
       echo "cargo-nextest is required; see BUILD.md installation instructions" >&2
       exit 1
     fi
+    configure_rust_test_ffmpeg "$@"
     exec cargo nextest run "$@"
     ;;
   test-closeout)
+    configure_test_ffmpeg rust
     # Nextest owns unit/integration execution locally. Cargo is retained only
     # for the doctests that nextest cannot execute; CI keeps its existing
     # direct cargo-test command.
@@ -150,7 +145,7 @@ case "$cmd" in
     ;;
   build)
     check_target_size
-    configure_local_ffmpeg
+    configure_test_ffmpeg app
     (
       cd crates/ersatzrs-web
       cargo build --package ersatzrs-scanner --bin ersatzrs-scanner
@@ -160,7 +155,7 @@ case "$cmd" in
     ;;
   serve)
     check_target_size
-    configure_local_ffmpeg
+    configure_test_ffmpeg app
     cd crates/ersatzrs-web
     cargo build --package ersatzrs-scanner --bin ersatzrs-scanner
     exec cargo leptos serve

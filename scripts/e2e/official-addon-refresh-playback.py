@@ -85,18 +85,25 @@ class Host:
         self.server = args.server.resolve()
         self.site = args.site_root.resolve()
         self.env = os.environ.copy()
-        ffmpeg = args.ffmpeg_dir
-        if ffmpeg:
-            self.env["PATH"] = str(ffmpeg / "bin") + ":" + self.env["PATH"]
-            self.env["LD_LIBRARY_PATH"] = (
-                str(ffmpeg / "lib") + ":" + self.env.get("LD_LIBRARY_PATH", "")
+        if args.ffmpeg_dir:
+            bindir = args.ffmpeg_dir.resolve() / "bin"
+            self.env.update(
+                ErsatzRS_FFMPEG__PATH=str(bindir / "ffmpeg"),
+                ErsatzRS_FFPROBE__PATH=str(bindir / "ffprobe"),
             )
-        for cmd in ("ffmpeg", "ffprobe", "curl", "sqlite3", "tsanalyze", "tsp", "jq"):
+        runner = HERE.parent / "test-ffmpeg.sh"
+        # Keep the selected filenames and library search path, including split overrides.
+        keys = ("FFMPEG_PATH", "FFPROBE_PATH", "PATH", "LD_LIBRARY_PATH")
+        selected = subprocess.check_output(
+            [runner, "printenv", *keys], env={"LD_LIBRARY_PATH": "", **self.env}, text=True
+        )
+        self.env.update(zip(keys, selected.splitlines(), strict=True))
+        if not self.env["LD_LIBRARY_PATH"]:
+            del self.env["LD_LIBRARY_PATH"]
+        for cmd in ("curl", "sqlite3", "tsanalyze", "tsp", "jq"):
             require(shutil.which(cmd, path=self.env["PATH"]), f"missing required tool {cmd}")
-        ffmpeg_binary = shutil.which("ffmpeg", path=self.env["PATH"])
-        ffprobe_binary = shutil.which("ffprobe", path=self.env["PATH"])
         self.ffmpeg_version = subprocess.check_output(
-            [ffmpeg_binary, "-version"], env=self.env, text=True
+            [self.env["FFMPEG_PATH"], "-version"], env=self.env, text=True
         ).splitlines()[0]
         require(re.search(r"version (?:n)?9[.\s]", self.ffmpeg_version), "FFmpeg 9 is required")
         with socket.socket() as listener:
@@ -112,8 +119,8 @@ class Host:
             LEPTOS_OUTPUT_NAME="ersatzrs-web",
             ERSATZRS_APP_STATE_DIR=str(folder / "state"),
             ERSATZRS_APP_DATA_DIR=str(folder / "data"),
-            ErsatzRS_FFMPEG__PATH=ffmpeg_binary,
-            ErsatzRS_FFPROBE__PATH=ffprobe_binary,
+            ErsatzRS_FFMPEG__PATH=self.env["FFMPEG_PATH"],
+            ErsatzRS_FFPROBE__PATH=self.env["FFPROBE_PATH"],
         )
         self.process = None
         self.log = (folder / "server.log").open("wb")
@@ -441,7 +448,7 @@ class Capture:
         self.log = (host.root / "decoder.log").open("wb")
         self.decoder = subprocess.Popen(
             [
-                "ffmpeg",
+                host.env["FFMPEG_PATH"],
                 "-hide_banner",
                 "-nostdin",
                 "-loglevel",
@@ -709,7 +716,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("server", "site-root", "old-archive", "calibration-dir", "report"):
         parser.add_argument("--" + key, type=Path, required=True)
-    parser.add_argument("--ffmpeg-dir", type=Path, default=os.environ.get("ERSATZRS_FFMPEG_DIR"))
+    parser.add_argument("--ffmpeg-dir", type=Path)
     args = parser.parse_args()
     for key in ("server", "site_root", "old_archive", "calibration_dir", "report"):
         setattr(args, key, getattr(args, key).resolve())

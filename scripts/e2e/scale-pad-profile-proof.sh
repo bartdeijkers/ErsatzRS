@@ -38,34 +38,15 @@ pass() { printf '[ PASS ] %s\n' "$*"; }
 need() { command -v "$1" >/dev/null 2>&1 || die "missing required tool: $1"; }
 
 setup_ffmpeg_env() {
-  if [ -n "$FFMPEG_DIR" ]; then
-    if [ -x "$FFMPEG_DIR/ffmpeg" ]; then
-      FFMPEG_BIN="$FFMPEG_DIR/ffmpeg"
-      FFPROBE_BIN="$FFMPEG_DIR/ffprobe"
-    elif [ -x "$FFMPEG_DIR/bin/ffmpeg" ]; then
-      FFMPEG_BIN="$FFMPEG_DIR/bin/ffmpeg"
-      FFPROBE_BIN="$FFMPEG_DIR/bin/ffprobe"
-    else
-      die "SCALE_PAD_PROOF_FFMPEG_DIR must contain ffmpeg/ffprobe or bin/ffmpeg/bin/ffprobe"
-    fi
-  else
-    FFMPEG_BIN="$(command -v ffmpeg || true)"
-    FFPROBE_BIN="$(command -v ffprobe || true)"
+  source "$SCRIPT_DIR/../test-ffmpeg.sh"
+  if [[ -n "$FFMPEG_DIR" ]]; then
+    local bin="$FFMPEG_DIR"
+    if [[ ! -x "$bin/ffmpeg" ]]; then bin="$bin/bin"; fi
+    export ErsatzRS_FFMPEG__PATH="$bin/ffmpeg" ErsatzRS_FFPROBE__PATH="$bin/ffprobe"
   fi
-
-  [ -n "$FFMPEG_BIN" ] || die "ffmpeg not found; set SCALE_PAD_PROOF_FFMPEG_DIR or PATH"
-  [ -x "$FFMPEG_BIN" ] || die "ffmpeg is not executable: $FFMPEG_BIN"
-  [ -n "$FFPROBE_BIN" ] || die "ffprobe not found beside ffmpeg"
-  [ -x "$FFPROBE_BIN" ] || die "ffprobe is not executable: $FFPROBE_BIN"
-
-  local bindir libdir
-  bindir="$(cd "$(dirname "$FFMPEG_BIN")" && pwd)"
-  libdir="$(cd "$bindir/lib" 2>/dev/null && pwd || true)"
-  [ -n "$libdir" ] || libdir="$(cd "$bindir/../lib" 2>/dev/null && pwd || true)"
-  [ -n "$libdir" ] && export LD_LIBRARY_PATH="$libdir:${LD_LIBRARY_PATH:-}"
-  export PATH="$bindir:$PATH"
-  export ERSATZRS_FFMPEG__PATH="$FFMPEG_BIN"
-  export ERSATZRS_FFPROBE__PATH="$FFPROBE_BIN"
+  configure_test_ffmpeg
+  FFMPEG_BIN="$FFMPEG_PATH"
+  FFPROBE_BIN="$FFPROBE_PATH"
 }
 
 resolve_target_dir() {
@@ -341,7 +322,9 @@ main() {
   [ -x "$bin" ] || die "server binary not found at $bin"
 
   info "booting server (db=$db)"
-  DATABASE_URL="sqlite:$(host_path "$db")" \
+  local url="sqlite:$(host_path "$db")"
+  DATABASE_URL="$url" ErsatzRS_DATABASE__URL="$url" ERSATZRS_DATABASE__URL="$url" \
+  ERSATZRS_APP_STATE_DIR="$(host_path "$WORKDIR/state")" ERSATZRS_APP_DATA_DIR="$(host_path "$WORKDIR/data")" \
   HOME="$(host_path "$WORKDIR")" TEMP="$(host_path "$WORKDIR")" TMP="$(host_path "$WORKDIR")" TMPDIR="$(host_path "$WORKDIR")" \
   RUST_LOG="${RUST_LOG:-info,ersatzrs_infra::playback=debug,ersatzrs_web::transport::iptv=debug}" \
     "$bin" >"$log" 2>&1 &
