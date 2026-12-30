@@ -16,6 +16,7 @@ use ersatzrs_time::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, TimeZone
 use serde::{Deserialize, Serialize};
 
 use super::{
+    block_sources::{BlockHistory, BlockSource},
     cleanup_history, history, lookup_media, playout_item, PlayoutSchedulingEngine,
     SchedulingCollectionKey, SchedulingError, SchedulingMediaItem, SchedulingRequest,
     SchedulingResult,
@@ -525,6 +526,7 @@ fn schedule_updated_blocks(
     smart_shuffle_state: &mut super::SchedulingSmartShuffleState,
     result: &mut SchedulingResult,
 ) -> Result<(), SchedulingError> {
+    let mut history_index = None;
     for block in blocks {
         if !block_starts_to_update.contains(&block.start) || block.start >= request.finish {
             continue;
@@ -534,6 +536,7 @@ fn schedule_updated_blocks(
             &block,
             collection_etags,
             smart_shuffle_state,
+            &mut history_index,
             result,
         )?;
     }
@@ -565,31 +568,49 @@ fn next_block_boundary(
             }
         }
     }
-    (resume, consumed)
-}
-
-fn schedule_block_items(
-    request: &SchedulingRequest,
-    block: &EffectiveBlock,
-    collection_etags: &BTreeMap<String, String>,
-    smart_shuffle_state: &mut super::SchedulingSmartShuffleState,
-    result: &mut SchedulingResult,
-) -> Result<(), SchedulingError> {
-    let block_finish = block.start + block.duration;
-    let (mut current_time, consumed) = next_block_boundary(request, block, result);
-
     if request.mode == super::PlayoutBuildMode::Refresh
         && request.reference_data.preservation == super::PlayoutPreservation::KeepCurrent
     {
-        current_time = current_time.max(request.start);
+        resume = resume.max(request.start);
     }
+    (resume, consumed)
+}
+
+fn initial_block_history<'a>(
+    request: &'a SchedulingRequest,
+    removed: &[EntityId],
+) -> BlockHistory<'a> {
+    let explicit_reset = request.mode == super::PlayoutBuildMode::Reset
+        && request.reference_data.preservation != super::PlayoutPreservation::EngineDefault;
+    BlockHistory::new(
+        &request.reference_data.existing_history,
+        removed,
+        explicit_reset,
+    )
+}
+
+fn schedule_block_items<'a>(
+    request: &'a SchedulingRequest,
+    block: &EffectiveBlock,
+    collection_etags: &BTreeMap<String, String>,
+    smart_shuffle_state: &mut super::SchedulingSmartShuffleState,
+    history_index: &mut Option<BlockHistory<'a>>,
+    result: &mut SchedulingResult,
+) -> Result<(), SchedulingError> {
+    let reference = &request.reference_data;
+    let block_finish = block.start + block.duration;
+    let (mut current_time, consumed) = next_block_boundary(request, block, result);
+
     for block_item in &block.items[consumed..] {
         if current_time >= block_finish {
             break;
         }
 
-        let mut source =
-            super::block_sources::BlockSource::restore(request, block_item, current_time, result)?;
+        let history_index = history_index
+            .get_or_insert_with(|| initial_block_history(request, &result.history_to_remove));
+        let key = history_key_for_block_item(block_item);
+        let previous = history_index.previous(&key, current_time, &result.added_history);
+        let mut source = BlockSource::restore(request, block_item, previous)?;
         if source.enumerator.is_empty() {
             result.warnings.push(format!(
                 "block item {} skipped empty content {}",
@@ -599,12 +620,8 @@ fn schedule_block_items(
         }
 
         let unit_key = block_item.id.to_string();
-        let policy = request
-            .reference_data
-            .smart_shuffle_policy_for_unit(&unit_key);
-        let tags_by_media_id = request
-            .reference_data
-            .smart_shuffle_tags_for_unit(&unit_key);
+        let policy = reference.smart_shuffle_policy_for_unit(&unit_key);
+        let tags_by_media_id = reference.smart_shuffle_tags_for_unit(&unit_key);
         let scope_key = policy.scope_key(
             request.playout.id,
             Some(block_item.id),
@@ -656,8 +673,7 @@ fn schedule_block_items(
             item.start,
             &super::SchedulingSmartShuffleUnit::single(
                 media_item.id,
-                request
-                    .reference_data
+                reference
                     .smart_shuffle_tags_for_media(&unit_key, media_item.id)
                     .clone(),
                 media_item.duration,
@@ -667,15 +683,17 @@ fn schedule_block_items(
                 false,
             ),
         );
-        result.added_history.push(history(
+        let entry = history(
             request.playout.id,
-            history_key_for_block_item(block_item),
+            key,
             &item,
             None,
             selected_index,
             source.history_details(&media_item, smart_shuffle_state)?,
             false,
-        ));
+        );
+        history_index.record(entry.key.clone(), entry.when, result.added_history.len());
+        result.added_history.push(entry);
         result.added_items.push(item);
     }
     Ok(())
@@ -684,7 +702,7 @@ fn schedule_block_items(
 fn select_rotation_item(
     request: &SchedulingRequest,
     item: &EffectiveBlockItem,
-    source: &mut super::block_sources::BlockSource,
+    source: &mut BlockSource,
     window: std::ops::Range<DateTime<Utc>>,
     stop: BlockStopScheduling,
     result: &SchedulingResult,
@@ -743,7 +761,7 @@ fn effective_block_playout_item(
     media_item: &SchedulingMediaItem,
     current_time: DateTime<Utc>,
     collection_etags: &BTreeMap<String, String>,
-    source: &super::block_sources::BlockSource,
+    source: &BlockSource,
 ) -> PlayoutItem {
     let enumerator = &source.enumerator;
     let block_finish = block.start + block.duration;
@@ -1962,6 +1980,84 @@ mod tests {
         assert_eq!(rebuilt.anchor, oracle.anchor);
         assert!(rebuilt.history_to_remove.contains(&1001));
         assert!(!rebuilt.history_to_remove.contains(&1002));
+    }
+
+    #[test]
+    fn block_history_matches_strict_prior_selection_across_ties_removals_and_reset() {
+        let start = utc("2026-04-15T23:40:00Z");
+        let reference = randomized_reference(start, PlaybackOrder::Shuffle);
+        let mut existing = schedule(reference, start, Duration::hours(2), 100, 127).added_history;
+        for (index, row) in existing.iter_mut().enumerate() {
+            row.id = i64::try_from(index + 1).unwrap();
+        }
+        let key = existing[0].key.clone();
+        existing[3].when = start;
+        existing[4].key.push_str("-other");
+        let mut added = [
+            existing[2].clone(),
+            existing[0].clone(),
+            existing[3].clone(),
+        ];
+        for row in &mut added {
+            row.id = 2; // Removal IDs only apply to persisted rows.
+        }
+
+        for reset in [false, true] {
+            for removed in [&[][..], &[2, 3, 3, 4][..]] {
+                let mut history = BlockHistory::new(&existing, removed, reset);
+                for count in 0..=added.len() {
+                    let rows = &added[..count];
+                    if let Some(row) = rows.last() {
+                        history.record(row.key.clone(), row.when, count - 1);
+                    }
+                    for minutes in [0, 1, 20, 40, 100, 101, 41] {
+                        let before = start + Duration::minutes(minutes);
+                        let expected = existing
+                            .iter()
+                            .filter(|row| !reset && !removed.contains(&row.id))
+                            .chain(rows)
+                            .filter(|row| row.key == key && row.when < before)
+                            .max_by_key(|row| row.when);
+                        assert_eq!(history.previous(&key, before, rows), expected);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn block_source_validates_only_the_winning_checkpoint_at_a_tie() {
+        let start = utc("2026-04-15T23:40:00Z");
+        let split = start + Duration::minutes(20);
+        let mut reference = randomized_reference(start, PlaybackOrder::Shuffle);
+        let uninterrupted = schedule(reference.clone(), start, Duration::hours(2), 100, 127);
+        reference.effective_blocks.remove(0);
+        let mut valid = uninterrupted.added_history[0].clone();
+        valid.id = 1;
+        let mut malformed = valid.clone();
+        malformed.id = 2;
+        malformed.details = "malformed checkpoint".into();
+        reference.existing_history = vec![malformed, valid];
+        let mut request = SchedulingRequest {
+            playout: Playout {
+                id: 100,
+                seed: 127,
+                ..Playout::default()
+            },
+            start: split,
+            finish: start + Duration::hours(2),
+            mode: PlayoutBuildMode::Continue,
+            reference_data: reference,
+        };
+        let resumed = BlockSchedulingEngine.schedule(request.clone()).unwrap();
+        assert_eq!(resumed.added_items, uninterrupted.added_items[1..]);
+        assert_eq!(resumed.added_history, uninterrupted.added_history[1..]);
+
+        request.reference_data.existing_history.reverse();
+        let error = BlockSchedulingEngine.schedule(request).unwrap_err();
+        assert!(
+            matches!(error, SchedulingError::InvalidRebuild(reason) if reason.contains("malformed history"))
+        );
     }
 
     #[test]

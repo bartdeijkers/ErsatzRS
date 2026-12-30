@@ -1,12 +1,17 @@
 //! Block source continuity shares the existing seeded enumerators and membership
 //! reconciliation. History carries the next cursor, not a future tail cursor.
-use super::{
-    block::{history_key_for_block_item, EffectiveBlockItem},
-    classic, lookup_media, DateTime, HistoryDetails, MediaEnumerator, PlaybackOrder,
-    SchedulingError, SchedulingMediaItem, SchedulingRequest, SchedulingResult,
-    SchedulingSmartShuffleState, Utc,
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, HashMap, HashSet},
 };
+
 use serde::{Deserialize, Serialize};
+
+use super::{
+    block::EffectiveBlockItem, classic, lookup_media, DateTime, EntityId, HistoryDetails,
+    MediaEnumerator, PlaybackOrder, PlayoutHistory, SchedulingError, SchedulingMediaItem,
+    SchedulingRequest, SchedulingSmartShuffleState, Utc,
+};
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -35,6 +40,63 @@ struct OrderedHistory {
     media: HistoryDetails,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     displaced_media_item_id: Option<i64>,
+}
+
+// Primary scheduling only appends rows. Indices into added_history survive
+// reallocation, and the index is dropped before deco can move or remove rows.
+enum HistoryRow<'a> {
+    Existing(&'a PlayoutHistory),
+    Added(usize),
+}
+
+#[derive(Default)]
+pub(super) struct BlockHistory<'a> {
+    by_key: HashMap<Cow<'a, str>, BTreeMap<DateTime<Utc>, HistoryRow<'a>>>,
+}
+
+impl<'a> BlockHistory<'a> {
+    pub(super) fn new(
+        existing: &'a [PlayoutHistory],
+        removed: &[EntityId],
+        explicit_reset: bool,
+    ) -> Self {
+        let mut history = Self::default();
+        if explicit_reset || existing.is_empty() {
+            return history;
+        }
+        let removed = removed.iter().copied().collect::<HashSet<_>>();
+        // Insertion order preserves max_by_key's last match on equal times.
+        for entry in existing {
+            if !removed.contains(&entry.id) {
+                history
+                    .by_key
+                    .entry(Cow::Borrowed(&entry.key))
+                    .or_default()
+                    .insert(entry.when, HistoryRow::Existing(entry));
+            }
+        }
+        history
+    }
+
+    pub(super) fn record(&mut self, key: String, when: DateTime<Utc>, added_index: usize) {
+        self.by_key
+            .entry(Cow::Owned(key))
+            .or_default()
+            .insert(when, HistoryRow::Added(added_index));
+    }
+
+    pub(super) fn previous<'b>(
+        &'b self,
+        key: &str,
+        before: DateTime<Utc>,
+        added: &'b [PlayoutHistory],
+    ) -> Option<&'b PlayoutHistory> {
+        let (_, row) = self.by_key.get(key)?.range(..before).next_back()?;
+        Some(match row {
+            HistoryRow::Existing(entry) => entry,
+            HistoryRow::Added(index) => &added[*index],
+        })
+    }
 }
 
 pub(super) struct BlockSource {
@@ -79,8 +141,7 @@ impl BlockSource {
     pub(super) fn restore(
         request: &SchedulingRequest,
         block_item: &EffectiveBlockItem,
-        current_time: DateTime<Utc>,
-        result: &SchedulingResult,
+        previous: Option<&PlayoutHistory>,
     ) -> Result<Self, SchedulingError> {
         let order = block_item.playback_order;
         let mut source = Self {
@@ -95,17 +156,6 @@ impl BlockSource {
         };
         // Repository ordering must not affect seeded draws after a restart.
         source.enumerator.items.sort_by_key(|item| item.id);
-        let key = history_key_for_block_item(block_item);
-        let explicit_reset = request.mode == super::PlayoutBuildMode::Reset
-            && request.reference_data.preservation != super::PlayoutPreservation::EngineDefault;
-        let previous = request
-            .reference_data
-            .existing_history
-            .iter()
-            .filter(|entry| !explicit_reset && !result.history_to_remove.contains(&entry.id))
-            .chain(result.added_history.iter())
-            .filter(|entry| entry.key == key && entry.when < current_time)
-            .max_by_key(|entry| entry.when);
         if matches!(
             order,
             PlaybackOrder::Chronological | PlaybackOrder::SeasonEpisode
