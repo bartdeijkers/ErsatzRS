@@ -2,12 +2,13 @@ use std::{sync::Arc, time::Duration};
 
 use mpeg2ts_reader::packet::Packet;
 
+use super::buffer::RetainedPackets;
 use super::{
     EncodedTeletextAuthoredService, EncodedTeletextPageSet, TeletextBufferError, TeletextCarousel,
     TeletextClockConfig, TeletextClockError, TeletextClockValidator, TeletextMultiplexError,
-    TeletextPacketBuffer, TeletextPacketizer, TeletextPmtInstallError, TeletextPmtInstallReport,
-    TeletextPmtInstaller, TeletextPsiDiscovery, TeletextPsiError, TeletextPsiMonitor,
-    TeletextServiceDescriptor, TeletextTimestamp, TeletextTransportError,
+    TeletextPacketizer, TeletextPmtInstallError, TeletextPmtInstallReport, TeletextPmtInstaller,
+    TeletextPsiDiscovery, TeletextPsiError, TeletextPsiMonitor, TeletextServiceDescriptor,
+    TeletextTimestamp, TeletextTransportError,
 };
 
 const STEP_TICKS: u64 = 1_800;
@@ -306,7 +307,7 @@ struct PendingOutput {
 pub struct TeletextOutputGate {
     config: TeletextOutputConfig,
     service: Option<TeletextServiceDescriptor>,
-    buffer: Option<TeletextPacketBuffer>,
+    buffer: Option<RetainedPackets>,
     discovery: Option<TeletextPsiDiscovery>,
     monitor: Option<TeletextPsiMonitor>,
     clock: TeletextClockValidator,
@@ -529,7 +530,7 @@ impl TeletextOutputGate {
         Ok(Self {
             config,
             service: descriptor,
-            buffer: Some(TeletextPacketBuffer::new(
+            buffer: Some(RetainedPackets::new(
                 config.max_buffer_packets,
                 config.max_hold,
             )?),
@@ -1038,7 +1039,7 @@ impl TeletextOutputGate {
             .buffer_ref()?
             .first_arrival()?
             .ok_or(TeletextOutputError::Boundary)?;
-        let mut packets = self.buffer_ref()?.window()?[..count].to_vec();
+        let mut packets = self.buffer_ref()?.copy_prefix(count)?;
         let installation = match self.install_source_window(&mut packets) {
             Ok(report) => report,
             Err(TeletextOutputError::Pmt(
@@ -1087,7 +1088,7 @@ impl TeletextOutputGate {
         if final_window && self.payload.active && !self.completed_cycle && !completes_cycle {
             return Err(TeletextOutputError::Unterminated);
         }
-        self.buffer_mut()?.release(count, now)?;
+        self.buffer_mut()?.discard_prefix(count, now)?;
         self.observed -= count;
         let completed_authored = self
             .carousel
@@ -1567,11 +1568,11 @@ impl TeletextOutputGate {
         Ok(())
     }
 
-    fn buffer_ref(&self) -> Result<&TeletextPacketBuffer, TeletextOutputError> {
+    fn buffer_ref(&self) -> Result<&RetainedPackets, TeletextOutputError> {
         self.buffer.as_ref().ok_or(TeletextOutputError::Closed)
     }
 
-    fn buffer_mut(&mut self) -> Result<&mut TeletextPacketBuffer, TeletextOutputError> {
+    fn buffer_mut(&mut self) -> Result<&mut RetainedPackets, TeletextOutputError> {
         self.buffer.as_mut().ok_or(TeletextOutputError::Closed)
     }
 

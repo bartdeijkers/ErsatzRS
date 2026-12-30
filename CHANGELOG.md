@@ -33,8 +33,9 @@ release section when tagging a release.
   that repeat a collection share playback progress with fewer copies.
 - Block schedules check each distinct source once per build when detecting
   collection changes, including changes to audio and subtitle preferences.
-- Buffered MPEG-TS streams copy complete packets in batches while keeping
-  the same output timing and memory limits.
+- Buffered MPEG-TS streams copy complete packets in batches. Streams with
+  authored teletext now release packets without shifting the remaining
+  data in the buffer. Output timing and memory limits stay the same.
 - Publishing large add-on lists takes fewer searches to match prepared files,
   streaming plans and subtitles to their media items.
 - Remote Stream playlists filter and sort new listings once, and reuse

@@ -131,3 +131,28 @@ fn retained_readiness_waits_for_complete_signalling_and_verified_clock_without_f
     gate.finish(last).unwrap();
     assert!(gate.source_ready().is_err());
 }
+
+#[test]
+fn wrapped_and_contiguous_reserves_emit_identical_packets_through_eof() {
+    fn emit(capacity: usize) -> Vec<[u8; 188]> {
+        let mut policy = config();
+        policy.max_buffer_packets = capacity;
+        let mut gate = TeletextOutputGate::new_retained(policy, set()).unwrap();
+        let raw = source(6);
+        gate.push(&bytes(&raw[..end(4)]), Duration::ZERO).unwrap();
+        gate.start_delivery(Duration::ZERO).unwrap();
+        assert!(gate.prepare_window(end(2), Duration::ZERO).unwrap());
+        let now = gate.pending_schedule().unwrap().last_due();
+        let mut output = expose_and_ack(&mut gate);
+        gate.push(&bytes(&raw[end(4)..]), now).unwrap();
+        let window = gate.buffer_ref().unwrap().window().unwrap();
+        assert_eq!(window.as_slices().1.is_empty(), capacity >= raw.len());
+        assert!(gate.prepare_final_window(now).unwrap());
+        let last = gate.pending_schedule().unwrap().last_due();
+        output.extend(expose_and_ack(&mut gate));
+        gate.finish(last).unwrap();
+        assert_eq!(output.len(), raw.len());
+        output
+    }
+    assert_eq!(emit(end(4)), emit(end(6)));
+}

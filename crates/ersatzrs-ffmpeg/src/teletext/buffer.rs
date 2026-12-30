@@ -1,5 +1,6 @@
 //! Bounded byte retention for one host-owned final TS188 output generation.
 
+use std::collections::{vec_deque, VecDeque};
 use std::time::Duration;
 
 const PACKET_BYTES: usize = 188;
@@ -50,18 +51,7 @@ pub enum TeletextBufferError {
 /// This buffer only groups bytes into TS188-sized packets. It does not validate
 /// sync, PSI, clock/rate evidence, rewrite permissions or output pacing. The host
 /// must compose those gates before permitting a complete prefix to leave.
-pub struct TeletextPacketBuffer {
-    max_buffer_packets: usize,
-    max_hold: Duration,
-    packets: Vec<[u8; PACKET_BYTES]>,
-    arrivals: Vec<Duration>,
-    partial: [u8; PACKET_BYTES],
-    partial_len: usize,
-    partial_arrival: Duration,
-    last_now: Option<Duration>,
-    failure: Option<TeletextBufferError>,
-    closed: bool,
-}
+pub struct TeletextPacketBuffer(RetainedPackets);
 
 impl TeletextPacketBuffer {
     /// Start an empty generation with an explicit byte and wall-clock policy.
@@ -70,6 +60,110 @@ impl TeletextPacketBuffer {
     /// be nonzero; holding duration must also be nonzero. Processing windows
     /// and signalling retain their independent, smaller limits.
     pub fn new(max_buffer_packets: usize, max_hold: Duration) -> Result<Self, TeletextBufferError> {
+        RetainedPackets::new(max_buffer_packets, max_hold).map(Self)
+    }
+
+    /// Retain arbitrary source fragments without admitting their transport data.
+    ///
+    /// The whole append is checked against capacity before copying any bytes.
+    /// Empty input still checks monotonic time and the current holding deadline.
+    /// # Errors
+    /// Returns a sticky capacity, deadline, time-order or closure failure.
+    pub fn push(&mut self, bytes: &[u8], now: Duration) -> Result<(), TeletextBufferError> {
+        self.0.push(bytes, now)?;
+        self.0.packets.make_contiguous();
+        Ok(())
+    }
+
+    /// Borrow complete retained packets in physical source order.
+    ///
+    /// This is an inspection window, not admission or release permission. It
+    /// excludes the partial tail and does not advance the caller's clock. After
+    /// successful EOF the window is empty. Check deadlines before processing.
+    /// # Errors
+    /// Returns the first retained generation failure.
+    pub fn window(&self) -> Result<&[[u8; PACKET_BYTES]], TeletextBufferError> {
+        let (packets, rest) = self.0.window()?.as_slices();
+        debug_assert!(rest.is_empty());
+        Ok(packets)
+    }
+
+    /// Number of logically retained bytes, including the partial packet tail.
+    ///
+    /// Zero after failure or successful closure; this does not imply admission.
+    #[must_use]
+    pub fn held_bytes(&self) -> usize {
+        self.0.held_bytes()
+    }
+
+    /// Query the oldest retained packet or partial tail's first-byte arrival.
+    ///
+    /// The output owner can carry this age across a prefix release and sink
+    /// delivery. This query does not advance time, expire bytes or admit output.
+    /// # Errors
+    /// Returns the first retained generation failure.
+    #[cfg(test)]
+    pub(super) fn first_arrival(&self) -> Result<Option<Duration>, TeletextBufferError> {
+        self.0.first_arrival()
+    }
+
+    /// Move only the explicitly permitted complete prefix out of retention.
+    ///
+    /// Deadline and prefix bounds are checked before releasing any packet. Ages
+    /// of remaining packets and the partial tail retain their first timestamps.
+    /// The owner remains responsible for validation, rewriting and sink delivery.
+    /// # Errors
+    /// Returns the sticky generation failure, including an invalid prefix length.
+    pub fn release(
+        &mut self,
+        packet_count: usize,
+        now: Duration,
+    ) -> Result<Vec<[u8; PACKET_BYTES]>, TeletextBufferError> {
+        Ok(self.0.drain_prefix(packet_count, now)?.collect())
+    }
+
+    /// Check retained output age even when the source supplies no new bytes.
+    ///
+    /// Age equal to the configured maximum expires. Every timed operation uses
+    /// this check, so a late release cannot rescue expired bytes.
+    /// # Errors
+    /// Returns a sticky deadline, backwards-time or closure failure.
+    pub fn check_deadline(&mut self, now: Duration) -> Result<(), TeletextBufferError> {
+        self.0.check_deadline(now)
+    }
+
+    /// Close at source EOF only after the owner drained all complete packets.
+    ///
+    /// This operation releases nothing. Successful closure is idempotent; no
+    /// subsequent input or release can reopen the generation.
+    /// # Errors
+    /// Returns a sticky deadline, partial-packet or undrained-output failure.
+    pub fn finish(&mut self, now: Duration) -> Result<(), TeletextBufferError> {
+        self.0.finish(now)
+    }
+}
+
+// Both owners share one capacity, partial-packet and first-byte deadline policy.
+// The output gate can inspect both spans of the ring directly. Only the public
+// slice-based buffer needs contiguous packets after appending input.
+pub(super) struct RetainedPackets {
+    max_buffer_packets: usize,
+    max_hold: Duration,
+    packets: VecDeque<[u8; PACKET_BYTES]>,
+    arrivals: VecDeque<Duration>,
+    partial: [u8; PACKET_BYTES],
+    partial_len: usize,
+    partial_arrival: Duration,
+    last_now: Option<Duration>,
+    failure: Option<TeletextBufferError>,
+    closed: bool,
+}
+
+impl RetainedPackets {
+    pub(super) fn new(
+        max_buffer_packets: usize,
+        max_hold: Duration,
+    ) -> Result<Self, TeletextBufferError> {
         if !(1..=MAX_RETAINED_PACKETS).contains(&max_buffer_packets) {
             return Err(TeletextBufferError::Configuration {
                 field: "max_buffer_packets",
@@ -81,8 +175,8 @@ impl TeletextPacketBuffer {
         Ok(Self {
             max_buffer_packets,
             max_hold,
-            packets: Vec::with_capacity(max_buffer_packets),
-            arrivals: Vec::with_capacity(max_buffer_packets),
+            packets: VecDeque::with_capacity(max_buffer_packets),
+            arrivals: VecDeque::with_capacity(max_buffer_packets),
             partial: [0; PACKET_BYTES],
             partial_len: 0,
             partial_arrival: Duration::ZERO,
@@ -92,13 +186,11 @@ impl TeletextPacketBuffer {
         })
     }
 
-    /// Retain arbitrary source fragments without admitting their transport data.
-    ///
-    /// The whole append is checked against capacity before copying any bytes.
-    /// Empty input still checks monotonic time and the current holding deadline.
-    /// # Errors
-    /// Returns a sticky capacity, deadline, time-order or closure failure.
-    pub fn push(&mut self, mut bytes: &[u8], now: Duration) -> Result<(), TeletextBufferError> {
+    pub(super) fn push(
+        &mut self,
+        mut bytes: &[u8],
+        now: Duration,
+    ) -> Result<(), TeletextBufferError> {
         self.check_deadline(now)?;
         let available = self.max_buffer_packets * PACKET_BYTES - self.held_bytes();
         if bytes.len() > available {
@@ -114,8 +206,8 @@ impl TeletextPacketBuffer {
             self.partial_len += count;
             bytes = &bytes[count..];
             if self.partial_len == PACKET_BYTES {
-                self.packets.push(self.partial);
-                self.arrivals.push(self.partial_arrival);
+                self.packets.push_back(self.partial);
+                self.arrivals.push_back(self.partial_arrival);
                 self.partial.fill(0);
                 self.partial_len = 0;
             }
@@ -123,69 +215,66 @@ impl TeletextPacketBuffer {
         Ok(())
     }
 
-    /// Borrow complete retained packets in physical source order.
-    ///
-    /// This is an inspection window, not admission or release permission. It
-    /// excludes the partial tail and does not advance the caller's clock. After
-    /// successful EOF the window is empty. Check deadlines before processing.
-    /// # Errors
-    /// Returns the first retained generation failure.
-    pub fn window(&self) -> Result<&[[u8; PACKET_BYTES]], TeletextBufferError> {
-        self.failure.map_or(Ok(self.packets.as_slice()), Err)
+    pub(super) fn window(&self) -> Result<&VecDeque<[u8; PACKET_BYTES]>, TeletextBufferError> {
+        self.failure.map_or(Ok(&self.packets), Err)
     }
 
-    /// Number of logically retained bytes, including the partial packet tail.
-    ///
-    /// Zero after failure or successful closure; this does not imply admission.
-    #[must_use]
-    pub fn held_bytes(&self) -> usize {
+    /// Copy the rewrite window without touching later packets or releasing
+    /// the originals needed if the output gate has to fall back.
+    pub(super) fn copy_prefix(
+        &self,
+        count: usize,
+    ) -> Result<Vec<[u8; PACKET_BYTES]>, TeletextBufferError> {
+        let packets = self.window()?;
+        if count > packets.len() {
+            return Err(TeletextBufferError::ReleasePrefix);
+        }
+        let (first, second) = packets.as_slices();
+        let split = first.len().min(count);
+        let mut output = Vec::with_capacity(count);
+        output.extend_from_slice(&first[..split]);
+        output.extend_from_slice(&second[..count - split]);
+        Ok(output)
+    }
+
+    pub(super) fn held_bytes(&self) -> usize {
         self.packets.len() * PACKET_BYTES + self.partial_len
     }
 
-    /// Query the oldest retained packet or partial tail's first-byte arrival.
-    ///
-    /// The output owner can carry this age across a prefix release and sink
-    /// delivery. This query does not advance time, expire bytes or admit output.
-    /// # Errors
-    /// Returns the first retained generation failure.
     pub(super) fn first_arrival(&self) -> Result<Option<Duration>, TeletextBufferError> {
         if let Some(error) = self.failure {
             return Err(error);
         }
         Ok(self
             .arrivals
-            .first()
+            .front()
             .copied()
             .or_else(|| (self.partial_len != 0).then_some(self.partial_arrival)))
     }
 
-    /// Move only the explicitly permitted complete prefix out of retention.
-    ///
-    /// Deadline and prefix bounds are checked before releasing any packet. Ages
-    /// of remaining packets and the partial tail retain their first timestamps.
-    /// The owner remains responsible for validation, rewriting and sink delivery.
-    /// # Errors
-    /// Returns the sticky generation failure, including an invalid prefix length.
-    pub fn release(
+    pub(super) fn discard_prefix(
         &mut self,
         packet_count: usize,
         now: Duration,
-    ) -> Result<Vec<[u8; PACKET_BYTES]>, TeletextBufferError> {
+    ) -> Result<(), TeletextBufferError> {
+        drop(self.drain_prefix(packet_count, now)?);
+        Ok(())
+    }
+
+    fn drain_prefix(
+        &mut self,
+        packet_count: usize,
+        now: Duration,
+    ) -> Result<vec_deque::Drain<'_, [u8; PACKET_BYTES]>, TeletextBufferError> {
         self.check_deadline(now)?;
         if packet_count > self.packets.len() {
             return self.fail(TeletextBufferError::ReleasePrefix);
         }
         self.arrivals.drain(..packet_count);
-        Ok(self.packets.drain(..packet_count).collect())
+        Ok(self.packets.drain(..packet_count))
     }
 
-    /// Check retained output age even when the source supplies no new bytes.
-    ///
-    /// Age equal to the configured maximum expires. Every timed operation uses
-    /// this check, so a late release cannot rescue expired bytes.
-    /// # Errors
-    /// Returns a sticky deadline, backwards-time or closure failure.
-    pub fn check_deadline(&mut self, now: Duration) -> Result<(), TeletextBufferError> {
+    pub(super) fn check_deadline(&mut self, now: Duration) -> Result<(), TeletextBufferError> {
         if let Some(error) = self.failure {
             return Err(error);
         }
@@ -208,13 +297,7 @@ impl TeletextPacketBuffer {
         Ok(())
     }
 
-    /// Close at source EOF only after the owner drained all complete packets.
-    ///
-    /// This operation releases nothing. Successful closure is idempotent; no
-    /// subsequent input or release can reopen the generation.
-    /// # Errors
-    /// Returns a sticky deadline, partial-packet or undrained-output failure.
-    pub fn finish(&mut self, now: Duration) -> Result<(), TeletextBufferError> {
+    pub(super) fn finish(&mut self, now: Duration) -> Result<(), TeletextBufferError> {
         if self.closed && self.failure.is_none() {
             if self.last_now.is_some_and(|previous| now < previous) {
                 return self.fail(TeletextBufferError::TimeOrder);
@@ -244,7 +327,7 @@ impl TeletextPacketBuffer {
         let partial = self.partial[..self.partial_len].to_vec();
         self.partial.fill(0);
         self.partial_len = 0;
-        Some((std::mem::take(&mut self.packets), partial))
+        Some((Vec::from(std::mem::take(&mut self.packets)), partial))
     }
 
     fn fail<T>(&mut self, error: TeletextBufferError) -> Result<T, TeletextBufferError> {
