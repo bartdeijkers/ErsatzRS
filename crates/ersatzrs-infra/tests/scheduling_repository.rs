@@ -988,6 +988,95 @@ async fn assert_smart_collection_source_ids(
 }
 
 #[tokio::test]
+async fn scheduling_search_scoped_facets_keep_typed_owners_and_joined_occurrences() {
+    let pool = common::test_db().await;
+    let repos = make_repositories(pool.clone());
+    seed_scheduling_fixture(&pool).await;
+    // Show and movie share a metadata ID. Two show metadata rows project the
+    // same episode twice and both documents must keep their own episode tags.
+    sqlx::raw_sql(
+        r#"INSERT INTO "ShowMetadata" ("Id", "ShowId", "MetadataKind", "Title", "DateAdded", "DateUpdated")
+               VALUES (200, 10, 0, 'Another show title', '2026-04-15T00:00:00Z', '2026-04-15T00:00:00Z');
+           INSERT INTO "Genre" ("MovieMetadataId", "Name") VALUES
+               (200, 'Western'), (200, 'Drama'), (200, 'Drama');
+           INSERT INTO "Genre" ("ShowMetadataId", "Name") VALUES (200, 'SciFi');
+           INSERT INTO "Tag" ("MovieMetadataId", "Name", "ExternalTypeId") VALUES
+               (200, 'Japan', 'nfo/country'), (200, 'Network', '319'),
+               (200, 'Prime', NULL), (200, 'Festival', 'plex/label');
+           INSERT INTO "Tag" ("EpisodeMetadataId", "Name") VALUES (120, 'Prime');"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let scoped = repos
+        .scheduling
+        .search_documents_page("type:movie AND (genre:Drama OR tag:Prime)", 0, 10)
+        .await
+        .unwrap();
+    let unscoped = repos
+        .scheduling
+        .search_documents_page("genre:Drama AND tag:Prime", 0, 10)
+        .await
+        .unwrap();
+    assert_eq!(scoped, unscoped);
+    assert_eq!(scoped.1, 1);
+    assert_eq!(scoped.0[0].media_item_id, 20);
+    assert_eq!(scoped.0[0].genres, ["Drama", "Drama", "Western"]);
+    assert_eq!(scoped.0[0].tags, ["Festival", "Prime"]);
+
+    let (hits, total, _) = repos
+        .scheduling
+        .search_documents_page(
+            "(type:episode AND tag:Prime) OR (type:show AND genre:SciFi)",
+            0,
+            0,
+        )
+        .await
+        .unwrap();
+    assert_eq!(total, 3);
+    let episodes = hits
+        .iter()
+        .filter(|hit| hit.media_item_id == 12)
+        .collect::<Vec<_>>();
+    assert_eq!(episodes.len(), 2);
+    assert!(episodes
+        .iter()
+        .all(|hit| hit.tags == ["Prime"] && hit.genres.is_empty()));
+    let show = hits.iter().find(|hit| hit.media_item_id == 10).unwrap();
+    assert_eq!(show.genres, ["SciFi"]);
+    assert!(show.tags.is_empty());
+}
+
+#[tokio::test]
+async fn scheduling_search_hydrates_genres_and_tags_past_the_first_batch() {
+    let pool = common::test_db().await;
+    let repos = make_repositories(pool.clone());
+    common::seed_media_path(&pool, 1, 1, 1).await;
+    sqlx::raw_sql(
+        r#"WITH RECURSIVE seq(id) AS (
+               SELECT 1 UNION ALL SELECT id + 1 FROM seq WHERE id < 401
+           ) INSERT INTO "MediaItem" ("Id", "LibraryPathId") SELECT id, 1 FROM seq;
+           INSERT INTO "Movie" ("Id") SELECT "Id" FROM "MediaItem";
+           INSERT INTO "MovieMetadata" ("Id", "MovieId", "Title", "MetadataKind", "DateAdded", "DateUpdated")
+               SELECT "Id", "Id", 'Feature', 0, '2026-04-15T00:00:00Z', '2026-04-15T00:00:00Z' FROM "Movie";
+           INSERT INTO "Genre" ("MovieMetadataId", "Name") SELECT "Id", 'Drama' FROM "MovieMetadata";
+           INSERT INTO "Tag" ("MovieMetadataId", "Name") SELECT "Id", 'Prime' FROM "MovieMetadata";"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let (last, total, _) = repos
+        .scheduling
+        .search_documents_page("type:movie AND genre:Drama AND tag:Prime", 400, 10)
+        .await
+        .unwrap();
+    assert_eq!(total, 401);
+    assert_eq!(last.len(), 1);
+    assert_eq!(last[0].media_item_id, 401);
+}
+
+#[tokio::test]
 async fn scheduling_repository_search_documents_page_returns_page_map() {
     let pool = common::test_db().await;
     let repos = make_repositories(pool.clone());
@@ -1118,6 +1207,56 @@ async fn admin_show_detail_uses_one_lowest_non_empty_artwork_winner_per_season()
             .map(|art| art.path.as_str()),
         Some("season-lowest.jpg")
     );
+}
+
+#[tokio::test]
+async fn movie_page_keeps_full_search_poster_with_an_unmatched_metadata_title() {
+    let pool = common::test_db().await;
+    let repos = make_repositories(pool.clone());
+    common::seed_media_path(&pool, 1, 1, 1).await;
+    // Invert the poster and metadata IDs so traversing the join in a
+    // different direction can change the last row for movie 1.
+    sqlx::raw_sql(
+        r#"WITH RECURSIVE seq(id) AS (
+               SELECT 1 UNION ALL SELECT id + 1 FROM seq WHERE id < 500
+           ) INSERT INTO "MediaItem" ("Id", "LibraryPathId") SELECT id, 1 FROM seq;
+           INSERT INTO "Movie" ("Id") SELECT "Id" FROM "MediaItem";
+           INSERT INTO "MovieMetadata" ("Id", "MovieId", "Title", "MetadataKind", "DateAdded", "DateUpdated")
+               SELECT "Id", "Id", 'Feature', 0, '2026-04-15T00:00:00Z', '2026-04-15T00:00:00Z' FROM "Movie";
+           INSERT INTO "MovieMetadata" ("Id", "MovieId", "Title", "MetadataKind", "DateAdded", "DateUpdated")
+               VALUES (501, 1, 'Alternate', 0, '2026-04-15T00:00:00Z', '2026-04-15T00:00:00Z');
+           INSERT INTO "Artwork" ("Id", "MovieMetadataId", "ArtworkKind", "Path", "DateAdded", "DateUpdated")
+               VALUES (1, 501, 0, 'alternate.jpg', '2026-04-15T00:00:00Z', '2026-04-15T00:00:00Z'),
+                      (2, 1, 0, 'feature.jpg', '2026-04-15T00:00:00Z', '2026-04-15T00:00:00Z'),
+                      (3, 2, 0, 'other.jpg', '2026-04-15T00:00:00Z', '2026-04-15T00:00:00Z');
+           ANALYZE;"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let ids = repos
+        .scheduling
+        .search_admin_documents("type:movie AND title:Feature")
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|doc| doc.media_item_id)
+        .collect::<Vec<_>>();
+    assert_eq!(ids.len(), 500);
+    assert_eq!(ids[0], 1);
+    let all = repos
+        .scheduling
+        .enrich_admin_search(AdminSearchKind::Movie, &ids)
+        .await
+        .unwrap();
+    let page = repos
+        .scheduling
+        .enrich_admin_page(AdminSearchKind::Movie, &ids[..1], &ids)
+        .await
+        .unwrap();
+    assert_eq!(page.poster.len(), 1);
+    assert_eq!(page.poster[&1], all.poster[&1]);
+    assert_eq!(page.state.len(), 1);
 }
 
 #[tokio::test]

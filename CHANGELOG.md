@@ -21,6 +21,9 @@ release section when tagging a release.
 
 ### Changed
 
+- The media browser narrows searches by media type where possible, loads
+  genres and tags in batches and fetches card details for the requested page.
+  State filters still apply before pagination.
 - Playback looks up subtitle tracks through the existing media indexes, reducing
   work on large libraries.
 - CI and release bundle checks now use managed ErsatzRS-FFmpeg 2.1.1

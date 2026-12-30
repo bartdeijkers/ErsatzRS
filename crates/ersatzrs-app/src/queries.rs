@@ -2854,18 +2854,8 @@ pub async fn admin_search_snapshot(
     }
     let documents = repository.search_admin_documents(query).await?;
     let mut enrichment = std::collections::HashMap::new();
-    for (kind, media_kind) in [
-        (AdminSearchKind::Movie, "movie"),
-        (AdminSearchKind::Show, "show"),
-        (AdminSearchKind::Season, "season"),
-        (AdminSearchKind::Episode, "episode"),
-        (AdminSearchKind::Artist, "artist"),
-        (AdminSearchKind::MusicVideo, "music_video"),
-        (AdminSearchKind::OtherVideo, "other_video"),
-        (AdminSearchKind::Song, "song"),
-        (AdminSearchKind::Image, "image"),
-        (AdminSearchKind::RemoteStream, "remote_stream"),
-    ] {
+    for kind in AdminSearchKind::ALL {
+        let media_kind = kind.media_kind();
         let ids = documents
             .iter()
             .filter(|document| document.media_kind == media_kind)
@@ -2893,15 +2883,234 @@ pub async fn admin_search_documents(
         .map_err(Into::into)
 }
 
+/// Ordered media cards and their metadata, with the total before pagination.
+#[derive(Debug)]
+pub struct AdminMediaPage {
+    pub documents: Vec<ersatzrs_core::search::SearchDocument>,
+    pub enrichment: ersatzrs_core::repositories::AdminSearchEnrichment,
+    pub total: u64,
+}
+
+/// Load card details only for the requested page. Trash needs the persisted
+/// state of every candidate to determine which cards belong on that page.
+pub async fn admin_media_page(
+    query: &str,
+    kind: AdminSearchKind,
+    page: u32,
+    page_size: u32,
+    show_variants: bool,
+    required_state: Option<ersatzrs_domain::MediaItemState>,
+    repository: &dyn AdminSearchRepository,
+) -> Result<AdminMediaPage> {
+    let mut documents = admin_search_documents(query, repository).await?;
+    documents.retain(|doc| doc.media_kind == kind.media_kind());
+    // The full search hydrates the kind before the browser hides variants.
+    // Preserve this exact ID set for repositories resolving ambiguous artwork.
+    let all_ids = documents
+        .iter()
+        .map(|doc| doc.media_item_id)
+        .collect::<Vec<_>>();
+    if !show_variants {
+        documents.retain(|doc| doc.content_kind == ersatzrs_domain::ContentKind::Primary);
+    }
+    let full = if required_state.is_some() || page_size == 0 {
+        let details = repository.enrich_admin_search(kind, &all_ids).await?;
+        if let Some(state) = required_state {
+            documents.retain(|doc| details.state.get(&doc.media_item_id) == Some(&state));
+        }
+        Some(details)
+    } else {
+        None
+    };
+    let total = u64::try_from(documents.len()).unwrap_or(u64::MAX);
+    let all_ids_visible = documents.len() == all_ids.len();
+    let mut skip = 0;
+    if page_size != 0 {
+        let limit = usize::try_from(page_size).unwrap_or(usize::MAX);
+        skip = usize::try_from(page)
+            .unwrap_or(usize::MAX)
+            .saturating_mul(limit)
+            .min(documents.len());
+        documents = documents.into_iter().skip(skip).take(limit).collect();
+    }
+    let enrichment = if let Some(details) = full {
+        details
+    } else {
+        let selected;
+        let ids = if all_ids_visible {
+            &all_ids[skip..skip + documents.len()]
+        } else {
+            selected = documents
+                .iter()
+                .map(|doc| doc.media_item_id)
+                .collect::<Vec<_>>();
+            &selected
+        };
+        repository.enrich_admin_page(kind, ids, &all_ids).await?
+    };
+    Ok(AdminMediaPage {
+        documents,
+        enrichment,
+        total,
+    })
+}
+
 #[cfg(test)]
 mod admin_search_query_tests {
-    use super::{admin_search_snapshot, ApplicationError};
+    use super::{admin_media_page, admin_search_snapshot, ApplicationError};
     use async_trait::async_trait;
     use ersatzrs_core::repositories::{
         AdminSearchEnrichment, AdminSearchKind, AdminSearchRepository, RepositoryError,
     };
     use ersatzrs_core::search::SearchDocument;
-    use ersatzrs_domain::EntityId;
+    use ersatzrs_domain::{ContentKind, EntityId, MediaItemState};
+
+    struct CardRepository {
+        expected_ids: &'static [EntityId],
+        fail_enrichment: bool,
+    }
+
+    #[async_trait]
+    impl AdminSearchRepository for CardRepository {
+        async fn search_admin_documents(
+            &self,
+            _query: &str,
+        ) -> ersatzrs_core::repositories::Result<Vec<SearchDocument>> {
+            Ok((1..=6)
+                .map(|id| SearchDocument {
+                    media_item_id: id,
+                    media_kind: if id == 3 { "show" } else { "movie" }.into(),
+                    title: Some("Twin".into()),
+                    content_kind: if id == 2 {
+                        ContentKind::Extra
+                    } else {
+                        ContentKind::Primary
+                    },
+                    ..Default::default()
+                })
+                .collect())
+        }
+
+        async fn enrich_admin_page(
+            &self,
+            kind: AdminSearchKind,
+            ids: &[EntityId],
+            all_ids: &[EntityId],
+        ) -> ersatzrs_core::repositories::Result<AdminSearchEnrichment> {
+            assert_eq!(all_ids, [1, 2, 4, 5, 6]);
+            self.enrich_admin_search(kind, ids).await
+        }
+
+        async fn enrich_admin_search(
+            &self,
+            kind: AdminSearchKind,
+            ids: &[EntityId],
+        ) -> ersatzrs_core::repositories::Result<AdminSearchEnrichment> {
+            assert_eq!(kind, AdminSearchKind::Movie);
+            assert_eq!(ids, self.expected_ids);
+            if self.fail_enrichment {
+                return Err(RepositoryError::unavailable(
+                    "load cards",
+                    "injected failure",
+                ));
+            }
+            Ok(AdminSearchEnrichment {
+                state: ids
+                    .iter()
+                    .map(|&id| {
+                        let state = if matches!(id, 4 | 6) {
+                            MediaItemState::FileNotFound
+                        } else {
+                            MediaItemState::Normal
+                        };
+                        (id, state)
+                    })
+                    .collect(),
+                ..Default::default()
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn media_cards_enrich_only_the_requested_page_after_variant_filtering() {
+        for (page, size, variants, total, ids) in [
+            (1, 2, false, 4, &[5, 6][..]),
+            (1, 2, true, 5, &[4, 5]),
+            (7, 0, true, 5, &[1, 2, 4, 5, 6]),
+            (u32::MAX, 10, true, 5, &[]),
+        ] {
+            let cards = admin_media_page(
+                "type:movie",
+                AdminSearchKind::Movie,
+                page,
+                size,
+                variants,
+                None,
+                &CardRepository {
+                    expected_ids: ids,
+                    fail_enrichment: false,
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(cards.total, total);
+            assert_eq!(
+                cards
+                    .documents
+                    .iter()
+                    .map(|doc| doc.media_item_id)
+                    .collect::<Vec<_>>(),
+                ids
+            );
+            assert_eq!(cards.enrichment.state.len(), ids.len());
+        }
+    }
+
+    #[tokio::test]
+    async fn trash_counts_and_pages_after_the_state_filter() {
+        let cards = admin_media_page(
+            "type:movie",
+            AdminSearchKind::Movie,
+            1,
+            1,
+            true,
+            Some(MediaItemState::FileNotFound),
+            &CardRepository {
+                expected_ids: &[1, 2, 4, 5, 6],
+                fail_enrichment: false,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(cards.total, 2);
+        assert_eq!(cards.documents.len(), 1);
+        assert_eq!(cards.documents[0].media_item_id, 6);
+    }
+
+    #[tokio::test]
+    async fn card_enrichment_failure_remains_typed() {
+        let error = admin_media_page(
+            "type:movie",
+            AdminSearchKind::Movie,
+            0,
+            1,
+            true,
+            None,
+            &CardRepository {
+                expected_ids: &[1],
+                fail_enrichment: true,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(
+            error,
+            ApplicationError::Unavailable {
+                operation: "load cards",
+                ..
+            }
+        ));
+    }
 
     struct SearchRepository {
         fail: bool,

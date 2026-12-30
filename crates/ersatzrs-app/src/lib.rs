@@ -2636,6 +2636,27 @@ impl ApplicationServices {
         queries::admin_search_snapshot(query, self.ports.admin_search()).await
     }
 
+    pub async fn admin_media_page(
+        &self,
+        query: &str,
+        kind: ersatzrs_core::repositories::AdminSearchKind,
+        page: u32,
+        page_size: u32,
+        show_variants: bool,
+        required_state: Option<ersatzrs_domain::MediaItemState>,
+    ) -> Result<queries::AdminMediaPage> {
+        queries::admin_media_page(
+            query,
+            kind,
+            page,
+            page_size,
+            show_variants,
+            required_state,
+            self.ports.admin_search(),
+        )
+        .await
+    }
+
     pub async fn admin_search_documents(
         &self,
         query: &str,

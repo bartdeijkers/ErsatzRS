@@ -355,8 +355,6 @@ async fn list_media_cards_from_application_filtered(
     show_variants: bool,
     required_state: Option<ersatzrs_domain::MediaItemState>,
 ) -> Result<(Vec<MediaCardRow>, u64), ServerFnError> {
-    use ersatzrs_domain::ContentKind;
-
     let episode_language = if kind == ersatzrs_core::repositories::AdminSearchKind::Episode {
         Some(
             crate::admin::server_fns::settings::load_ui_language_for_api(
@@ -368,48 +366,16 @@ async fn list_media_cards_from_application_filtered(
         None
     };
     let query = media_card_search_query(media_kind, search, show_variants);
-    let snapshot = state.application.admin_search_snapshot(&query).await?;
-    let enrichment = snapshot.enrichment.get(&kind).cloned().unwrap_or_default();
-    let mut documents = snapshot
-        .documents
-        .into_iter()
-        .filter(|document| {
-            document.media_kind == media_kind
-                && (show_variants || document.content_kind == ContentKind::Primary)
-                && required_state.is_none_or(|state| {
-                    enrichment.state.get(&document.media_item_id) == Some(&state)
-                })
-        })
-        .collect::<Vec<_>>();
-    documents.sort_by(|left, right| {
-        left.sort_title
-            .as_deref()
-            .or(left.title.as_deref())
-            .unwrap_or_default()
-            .to_ascii_lowercase()
-            .cmp(
-                &right
-                    .sort_title
-                    .as_deref()
-                    .or(right.title.as_deref())
-                    .unwrap_or_default()
-                    .to_ascii_lowercase(),
-            )
-            .then_with(|| left.media_item_id.cmp(&right.media_item_id))
-    });
-    let total = u64::try_from(documents.len()).unwrap_or(u64::MAX);
-    let (page, page_size) = if page_size == 0 {
-        (0, usize::MAX)
-    } else {
-        (page, usize::try_from(page_size).unwrap_or(usize::MAX))
-    };
-    let skip = usize::try_from(page)
-        .unwrap_or(usize::MAX)
-        .saturating_mul(page_size);
+    let ersatzrs_app::queries::AdminMediaPage {
+        documents,
+        enrichment,
+        total,
+    } = state
+        .application
+        .admin_media_page(&query, kind, page, page_size, show_variants, required_state)
+        .await?;
     let cards = documents
         .into_iter()
-        .skip(skip)
-        .take(page_size)
         .map(|document| {
             let id = document.media_item_id;
             let title = document.title.unwrap_or_default();
@@ -2275,14 +2241,7 @@ pub async fn media_page_map(
     let query = media_card_search_query(kind.media_kind(), &search, show_variants);
     let mut documents = state.application.admin_search_documents(&query).await?;
     documents.retain(|document| show_variants || document.content_kind == ContentKind::Primary);
-    documents.sort_by_key(|document| {
-        document
-            .sort_title
-            .as_deref()
-            .or(document.title.as_deref())
-            .unwrap_or_default()
-            .to_ascii_lowercase()
-    });
+    // Retaining matching variants keeps the same ordered search results as the cards.
     let buckets: Vec<usize> = documents
         .iter()
         .map(|document| {
