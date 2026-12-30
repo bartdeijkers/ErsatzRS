@@ -15,6 +15,8 @@ release section when tagging a release.
 
 ### Changed
 
+- Watch builds the guide for the selected channel without grouping jukebox
+  programmes from other channels.
 - Automatically published add-on lists use an index to detect changed
   packages without repeatedly parsing unchanged detail records.
 - Local TV scans use a folder index to narrow the series checked for each

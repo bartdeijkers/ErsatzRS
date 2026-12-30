@@ -14,6 +14,7 @@ WITH JukeboxWindow AS (
         THEN CASE WHEN json_extract(pi."CollectionKey", '$.CollectionType') = 0
             THEN json_extract(pi."CollectionKey", '$.CollectionId') END END
     WHERE pi."GuideStart" IS NOT NULL AND pi."GuideFinish" > pi."GuideStart"
+        /* WATCH_PLAYOUT_FILTER */
     GROUP BY pi."PlayoutId", pi."GuideGroup", pi."GuideStart", pi."GuideFinish"
     HAVING COUNT(*) FILTER (WHERE pi."FillerKind" IN (0, 'None')) > 0
        AND COUNT(*) FILTER (WHERE pi."FillerKind" IN (0, 'None') AND
