@@ -15,6 +15,8 @@ release section when tagging a release.
 
 ### Changed
 
+- Next scheduling and season pages load related graphics, watermarks and
+  credits in batches to reduce database calls.
 - Watch builds the guide for the selected channel without grouping jukebox
   programmes from other channels.
 - Automatically published add-on lists use an index to detect changed

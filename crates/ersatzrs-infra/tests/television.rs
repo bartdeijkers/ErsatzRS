@@ -191,6 +191,68 @@ async fn television_repository_reads_season_episodes_and_episode_media_info() {
 }
 
 #[tokio::test]
+async fn television_repository_preserves_episode_credits_by_role_and_id_on_each_page() {
+    let pool = common::test_db().await;
+    let repos = make_repositories(pool.clone());
+    seed_tv_fixture(&pool).await;
+    pool.execute(
+        r#"INSERT INTO "Director" ("Id", "EpisodeMetadataId", "Name") VALUES
+               (13, 300, 'Director A'), (11, 300, NULL), (12, 300, '  '),
+               (15, 301, 'Amy'), (14, 301, ' Zoë ');
+           INSERT INTO "Writer" ("EpisodeMetadataId", "Name") VALUES
+               (301, NULL), (301, char(9)), (300, 'Writer A'), (301, ' Zoë '), (301, 'Sam')"#,
+    )
+    .await
+    .unwrap();
+
+    let episodes = repos.television.get_paged_episodes(20, 1, 2).await.unwrap();
+    assert_eq!(episodes.len(), 2);
+    assert_eq!(
+        episodes[0].directors,
+        ["Director A", "Director B", "Director A"]
+    );
+    assert_eq!(episodes[0].writers, ["Writer A", "Writer A"]);
+    assert_eq!(episodes[1].directors, [" Zoë ", "Amy"]);
+    assert_eq!(episodes[1].writers, [" Zoë ", "Sam"]);
+    let second = repos.television.get_paged_episodes(20, 2, 1).await.unwrap();
+    assert_eq!(second, episodes[1..]);
+}
+
+#[tokio::test]
+async fn television_repository_loads_episode_credits_across_batch_boundaries() {
+    let pool = common::test_db().await;
+    let repos = make_repositories(pool.clone());
+    seed_tv_fixture(&pool).await;
+    pool.execute(
+        r#"WITH RECURSIVE ids(id) AS (
+               SELECT 1003 UNION ALL SELECT id + 1 FROM ids WHERE id < 1401
+           )
+           INSERT INTO "MediaItem" ("Id", "LibraryPathId") SELECT id, 1 FROM ids;
+           INSERT INTO "Episode" ("Id", "SeasonId")
+               SELECT "Id", 20 FROM "MediaItem" WHERE "Id" BETWEEN 1003 AND 1401;
+           INSERT INTO "EpisodeMetadata"
+               ("Id", "EpisodeId", "EpisodeNumber", "MetadataKind", "DateAdded", "DateUpdated")
+               SELECT "Id", "Id", "Id" - 1000, 0, '2026-01-01', '2026-01-01'
+               FROM "Episode" WHERE "Id" BETWEEN 1003 AND 1401;
+           INSERT INTO "Director" ("EpisodeMetadataId", "Name") VALUES (1400, 'Director 400');
+           INSERT INTO "Writer" ("EpisodeMetadataId", "Name") VALUES (1401, 'Writer 401')"#,
+    )
+    .await
+    .unwrap();
+
+    let episodes = repos
+        .television
+        .get_paged_episodes(20, 1, 401)
+        .await
+        .unwrap();
+    assert_eq!(episodes.len(), 401);
+    assert_eq!(episodes[399].directors, ["Director 400"]);
+    assert!(episodes[399].writers.is_empty());
+    assert!(episodes[400].directors.is_empty());
+    assert_eq!(episodes[400].writers, ["Writer 401"]);
+}
+
+#[tokio::test]
 async fn television_repository_paginates_unique_episodes_when_versions_have_multiple_files() {
     let pool = common::test_db().await;
     let repos = make_repositories(pool.clone());
