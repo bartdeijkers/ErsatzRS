@@ -99,6 +99,9 @@ release section when tagging a release.
 
 ### Fixed
 
+- Removing the last path replacement for Plex, Jellyfin or Emby now persists
+  when you save. Editing and saving stay disabled until the paths load
+  successfully, so an empty form cannot erase saved replacements during loading.
 - Independent PRs, recovery runs and weekly verification no longer cancel
   one another. Weekly checks require evidence that a previous full run
   included the Next and browser capacity tests before reusing its result.

@@ -163,8 +163,143 @@ fn library_table(prefs: RwSignal<Vec<LibraryPrefRow>>) -> impl IntoView {
     }
 }
 
+// An empty draft can replace stored paths only after removing the last row.
+// Loading, an empty source and a successful clear must never request a delete.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PathListState {
+    Unloaded,
+    StoredEmpty,
+    StoredPaths,
+    ClearRequested,
+}
+
+impl PathListState {
+    fn persisted(empty: bool) -> Self {
+        if empty {
+            Self::StoredEmpty
+        } else {
+            Self::StoredPaths
+        }
+    }
+
+    fn edited(self, empty: bool) -> Self {
+        match (self, empty) {
+            (Self::StoredPaths, true) => Self::ClearRequested,
+            (Self::ClearRequested, false) => Self::StoredPaths,
+            _ => self,
+        }
+    }
+
+    fn can_save(self, empty: bool) -> bool {
+        if empty {
+            self == Self::ClearRequested
+        } else {
+            self != Self::Unloaded
+        }
+    }
+}
+
 pub(super) fn paths(provider: Provider, source_id: i64) -> impl IntoView {
     let (name, href) = provider.source_page();
+    let paths: RwSignal<Vec<PathReplacementRow>> = RwSignal::new(vec![]);
+    let state = RwSignal::new(PathListState::Unloaded);
+    let load_error = load_paths(provider, source_id, paths, state);
+    let saving = RwSignal::new(false);
+    let disabled = Signal::derive(move || state.get() == PathListState::Unloaded || saving.get());
+    let can_save =
+        Signal::derive(move || !saving.get() && state.get().can_save(paths.with(Vec::is_empty)));
+
+    let err: RwSignal<Option<String>> = RwSignal::new(None);
+    let saved = RwSignal::new(false);
+
+    let save_action = Action::new(move |args: &(i64, Vec<PathReplacementRow>)| {
+        let (id, list) = args.clone();
+        async move {
+            match provider {
+                Provider::Emby => save_emby_paths(id, list).await,
+                Provider::Jellyfin => save_jellyfin_paths(id, list).await,
+                Provider::Plex => save_plex_paths(id, list).await,
+            }
+        }
+    });
+
+    Effect::new(move |_| {
+        let Some(result) = save_action.value().get() else {
+            return;
+        };
+        match result {
+            Ok(()) => {
+                state.set(PathListState::persisted(
+                    paths.with_untracked(Vec::is_empty),
+                ));
+                saved.set(true);
+            }
+            Err(e) => err.set(Some(save_failed(media_source_error_message(e)))),
+        }
+        saving.set(false);
+    });
+
+    let reset_feedback = move || {
+        saved.set(false);
+        err.set(None);
+    };
+    let on_edit = Callback::new(move |()| {
+        reset_feedback();
+        state.set(
+            state
+                .get_untracked()
+                .edited(paths.with_untracked(Vec::is_empty)),
+        );
+    });
+    view! {
+        <div class=style::page>
+            <div class=style::toolbar>
+                <div>
+                    <a href=href class=style::back_link>{format!("← {name}")}</a>
+                    <h1 class=style::page_title>{provider_path_replacements_title(name)}</h1>
+                </div>
+                <div class=style::toolbar_actions>
+                    <button
+                        class=style::btn_primary
+                        disabled=move || !can_save.get()
+                        on:click=move |_| {
+                            if !can_save.get_untracked() {
+                                return;
+                            }
+                            saving.set(true);
+                            reset_feedback();
+                            save_action.dispatch((source_id, paths.get_untracked()));
+                        }
+                    >{tr(TextKey::Save)}</button>
+                </div>
+            </div>
+
+            {path_fields(name, paths, disabled, on_edit)}
+
+            <p
+                class=style::form_error
+                style:display=move || {
+                    if load_error.get().or_else(|| err.get()).is_some() { "" } else { "none" }
+                }
+            >
+                {move || load_error.get().or_else(|| err.get()).unwrap_or_default()}
+            </p>
+            <p
+                class=style::success_msg
+                style:display=move || if saved.get() { "" } else { "none" }
+            >
+                {tr(TextKey::Saved)}
+            </p>
+        </div>
+    }
+}
+
+fn load_paths(
+    provider: Provider,
+    source_id: i64,
+    paths: RwSignal<Vec<PathReplacementRow>>,
+    state: RwSignal<PathListState>,
+) -> RwSignal<Option<String>> {
     let loaded: Resource<Result<Vec<PathReplacementRow>, String>> = Resource::new(
         move || source_id,
         move |id| async move {
@@ -182,39 +317,35 @@ pub(super) fn paths(provider: Provider, source_id: i64) -> impl IntoView {
     // (hydration-lint rule-3).
     let load_error: RwSignal<Option<String>> = RwSignal::new(None);
 
-    let paths: RwSignal<Vec<PathReplacementRow>> = RwSignal::new(vec![]);
     Effect::new(move |_| match loaded.get() {
         Some(Ok(list)) => {
+            let stored = PathListState::persisted(list.is_empty());
             load_error.set(None);
             paths.set(list);
+            state.set(stored);
         }
-        Some(Err(message)) => load_error.set(Some(message)),
+        Some(Err(message)) => {
+            state.set(PathListState::Unloaded);
+            load_error.set(Some(message));
+        }
         None => {}
     });
 
+    load_error
+}
+
+fn path_fields(
+    name: &'static str,
+    paths: RwSignal<Vec<PathReplacementRow>>,
+    disabled: Signal<bool>,
+    on_edit: Callback<()>,
+) -> impl IntoView {
     let new_remote = RwSignal::new(String::new());
     let new_local = RwSignal::new(String::new());
-    let err: RwSignal<Option<String>> = RwSignal::new(None);
-    let saved = RwSignal::new(false);
-
-    let save_action = Action::new(move |args: &(i64, Vec<PathReplacementRow>)| {
-        let (id, list) = args.clone();
-        async move {
-            match provider {
-                Provider::Emby => save_emby_paths(id, list).await,
-                Provider::Jellyfin => save_jellyfin_paths(id, list).await,
-                Provider::Plex => save_plex_paths(id, list).await,
-            }
-        }
-    });
-
-    Effect::new(move |_| match save_action.value().get() {
-        Some(Ok(())) => saved.set(true),
-        Some(Err(e)) => err.set(Some(save_failed(media_source_error_message(e)))),
-        None => {}
-    });
-
     let on_add = move |_: leptos::ev::MouseEvent| {
+        if disabled.get_untracked() {
+            return;
+        }
         let r = new_remote.get_untracked().trim().to_string();
         let l = new_local.get_untracked().trim().to_string();
         if r.is_empty() || l.is_empty() {
@@ -229,49 +360,43 @@ pub(super) fn paths(provider: Provider, source_id: i64) -> impl IntoView {
         });
         new_remote.set(String::new());
         new_local.set(String::new());
+        on_edit.run(());
     };
 
     view! {
-        <div class=style::page>
-            <div class=style::toolbar>
-                <div>
-                    <a href=href class=style::back_link>{format!("← {name}")}</a>
-                    <h1 class=style::page_title>{provider_path_replacements_title(name)}</h1>
-                </div>
-                <div class=style::toolbar_actions>
-                    <button
-                        class=style::btn_primary
-                        disabled=move || load_error.get().is_some()
-                        on:click=move |_| {
-                            saved.set(false);
-                            save_action.dispatch((source_id, paths.get_untracked()));
-                        }
-                    >{tr(TextKey::Save)}</button>
-                </div>
-            </div>
+        <PathsEditor
+            paths=paths
+            new_remote=new_remote
+            new_local=new_local
+            on_add=on_add
+            on_remove=on_edit
+            disabled=disabled
+            remote_label=provider_path_label(name)
+        />
+    }
+}
 
-            <PathsEditor
-                paths=paths
-                new_remote=new_remote
-                new_local=new_local
-                on_add=on_add
-                remote_label=provider_path_label(name)
-            />
+#[cfg(test)]
+mod tests {
+    use super::PathListState;
 
-            <p
-                class=style::form_error
-                style:display=move || {
-                    if load_error.get().or_else(|| err.get()).is_some() { "" } else { "none" }
-                }
-            >
-                {move || load_error.get().or_else(|| err.get()).unwrap_or_default()}
-            </p>
-            <p
-                class=style::success_msg
-                style:display=move || if saved.get() { "" } else { "none" }
-            >
-                {tr(TextKey::Saved)}
-            </p>
-        </div>
+    #[test]
+    fn only_removing_the_last_persisted_path_allows_an_empty_save() {
+        assert!(!PathListState::Unloaded.can_save(true));
+        assert!(!PathListState::Unloaded.can_save(false));
+
+        let empty = PathListState::persisted(true);
+        assert!(!empty.can_save(true));
+        let added = empty.edited(false);
+        assert!(added.can_save(false));
+        assert!(!added.edited(true).can_save(true));
+
+        let stored = PathListState::persisted(false);
+        assert!(!stored.can_save(true));
+        assert!(stored.edited(false).can_save(false));
+        let clear = stored.edited(true);
+        assert!(clear.can_save(true));
+        assert!(!clear.edited(false).can_save(true));
+        assert!(!PathListState::persisted(true).can_save(true));
     }
 }

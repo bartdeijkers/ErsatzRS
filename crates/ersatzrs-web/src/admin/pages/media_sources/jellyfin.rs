@@ -324,6 +324,8 @@ pub fn PathsEditor(
     new_local: RwSignal<String>,
     on_add: impl Fn(leptos::ev::MouseEvent) + 'static + Clone,
     remote_label: String,
+    #[prop(optional)] disabled: Signal<bool>,
+    #[prop(optional)] on_remove: Option<Callback<()>>,
 ) -> impl IntoView {
     view! {
         <div class=style::editor_form>
@@ -334,8 +336,13 @@ pub fn PathsEditor(
                         class=style::form_input
                         type="text"
                         placeholder="/remote/path"
+                        disabled=move || disabled.get()
                         prop:value=move || new_remote.get()
-                        on:input=move |e| new_remote.set(event_target_value(&e))
+                        on:input=move |e| {
+                            if !disabled.get_untracked() {
+                                new_remote.set(event_target_value(&e));
+                            }
+                        }
                     />
                 </div>
                 <div class=style::form_row style="flex:1">
@@ -344,15 +351,25 @@ pub fn PathsEditor(
                         class=style::form_input
                         type="text"
                         placeholder="/local/path"
+                        disabled=move || disabled.get()
                         prop:value=move || new_local.get()
-                        on:input=move |e| new_local.set(event_target_value(&e))
+                        on:input=move |e| {
+                            if !disabled.get_untracked() {
+                                new_local.set(event_target_value(&e));
+                            }
+                        }
                     />
                 </div>
-                <button class=style::btn_secondary on:click=on_add>{tr(TextKey::Add)}</button>
+                <button
+                    class=style::btn_secondary
+                    disabled=move || disabled.get()
+                    on:click=on_add
+                >{tr(TextKey::Add)}</button>
             </div>
 
             {move || {
                 let list = paths.read();
+                let displayed_count = list.len();
                 if list.is_empty() {
                     view! { <p class=style::cell_muted>{tr(TextKey::NoPathReplacements)}</p> }.into_any()
                 } else {
@@ -375,8 +392,17 @@ pub fn PathsEditor(
                                                 <td style="padding:0.5rem" class=style::path_action_cell>
                                                     <button
                                                         class=style::row_btn_del
+                                                        disabled=move || disabled.get()
                                                         on:click=move |_| {
+                                                            if disabled.get_untracked()
+                                                                || paths.with_untracked(Vec::len) != displayed_count
+                                                            {
+                                                                return;
+                                                            }
                                                             paths.update(|list| { list.remove(i); });
+                                                            if let Some(on_remove) = on_remove {
+                                                                on_remove.run(());
+                                                            }
                                                         }
                                                     >{tr(TextKey::Remove)}</button>
                                                 </td>
