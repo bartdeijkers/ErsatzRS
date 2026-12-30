@@ -1,15 +1,15 @@
 //! Behavior shared by the Jellyfin and Emby adapters.
 //!
-//! HTTP authentication, endpoint construction, and response projection remain
-//! provider-owned. Both adapters share discovery safeguards and normalized
+//! Each adapter owns its HTTP endpoints, authentication and response models.
+//! They share discovery safeguards, chapter and credit projection rules,
 //! persistence and pagination contracts.
 
 mod discovery;
+pub(crate) mod projection;
 
 use ersatzrs_core::repositories::{ProviderMediaSourceDeclaration, RepositoryError, Result};
 use ersatzrs_domain::{
-    DolbyVisionMetadataState, MediaChapter, MediaStream, MediaStreamKind, ScanProgressSink,
-    VideoScanKind,
+    DolbyVisionMetadataState, MediaChapter, MediaStream, ScanProgressSink, VideoScanKind,
 };
 use ersatzrs_time::{DateTime, Duration, Utc};
 use sqlx::{Row, Transaction};
@@ -206,17 +206,6 @@ pub(crate) fn encode_duration(value: Duration) -> String {
     let minutes = (total_seconds % 3600) / 60;
     let seconds = total_seconds % 60;
     format!("{hours:02}:{minutes:02}:{seconds:02}")
-}
-
-pub(crate) const fn encode_stream_kind(kind: MediaStreamKind) -> i32 {
-    // Matches ErsatzTV.Core/Domain/MediaItem/MediaStreamKind.cs: 1-based enum.
-    match kind {
-        MediaStreamKind::Video => 1,
-        MediaStreamKind::Audio => 2,
-        MediaStreamKind::Subtitle => 3,
-        MediaStreamKind::Attachment => 4,
-        MediaStreamKind::ExternalSubtitle => 5,
-    }
 }
 
 pub(crate) fn path_hash(path: &str) -> String {
@@ -458,66 +447,6 @@ async fn owned_media_file(
 #[path = "jellyfin_emby/provider_source_tests.rs"]
 mod provider_source_tests;
 
-pub(crate) async fn replace_streams(
-    tx: &mut Transaction<'_, crate::db::Db>,
-    version_id: i64,
-    streams: &[MediaStream],
-) -> Result<()> {
-    sqlx::query(r#"DELETE FROM "MediaStream" WHERE "MediaVersionId" = ?"#)
-        .bind(version_id)
-        .execute(&mut **tx)
-        .await
-        .repository()?;
-    for stream in streams {
-        sqlx::query(
-            r#"INSERT INTO "MediaStream" (
-                "Index", "Codec", "Profile", "MediaStreamKind", "Language", "Channels",
-                "Title", "Default", "Forced", "MediaVersionId",
-                "PixelFormat", "ColorRange", "ColorSpace", "ColorTransfer", "ColorPrimaries",
-                "BitsPerRawSample", "AttachedPic", "FileName", "MimeType",
-                "Rotation", "MasteringDisplay", "MaxCll", "MaxFall",
-                "DolbyVisionProfile", "DolbyVisionBlCompatibilityId",
-                "DolbyVisionBlPresent", "DolbyVisionElPresent", "DolbyVisionRpuPresent",
-                "DolbyVisionMetadataState", "DolbyVisionMetadataHint"
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
-        )
-        .bind(stream.index)
-        .bind(&stream.codec)
-        .bind(&stream.profile)
-        .bind(encode_stream_kind(stream.kind))
-        .bind(&stream.language)
-        .bind(stream.channels.unwrap_or_default())
-        .bind(&stream.title)
-        .bind(stream.default)
-        .bind(stream.forced)
-        .bind(version_id)
-        .bind(&stream.pixel_format)
-        .bind(&stream.color_range)
-        .bind(&stream.color_space)
-        .bind(&stream.color_transfer)
-        .bind(&stream.color_primaries)
-        .bind(stream.bits_per_raw_sample)
-        .bind(stream.attached_pic)
-        .bind(&stream.file_name)
-        .bind(&stream.mime_type)
-        .bind(stream.rotation)
-        .bind(&stream.mastering_display)
-        .bind(stream.max_cll)
-        .bind(stream.max_fall)
-        .bind(stream.dolby_vision_profile)
-        .bind(stream.dolby_vision_bl_compatibility_id)
-        .bind(stream.dolby_vision_bl_present)
-        .bind(stream.dolby_vision_el_present)
-        .bind(stream.dolby_vision_rpu_present)
-        .bind(stream.dolby_vision_metadata_state.as_i32())
-        .bind(&stream.dolby_vision_metadata_hint)
-        .execute(&mut **tx)
-        .await
-        .repository()?;
-    }
-    Ok(())
-}
-
 pub(crate) async fn replace_chapters(
     tx: &mut Transaction<'_, crate::db::Db>,
     version_id: i64,
@@ -657,7 +586,6 @@ mod tests {
 
     use ersatzrs_domain::{DolbyVisionMetadataState, MediaStream, ScanProgressSink};
 
-    use super::replace_streams;
     use super::{
         apply_provider_dolby_vision_metadata, sort_title, PageProgress, ProviderItemTable,
     };
@@ -752,88 +680,6 @@ mod tests {
             .dolby_vision_metadata_hint
             .as_deref()
             .is_some_and(|hint| hint.contains("Emby")));
-    }
-
-    #[tokio::test]
-    async fn provider_stream_persistence_round_trips_dolby_vision_and_hdr_fields() {
-        use ersatzrs_domain::MediaStreamKind;
-        use sqlx::Row as _;
-
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .expect("open provider stream database");
-        sqlx::query(
-            r#"CREATE TABLE "MediaStream" (
-                "Id" INTEGER PRIMARY KEY,
-                "Index" INTEGER NOT NULL, "Codec" TEXT, "Profile" TEXT,
-                "MediaStreamKind" INTEGER NOT NULL, "Language" TEXT,
-                "Channels" INTEGER NOT NULL, "Title" TEXT, "Default" INTEGER NOT NULL,
-                "Forced" INTEGER NOT NULL, "MediaVersionId" INTEGER NOT NULL,
-                "PixelFormat" TEXT, "ColorRange" TEXT, "ColorSpace" TEXT,
-                "ColorTransfer" TEXT, "ColorPrimaries" TEXT,
-                "BitsPerRawSample" INTEGER NOT NULL, "AttachedPic" INTEGER NOT NULL,
-                "FileName" TEXT, "MimeType" TEXT, "Rotation" INTEGER,
-                "MasteringDisplay" TEXT, "MaxCll" INTEGER, "MaxFall" INTEGER,
-                "DolbyVisionProfile" INTEGER, "DolbyVisionBlCompatibilityId" INTEGER,
-                "DolbyVisionBlPresent" INTEGER, "DolbyVisionElPresent" INTEGER,
-                "DolbyVisionRpuPresent" INTEGER,
-                "DolbyVisionMetadataState" INTEGER NOT NULL DEFAULT 0,
-                "DolbyVisionMetadataHint" TEXT
-            )"#,
-        )
-        .execute(&pool)
-        .await
-        .expect("create media stream table");
-
-        let stream = MediaStream {
-            index: 0,
-            kind: MediaStreamKind::Video,
-            codec: Some("hevc".to_owned()),
-            profile: Some("Main 10".to_owned()),
-            rotation: Some(90),
-            mastering_display: Some("G(8500,39850)".to_owned()),
-            max_cll: Some(1000),
-            max_fall: Some(400),
-            dolby_vision_profile: Some(8),
-            dolby_vision_bl_compatibility_id: Some(1),
-            dolby_vision_bl_present: Some(true),
-            dolby_vision_el_present: Some(false),
-            dolby_vision_rpu_present: Some(true),
-            dolby_vision_metadata_state: DolbyVisionMetadataState::Complete,
-            ..MediaStream::default()
-        };
-        let mut tx = pool.begin().await.expect("begin stream replacement");
-        replace_streams(&mut tx, 42, &[stream])
-            .await
-            .expect("replace provider streams");
-        tx.commit().await.expect("commit provider streams");
-
-        let row = sqlx::query(
-            r#"SELECT "Rotation", "MasteringDisplay", "MaxCll", "MaxFall",
-                      "DolbyVisionProfile", "DolbyVisionBlCompatibilityId",
-                      "DolbyVisionBlPresent", "DolbyVisionElPresent",
-                      "DolbyVisionRpuPresent", "DolbyVisionMetadataState"
-               FROM "MediaStream" WHERE "MediaVersionId" = 42"#,
-        )
-        .fetch_one(&pool)
-        .await
-        .expect("reload provider stream");
-
-        assert_eq!(row.get::<i32, _>("Rotation"), 90);
-        assert_eq!(row.get::<String, _>("MasteringDisplay"), "G(8500,39850)");
-        assert_eq!(row.get::<i32, _>("MaxCll"), 1000);
-        assert_eq!(row.get::<i32, _>("MaxFall"), 400);
-        assert_eq!(row.get::<i32, _>("DolbyVisionProfile"), 8);
-        assert_eq!(row.get::<i32, _>("DolbyVisionBlCompatibilityId"), 1);
-        assert_eq!(row.get::<i32, _>("DolbyVisionBlPresent"), 1);
-        assert_eq!(row.get::<i32, _>("DolbyVisionElPresent"), 0);
-        assert_eq!(row.get::<i32, _>("DolbyVisionRpuPresent"), 1);
-        assert_eq!(
-            row.get::<i32, _>("DolbyVisionMetadataState"),
-            DolbyVisionMetadataState::Complete.as_i32()
-        );
     }
 
     #[test]

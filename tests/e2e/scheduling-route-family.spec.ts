@@ -395,6 +395,17 @@ test.describe('scheduling route-family parity', () => {
     await expect(blockSpacingPreset).toHaveValue('off');
     await page.screenshot({ path: screenshotPath(testInfo, 'scheduling-block-editor'), fullPage: true });
 
+    // Changing the override can render a fresh, collapsed details panel.
+    if (!(await blockSpacingPreset.isVisible())) {
+      await page.getByText('Smart Shuffle', { exact: true }).click();
+    }
+    await blockSpacingPreset.selectOption('balanced');
+    await expect(blockSpacingPreset).toHaveValue('balanced');
+    await expect(page.getByText('Videos between similar items', { exact: true })
+      .locator('..').locator('input')).toHaveValue('4');
+    await expect(page.getByText('Minutes between similar items', { exact: true })
+      .locator('..').locator('input')).toHaveValue('30');
+
     const blockRows = page.locator('tbody tr');
     await expect(blockRows).toHaveCount(1);
     await expect(blockRows.first().getByTitle('Move Down')).toBeDisabled();

@@ -1,4 +1,5 @@
 use crate::db::DbPool;
+use crate::media_server::persistence::{ensure_library_path, replace_streams};
 use crate::repositories::common::decode_enum_column;
 use crate::repositories::common::upsert_sql;
 use crate::repositories::SqlxResultExt as _;
@@ -2495,28 +2496,6 @@ async fn ensure_plex_library(
     Ok(())
 }
 
-async fn ensure_library_path(
-    tx: &mut Transaction<'_, crate::db::Db>,
-    library_id: i64,
-    path: &str,
-) -> Result<i64> {
-    if let Some(row) = sqlx::query(r#"SELECT "Id" FROM "LibraryPath" WHERE "LibraryId" = ?"#)
-        .bind(library_id)
-        .fetch_optional(&mut **tx)
-        .await
-        .repository()?
-    {
-        return Ok(row.get("Id"));
-    }
-    let result = sqlx::query(r#"INSERT INTO "LibraryPath" ("LibraryId", "Path") VALUES (?, ?)"#)
-        .bind(library_id)
-        .bind(path)
-        .execute(&mut **tx)
-        .await
-        .repository()?;
-    Ok(crate::db::last_insert_id(result))
-}
-
 async fn ensure_plex_movie_item(
     tx: &mut Transaction<'_, crate::db::Db>,
     library_path_id: i64,
@@ -3259,66 +3238,6 @@ async fn ensure_media_file(
     Ok(())
 }
 
-async fn replace_streams(
-    tx: &mut Transaction<'_, crate::db::Db>,
-    version_id: i64,
-    streams: &[MediaStream],
-) -> Result<()> {
-    sqlx::query(r#"DELETE FROM "MediaStream" WHERE "MediaVersionId" = ?"#)
-        .bind(version_id)
-        .execute(&mut **tx)
-        .await
-        .repository()?;
-    for stream in streams {
-        sqlx::query(
-            r#"INSERT INTO "MediaStream" (
-                "Index", "Codec", "Profile", "MediaStreamKind", "Language", "Channels",
-                "Title", "Default", "Forced", "MediaVersionId",
-                "PixelFormat", "ColorRange", "ColorSpace", "ColorTransfer", "ColorPrimaries",
-                "BitsPerRawSample", "AttachedPic", "FileName", "MimeType",
-                "Rotation", "MasteringDisplay", "MaxCll", "MaxFall",
-                "DolbyVisionProfile", "DolbyVisionBlCompatibilityId",
-                "DolbyVisionBlPresent", "DolbyVisionElPresent", "DolbyVisionRpuPresent",
-                "DolbyVisionMetadataState", "DolbyVisionMetadataHint"
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
-        )
-        .bind(stream.index)
-        .bind(&stream.codec)
-        .bind(&stream.profile)
-        .bind(encode_stream_kind(stream.kind))
-        .bind(&stream.language)
-        .bind(stream.channels.unwrap_or_default())
-        .bind(&stream.title)
-        .bind(stream.default)
-        .bind(stream.forced)
-        .bind(version_id)
-        .bind(&stream.pixel_format)
-        .bind(&stream.color_range)
-        .bind(&stream.color_space)
-        .bind(&stream.color_transfer)
-        .bind(&stream.color_primaries)
-        .bind(stream.bits_per_raw_sample)
-        .bind(stream.attached_pic)
-        .bind(&stream.file_name)
-        .bind(&stream.mime_type)
-        .bind(stream.rotation)
-        .bind(&stream.mastering_display)
-        .bind(stream.max_cll)
-        .bind(stream.max_fall)
-        .bind(stream.dolby_vision_profile)
-        .bind(stream.dolby_vision_bl_compatibility_id)
-        .bind(stream.dolby_vision_bl_present)
-        .bind(stream.dolby_vision_el_present)
-        .bind(stream.dolby_vision_rpu_present)
-        .bind(stream.dolby_vision_metadata_state.as_i32())
-        .bind(&stream.dolby_vision_metadata_hint)
-        .execute(&mut **tx)
-        .await
-        .repository()?;
-    }
-    Ok(())
-}
-
 async fn plex_source_is_missing(pool: &DbPool, media_source_id: i64) -> Result<bool> {
     sqlx::query_scalar(
         r#"SELECT EXISTS(SELECT 1 FROM "PlexMediaSource"
@@ -3891,17 +3810,6 @@ fn encode_duration(value: Duration) -> String {
     let minutes = (total_seconds % 3600) / 60;
     let seconds = total_seconds % 60;
     format!("{hours:02}:{minutes:02}:{seconds:02}")
-}
-
-fn encode_stream_kind(kind: MediaStreamKind) -> i32 {
-    // Matches ErsatzTV.Core/Domain/MediaItem/MediaStreamKind.cs: 1-based enum.
-    match kind {
-        MediaStreamKind::Video => 1,
-        MediaStreamKind::Audio => 2,
-        MediaStreamKind::Subtitle => 3,
-        MediaStreamKind::Attachment => 4,
-        MediaStreamKind::ExternalSubtitle => 5,
-    }
 }
 
 #[derive(Debug, Deserialize)]

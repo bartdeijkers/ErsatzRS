@@ -2858,7 +2858,7 @@ pub async fn add_media_item_to_collection(
         repository
             .add_default_item(collection_id, command.media_item_id)
             .await?;
-        request_collection_playout_builds(collection_id, repository, queue, operations).await?;
+        refresh_collection_playouts(collection_id, repository, queue, operations).await?;
         return Ok(collection_id);
     }
 
@@ -4197,23 +4197,7 @@ pub async fn remove_collection_item(
     repository
         .remove_item(command.collection_id, command.media_item_id)
         .await?;
-    request_collection_playout_builds(command.collection_id, repository, queue, operations).await
-}
-
-async fn request_collection_playout_builds(
-    collection_id: EntityId,
-    repository: &dyn CollectionRepository,
-    queue: &dyn PlayoutBuildQueue,
-    operations: &OperationCoordinator,
-) -> crate::Result<()> {
-    for playout_id in repository.playout_ids_using(collection_id).await? {
-        require_playout_build(
-            RequestPlayoutBuild::new(playout_id, PlayoutBuildMode::Refresh),
-            queue,
-            operations,
-        )?;
-    }
-    Ok(())
+    refresh_collection_playouts(command.collection_id, repository, queue, operations).await
 }
 
 /// Reload the logging runtime after its settings transaction.
@@ -9953,6 +9937,39 @@ mod tests {
             [
                 PlayoutBuildRequest::new(4, PlayoutBuildMode::Refresh),
                 PlayoutBuildRequest::new(9, PlayoutBuildMode::Refresh)
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn collection_item_removal_refreshes_playouts_in_repository_order() {
+        let repository = RecordingCollectionRepository {
+            playout_ids: vec![9, 4],
+            ..RecordingCollectionRepository::default()
+        };
+        let queue = RecordingQueue::default();
+
+        super::remove_collection_item(
+            ChangeCollectionItem {
+                collection_id: 3,
+                media_item_id: 8,
+            },
+            &repository,
+            &queue,
+            &coordinator(),
+        )
+        .await
+        .expect("remove collection item");
+
+        assert_eq!(
+            *repository.removed.lock().expect("removed collection items"),
+            [(3, 8)]
+        );
+        assert_eq!(
+            *queue.requests.lock().expect("request lock"),
+            [
+                PlayoutBuildRequest::new(9, PlayoutBuildMode::Refresh),
+                PlayoutBuildRequest::new(4, PlayoutBuildMode::Refresh)
             ]
         );
     }

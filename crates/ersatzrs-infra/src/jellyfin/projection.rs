@@ -4,8 +4,10 @@ use super::{
     JellyfinLibraryItemResponse, JellyfinLibraryResponse, JellyfinLibrarySummary,
     JellyfinMediaItem, JellyfinMediaStreamResponse, JellyfinPathInfo, JellyfinPersonResponse,
     JellyfinPlaybackInfoResponse, JellyfinPlaybackMetadata, JellyfinProviderIdsResponse,
-    JellyfinSeasonItem, JellyfinShowItem, LibraryMediaKind, MediaChapter, MediaStream,
-    MediaStreamKind, Utc,
+    JellyfinSeasonItem, JellyfinShowItem, LibraryMediaKind, MediaStream, MediaStreamKind, Utc,
+};
+use crate::media_server::jellyfin_emby::projection::{
+    project_actors, project_chapters, project_person_names, PersonCredit,
 };
 
 fn guids_from_provider_ids(provider_ids: &JellyfinProviderIdsResponse) -> Vec<String> {
@@ -84,7 +86,7 @@ pub(super) fn project_show(item: JellyfinLibraryItemResponse) -> Option<Jellyfin
         .filter_map(|s| s.name)
         .filter(|name| !name.trim().is_empty())
         .collect();
-    let actors = project_actors(&item.people);
+    let actors = project_actors(item.people.iter().map(person_credit), actor);
     Some(JellyfinShowItem {
         item_id: item.id?,
         etag: item.etag,
@@ -107,34 +109,20 @@ pub(super) fn project_show(item: JellyfinLibraryItemResponse) -> Option<Jellyfin
     })
 }
 
-pub(super) fn project_actors(people: &[JellyfinPersonResponse]) -> Vec<JellyfinActor> {
-    people
-        .iter()
-        .filter(|person| {
-            person
-                .person_type
-                .as_deref()
-                .is_some_and(|person_type| person_type.eq_ignore_ascii_case("actor"))
-        })
-        .enumerate()
-        .filter_map(|(idx, person)| {
-            let name = person
-                .name
-                .as_ref()
-                .filter(|name| !name.trim().is_empty())?
-                .clone();
-            let role = person
-                .role
-                .as_ref()
-                .filter(|role| !role.trim().is_empty())
-                .cloned();
-            Some(JellyfinActor {
-                name,
-                role,
-                order: Some(i32::try_from(idx).unwrap_or(i32::MAX)),
-            })
-        })
-        .collect()
+fn person_credit(person: &JellyfinPersonResponse) -> PersonCredit<'_> {
+    PersonCredit {
+        person_type: person.person_type.as_deref(),
+        name: person.name.as_deref(),
+        role: person.role.as_deref(),
+    }
+}
+
+fn actor(name: String, role: Option<String>, order: Option<i32>) -> JellyfinActor {
+    JellyfinActor { name, role, order }
+}
+
+fn chapter_fields(chapter: JellyfinChapterResponse) -> (i64, Option<String>) {
+    (chapter.start_position_ticks, chapter.name)
 }
 
 pub(super) fn project_season(item: JellyfinLibraryItemResponse) -> Option<JellyfinSeasonItem> {
@@ -244,9 +232,10 @@ pub(super) fn project_movie(item: JellyfinLibraryItemResponse) -> Option<Jellyfi
     let provider_guids = guids_from_provider_ids(&item.provider_ids);
     let genres = nonempty_strings(item.genres);
     let tags = nonempty_strings(item.tags);
-    let actors = project_actors(&item.people);
-    let directors = project_person_names(&item.people, "Director");
-    let writers = project_person_names(&item.people, "Writer");
+    let people = item.people.iter().map(person_credit);
+    let actors = project_actors(people.clone(), actor);
+    let directors = project_person_names(people.clone(), "Director");
+    let writers = project_person_names(people, "Writer");
     Some(JellyfinMediaItem {
         item_id: item.id?,
         etag: item.etag,
@@ -270,7 +259,7 @@ pub(super) fn project_movie(item: JellyfinLibraryItemResponse) -> Option<Jellyfi
         path,
         date_created: item.date_created.unwrap_or_else(Utc::now),
         duration,
-        chapters: project_chapters(item.chapters, duration),
+        chapters: project_chapters(item.chapters.into_iter().map(chapter_fields), duration),
     })
 }
 
@@ -297,9 +286,10 @@ pub(super) fn project_episode(item: JellyfinLibraryItemResponse) -> Option<Jelly
     let provider_guids = guids_from_provider_ids(&item.provider_ids);
     let genres = nonempty_strings(item.genres);
     let tags = nonempty_strings(item.tags);
-    let actors = project_actors(&item.people);
-    let directors = project_person_names(&item.people, "Director");
-    let writers = project_person_names(&item.people, "Writer");
+    let people = item.people.iter().map(person_credit);
+    let actors = project_actors(people.clone(), actor);
+    let directors = project_person_names(people.clone(), "Director");
+    let writers = project_person_names(people, "Writer");
     Some(JellyfinMediaItem {
         item_id: item.id?,
         etag: item.etag,
@@ -323,50 +313,8 @@ pub(super) fn project_episode(item: JellyfinLibraryItemResponse) -> Option<Jelly
         path,
         date_created: item.date_created.unwrap_or_else(Utc::now),
         duration,
-        chapters: project_chapters(item.chapters, duration),
+        chapters: project_chapters(item.chapters.into_iter().map(chapter_fields), duration),
     })
-}
-
-pub(super) fn project_person_names(
-    people: &[JellyfinPersonResponse],
-    person_type: &str,
-) -> Vec<String> {
-    people
-        .iter()
-        .filter(|person| {
-            person
-                .person_type
-                .as_deref()
-                .is_some_and(|value| value.eq_ignore_ascii_case(person_type))
-        })
-        .filter_map(|person| person.name.as_ref())
-        .filter(|name| !name.trim().is_empty())
-        .cloned()
-        .collect()
-}
-
-pub(super) fn project_chapters(
-    chapters: Vec<JellyfinChapterResponse>,
-    duration: Duration,
-) -> Vec<MediaChapter> {
-    let mut chapters: Vec<MediaChapter> = chapters
-        .into_iter()
-        .enumerate()
-        .map(|(index, chapter)| MediaChapter {
-            chapter_id: i64::try_from(index).unwrap_or_default(),
-            title: chapter.name.unwrap_or_default(),
-            start_time: Duration::nanoseconds(chapter.start_position_ticks * 100),
-            ..MediaChapter::default()
-        })
-        .collect();
-    chapters.sort_by_key(|chapter| chapter.start_time);
-    for index in 0..chapters.len() {
-        chapters[index].chapter_id = i64::try_from(index).unwrap_or_default();
-        chapters[index].end_time = chapters
-            .get(index + 1)
-            .map_or(duration, |next| next.start_time);
-    }
-    chapters
 }
 
 pub(super) fn project_playback(

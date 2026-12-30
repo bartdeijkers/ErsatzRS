@@ -6,6 +6,9 @@ use std::fmt::Write as _;
 use leptos::prelude::*;
 use leptos_router::hooks::{use_params_map, use_query_map};
 
+use super::item_controls::{
+    apply_smart_shuffle_preset, escape_html, select_html, set_smart_shuffle_rule,
+};
 use crate::admin::i18n::{
     media_item_fallback_label, media_language_name, schedule_error_message,
     schedule_item_fallback_label, tr, use_i18n, TextKey,
@@ -719,10 +722,16 @@ fn schedule_item_fallback_row_html(
         hidden = schedule_item_hidden_fields_html(item),
         index_value = item.index,
         id = item.id,
-        start_type = select_html("item_start_type", item.start_type, &start_type_options()),
+        start_type = select_html(
+            style::select,
+            "item_start_type",
+            item.start_type,
+            &start_type_options()
+        ),
         input = style::input,
         start_time = escape_html(&item.start_time.clone().unwrap_or_default()),
         collection_type = select_html(
+            style::select,
             "item_collection_type",
             item.collection_type,
             &collection_type_options()
@@ -733,14 +742,21 @@ fn schedule_item_fallback_row_html(
             &options.collections
         ),
         playback = select_html(
+            style::select,
             "item_playback_order",
             item.playback_order,
             &persisted_playback_options(item.collection_type)
         ),
         custom_title = escape_html(&item.custom_title),
         custom_title_label = tr(TextKey::CustomTitle),
-        playout = select_html("item_playout_mode", item.playout_mode, &playout_options()),
+        playout = select_html(
+            style::select,
+            "item_playout_mode",
+            item.playout_mode,
+            &playout_options()
+        ),
         multiple_mode = select_html(
+            style::select,
             "item_multiple_mode",
             item.multiple_mode,
             &multiple_mode_options(item.collection_type, item.playback_order)
@@ -965,12 +981,18 @@ fn schedule_item_add_fields_html(options: &ScheduleItemsEditorOptions) -> String
         collection = option_select_html("new_collection_id", None, &options.collections),
         playback_order = tr(TextKey::PlaybackOrder),
         playback = select_html(
+            style::select,
             "new_playback_order",
             PLAYBACK_ORDER_SHUFFLE,
             &persisted_playback_options(COLLECTION_TYPE_COLLECTION)
         ),
         playout_mode = tr(TextKey::PlayoutMode),
-        playout = select_html("new_playout_mode", PLAYOUT_MODE_ONE, &playout_options()),
+        playout = select_html(
+            style::select,
+            "new_playout_mode",
+            PLAYOUT_MODE_ONE,
+            &playout_options()
+        ),
     )
 }
 
@@ -979,28 +1001,6 @@ fn hidden_input_html(name: &str, value: &str) -> String {
         r#"<input type="hidden" name="{}" value="{}">"#,
         escape_html(name),
         escape_html(value)
-    )
-}
-
-fn select_html(name: &str, selected: i32, options: &[(i32, &'static str)]) -> String {
-    let options = options
-        .iter()
-        .fold(String::new(), |mut html, (value, label)| {
-            let selected_attr = if *value == selected { " selected" } else { "" };
-            let _ = write!(
-                html,
-                r#"<option value="{}"{}>{}</option>"#,
-                value,
-                selected_attr,
-                escape_html(label)
-            );
-            html
-        });
-    format!(
-        r#"<select class="{}" name="{}">{}</select>"#,
-        style::select,
-        escape_html(name),
-        options
     )
 }
 
@@ -1033,14 +1033,6 @@ fn id_csv(ids: &[i64]) -> String {
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join(",")
-}
-
-fn escape_html(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
 }
 
 fn deferred_status_html(
@@ -1701,10 +1693,7 @@ fn smart_shuffle_rule_options(
                 <input type="checkbox" checked=checked on:change=move |event| {
                     let checked = event_target_checked(&event);
                     update_item(items, index, |item| {
-                        item.smart_shuffle.rules.retain(|value| value != rule);
-                        if checked { item.smart_shuffle.rules.push(rule.to_owned()); }
-                        "custom".clone_into(&mut item.smart_shuffle.preset);
-                        item.smart_shuffle.inherited_legacy = false;
+                        set_smart_shuffle_rule(&mut item.smart_shuffle, rule, checked);
                     });
                 }/>
                 <span>{tr(label)}</span>
@@ -1713,42 +1702,6 @@ fn smart_shuffle_rule_options(
     })
     .collect_view()
     .into_any()
-}
-
-fn apply_smart_shuffle_preset(form: &mut SmartShuffleForm, preset: &str) {
-    preset.clone_into(&mut form.preset);
-    match preset {
-        "light" => {
-            form.after_items = 2;
-            form.after_duration_minutes = 0;
-            form.rules = ["artist", "show", "content_parent"]
-                .into_iter()
-                .map(str::to_owned)
-                .collect();
-        }
-        "balanced" => {
-            form.after_items = 4;
-            form.after_duration_minutes = 30;
-            form.rules = [
-                "artist",
-                "show",
-                "season",
-                "content_parent",
-                "collection",
-                "tag",
-            ]
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        }
-        "off" => {
-            form.after_items = 0;
-            form.after_duration_minutes = 0;
-            form.rules.clear();
-            form.filter_rules.clear();
-        }
-        _ => {}
-    }
 }
 
 fn smart_shuffle_enabled(item: &ScheduleItemForm) -> bool {

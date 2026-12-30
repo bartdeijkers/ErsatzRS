@@ -2159,7 +2159,7 @@ mod tests {
         // Use the production writer so this fixture cannot duplicate an
         // incorrect persisted enum value from the health query.
         let mut tx = pool.begin().await.unwrap();
-        crate::media_server::jellyfin_emby::replace_streams(
+        crate::media_server::persistence::replace_streams(
             &mut tx,
             id,
             &[ersatzrs_domain::MediaStream {

@@ -10,6 +10,9 @@ use std::fmt::Write;
 use leptos::prelude::*;
 use leptos_router::hooks::use_params_map;
 
+use super::item_controls::{
+    apply_smart_shuffle_preset, escape_html, select_html, set_smart_shuffle_rule,
+};
 use crate::admin::i18n::{save_failed, scheduling_content_error_message, tr, TextKey};
 use crate::admin::server_fns::blocks::{
     collection_type, playback_order, preview_block_playout, save_block_with_items, stop_scheduling,
@@ -627,6 +630,7 @@ fn block_editor_fallback_html(
         select = style::select,
         minute_options = minute_options_html(block.minutes % 60),
         stop_select = select_html(
+            style::select,
             "stop_scheduling",
             block.stop_scheduling,
             &[
@@ -724,6 +728,7 @@ fn block_item_fallback_row_html(
         id = item.id,
         smart_shuffle_hidden = spacing_presets::fallback_selection(item, options),
         collection_type = select_html(
+            style::select,
             "item_collection_type",
             item.collection_type,
             &[
@@ -769,6 +774,7 @@ fn block_item_fallback_row_html(
         search_query_label = escape_html(tr(TextKey::SearchQuery)),
         collection_name = escape_html(&item.collection_name),
         playback = select_html(
+            style::select,
             "item_playback_order",
             item.playback_order,
             &[
@@ -895,28 +901,6 @@ fn minute_options_html(selected: i32) -> String {
         })
 }
 
-fn select_html(name: &str, selected: i32, options: &[(i32, &'static str)]) -> String {
-    let options = options
-        .iter()
-        .fold(String::new(), |mut html, (value, label)| {
-            let selected_attr = if *value == selected { " selected" } else { "" };
-            let _ = write!(
-                html,
-                r#"<option value="{}"{}>{}</option>"#,
-                value,
-                selected_attr,
-                escape_html(label)
-            );
-            html
-        });
-    format!(
-        r#"<select class="{}" name="{}">{}</select>"#,
-        style::select,
-        escape_html(name),
-        options
-    )
-}
-
 fn collection_select_html(
     name: &str,
     selected: Option<i64>,
@@ -994,14 +978,6 @@ fn id_csv(ids: &[i64]) -> String {
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join(",")
-}
-
-fn escape_html(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
 }
 
 // ---------------------------------------------------------------------------
@@ -1399,7 +1375,7 @@ fn block_item_smart_shuffle_editor(
                     <select class=style::select prop:value=form.preset.clone() on:change=move |event| {
                         let preset = event_target_value(&event);
                         update_item(items, idx, |item| {
-                            apply_block_smart_shuffle_preset(&mut item.smart_shuffle, &preset);
+                            apply_smart_shuffle_preset(&mut item.smart_shuffle, &preset);
                             item.smart_shuffle.inherited_legacy = false;
                         });
                     }>
@@ -1512,49 +1488,10 @@ fn block_smart_shuffle_rules(
         view! { <label class=style::rule_option><input type="checkbox" checked=checked on:change=move |event| {
             let checked = event_target_checked(&event);
             update_item(items, idx, |item| {
-                item.smart_shuffle.rules.retain(|value| value != rule);
-                if checked { item.smart_shuffle.rules.push(rule.to_owned()); }
-                "custom".clone_into(&mut item.smart_shuffle.preset);
-                item.smart_shuffle.inherited_legacy = false;
+                set_smart_shuffle_rule(&mut item.smart_shuffle, rule, checked);
             });
         }/><span>{tr(label)}</span></label> }
     }).collect_view().into_any()
-}
-
-fn apply_block_smart_shuffle_preset(form: &mut SmartShuffleForm, preset: &str) {
-    preset.clone_into(&mut form.preset);
-    match preset {
-        "light" => {
-            form.after_items = 2;
-            form.after_duration_minutes = 0;
-            form.rules = ["artist", "show", "content_parent"]
-                .into_iter()
-                .map(str::to_owned)
-                .collect();
-        }
-        "balanced" => {
-            form.after_items = 4;
-            form.after_duration_minutes = 30;
-            form.rules = [
-                "artist",
-                "show",
-                "season",
-                "content_parent",
-                "collection",
-                "tag",
-            ]
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        }
-        "off" => {
-            form.after_items = 0;
-            form.after_duration_minutes = 0;
-            form.rules.clear();
-            form.filter_rules.clear();
-        }
-        _ => {}
-    }
 }
 
 fn update_item<F>(items: RwSignal<Vec<BlockItemForm>>, idx: usize, update: F)

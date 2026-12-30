@@ -1,5 +1,6 @@
 //! Selected provider-source identity stays atomic with the owning media file.
 
+use ersatzrs_domain::MediaStreamKind;
 use sqlx::{migrate::Migrator, sqlite::SqlitePoolOptions, Executor as _};
 
 use super::*;
