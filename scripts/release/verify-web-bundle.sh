@@ -90,23 +90,10 @@ for preview_asset in \
   }
 done
 
-# --- Prefer a local FFmpeg 9 override so startup need not download a managed
-# runtime in CI. PATH is runner-owned and can drift to an unsupported major;
-# only pass an auto-discovered binary after checking the version contract. If
-# no compatible local binary exists, leave the override unset so this gate
-# exercises the same managed ErsatzRS-ffmpeg acquisition used in production.
-FF_BIN="${ErsatzRS_FFMPEG__PATH:-}"
-if [[ -z "$FF_BIN" ]]; then
-  for c in "$HOME/.local/ffmpeg-9.0/bin/ffmpeg" "$(command -v ffmpeg 2>/dev/null || true)"; do
-    [[ -n "$c" && -x "$c" ]] || continue
-    version_line="$("$c" -version 2>/dev/null | head -1 || true)"
-    if [[ "$version_line" =~ ^ffmpeg[[:space:]]version[[:space:]](n)?9([.[:space:]-]|$) ]]; then
-      FF_BIN="$c"
-      break
-    fi
-    log "ignoring incompatible FFmpeg candidate: $c (${version_line:-version unavailable})"
-  done
-fi
+# Resolve the caller's managed pair before switching to isolated server state.
+source "$REPO_ROOT/scripts/test-ffmpeg.sh"
+configure_test_ffmpeg server
+
 TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/ersatzrs-verify-bundle.XXXXXX")"
 TMP_ROOT_ENV="$(native_env_path "$TMP_ROOT")"
 SITE_ROOT_ENV="$(native_env_path "$SITE_ROOT")"
@@ -150,19 +137,7 @@ declare -a SRV_ENV=(
   "LEPTOS_SITE_ADDR=127.0.0.1:$PORT"
   "RUST_LOG=warn"
 )
-if [[ -n "$FF_BIN" ]]; then
-  SRV_ENV+=(
-    "ErsatzRS_FFMPEG__PATH=$(native_env_path "$FF_BIN")"
-    "ErsatzRS_FFPROBE__PATH=$(native_env_path "$(dirname "$FF_BIN")/ffprobe")"
-  )
-  if [[ "$WINDOWS_POSIX" -eq 0 ]]; then
-    FF_DIR="$(cd "$(dirname "$FF_BIN")/.." && pwd)"
-    SRV_ENV+=("LD_LIBRARY_PATH=$FF_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}")
-  fi
-  log "ffmpeg override: $FF_BIN"
-else
-  log "no local FFmpeg 9 override; using managed ErsatzRS-ffmpeg acquisition"
-fi
+log "FFmpeg: ${FFMPEG_PATH:-managed startup acquisition}"
 
 log "booting server on $BASE_URL…"
 env "${SRV_ENV[@]}" "$SERVER_BIN" >"$LOG_PATH" 2>&1 &

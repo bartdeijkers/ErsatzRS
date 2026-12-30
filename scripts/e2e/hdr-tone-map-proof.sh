@@ -34,15 +34,7 @@ info() { printf '[ info ] %s\n' "$*"; }
 pass() { printf '[ PASS ] %s\n' "$*"; }
 need() { command -v "$1" >/dev/null 2>&1 || die "missing required tool: $1"; }
 
-setup_ffmpeg_env() {
-  FFMPEG_BIN="$(command -v ffmpeg || true)"
-  FFPROBE_BIN="$(command -v ffprobe || true)"
-  [ -n "$FFMPEG_BIN" ] || die "ffmpeg not found on PATH"
-  [ -n "$FFPROBE_BIN" ] || die "ffprobe not found on PATH"
-  local libdir
-  libdir="$(cd "$(dirname "$FFMPEG_BIN")/../lib" 2>/dev/null && pwd || true)"
-  [ -n "$libdir" ] && export LD_LIBRARY_PATH="$libdir:${LD_LIBRARY_PATH:-}"
-}
+source "$SCRIPT_DIR/../test-ffmpeg.sh"
 
 resolve_target_dir() {
   if [ -n "${CARGO_TARGET_DIR:-}" ]; then
@@ -116,7 +108,7 @@ probe_hdr_source() {
   local file="$1" mode="$2" transfer
   transfer="$(mode_transfer "$mode")"
   local json="$WORKDIR/source_$(mode_slug "$mode").json"
-  ffprobe -v error -select_streams v:0 \
+  "$FFPROBE_PATH" -v error -select_streams v:0 \
     -show_entries stream=codec_name,pix_fmt,color_primaries,color_transfer,color_space \
     -of json "$file" >"$json"
 
@@ -131,7 +123,7 @@ probe_hdr_source() {
 
 probe_sdr_capture() {
   local file="$1" mode="$2" json="$WORKDIR/capture_$(mode_slug "$mode").json"
-  ffprobe -v error -select_streams v:0 \
+  "$FFPROBE_PATH" -v error -select_streams v:0 \
     -show_entries stream=pix_fmt,color_primaries,color_transfer,color_space \
     -of json "$file" >"$json"
 
@@ -216,7 +208,7 @@ SQL
 capture_live_stream() {
   local mode="$1" out="$2" url="$BASE_URL/iptv/channel/$CHANNEL.ts?mode=ts"
   info "capturing ${CAPTURE_SECONDS}s live $mode output from $url"
-  ffmpeg -hide_banner -loglevel error -y -t "$CAPTURE_SECONDS" -i "$url" \
+  "$FFMPEG_PATH" -hide_banner -loglevel error -y -t "$CAPTURE_SECONDS" -i "$url" \
     -map 0:v:0 -map 0:a? -c copy "$out"
   [ -s "$out" ] || die "$mode live capture is empty"
 }
@@ -230,7 +222,7 @@ compare_static_chips() {
 
   # The calibration chip panel is static. Crop only the peak-to-black and
   # RGBYCM chips so timer/sweep offsets in the live stream do not affect proof.
-  ffmpeg -hide_banner -y -i "$live" -i "$reference" \
+  "$FFMPEG_PATH" -hide_banner -y -i "$live" -i "$reference" \
     -filter_complex "[0:v]trim=start=1:duration=1,crop=304:118:iw-338:168,format=yuv420p,setpts=PTS-STARTPTS[l];[1:v]trim=start=1:duration=1,crop=304:118:iw-338:168,format=yuv420p,setpts=PTS-STARTPTS[r];[l]split=2[l1][l2];[r]split=2[r1][r2];[l1][r1]ssim=stats_file=${stats_ssim};[l2][r2]psnr=stats_file=${stats_psnr}" \
     -frames:v 1 -f null - >"$log" 2>&1
 
@@ -284,7 +276,7 @@ main() {
     exit 0
   fi
   need cargo; need sqlite3; need curl; need jq; need awk
-  setup_ffmpeg_env
+  configure_test_ffmpeg
   ensure_calibration
 
   [ "$(http_status "$BASE_URL/healthz" 3)" = 000 ] \
@@ -301,8 +293,12 @@ main() {
   [ -x "$bin" ] || die "server binary not found at $bin"
 
   info "booting server (db=$db)"
-  DATABASE_URL="sqlite:$(host_path "$db")" \
-  HOME="$(host_path "$WORKDIR")" TEMP="$(host_path "$WORKDIR")" TMP="$(host_path "$WORKDIR")" TMPDIR="$(host_path "$WORKDIR")" \
+  local server_home server_url
+  server_home="$(host_path "$WORKDIR")"
+  server_url="sqlite:$(host_path "$db")"
+  DATABASE_URL="$server_url" ERSATZRS_DATABASE__URL="$server_url" ErsatzRS_DATABASE__URL="$server_url" \
+  ERSATZRS_APP_STATE_DIR="$server_home/state" ERSATZRS_APP_DATA_DIR="$server_home/data" \
+  HOME="$server_home" TEMP="$server_home" TMP="$server_home" TMPDIR="$server_home" \
   RUST_LOG="${RUST_LOG:-info,ersatzrs_infra::playback=debug,ersatzrs_web::transport::iptv=debug}" \
     "$bin" >"$log" 2>&1 &
   SERVER_PID=$!

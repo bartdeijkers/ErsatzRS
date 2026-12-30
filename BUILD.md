@@ -21,9 +21,10 @@ For the test pyramid and Playwright playbooks, see [TEST.md](TEST.md).
 - Network access for the first managed FFmpeg runtime download, or an explicit
   FFmpeg 9.x override/pre-placed managed runtime for offline work. Startup
   validates the managed `ErsatzRS-ffmpeg` runtime for `drawvg`, `zscale`, and
-  required codecs and FFmpeg 9 output/NVENC options before serving. `run.sh`
-  exports local `~/.local/ffmpeg-9.0/` overrides when that developer build
-  exists.
+  required codecs and FFmpeg 9 output/NVENC options before serving. The local
+  wrappers prefer the managed ErsatzRS-FFmpeg 9.1 pair in `~/.ersatzrs/ffmpeg/current/bin`.
+  Set `ERSATZRS_APP_STATE_DIR` to change the state root or
+  `ERSATZRS_FFMPEG_DIR` to select a package containing `bin/`.
 - `SQLX_OFFLINE=true` is already set in `.cargo/config.toml`. The repo ships
   the `.sqlx/` cache so query macros compile without a live database.
 - `wasm-bindgen-cli` is installed transitively by `cargo-leptos` and **must**
@@ -872,12 +873,9 @@ Windows contributors use [`run.ps1`](run.ps1) — a PowerShell 7+ port of
 `run.cmd` calls `pwsh` (PowerShell 7+); install it with `winget install
 Microsoft.PowerShell` if it's not on PATH.
 
-`run.ps1` looks for FFmpeg 9 at `%USERPROFILE%\.local\ffmpeg-9.0\bin` and
-sets `ErsatzRS_FFMPEG__PATH` / `ErsatzRS_FFPROBE__PATH` automatically when
-that directory exists. If your FFmpeg lives elsewhere, set those two
-environment variables yourself. Without an explicit override, startup uses the
-managed `ErsatzRS-ffmpeg` download/update path and falls back to `PATH` only if
-managed acquisition is disabled or fails.
+`run.ps1` uses the managed `ffmpeg.exe` and `ffprobe.exe` under
+`%USERPROFILE%\.ersatzrs\ffmpeg\current\bin` by default. To use a different
+pair, set `ErsatzRS_FFMPEG__PATH` and `ErsatzRS_FFPROBE__PATH`.
 
 `run.ps1 seed` shells out to the `sqlite3` CLI; `winget install
 SQLite.SQLite` (or any other source of `sqlite3.exe` on `PATH`) covers the
@@ -1125,10 +1123,19 @@ where it is usable instead:
 Check it is working with `sccache --show-stats` (compile requests climb; cache
 hit rate rises once the same dependency/feature union is built a second time).
 
-The wrappers apply the conventional local FFmpeg path overrides only to
-`dev`, `build`, and `serve`. Test and check commands do not inject those
-variables, so managed-runtime tests observe the same environment as direct
-Cargo/CI unless the caller explicitly supplied an override.
+`test` and `test-closeout` put the managed pair first on `PATH` and set
+test-specific tool paths. They leave the application's runtime selection
+unset for tests of managed acquisition. `check` does not select media tools.
+If the pair is unavailable, ordinary Rust tests can still run. Start the server
+with `./run.sh serve` or `.\run.ps1 serve` to acquire the managed package
+before running media checks. Normal server startup retains managed
+updates. Disposable test servers default to release `2.1.1` for acquisition.
+Explicit tool paths take precedence. Ignored-only media tests require the
+pair and export both tool paths for fixtures that need them.
+
+For commands outside the wrappers, use `scripts/test-ffmpeg.sh cargo xtask smoke`
+or `scripts/test-ffmpeg.sh ffprobe -version`. This requires the managed 9.1
+pair or an explicit override and also sets the isolated server's paths.
 
 ## Profile tuning
 

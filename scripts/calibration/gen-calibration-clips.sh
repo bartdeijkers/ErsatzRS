@@ -27,11 +27,8 @@
 # Optional SDR references write:
 #   <out>/cal_hdr10-pq_to_sdr_hable_N.mkv
 #
-# Requires FFmpeg 9 (drawtext/drawbox/drawgrid; libfreetype). HDR SDR
-# reference renders require zscale + tonemap. The local ~/.local/ffmpeg-9.0
-# build fails silently without its lib dir on
-# LD_LIBRARY_PATH, so this script derives and exports it from the ffmpeg
-# location automatically.
+# Defaults to managed ErsatzRS-FFmpeg 9.1. HDR SDR references require
+# zscale and tonemap.
 #
 # Tunables (env):
 #   CAL_OUT=./calibration-clips   output directory
@@ -125,11 +122,9 @@ if ! [[ "$SIZE" =~ ^[1-9][0-9]*x[1-9][0-9]*$ ]]; then
   exit 2
 fi
 
-# --- FFmpeg + its private lib dir (silent-fail trap) -------------------------
-FFMPEG_BIN="$(command -v ffmpeg || true)"
-[ -n "$FFMPEG_BIN" ] || { echo "ERROR: ffmpeg not found on PATH" >&2; exit 1; }
-LIBDIR="$(cd "$(dirname "$FFMPEG_BIN")/../lib" 2>/dev/null && pwd || true)"
-[ -n "$LIBDIR" ] && export LD_LIBRARY_PATH="$LIBDIR:${LD_LIBRARY_PATH:-}"
+source "$SCRIPT_DIR/../test-ffmpeg.sh"
+configure_test_ffmpeg
+FFMPEG_BIN="$FFMPEG_PATH"
 
 # --- fonts ------------------------------------------------------------------
 pick_font() { for f in "$@"; do [ -f "$f" ] && { echo "$f"; return; }; done; echo "$1"; }
@@ -150,7 +145,6 @@ mkdir -p "$OUT"
 WH="${SIZE/x/x}"   # already WxH; used only for the on-screen label
 
 echo "==> ffmpeg: $FFMPEG_BIN"
-echo "==> lib:    ${LIBDIR:-<system>}"
 echo "==> out:    $OUT   ${SIZE}@${FPS}  ${DUR}s/clip  crf=${CRF} preset=${PRESET}"
 echo "==> modes:  $COLOR_MODES"
 

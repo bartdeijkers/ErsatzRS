@@ -6,7 +6,7 @@
 # hydration spec against every route that renders an `#[island]`. Exits non-zero
 # if any island route fails to hydrate.
 #
-# This pairs with `cargo xtask smoke` (streaming/runtime parity) and the TSDuck
+# This pairs with `scripts/test-ffmpeg.sh cargo xtask smoke` (streaming/runtime parity) and the TSDuck
 # playback gate (playback correctness). Run it before every release.
 #
 # Usage:
@@ -14,8 +14,8 @@
 #   ERSATZRS_SKIP_LEPTOS_BUILD=1 scripts/e2e/hydration-smoke.sh   # reuse assets
 #   ERSATZRS_E2E_KEEP_TEMP=1 scripts/e2e/hydration-smoke.sh       # keep temp dir
 #
-# Requirements: cargo, cargo-leptos, node + npx, an FFmpeg 9 runtime (see the
-# FFmpeg env below; an operator override skips the managed startup download).
+# Requirements: cargo, cargo-leptos, node + npx, managed ErsatzRS-FFmpeg 9.1
+# or access to acquire it during startup.
 
 set -euo pipefail
 
@@ -29,17 +29,9 @@ WEB_CRATE="crates/ersatzrs-web"
 log() { printf '\033[1;34m[hydration-smoke]\033[0m %s\n' "$*"; }
 err() { printf '\033[1;31m[hydration-smoke]\033[0m %s\n' "$*" >&2; }
 
-# --- FFmpeg runtime: prefer an operator override so startup skips the managed
-# --- download. Mirrors run.sh. Only exported if the path actually exists.
-LOCAL_FFMPEG_DIR="${ERSATZRS_FFMPEG_DIR:-$HOME/.local/ffmpeg-9.0}"
-if [[ -x "$LOCAL_FFMPEG_DIR/bin/ffmpeg" ]]; then
-  export LD_LIBRARY_PATH="$LOCAL_FFMPEG_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-  export ErsatzRS_FFMPEG__PATH="$LOCAL_FFMPEG_DIR/bin/ffmpeg"
-  export ErsatzRS_FFPROBE__PATH="$LOCAL_FFMPEG_DIR/bin/ffprobe"
-  log "using FFmpeg override at $LOCAL_FFMPEG_DIR (managed download skipped)"
-else
-  log "no FFmpeg override at $LOCAL_FFMPEG_DIR; startup may acquire the managed runtime (slower)"
-fi
+# Resolve the caller's managed pair before switching to isolated server state.
+source "$REPO_ROOT/scripts/test-ffmpeg.sh"
+configure_test_ffmpeg server
 
 # --- Resolve the cargo target dir the same way cargo does (CARGO_TARGET_DIR,
 # --- then build.target-dir in .cargo/config.toml, then ./target).
@@ -129,7 +121,11 @@ trap cleanup EXIT INT TERM
 
 log "starting ersatzrs-web on $BASE_URL (db: $DB_PATH)…"
 HOME="$TMP_ROOT" \
+ERSATZRS_APP_STATE_DIR="$TMP_ROOT/.ersatzrs" \
+ERSATZRS_APP_DATA_DIR="$TMP_ROOT/data" \
 DATABASE_URL="sqlite:$DB_PATH" \
+ErsatzRS_DATABASE__URL="sqlite:$DB_PATH" \
+ERSATZRS_DATABASE__URL="sqlite:$DB_PATH" \
 LEPTOS_SITE_ROOT="$SITE_ROOT" \
 LEPTOS_OUTPUT_NAME="ersatzrs-web" \
 LEPTOS_SITE_ADDR="127.0.0.1:$PORT" \
@@ -156,6 +152,9 @@ if [[ "$HEALTHY" != "1" ]]; then
   err "/healthz never became reachable; last log lines:"
   tail -n 40 "$LOG_PATH" >&2 || true
   exit 1
+fi
+if [[ -z "${FFMPEG_PATH:-}" ]]; then
+  ERSATZRS_APP_STATE_DIR="$TMP_ROOT/.ersatzrs" configure_test_ffmpeg acquired
 fi
 log "server healthy; running island hydration spec…"
 

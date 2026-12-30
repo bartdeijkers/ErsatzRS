@@ -333,10 +333,20 @@ class BuildArtifacts(unittest.TestCase):
 import json, os, time
 from pathlib import Path
 proof = Path(os.environ['HANDOFF_PROOF'])
+# Simulate a first startup in the disposable state directory.
+runtime = Path(os.environ['ERSATZRS_APP_STATE_DIR']) / 'ffmpeg'
+tools = runtime / 'current/bin'
+tools.mkdir(parents=True)
+(runtime / 'current-tag').write_text(os.environ['ERSATZRS_FFMPEG_RELEASE_TAG'])
+for name in ('ffmpeg', 'ffprobe'):
+    tool = tools / name
+    tool.write_text(f'#!/bin/sh\\necho "{name} version n9.1-fixture"\\n')
+    tool.chmod(0o755)
 ready = proof.with_suffix('.tmp')
 ready.write_text(json.dumps({
     'manifest': os.environ['CARGO_MANIFEST_DIR'],
     'site': os.environ['LEPTOS_SITE_ROOT'],
+    'tools': str(tools),
 }))
 ready.replace(proof)
 time.sleep(20)
@@ -353,7 +363,14 @@ time.sleep(20)
             "git": f"#!/bin/sh\nprintf '%s\\n' '{SHA}'\n",
             "sqlite3": "#!/bin/sh\nexit 0\n",
             "curl": '#!/bin/sh\ntest -f "$HANDOFF_PROOF"\n',
-            "npx": "#!/bin/sh\nprintf '%s\\n' '{}' > \"$PLAYWRIGHT_JSON_OUTPUT_NAME\"\n",
+            "npx": """#!/usr/bin/env python3
+import json, os
+from pathlib import Path
+tools = Path(json.loads(Path(os.environ["HANDOFF_PROOF"]).read_text())["tools"])
+for name in ("ffmpeg", "ffprobe"):
+    assert Path(os.environ[name.upper() + "_PATH"]) == tools / name
+Path(os.environ["PLAYWRIGHT_JSON_OUTPUT_NAME"]).write_text("{}")
+""",
         }.items():
             path = commands / name
             path.write_text(content)
@@ -365,8 +382,12 @@ time.sleep(20)
         env = dict(os.environ, PATH=f"{commands}{os.pathsep}{os.environ['PATH']}",
                    ERSATZRS_E2E_PREBUILT_DIR=str(root), ERSATZRS_E2E_PORT=str(port),
                    ERSATZRS_E2E_RESULT_DIR=str(self.base / "results"),
-                   ERSATZRS_FFMPEG_DIR=str(self.base / "no-runtime"),
+                   ERSATZRS_APP_STATE_DIR=str(self.base / "no-runtime"),
                    ERSATZRS_SKIP_PW_INSTALL="1", HANDOFF_PROOF=str(proof))
+        for name in ("ERSATZRS_FFMPEG_DIR", "ERSATZRS_FFMPEG_RELEASE_TAG", "ERSATZRS_FFPROBE",
+                     "FFMPEG_PATH", "FFPROBE_PATH", "ErsatzRS_FFMPEG__PATH", "ErsatzRS_FFPROBE__PATH",
+                     "ERSATZRS_FFMPEG__PATH", "ERSATZRS_FFPROBE__PATH"):
+            env.pop(name, None)
         result = subprocess.run(["bash", "scripts/e2e/playwright-e2e.sh", "--project=chromium"],
                                 cwd=repo, env=env, capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

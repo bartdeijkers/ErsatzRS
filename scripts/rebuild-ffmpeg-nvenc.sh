@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rebuild FFmpeg 9.0 with NVENC/CUDA support for WSL2 + NVIDIA.
+# Rebuild FFmpeg 9.1 with NVENC/CUDA support for WSL2 + NVIDIA.
 #
 # Requires:
 #   - NVIDIA driver visible in WSL (nvidia-smi works)
@@ -7,17 +7,14 @@
 #   - nv-codec-headers (installed by this script)
 #   - libzimg development headers (apt: libzimg-dev) for the zscale filter
 #
-# The existing FFmpeg in ~/.local/ffmpeg-9.0/ was built without
-# --enable-nvenc / --enable-cuda-nvcc, so h264_nvenc and friends
-# are absent from `ffmpeg -encoders`. It was also built without
-# --enable-libzimg, so the `zscale` filter (required by the HDR/tonemap
-# color pipeline and the ErsatzRS startup runtime check) is absent from
-# `ffmpeg -filters`.
+# Optional upstream development build. Keep it separate from the managed
+# ErsatzRS runtime and select it explicitly for experiments.
 
 set -euo pipefail
 
-PREFIX="$HOME/.local/ffmpeg-9.0"
-FFMPEG_SRC_DIR="/tmp/ffmpeg-9.0-src"
+VERSION=9.1
+PREFIX="$HOME/.local/ffmpeg-nvenc-$VERSION"
+FFMPEG_SRC_DIR="/tmp/ffmpeg-$VERSION-src"
 NV_HEADERS_DIR="/tmp/nv-codec-headers"
 CUDA_HOME="${CUDA_HOME:-/usr/local/cuda}"
 WSL_LIB="/usr/lib/wsl/lib"
@@ -51,11 +48,11 @@ if [[ ! -d "$NV_HEADERS_DIR" ]]; then
 fi
 (cd "$NV_HEADERS_DIR" && make PREFIX="$PREFIX" install)
 
-echo "==> Checking for FFmpeg 9.0 source..."
+echo "==> Checking for FFmpeg $VERSION source..."
 if [[ ! -d "$FFMPEG_SRC_DIR" ]]; then
-    echo "Downloading FFmpeg 9.0..."
-    curl -L "https://ffmpeg.org/releases/ffmpeg-9.0.tar.xz" | tar -xJ -C /tmp
-    mv /tmp/ffmpeg-9.0 "$FFMPEG_SRC_DIR"
+    echo "Downloading FFmpeg $VERSION..."
+    curl -L "https://ffmpeg.org/releases/ffmpeg-$VERSION.tar.xz" | tar -xJ -C /tmp
+    mv /tmp/ffmpeg-$VERSION "$FFMPEG_SRC_DIR"
 fi
 
 echo "==> Configuring FFmpeg with NVENC + CUDA..."
@@ -163,4 +160,4 @@ echo "    [ok] zscale/tonemap smoke transcode succeeded"
 
 echo ""
 echo "==> Done. $PREFIX/bin/ffmpeg has NVENC, drawvg, and zscale."
-echo "    Restart the ErsatzRS server with ./run.sh dev to pick up the new binary."
+echo "    Use ERSATZRS_FFMPEG_DIR='$PREFIX' ./run.sh dev to try this build."

@@ -6,7 +6,10 @@ set -eu
 # Override FFMPEG_BIN and FONT_FILE when running outside the repository.
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-ffmpeg_bin=${FFMPEG_BIN:-ffmpeg}
+if [ -z "${FFMPEG_BIN:-}" ] && [ -z "${FFMPEG_PATH:-}" ]; then
+    exec "$script_dir/../test-ffmpeg.sh" sh "$0" "$@"
+fi
+ffmpeg_bin=${FFMPEG_BIN:-$FFMPEG_PATH}
 font_file=${FONT_FILE:-"$script_dir/../../assets/fonts/Roboto-Regular.ttf"}
 work_dir=$(mktemp -d "${TMPDIR:-/tmp}/ersatzrs-drawtext.XXXXXX")
 ffmpeg_pid=
