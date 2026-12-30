@@ -1231,7 +1231,7 @@ fn ScheduleItemsIsland(id: i64, initial_data: Option<ScheduleItemsPageData>) -> 
     });
 
     let add_item = move |_| {
-        let next_index = items.get_untracked().len();
+        let next_index = items.with_untracked(Vec::len);
         let item = ScheduleItemForm {
             index: i32::try_from(next_index).unwrap_or(i32::MAX),
             ..ScheduleItemForm::default()
@@ -1288,9 +1288,8 @@ fn ScheduleItemsIsland(id: i64, initial_data: Option<ScheduleItemsPageData>) -> 
                 <div class=style::action_row>
                     <div class=style::grow>
                         {move || selected.get().and_then(|index| {
-                            items.get().get(index).map(|item| {
-                                format!("{} ({})", schedule_name.get(), item_summary(item))
-                            })
+                            items.with(|rows| rows.get(index).map(item_summary))
+                                .map(|summary| format!("{} ({summary})", schedule_name.get()))
                         }).unwrap_or_else(|| schedule_name.get())}
                     </div>
                     <button type="button" class=style::btn_primary disabled=move || save_action.pending().get() || deferred_action.pending().get() on:click=move |_| { save_action.dispatch((id, items.get_untracked())); }>
@@ -1359,7 +1358,7 @@ fn ScheduleItemsIsland(id: i64, initial_data: Option<ScheduleItemsPageData>) -> 
                                                                         <button type="button" class=style::icon_button disabled=move || { shuffle_schedule_items.get() || index == 0 } title=tr(TextKey::MoveUp) aria-label=tr(TextKey::MoveUp) on:click=move |_| move_item(index, index.saturating_sub(1))>
                                                                             <span style=icon_style(IconName::ChevronLeft, "1.25rem") aria-hidden="true"></span>
                                                                         </button>
-                                                                        <button type="button" class=style::icon_button disabled=move || { shuffle_schedule_items.get() || (index + 1) >= items.get().len() } title=tr(TextKey::MoveDown) aria-label=tr(TextKey::MoveDown) on:click=move |_| move_item(index, index + 1)>
+                                                                        <button type="button" class=style::icon_button disabled=move || { shuffle_schedule_items.get() || (index + 1) >= items.with(Vec::len) } title=tr(TextKey::MoveDown) aria-label=tr(TextKey::MoveDown) on:click=move |_| move_item(index, index + 1)>
                                                                             <span style=icon_style(IconName::ChevronRight, "1.25rem") aria-hidden="true"></span>
                                                                         </button>
                                                                         <button type="button" class=style::icon_button title=tr(TextKey::DeleteScheduleItem) aria-label=tr(TextKey::DeleteScheduleItem) on:click=move |_| delete_item(index)>
@@ -1375,7 +1374,7 @@ fn ScheduleItemsIsland(id: i64, initial_data: Option<ScheduleItemsPageData>) -> 
                                         </tbody>
                                     </table>
                                 </div>
-                                {move || selected.get().and_then(|index| items.get().get(index).cloned().map(|item| {
+                                {move || selected.get().and_then(|index| items.with(|rows| rows.get(index).cloned()).map(|item| {
                                     let editor_options = options.get();
                                     schedule_item_editor(index, &item, items, &editor_options, shuffle_schedule_items.get())
                                 })).unwrap_or_else(|| view! { <p class=style::empty>{tr(TextKey::SelectScheduleItemPrompt)}</p> }.into_any())}

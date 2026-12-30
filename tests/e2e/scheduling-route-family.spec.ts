@@ -301,6 +301,16 @@ test.describe('scheduling route-family parity', () => {
     await expect(page.locator('tbody tr')).toHaveCount(2);
     await expect(page.locator('tbody tr').nth(0)).toContainText('Primary Videos');
     await expect(page.locator('tbody tr').nth(1)).toContainText('Bumpers');
+    const scheduleRows = page.locator('tbody tr');
+    await expect(scheduleRows.last().getByTitle('Move Down')).toBeDisabled();
+    await scheduleRows.first().getByTitle('Move Down').click();
+    await expect(scheduleRows.first()).toContainText('Bumpers');
+    await expect(scheduleRows.last()).toContainText('Primary Videos');
+    await scheduleRows.last().getByTitle('Move Up').click();
+    await expect(scheduleRows.first()).toContainText('Primary Videos');
+    await scheduleRows.last().getByTitle('Delete Schedule Item').click();
+    await expect(scheduleRows).toHaveCount(1);
+    await expect(scheduleRows.first().getByTitle('Move Down')).toBeDisabled();
     await expect(page.locator('form#schedule-items-fallback-form')).toHaveCount(0);
     await expectNoJsForm(
       browser,
@@ -384,6 +394,18 @@ test.describe('scheduling route-family parity', () => {
     await expect(blockSpacingPreset).toBeEnabled();
     await expect(blockSpacingPreset).toHaveValue('off');
     await page.screenshot({ path: screenshotPath(testInfo, 'scheduling-block-editor'), fullPage: true });
+
+    const blockRows = page.locator('tbody tr');
+    await expect(blockRows).toHaveCount(1);
+    await expect(blockRows.first().getByTitle('Move Down')).toBeDisabled();
+    await page.getByRole('button', { name: 'Add Block Item' }).click();
+    await expect(blockRows).toHaveCount(2);
+    await expect(blockRows.last().getByTitle('Move Down')).toBeDisabled();
+    await blockRows.first().getByTitle('Move Down').click();
+    await expect(blockRows.last()).toContainText('Inherited Search');
+    await blockRows.first().getByTitle('Remove').click();
+    await expect(blockRows).toHaveCount(1);
+    await expect(blockRows.first().getByTitle('Move Down')).toBeDisabled();
 
     const templateGroupName = uniqueName('E2E Template Group');
     const templateName = uniqueName('E2E Template');

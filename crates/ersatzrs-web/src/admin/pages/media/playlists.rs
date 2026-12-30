@@ -633,7 +633,7 @@ fn PlaylistEditorIsland(
                                                                                 name="item_move"
                                                                                 value=format!("down:{idx}")
                                                                                 class=style::btn_edit
-                                                                                disabled=move || { idx + 1 >= items.get().len() }
+                                                                                disabled=move || { idx + 1 >= items.with(Vec::len) }
                                                                                 on:click=move |event| {
                                                                                     event.prevent_default();
                                                                                     move_item(items, selected, idx, 1);
@@ -670,16 +670,14 @@ fn PlaylistEditorIsland(
                                             .and_then(|idx| {
                                                 let opts = options.get();
                                                 items
-                                                    .get()
-                                                    .get(idx)
-                                                    .cloned()
-                                                    .map(|item| {
+                                                    .with(|rows| rows.get(idx).map(|row| (row.collection_type, row.playback_order)))
+                                                    .map(|(collection_type, playback_order)| {
                                                         playlist_item_editor(
                                                             idx,
                                                             items,
                                                             &opts,
-                                                            item.collection_type,
-                                                            item.playback_order,
+                                                            collection_type,
+                                                            playback_order,
                                                         )
                                                     })
                                             })
@@ -774,7 +772,7 @@ fn playlist_item_editor(
                     type="number"
                     min="1"
                     prop:value=move || {
-                        items.get().get(idx).and_then(|row| row.count).unwrap_or(1).to_string()
+                        items.with(|rows| rows.get(idx).and_then(|row| row.count)).unwrap_or(1).to_string()
                     }
                     on:input=move |event| update_item(items, idx, |row| {
                         row.count = event_target_value(&event).parse::<i32>().ok();
@@ -795,110 +793,74 @@ fn source_select(
     collection_type: i32,
     options: &PlaylistEditorOptions,
 ) -> AnyView {
+    let selected_id = |field: fn(&PlaylistItemForm) -> Option<i64>| {
+        items.with_untracked(|rows| rows.get(idx).and_then(field))
+    };
     let (label, selected, source): (TextKey, Option<i64>, Vec<PlaylistItemOption>) =
         match collection_type {
             COLLECTION_TYPE_COLLECTION => (
                 TextKey::Collection,
-                items
-                    .get_untracked()
-                    .get(idx)
-                    .and_then(|row| row.collection_id),
+                selected_id(|row| row.collection_id),
                 options.collections.clone(),
             ),
             COLLECTION_TYPE_MULTI_COLLECTION => (
                 TextKey::MultiCollection,
-                items
-                    .get_untracked()
-                    .get(idx)
-                    .and_then(|row| row.multi_collection_id),
+                selected_id(|row| row.multi_collection_id),
                 options.multi_collections.clone(),
             ),
             COLLECTION_TYPE_SMART_COLLECTION => (
                 TextKey::SmartCollection,
-                items
-                    .get_untracked()
-                    .get(idx)
-                    .and_then(|row| row.smart_collection_id),
+                selected_id(|row| row.smart_collection_id),
                 options.smart_collections.clone(),
             ),
             COLLECTION_TYPE_TELEVISION_SHOW => (
                 TextKey::TelevisionShow,
-                items
-                    .get_untracked()
-                    .get(idx)
-                    .and_then(|row| row.media_item_id),
+                selected_id(|row| row.media_item_id),
                 options.shows.clone(),
             ),
             COLLECTION_TYPE_TELEVISION_SEASON => (
                 TextKey::TelevisionSeason,
-                items
-                    .get_untracked()
-                    .get(idx)
-                    .and_then(|row| row.media_item_id),
+                selected_id(|row| row.media_item_id),
                 options.seasons.clone(),
             ),
             COLLECTION_TYPE_ARTIST => (
                 TextKey::Artist,
-                items
-                    .get_untracked()
-                    .get(idx)
-                    .and_then(|row| row.media_item_id),
+                selected_id(|row| row.media_item_id),
                 options.artists.clone(),
             ),
             COLLECTION_TYPE_MOVIE => (
                 TextKey::Movie,
-                items
-                    .get_untracked()
-                    .get(idx)
-                    .and_then(|row| row.media_item_id),
+                selected_id(|row| row.media_item_id),
                 options.movies.clone(),
             ),
             COLLECTION_TYPE_EPISODE => (
                 TextKey::Episode,
-                items
-                    .get_untracked()
-                    .get(idx)
-                    .and_then(|row| row.media_item_id),
+                selected_id(|row| row.media_item_id),
                 options.episodes.clone(),
             ),
             COLLECTION_TYPE_MUSIC_VIDEO => (
                 TextKey::MusicVideo,
-                items
-                    .get_untracked()
-                    .get(idx)
-                    .and_then(|row| row.media_item_id),
+                selected_id(|row| row.media_item_id),
                 options.music_videos.clone(),
             ),
             COLLECTION_TYPE_OTHER_VIDEO => (
                 TextKey::OtherVideo,
-                items
-                    .get_untracked()
-                    .get(idx)
-                    .and_then(|row| row.media_item_id),
+                selected_id(|row| row.media_item_id),
                 options.other_videos.clone(),
             ),
             COLLECTION_TYPE_SONG => (
                 TextKey::Song,
-                items
-                    .get_untracked()
-                    .get(idx)
-                    .and_then(|row| row.media_item_id),
+                selected_id(|row| row.media_item_id),
                 options.songs.clone(),
             ),
             COLLECTION_TYPE_IMAGE => (
                 TextKey::Image,
-                items
-                    .get_untracked()
-                    .get(idx)
-                    .and_then(|row| row.media_item_id),
+                selected_id(|row| row.media_item_id),
                 options.images.clone(),
             ),
             COLLECTION_TYPE_REMOTE_STREAM => (
                 TextKey::RemoteStream,
-                items
-                    .get_untracked()
-                    .get(idx)
-                    .and_then(|row| row.media_item_id),
+                selected_id(|row| row.media_item_id),
                 options.remote_streams.clone(),
             ),
             _ => (TextKey::Item, None, Vec::new()),

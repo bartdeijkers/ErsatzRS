@@ -21,6 +21,8 @@ release section when tagging a release.
 
 ### Changed
 
+- The schedule, block and playlist editors read the current row and list
+  length without copying all entries for each button.
 - Smart Shuffle reuses loaded tags and stops at the first unblocked choice
   in an ungrouped list. If every choice is blocked, it still considers the
   full list. After a collection changes, the scheduler uses an index to

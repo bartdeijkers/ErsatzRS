@@ -200,13 +200,8 @@ fn BlockEditorForm(
 
     let add_item = move |()| {
         preview_state.set(BlockPreviewState::Idle);
-        let next_idx = items
-            .get_untracked()
-            .iter()
-            .map(|i| i.index)
-            .max()
-            .unwrap_or(-1)
-            + 1;
+        let next_idx =
+            items.with_untracked(|rows| rows.iter().map(|i| i.index).max().unwrap_or(-1)) + 1;
         let new_item = BlockItemForm {
             id: 0,
             index: next_idx,
@@ -216,7 +211,7 @@ fn BlockEditorForm(
             ..Default::default()
         };
         items.update(|v| v.push(new_item));
-        let new_sel = items.get_untracked().len().saturating_sub(1);
+        let new_sel = items.with_untracked(Vec::len).saturating_sub(1);
         selected_idx.set(Some(new_sel));
     };
 
@@ -438,7 +433,7 @@ fn BlockEditorForm(
                                                             </button>
                                                             <button
                                                                 class=style::icon_btn
-                                                                disabled=move || { idx + 1 >= items.get().len() }
+                                                                disabled=move || { idx + 1 >= items.with(Vec::len) }
                                                                 on:click=move |_| {
                                                                     items.update(|v| {
                                                                         let cur = v[idx].index;
@@ -483,7 +478,7 @@ fn BlockEditorForm(
                 <div style:display=move || if selected_idx.get().is_some() { "" } else { "none" }>
                     {move || {
                         selected_idx.get().and_then(|idx| {
-                            items.get().into_iter().nth(idx).map(|item| {
+                            items.with(|rows| rows.get(idx).cloned()).map(|item| {
                                 view! { <ItemEditor item=item idx=idx items=items search_labels=search_labels options=options.clone()/> }
                             })
                         })

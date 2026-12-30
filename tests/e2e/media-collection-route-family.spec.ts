@@ -335,6 +335,19 @@ SELECT COUNT(*) FROM "MultiCollection" WHERE "Name" = '${sqlEscape(fallbackName)
     await expect(page.getByRole('button', { name: /^copy$/i }).first()).toBeVisible();
     await expect(page.getByRole('button', { name: /^move down$/i }).first()).toBeEnabled();
     await expect(page.getByRole('button', { name: /^delete$/i }).first()).toBeVisible();
+    const down = { name: 'Move Down', exact: true };
+    await expect(playlistRows.last().getByRole('button', down)).toBeDisabled();
+    await playlistRows.first().getByRole('button', down).click();
+    await expect(playlistRows.first()).toContainText('E2E Manual Collection');
+    await playlistRows.last().getByRole('button', { name: 'Move Up', exact: true }).click();
+    await expect(playlistRows.first()).toContainText('E2E Smart Collection');
+    await playlistRows.last().getByRole('button', { name: 'Copy', exact: true }).click();
+    await expect(playlistRows).toHaveCount(3);
+    await expect(playlistRows.nth(1).getByRole('button', down)).toBeEnabled();
+    await expect(playlistRows.last().getByRole('button', down)).toBeDisabled();
+    await playlistRows.last().getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(playlistRows).toHaveCount(2);
+    await expect(playlistRows.last().getByRole('button', down)).toBeDisabled();
     await playlistRows
       .nth(0)
       .locator('[draggable="true"]')
