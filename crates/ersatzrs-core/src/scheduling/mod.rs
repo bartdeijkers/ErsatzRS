@@ -1075,17 +1075,15 @@ impl MediaEnumerator {
             return;
         }
         let empty = BTreeSet::new();
-        let candidates = (0..self.items.len())
-            .map(|offset| {
-                let index = (self.index + offset) % self.items.len();
-                let item = &self.items[index];
-                SchedulingSmartShuffleCandidate {
-                    media_item_id: item.id,
-                    tags: tags_by_media_id.get(&item.id).unwrap_or(&empty),
-                }
-            })
-            .collect::<Vec<_>>();
-        let Some(offset) = state.select_candidate(policy, scope_key, scheduled_at, &candidates)
+        let candidates = (0..self.items.len()).map(|offset| {
+            let index = (self.index + offset) % self.items.len();
+            let item = &self.items[index];
+            SchedulingSmartShuffleCandidate {
+                media_item_id: item.id,
+                tags: tags_by_media_id.get(&item.id).unwrap_or(&empty),
+            }
+        });
+        let Some(offset) = state.select_candidate_iter(policy, scope_key, scheduled_at, candidates)
         else {
             return;
         };
