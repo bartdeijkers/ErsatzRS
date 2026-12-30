@@ -21,6 +21,8 @@ release section when tagging a release.
 
 ### Changed
 
+- Buffered MPEG-TS streams copy complete packets in batches while keeping
+  the same output timing and memory limits.
 - Republishing Remote Stream playlists looks up existing entries and
   previously published metadata by ID once per item. Local TV scans check
   sorted paths for previously removed episodes before skipping a season.
