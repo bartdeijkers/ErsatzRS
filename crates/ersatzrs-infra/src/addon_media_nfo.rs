@@ -622,7 +622,7 @@ pub fn serialize(root: &str, metadata: &AddonMediaListNfoMetadata) -> Result<Vec
             "unsupported NFO root {root}"
         )));
     }
-    let mut writer = Writer::new_with_indent(Vec::new(), b' ', 2);
+    let mut writer = Writer::new_with_indent(Vec::new(), ' ', 2);
     xml(
         &mut writer,
         Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None)),

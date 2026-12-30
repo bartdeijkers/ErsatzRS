@@ -21,6 +21,8 @@ release section when tagging a release.
 
 ### Changed
 
+- Update the XML parser and writer (quick-xml 0.43), rustix, jsonschema and
+  other dependencies. NFO files keep their two-space indentation.
 - Smart Shuffle reuses the loaded tag lists when choosing items in Classic,
   YAML and Scripted schedules. After a collection changes, the scheduler uses
   an index to match saved items with their track and chapter preferences.
