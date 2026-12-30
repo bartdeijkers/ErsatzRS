@@ -1676,6 +1676,64 @@ async fn streaming_revision_retains_validated_plan_without_artifacts_or_mutable_
 }
 
 #[tokio::test]
+async fn streaming_revision_binds_many_plans_in_rank_order_and_rejects_missing_items() {
+    let pool = common::test_db().await;
+    streaming_revision_fixture(&pool).await;
+    let repository = make_repositories(pool.clone()).addon_media_lists;
+    let mut artifacts = AddonMediaListRevisionArtifacts::default();
+    for rank in 1..=32 {
+        let provider = format!("source-{:02}", 33 - rank);
+        sqlx::query(
+            r#"INSERT INTO "AddonMediaListItem" (
+                "AddonMediaListId", "ProviderId", "DisplayTitle", "Kind", "Rank", "Title",
+                "Published", "EffectiveLiveness", "DurationSeconds", "SourceUrl"
+            ) VALUES (1, ?, 'Fixture', 4, ?, 'Fixture', 1, 1, 20, 'https://example.invalid/video')"#,
+        )
+        .bind(&provider)
+        .bind(rank)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let plan =
+            ersatzrs_core::addon_media_list_playback::AddonMediaListPlaybackTimelinePlan::new(
+                20_000,
+                0..20_000,
+                &[],
+                format!("{rank:064x}"),
+            )
+            .unwrap();
+        artifacts.streaming_plans.insert(provider, plan);
+    }
+    artifacts
+        .streaming_plans
+        .insert("unknown".into(), streaming_plan_fixture());
+    assert!(repository
+        .retain_published_revision(1, 1, 1, fixed_time(), &[], &artifacts)
+        .await
+        .is_err());
+    assert!(repository.revision_snapshot(1, 1).await.unwrap().is_none());
+
+    artifacts.streaming_plans.remove("unknown");
+    let snapshot = repository
+        .retain_published_revision(1, 1, 1, fixed_time(), &[], &artifacts)
+        .await
+        .unwrap();
+    assert_eq!(snapshot.items.len(), 33);
+    assert!(snapshot.items[0].playback_timeline.is_none());
+    for (item, (provider, plan)) in snapshot.items[1..]
+        .iter()
+        .zip(artifacts.streaming_plans.iter().rev())
+    {
+        assert_eq!(&item.provider_id, provider);
+        assert_eq!(item.playback_timeline.as_ref(), Some(plan));
+    }
+    assert_eq!(
+        repository.revision_snapshot(1, 1).await.unwrap(),
+        Some(snapshot)
+    );
+}
+
+#[tokio::test]
 async fn streaming_revision_preserves_legacy_bytes_and_rejects_malformed_or_oversized_json() {
     let pool = common::test_db().await;
     streaming_revision_fixture(&pool).await;

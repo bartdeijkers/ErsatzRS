@@ -35,6 +35,8 @@ release section when tagging a release.
   collection changes, including changes to audio and subtitle preferences.
 - Buffered MPEG-TS streams copy complete packets in batches while keeping
   the same output timing and memory limits.
+- Publishing large add-on lists takes fewer searches to match prepared files,
+  streaming plans and subtitles to their media items.
 - Republishing Remote Stream playlists looks up existing entries and
   previously published metadata by ID once per item. Local TV scans check
   sorted paths for previously removed episodes before skipping a season.
