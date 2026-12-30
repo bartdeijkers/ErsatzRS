@@ -21,6 +21,8 @@ release section when tagging a release.
 
 ### Changed
 
+- Smart Shuffle reuses the loaded tag lists when choosing items in Classic,
+  YAML and Scripted schedules.
 - Removing media from large collections uses a restored lookup index.
   The index is built on upgrade and uses additional disk space.
 - The media browser narrows searches by media type where possible, loads

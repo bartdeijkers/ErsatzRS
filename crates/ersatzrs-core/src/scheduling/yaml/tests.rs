@@ -260,6 +260,66 @@ fn snapshot_result(result: &SchedulingResult) -> serde_json::Value {
 }
 
 #[test]
+fn yaml_smart_shuffle_shares_cooldown_between_playlist_and_direct_content() {
+    let (definition, mut request) = request(
+        r"
+cooldown:
+  enabled: true
+  preset: custom
+  scope: playout
+  after_items: 2
+  rules:
+    - { id: show, kind: show }
+content:
+  - { key: intro, playlist: Intro }
+  - { key: main, search: all, order: shuffle }
+playout:
+  - { count: 1, content: intro }
+  - { count: 2, content: main }
+",
+    );
+    let data = &mut request.reference_data;
+    data.playlist_items_by_key.insert(
+        "intro".to_owned(),
+        vec![SchedulingPlaylistItem {
+            collection_key: SchedulingCollectionKey::fake_playlist_item(0),
+            playback_order: PlaybackOrder::Shuffle,
+            play_all: false,
+            count: None,
+            media_items: vec![SchedulingMediaItem::new(9, Duration::minutes(1))],
+        }],
+    );
+    data.media_by_key.get_mut("main").unwrap().extend([
+        SchedulingMediaItem::new(3, Duration::minutes(10)),
+        SchedulingMediaItem::new(4, Duration::minutes(10)),
+    ]);
+    let tags = |show: &str| BTreeSet::from([format!("show:{show}")]);
+    data.smart_shuffle_tags_by_media_id = BTreeMap::from([(9, tags("a")), (2, tags("a"))]);
+    data.smart_shuffle_tags_by_unit.insert(
+        "main".to_owned(),
+        BTreeMap::from([
+            (1, tags("a")),
+            (2, tags("b")),
+            (3, tags("b")),
+            (4, tags("c")),
+        ]),
+    );
+
+    let result = YamlPlayoutEngine
+        .schedule_definition(definition, request)
+        .expect("schedule with playout-wide cooldown");
+    // The playlist blocks show A, then main's source-specific tags block B too.
+    assert_eq!(
+        result
+            .added_items
+            .iter()
+            .map(|item| item.media_item_id)
+            .collect::<Vec<_>>(),
+        [9, 2, 4]
+    );
+}
+
+#[test]
 fn yaml_smart_shuffle_policy_round_trip_is_additive_and_absent_by_default() {
     let without_policy = YamlPlayoutEngine::definition_from_str(
             "content:\n  - key: main\n    search: all\n    order: shuffle\nplayout:\n  - count: 1\n    content: main\n",

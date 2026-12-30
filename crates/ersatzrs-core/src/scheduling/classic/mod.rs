@@ -2967,13 +2967,11 @@ impl ClassicContext {
         let policy = self
             .request
             .reference_data
-            .smart_shuffle_policy_for_unit(&policy_key)
-            .clone();
+            .smart_shuffle_policy_for_unit(&policy_key);
         let tags_by_media_id = self
             .request
             .reference_data
-            .smart_shuffle_tags_for_unit(&policy_key)
-            .clone();
+            .smart_shuffle_tags_for_unit(&policy_key);
         let scope_key = policy.scope_key(
             self.request.playout.id,
             Some(schedule_item.id),
@@ -2981,19 +2979,19 @@ impl ClassicContext {
         );
         if let Some(playlist) = self.playlists.get_mut(&content_key) {
             playlist.select_with_smart_shuffle(
-                &policy,
+                policy,
                 &self.smart_shuffle_state,
                 &scope_key,
                 self.state.current_time,
-                &tags_by_media_id,
+                tags_by_media_id,
             );
         } else if let Some(enumerator) = self.media.get_mut(&content_key) {
             enumerator.select_with_smart_shuffle(
-                &policy,
+                policy,
                 &self.smart_shuffle_state,
                 &scope_key,
                 self.state.current_time,
-                &tags_by_media_id,
+                tags_by_media_id,
             );
         }
         self.playlists
@@ -3018,8 +3016,7 @@ impl ClassicContext {
         let policy = self
             .request
             .reference_data
-            .smart_shuffle_policy_for_unit(&policy_key)
-            .clone();
+            .smart_shuffle_policy_for_unit(&policy_key);
         let tags_by_media_id = self
             .request
             .reference_data
@@ -3069,7 +3066,7 @@ impl ClassicContext {
             )
         };
         self.smart_shuffle_state.record_unit(
-            &policy,
+            policy,
             self.request.playout.id,
             &scope_key,
             item.start,

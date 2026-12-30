@@ -1189,25 +1189,22 @@ impl YamlContext {
         &mut self,
         content: &str,
     ) -> Option<(SchedulingMediaItem, CurrentHistoryContext)> {
-        let policy = self
-            .reference_data
-            .smart_shuffle_policy_for_unit(content)
-            .clone();
-        let smart_shuffle_state = self.smart_shuffle_state.clone();
-        let tags_by_media_id = self
-            .reference_data
-            .smart_shuffle_tags_for_unit(content)
-            .clone();
+        // Resolve lazy sources before borrowing the policy, tags and cooldown state.
+        if self.playlist_enumerator(content).is_none() && !self.enumerators.contains_key(content) {
+            self.enumerator(content);
+        }
+        let policy = self.reference_data.smart_shuffle_policy_for_unit(content);
+        let tags_by_media_id = self.reference_data.smart_shuffle_tags_for_unit(content);
         let scope_key = policy.scope_key(self.playout.id, None, Some(content));
         let scheduled_at = self.current_time;
-        if let Some(playlist) = self.playlist_enumerator(content) {
+        if let Some(playlist) = self.playlist_enumerators.get_mut(content) {
             let before = playlist.current().cloned();
             playlist.select_with_smart_shuffle(
-                &policy,
-                &smart_shuffle_state,
+                policy,
+                &self.smart_shuffle_state,
                 &scope_key,
                 scheduled_at,
-                &tags_by_media_id,
+                tags_by_media_id,
             );
             let selected = playlist
                 .current()
@@ -1219,13 +1216,13 @@ impl YamlContext {
             }
             selected
         } else {
-            let enumerator = self.enumerator(content);
+            let enumerator = self.enumerators.get_mut(content)?;
             enumerator.select_with_smart_shuffle(
-                &policy,
-                &smart_shuffle_state,
+                policy,
+                &self.smart_shuffle_state,
                 &scope_key,
                 scheduled_at,
-                &tags_by_media_id,
+                tags_by_media_id,
             );
             enumerator.current().cloned().map(|media_item| {
                 (
