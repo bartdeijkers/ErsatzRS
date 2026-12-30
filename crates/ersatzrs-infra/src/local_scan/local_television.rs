@@ -549,13 +549,19 @@ async fn trashed_episode_paths(pool: &DbPool, library_path_id: i64) -> Result<Ve
         .collect())
 }
 
+fn sorted_trashed_paths(paths: Vec<String>) -> Vec<String> {
+    let mut paths: Vec<_> = paths.into_iter().map(|path| path.to_lowercase()).collect();
+    paths.sort_unstable();
+    paths
+}
+
 /// Decide whether a season's episode scan can be skipped, mirroring the
 /// `etagMatch` logic in ErsatzTV's `ScanSeasons`: the stored etag must equal
 /// the current etag, and the restore guard must not fire. The guard disables
 /// the fast path when a previously trashed episode is now present under the
 /// season folder, so the restored file can return to `Normal` — ErsatzTV's
 /// `allTrashedItems.Any(f => f.StartsWith(seasonFolder, OrdinalIgnoreCase))`.
-/// `trashed_paths` must already be lowercased for the case-insensitive match.
+/// `trashed_paths` must be lowercased and sorted by [`sorted_trashed_paths`].
 fn season_etag_match(
     stored_etag: Option<&str>,
     current_etag: &str,
@@ -565,10 +571,15 @@ fn season_etag_match(
     if stored_etag != Some(current_etag) {
         return false;
     }
+    if trashed_paths.is_empty() {
+        return true;
+    }
     let season_prefix = season_folder.to_string_lossy().to_lowercase();
+    // All matches form a contiguous range beginning at the lower bound.
+    let first = trashed_paths.partition_point(|path| path < &season_prefix);
     if trashed_paths
-        .iter()
-        .any(|path| path.starts_with(&season_prefix))
+        .get(first)
+        .is_some_and(|path| path.starts_with(&season_prefix))
     {
         warn!(
             folder = %season_folder.display(),
@@ -1307,14 +1318,14 @@ pub(crate) async fn sync_local_show_library(
     reconcile_merged_local_shows(pool, library_path, &shows, false).await?;
 
     // Load trashed episode paths once per library path, like ErsatzTV's
-    // `GetAllTrashedItems` call at the top of `ScanFolder`. Lowercased so the
-    // per-season prefix check can be case-insensitive, matching ErsatzTV's
-    // `StartsWith(..., StringComparison.OrdinalIgnoreCase)`.
-    let trashed_paths: Vec<String> = trashed_episode_paths(pool, library_path.id)
-        .await?
-        .into_iter()
-        .map(|path| path.to_lowercase())
-        .collect();
+    // `GetAllTrashedItems` call at the top of `ScanFolder`. A deep scan
+    // bypasses the etag check, so it needs no prefix index.
+    let trashed_paths = trashed_episode_paths(pool, library_path.id).await?;
+    let trashed_paths = if deep_scan {
+        Vec::new()
+    } else {
+        sorted_trashed_paths(trashed_paths)
+    };
 
     for (show, descriptor) in shows {
         // Create the show LibraryFolder before the show upsert, mirroring
@@ -2401,6 +2412,38 @@ mod tests {
 
     use ersatzrs_domain::LibraryMediaKind;
     use sqlx::{sqlite::SqlitePoolOptions, Executor};
+
+    #[test]
+    fn season_etag_guard_matches_literal_case_insensitive_prefixes() {
+        let paths = sorted_trashed_paths(vec![
+            "TV/Zulu/Season 10/E01.mkv".into(),
+            "TV/ÉTÉ/Season 01/E02.mkv".into(),
+            r"TV\Mixed\Season 01\E01.mkv".into(),
+            "TV/Alpha/Season 01/E01.mkv".into(),
+            "TV/Alpha/Season 01/E01.mkv".into(),
+        ]);
+        for (folder, can_skip) in [
+            ("TV/Alpha/Season 01", false),
+            ("tv/été/season 01", false),
+            ("TV/Zulu/Season 1", false), // Keep the literal prefix match on Season 10.
+            ("TV/Zulu/Season 1/", true),
+            (r"tv\mixed\Season 01", false),
+            ("TV/Mixed/Season 01", true),
+            ("TV/Bravo", true),
+            ("zzz", true),
+        ] {
+            assert_eq!(
+                season_etag_match(Some("same"), "same", Path::new(folder), &paths),
+                can_skip,
+                "{folder}"
+            );
+        }
+
+        let folder = Path::new("TV/Alpha");
+        assert!(season_etag_match(Some("same"), "same", folder, &[]));
+        assert!(!season_etag_match(None, "same", folder, &[]));
+        assert!(!season_etag_match(Some("old"), "same", folder, &[]));
+    }
 
     #[test]
     fn episode_facets_fall_back_to_embedded_values_per_field() {
