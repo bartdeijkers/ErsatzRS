@@ -94,8 +94,11 @@ LATER
             "libx264",
             "-preset",
             "ultrafast",
+            // Match the four-second HLS windows at 25 fps. The producer
+            // stream-copies from the preceding keyframe, so a seek between
+            // 8 and 12 seconds must still start at the eight-second cues.
             "-g",
-            "25",
+            "100",
             "-threads",
             "2",
             "-metadata:s:a:0",
@@ -254,6 +257,7 @@ async fn run_case(ffmpeg: &Path, ffprobe: &Path, clip: &Path, input: Input, conv
         if input == Input::LiveProducer {
             assert_eq!(seek.trim(), "0");
         } else {
+            eprintln!("finite producer seek: {}", seek.trim());
             assert!((7.0..12.0).contains(&vtt_seconds(seek.trim())), "{seek}");
         }
     }
