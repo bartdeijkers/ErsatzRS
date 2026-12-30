@@ -3580,18 +3580,6 @@ fn media_identity(item: &SchedulingMediaItem) -> ClassicMediaIdentity {
     }
 }
 
-fn take_matching_media_item(
-    available: &mut [Option<SchedulingMediaItem>],
-    identity: &ClassicMediaIdentity,
-) -> Option<SchedulingMediaItem> {
-    let index = available.iter().position(|candidate| {
-        candidate
-            .as_ref()
-            .is_some_and(|item| media_identity(item) == *identity)
-    })?;
-    available[index].take()
-}
-
 // The common Continue path must not scan the whole collection for every
 // draw. Repeated IDs may have different track selections, so still match
 // the full identity and consume each occurrence only once.
@@ -3641,31 +3629,45 @@ pub(super) fn restore_media_checkpoint(
         return false;
     }
 
-    let mut available = current_items.into_iter().map(Some).collect::<Vec<_>>();
-    if checkpoint.playback_order == PlaybackOrder::Random {
-        let mut restored = checkpoint
-            .ordered_items
-            .iter()
-            .filter_map(|identity| take_matching_media_item(&mut available, identity))
-            .collect::<Vec<_>>();
-        restored.extend(available.into_iter().flatten());
-        enumerator.items = restored;
-        enumerator.set_index(0);
-        return true;
+    // Index positions by media and chapter to avoid rescanning long chapter lists.
+    // Match all track overrides, taking equal identities in source order.
+    let mut by_chapter = BTreeMap::<_, VecDeque<usize>>::new();
+    for (index, item) in current_items.iter().enumerate() {
+        let chapter_start = item.chapter.as_ref().map(|chapter| chapter.start);
+        by_chapter
+            .entry((item.id, chapter_start))
+            .or_default()
+            .push_back(index);
     }
+    let mut available = current_items.into_iter().map(Some).collect::<Vec<_>>();
+    let mut take_matching = |identity: &ClassicMediaIdentity| {
+        let positions = by_chapter.get_mut(&(identity.media_item_id, identity.chapter_start))?;
+        let position = positions.iter().position(|&index| {
+            available[index]
+                .as_ref()
+                .is_some_and(|item| media_identity(item) == *identity)
+        })?;
+        available[positions.remove(position)?].take()
+    };
 
-    let split = checkpoint.current_index.min(checkpoint.ordered_items.len());
-    let mut remaining = checkpoint.ordered_items[split..]
+    // Random draws do not consume a prefix of the saved cycle.
+    let split = if checkpoint.playback_order == PlaybackOrder::Random {
+        0
+    } else {
+        checkpoint.current_index.min(checkpoint.ordered_items.len())
+    };
+    let (consumed, remaining) = checkpoint.ordered_items.split_at(split);
+    let mut restored = remaining
         .iter()
-        .filter_map(|identity| take_matching_media_item(&mut available, identity))
+        .filter_map(&mut take_matching)
         .collect::<Vec<_>>();
-    let consumed = checkpoint.ordered_items[..split]
+    let consumed = consumed
         .iter()
-        .filter_map(|identity| take_matching_media_item(&mut available, identity))
+        .filter_map(take_matching)
         .collect::<Vec<_>>();
-    remaining.extend(available.into_iter().flatten());
-    remaining.extend(consumed);
-    enumerator.items = remaining;
+    restored.extend(available.into_iter().flatten());
+    restored.extend(consumed);
+    enumerator.items = restored;
     enumerator.set_index(0);
     true
 }

@@ -208,6 +208,77 @@ fn classic_preserving_refresh_keeps_rolls_and_reconciles_changed_shuffle_members
 }
 
 #[test]
+fn classic_changed_cycle_matches_duplicate_tracks_and_chapters_in_source_order() {
+    // Titles distinguish occurrences in the assertion but are not part of identity.
+    let item = |name: &str| SchedulingMediaItem {
+        title: Some(name.to_owned()),
+        ..SchedulingMediaItem::new(1, Duration::minutes(5))
+    };
+    let first = item("first");
+    let second = item("second");
+    let mut audio = item("audio");
+    audio.preferred_audio_language_code = Some("nld".to_owned());
+    let mut subtitles = item("subtitles");
+    subtitles.subtitle_mode = Some(ChannelSubtitleMode::Forced);
+    let mut pinned = item("pinned");
+    pinned.pinned_stream_selection = Some(PinnedStreamSelection {
+        media_version_id: 7,
+        video_stream_index: 0,
+        audio_stream_index: Some(1),
+        subtitle_stream_index: Some(2),
+    });
+    let mut chapter = item("chapter");
+    chapter.chapter = Some(super::super::SchedulingMediaChapter {
+        start: Duration::minutes(10),
+        title: None,
+    });
+    let mut shorter = item("shorter");
+    shorter.chapter.clone_from(&chapter.chapter);
+    shorter.duration = Duration::minutes(4);
+    let mut added = item("added");
+    added.id = 2;
+    let removed = SchedulingMediaItem::new(3, Duration::minutes(5));
+    let saved = [
+        &first, &chapter, &pinned, &second, &subtitles, &audio, &removed, &removed,
+    ]
+    .map(media_identity);
+    let current = [
+        &shorter, &audio, &first, &added, &subtitles, &second, &chapter, &pinned,
+    ];
+
+    for (order, expected) in [
+        (
+            PlaybackOrder::Shuffle,
+            [
+                &pinned, &first, &subtitles, &audio, &shorter, &added, &second, &chapter,
+            ],
+        ),
+        (
+            PlaybackOrder::Random,
+            [
+                &first, &chapter, &pinned, &second, &subtitles, &audio, &shorter, &added,
+            ],
+        ),
+    ] {
+        let checkpoint = ClassicMediaCheckpoint {
+            playback_order: order,
+            current_index: 2,
+            ordered_items: saved.to_vec(),
+        };
+        let mut source = MediaEnumerator::new("source", current.map(Clone::clone).into())
+            .with_playback_order(order);
+        source.set_index(2);
+        assert!(restore_media_checkpoint(&mut source, &checkpoint));
+        assert_eq!(source.current_index(), 0);
+        assert_eq!(
+            source.items.iter().collect::<Vec<_>>(),
+            expected,
+            "{order:?}"
+        );
+    }
+}
+
+#[test]
 fn classic_shuffle_in_order_keeps_artist_groups_and_track_choices_on_continue() {
     let mut original = request(PlayoutMode::One, PlaybackOrder::ShuffleInOrder, false);
     let media = original
