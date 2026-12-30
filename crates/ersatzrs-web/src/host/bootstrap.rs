@@ -3,12 +3,13 @@ use ersatzrs_core::repositories::{ConfigRepository, FfmpegProfileRepository};
 use ersatzrs_domain::{HardwareAccelerationKind, VaapiDriver};
 use ersatzrs_infra::{
     db::{DatabaseBackend, DbPool},
-    file_system_layout,
+    file_system_layout, logging,
 };
+#[cfg(any(windows, test))]
+use std::path::PathBuf;
 use std::{
-    fs::{File, OpenOptions},
     io::{self, Write},
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Arc, OnceLock},
 };
 use tokio_util::sync::CancellationToken;
@@ -129,6 +130,7 @@ const STREAMING_FONT_FILES: &[(&str, &[u8])] = &[
     ),
 ];
 static LOG_FILTER_RELOAD: OnceLock<reload::Handle<EnvFilter, Registry>> = OnceLock::new();
+static LOG_FILE: OnceLock<logging::RotatingLog> = OnceLock::new();
 
 async fn scan_local_addon_repositories_on_startup(pool: &ersatzrs_infra::db::DbPool) {
     if let Err(error) = ersatzrs_infra::addons::ensure_addon_checkouts_folder().await {
@@ -664,7 +666,9 @@ async fn init_logging(pool: &DbPool) {
         .await
         .unwrap_or_else(|_| ersatzrs_infra::logging::default_filter().to_owned());
 
-    let writer = FileAndStdoutWriter::new(ersatzrs_infra::logging::default_log_file_path());
+    let limits = logging::log_rotation_from_database(pool).await.ok();
+    let file =
+        LOG_FILE.get_or_init(|| logging::RotatingLog::new(logging::default_log_dir(), limits));
     let env_filter = EnvFilter::try_new(filter)
         .unwrap_or_else(|_| EnvFilter::new(ersatzrs_infra::logging::default_filter()));
     let (filter_layer, reload_handle) = reload::Layer::new(env_filter);
@@ -674,7 +678,10 @@ async fn init_logging(pool: &DbPool) {
         .with(
             tracing_subscriber::fmt::layer()
                 .with_ansi(false)
-                .with_writer(writer),
+                .with_writer(move || FileAndStdout {
+                    file,
+                    stdout: io::stdout(),
+                }),
         )
         .init();
 
@@ -686,11 +693,17 @@ pub async fn reload_logging_from_database(pool: &DbPool) -> Result<(), String> {
         .await
         .map_err(|error| error.to_string())?;
     let env_filter = EnvFilter::try_new(filter).map_err(|error| error.to_string())?;
+    let limits = logging::log_rotation_from_database(pool)
+        .await
+        .map_err(|error| error.to_string())?;
 
     if let Some(handle) = LOG_FILTER_RELOAD.get() {
         handle
             .reload(env_filter)
             .map_err(|error| error.to_string())?;
+    }
+    if let Some(file) = LOG_FILE.get() {
+        file.reload(limits);
     }
 
     Ok(())
@@ -701,28 +714,6 @@ async fn logging_filter_from_database(pool: &DbPool) -> Result<String, sqlx::Err
     let base_filter = std::env::var("RUST_LOG")
         .unwrap_or_else(|_| ersatzrs_infra::logging::default_filter().to_owned());
     ersatzrs_infra::logging::logging_filter_from_database(pool, base_filter).await
-}
-
-#[derive(Clone)]
-struct FileAndStdoutWriter {
-    path: PathBuf,
-}
-
-impl FileAndStdoutWriter {
-    fn new(path: PathBuf) -> Self {
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-
-        Self { path }
-    }
-
-    fn open_file(&self) -> io::Result<File> {
-        OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)
-    }
 }
 
 async fn extract_streaming_resources() -> io::Result<()> {
@@ -782,37 +773,22 @@ async fn seed_default_mpegts_script_in(folder: &std::path::Path) -> io::Result<(
     Ok(())
 }
 
-impl<'writer> tracing_subscriber::fmt::MakeWriter<'writer> for FileAndStdoutWriter {
-    type Writer = FileAndStdout;
-
-    fn make_writer(&'writer self) -> Self::Writer {
-        FileAndStdout {
-            file: self.open_file().ok(),
-            stdout: io::stdout(),
-        }
-    }
-}
-
 struct FileAndStdout {
-    file: Option<File>,
+    file: &'static logging::RotatingLog,
     stdout: io::Stdout,
 }
 
 impl Write for FileAndStdout {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         self.stdout.write_all(buf)?;
-        if let Some(file) = self.file.as_mut() {
-            let _ = file.write_all(buf);
-        }
+        // The fmt layer supplies one complete event, including any embedded
+        // newlines. File errors must not suppress stdout or recurse into tracing.
+        let _ = self.file.append_event(buf);
         Ok(buf.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.stdout.flush()?;
-        if let Some(file) = self.file.as_mut() {
-            let _ = file.flush();
-        }
-        Ok(())
+        self.stdout.flush()
     }
 }
 

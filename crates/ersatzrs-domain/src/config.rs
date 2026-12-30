@@ -8,6 +8,21 @@ pub const CONFIG_KEY_MINIMUM_LOG_LEVEL_SCHEDULING: &str = "log.minimum_level.sch
 pub const CONFIG_KEY_MINIMUM_LOG_LEVEL_SEARCHING: &str = "log.minimum_level.searching";
 pub const CONFIG_KEY_MINIMUM_LOG_LEVEL_STREAMING: &str = "log.minimum_level.streaming";
 pub const CONFIG_KEY_MINIMUM_LOG_LEVEL_HTTP: &str = "log.minimum_level.http";
+pub const CONFIG_KEY_LOG_EVENTS_PER_FILE: &str = "log.events_per_file";
+pub const CONFIG_KEY_LOG_RETAINED_FILES: &str = "log.retained_files";
+pub const DEFAULT_LOG_EVENTS_PER_FILE: u32 = 10_000;
+/// Includes the active log file.
+pub const DEFAULT_LOG_RETAINED_FILES: u32 = 50;
+
+/// Read a persisted limit consistently in the settings page and the log writer.
+#[must_use]
+pub fn log_rotation_limit(value: Option<&str>, default: u32) -> u32 {
+    value
+        .and_then(|value| value.trim().parse::<u32>().ok())
+        .filter(|&value| value > 0)
+        .unwrap_or(default)
+}
+
 pub const CONFIG_KEY_FFMPEG_PATH: &str = "ffmpeg.ffmpeg_path";
 pub const CONFIG_KEY_FFPROBE_PATH: &str = "ffmpeg.ffprobe_path";
 /// Whether the persisted `FFmpeg` paths are owned by managed runtime bootstrap.

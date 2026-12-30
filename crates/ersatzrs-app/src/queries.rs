@@ -122,6 +122,8 @@ pub struct FfmpegSettingsReadModel {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoggingSettings {
+    pub events_per_file: u32,
+    pub retained_files: u32,
     pub default_minimum_log_level: String,
     pub scanning_minimum_log_level: String,
     pub scheduling_minimum_log_level: String,
@@ -1639,6 +1641,18 @@ pub async fn load_logging_settings(
     repository: &dyn AdminSettingsRepository,
 ) -> Result<LoggingSettings> {
     Ok(LoggingSettings {
+        events_per_file: ersatzrs_domain::log_rotation_limit(
+            get_optional_setting(ersatzrs_domain::CONFIG_KEY_LOG_EVENTS_PER_FILE, repository)
+                .await?
+                .as_deref(),
+            ersatzrs_domain::DEFAULT_LOG_EVENTS_PER_FILE,
+        ),
+        retained_files: ersatzrs_domain::log_rotation_limit(
+            get_optional_setting(ersatzrs_domain::CONFIG_KEY_LOG_RETAINED_FILES, repository)
+                .await?
+                .as_deref(),
+            ersatzrs_domain::DEFAULT_LOG_RETAINED_FILES,
+        ),
         default_minimum_log_level: get_string_setting(
             ersatzrs_domain::CONFIG_KEY_MINIMUM_LOG_LEVEL,
             "Information",

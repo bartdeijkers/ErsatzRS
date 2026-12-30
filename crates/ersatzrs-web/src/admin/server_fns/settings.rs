@@ -78,12 +78,31 @@ pub enum ActiveTranscodeSuggestionReason {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LoggingSettingsForm {
+    #[serde(
+        default,
+        deserialize_with = "present_log_limit",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub events_per_file: Option<u32>,
+    #[serde(
+        default,
+        deserialize_with = "present_log_limit",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub retained_files: Option<u32>,
     pub default_minimum_log_level: String,
     pub scanning_minimum_log_level: String,
     pub scheduling_minimum_log_level: String,
     pub searching_minimum_log_level: String,
     pub streaming_minimum_log_level: String,
     pub http_minimum_log_level: String,
+}
+
+// Missing fields identify old clients. A supplied value must decode as a number.
+fn present_log_limit<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<u32>, D::Error> {
+    u32::deserialize(deserializer).map(Some)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -555,6 +574,8 @@ pub async fn save_logging_settings_with_state(
     state
         .application
         .save_logging_settings(ersatzrs_app::commands::SaveLoggingSettings {
+            events_per_file: form.events_per_file,
+            retained_files: form.retained_files,
             default_minimum_log_level: form.default_minimum_log_level,
             scanning_minimum_log_level: form.scanning_minimum_log_level,
             scheduling_minimum_log_level: form.scheduling_minimum_log_level,
@@ -741,6 +762,8 @@ fn settings_select_options(
 #[cfg(feature = "ssr")]
 fn logging_settings_form(settings: ersatzrs_app::queries::LoggingSettings) -> LoggingSettingsForm {
     LoggingSettingsForm {
+        events_per_file: Some(settings.events_per_file),
+        retained_files: Some(settings.retained_files),
         default_minimum_log_level: settings.default_minimum_log_level,
         scanning_minimum_log_level: settings.scanning_minimum_log_level,
         scheduling_minimum_log_level: settings.scheduling_minimum_log_level,

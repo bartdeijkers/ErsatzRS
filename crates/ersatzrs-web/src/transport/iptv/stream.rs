@@ -127,7 +127,9 @@ use ersatzrs_infra::transcode_capacity::{
     DEFAULT_ACTIVE_TRANSCODE_LIMIT,
 };
 use ersatzrs_time::{DateTime, NaiveDateTime, Timelike, Utc};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+#[cfg(test)]
+use tokio::io::AsyncReadExt;
+use tokio::io::AsyncWriteExt;
 #[cfg(test)]
 use tokio::process::Command;
 use tokio::sync::{Notify, RwLock};
@@ -149,7 +151,6 @@ use crate::host::state::AppState;
 use crate::transport::iptv::{hls, hls::HlsQuery, LegacyWrapperQuery};
 
 static NEXT_GRAPHICS_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
-const FFMPEG_STDERR_TAIL_BYTES: usize = 16 * 1024;
 const DEFAULT_MPEG_TS_SCRIPT_ID: &str = "default";
 const MPEG_TS_CAPACITY_SLATE_DURATION: Duration = Duration::from_secs(4);
 const MPEG_TS_CAPACITY_RETRY_INTERVAL: Duration = Duration::from_millis(250);
@@ -7371,7 +7372,7 @@ async fn supervise_stream_process_with_retry_context<W: StreamEpochWrite>(
     let source = retry.and_then(|retry| retry.source);
     let stderr_task = child.stderr.take().map(|stderr| {
         tokio::spawn(async move {
-            let stderr = read_ffmpeg_stderr_tail(stderr).await;
+            let stderr = ersatzrs_infra::remote_stream::read_ffmpeg_stderr_tail(stderr).await;
             classify_stream_stderr(
                 &stderr,
                 stderr_remote_stream.as_ref(),
@@ -7660,26 +7661,6 @@ impl HlsSessionHandle for DirectStreamHandle {
     }
 
     fn playout_updated(&self) {}
-}
-
-async fn read_ffmpeg_stderr_tail(mut stderr: tokio::process::ChildStderr) -> String {
-    let mut tail = Vec::new();
-    let mut buffer = [0_u8; 4096];
-    loop {
-        match stderr.read(&mut buffer).await {
-            Ok(0) => break,
-            Ok(read) => {
-                tail.extend_from_slice(&buffer[..read]);
-                if tail.len() > FFMPEG_STDERR_TAIL_BYTES {
-                    let remove = tail.len() - FFMPEG_STDERR_TAIL_BYTES;
-                    tail.drain(..remove);
-                }
-            }
-            Err(error) => return format!("failed to read ffmpeg stderr: {error}"),
-        }
-    }
-
-    String::from_utf8_lossy(&tail).trim().to_owned()
 }
 
 /// How long to wait for the stderr tail after the direct child is gone.

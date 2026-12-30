@@ -1263,6 +1263,12 @@ pub enum TextKey {
     LoadingMembers,
     Local,
     Logging,
+    LogRotation,
+    LogEventsPerFile,
+    LogEventsPerFileHelp,
+    LogRetainedFiles,
+    LogRetainedFilesHelp,
+    InvalidLogRotationLimits,
     M3u,
     Media,
     MediaInfo,
@@ -4387,6 +4393,12 @@ pub const ALL_TEXT_KEYS: &[TextKey] = &[
     TextKey::LoadingMembers,
     TextKey::Local,
     TextKey::Logging,
+    TextKey::LogRotation,
+    TextKey::LogEventsPerFile,
+    TextKey::LogEventsPerFileHelp,
+    TextKey::LogRetainedFiles,
+    TextKey::LogRetainedFilesHelp,
+    TextKey::InvalidLogRotationLimits,
     TextKey::M3u,
     TextKey::Media,
     TextKey::MediaInfo,
@@ -6659,8 +6671,13 @@ pub fn ffmpeg_profile_error_text(language: UiLanguage, error: &str) -> String {
 }
 
 pub fn settings_error_text(language: UiLanguage, error: &str) -> String {
-    if unwrap_server_function_error(error) == text(UiLanguage::English, TextKey::HdhrDisabledByJwt)
+    let message = unwrap_server_function_error(error);
+    if message.starts_with("invalid events_per_file: ")
+        || message.starts_with("invalid retained_files: ")
     {
+        return text(language, TextKey::InvalidLogRotationLimits).to_owned();
+    }
+    if message == text(UiLanguage::English, TextKey::HdhrDisabledByJwt) {
         return text(language, TextKey::HdhrDisabledByJwt).to_owned();
     }
     languages_for(language).settings_error_message(error)

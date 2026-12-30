@@ -80,7 +80,6 @@ use crate::transcode_capacity::{
 };
 use sha2::{Digest, Sha256};
 use sqlx::Row;
-use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use tokio::sync::{Mutex, Notify, RwLock};
 use tokio::time::MissedTickBehavior;
@@ -89,7 +88,6 @@ const PLAYLIST_MAX_SEGMENTS: usize = 10;
 const PLAYLIST_DELETE_INTERVAL_MS: i64 = 30_000;
 const PLAYLIST_FILTER_BEFORE_SECONDS: i64 = 30;
 const SEGMENT_CLEANUP_INTERVAL: Duration = Duration::from_secs(5);
-const FFMPEG_STDERR_TAIL_BYTES: usize = 16 * 1024;
 use ersatzrs_core::hls::HLS_WORK_AHEAD_BUFFER_SECONDS;
 const HLS_REALTIME_BUFFER_SECONDS: i64 = 30;
 const HLS_WORK_AHEAD_TRANSCODE_SECONDS: u64 = 44;
@@ -3642,7 +3640,7 @@ impl HlsSessionWorker {
         let stderr_remote_stream = remote_stream.clone();
         let mut stderr_task = child.stderr.take().map(|stderr| {
             tokio::spawn(async move {
-                let stderr = read_ffmpeg_stderr_tail(stderr).await;
+                let stderr = crate::remote_stream::read_ffmpeg_stderr_tail(stderr).await;
                 if let Some((failure, graph, source, acceleration)) = retained_diagnostics {
                     if let Ok(mut failure) = failure.lock() {
                         *failure = classify_retained_hls_failure(
@@ -4319,26 +4317,6 @@ impl HlsSessionWorker {
 
         Some(trimmed)
     }
-}
-
-async fn read_ffmpeg_stderr_tail(mut stderr: tokio::process::ChildStderr) -> String {
-    let mut tail = Vec::new();
-    let mut buffer = [0_u8; 4096];
-    loop {
-        match stderr.read(&mut buffer).await {
-            Ok(0) => break,
-            Ok(read) => {
-                tail.extend_from_slice(&buffer[..read]);
-                if tail.len() > FFMPEG_STDERR_TAIL_BYTES {
-                    let remove = tail.len() - FFMPEG_STDERR_TAIL_BYTES;
-                    tail.drain(..remove);
-                }
-            }
-            Err(error) => return format!("failed to read ffmpeg stderr: {error}"),
-        }
-    }
-
-    String::from_utf8_lossy(&tail).trim().to_owned()
 }
 
 fn redact_remote_stderr(stderr: String, remote_stream: Option<&ResolvedRemoteStream>) -> String {

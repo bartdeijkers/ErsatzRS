@@ -13,8 +13,16 @@ release section when tagging a release.
 
 ## [Unreleased]
 
+### Added
+
+- Settings → Logging now controls server log rotation. By default a new file
+  starts after 10,000 events. The server keeps 50 files including the active
+  log. Lowering retention can remove older archives immediately.
+
 ### Changed
 
+- The log viewer converts only selected entries to local time. HLS and
+  MPEG-TS share a bounded buffer for the last 16 KiB of FFmpeg diagnostics.
 - Windows TV scans look up case variants of episode paths through an index.
   The three new SQLite indexes for TV scans and add-on lists are built on
   upgrade and use additional disk space.

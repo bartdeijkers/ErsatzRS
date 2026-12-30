@@ -278,6 +278,7 @@ pub fn AdminRoutes() -> impl IntoView {
             <Route
                 path=(StaticSegment("settings"), StaticSegment("logging"))
                 view=LoggingSettingsPage
+                ssr=SsrMode::InOrder
             />
             <Route
                 path=(StaticSegment("settings"), StaticSegment("hdhr"))

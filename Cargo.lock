@@ -1328,6 +1328,7 @@ dependencies = [
  "url",
  "uuid",
  "win32job",
+ "winapi-util",
  "yaml_serde",
  "zip",
 ]
