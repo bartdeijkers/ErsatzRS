@@ -15,6 +15,8 @@ release section when tagging a release.
 
 ### Changed
 
+- Local TV scans use a folder index to narrow the series checked for each
+  directory, reducing repeated reads while SQLite is locked for writing.
 - Health checks for zero duration and rotated video keep only the displayed
   examples in memory while counting every affected file.
 - Next and FFmpeg diagnostics use fewer temporary strings when removing
