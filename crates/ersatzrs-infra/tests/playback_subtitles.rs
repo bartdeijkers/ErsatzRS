@@ -22,10 +22,11 @@ use ersatzrs_infra::graphics_template::{
     GraphicsTemplateContext,
 };
 use ersatzrs_infra::playback::{
-    render_playback_graphics_overlays, select_channel_playback_subtitle,
-    select_pinned_playback_subtitle, select_playback_graphics, select_playback_subtitle,
-    select_playback_watermarks, subtitle_input_for_stream, watermark_fade_points_for_program,
-    PlaybackGraphicsArtifacts, PlaybackGraphicsRenderContext, ResolvedPlaybackGraphicsElement,
+    load_subtitles_for_media_item, render_playback_graphics_overlays,
+    select_channel_playback_subtitle, select_pinned_playback_subtitle, select_playback_graphics,
+    select_playback_subtitle, select_playback_watermarks, subtitle_input_for_stream,
+    watermark_fade_points_for_program, PlaybackGraphicsArtifacts, PlaybackGraphicsRenderContext,
+    ResolvedPlaybackGraphicsElement,
 };
 use ersatzrs_infra::repositories::make_repositories;
 use sqlx::SqlitePool;
@@ -132,6 +133,60 @@ async fn seed_music_video(pool: &SqlitePool) {
     .execute(pool)
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn playback_subtitles_preserve_owner_membership_and_stream_order() {
+    let pool = common::test_db().await;
+    seed_movie_with_subtitles(&pool).await;
+    seed_music_video(&pool).await;
+    // Simulate overlapping legacy ownership: item 10 has two metadata kinds
+    // and one shared subtitle. Another subtitle belongs to two different items.
+    sqlx::raw_sql(
+        r#"INSERT INTO "MediaItem" ("Id", "LibraryPathId") VALUES
+               (40, 1), (41, 1), (42, 1), (43, 1), (44, 1);
+           INSERT INTO "Show" ("Id") VALUES (40);
+           INSERT INTO "Season" ("Id", "ShowId") VALUES (41, 40);
+           INSERT INTO "Episode" ("Id", "SeasonId") VALUES (42, 41);
+           INSERT INTO "OtherVideo" ("Id") VALUES (10);
+           INSERT INTO "RemoteStream" ("Id") VALUES (43);
+           INSERT INTO "Song" ("Id") VALUES (44);
+           INSERT INTO "EpisodeMetadata" ("Id", "EpisodeId", "MetadataKind", "DateAdded", "DateUpdated")
+               VALUES (52, 42, 0, '2026-05-31', '2026-05-31');
+           INSERT INTO "OtherVideoMetadata" ("Id", "OtherVideoId", "MetadataKind", "DateAdded", "DateUpdated")
+               VALUES (50, 10, 0, '2026-05-31', '2026-05-31');
+           INSERT INTO "RemoteStreamMetadata" ("Id", "RemoteStreamId", "MetadataKind", "DateAdded", "DateUpdated")
+               VALUES (53, 43, 0, '2026-05-31', '2026-05-31');
+           INSERT INTO "SongMetadata" ("Id", "SongId", "MetadataKind", "DateAdded", "DateUpdated")
+               VALUES (54, 44, 0, '2026-05-31', '2026-05-31');
+           UPDATE "Subtitle" SET "OtherVideoMetadataId" = 50 WHERE "Id" = 1;
+           INSERT INTO "Subtitle" (
+               "Id", "OtherVideoMetadataId", "EpisodeMetadataId", "MusicVideoMetadataId",
+               "RemoteStreamMetadataId", "SongMetadataId", "StreamIndex", "SubtitleKind",
+               "Default", "Forced", "DateAdded", "DateUpdated"
+           ) VALUES
+               (4, 50, NULL, NULL, NULL, NULL, 2, 0, 0, 0, '2026-05-31', '2026-05-31'),
+               (5, NULL, 52, NULL, NULL, NULL, 3, 0, 0, 0, '2026-05-31', '2026-05-31'),
+               (6, NULL, NULL, 33, NULL, NULL, 3, 0, 0, 0, '2026-05-31', '2026-05-31'),
+               (7, NULL, NULL, NULL, 53, 54, 3, 0, 0, 0, '2026-05-31', '2026-05-31')"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    for (item, expected) in [
+        (10, vec![1, 4, 2, 3]),
+        (30, vec![6]),
+        (42, vec![5]),
+        (43, vec![7]),
+        (44, vec![7]),
+        (40, vec![]),
+        (999, vec![]),
+    ] {
+        let tracks = load_subtitles_for_media_item(&pool, item).await.unwrap();
+        let ids = tracks.iter().map(|track| track.id).collect::<Vec<_>>();
+        assert_eq!(ids, expected, "media item {item}");
+    }
 }
 
 #[tokio::test]

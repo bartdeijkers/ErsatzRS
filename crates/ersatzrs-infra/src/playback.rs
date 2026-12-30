@@ -1301,8 +1301,9 @@ fn map_playback_profile(row: &crate::db::DbRow) -> Result<PlaybackProfile> {
 
 /// Load the ErsatzTV `Subtitle` rows attached to the active media item.
 ///
-/// The `Subtitle` table hangs from metadata rows instead of `MediaVersion`, so
-/// this joins each programme metadata type by the current `PlayoutItem.MediaItemId`.
+/// Resolve metadata owners through their indexed foreign keys. Membership by
+/// subtitle ID returns each track once even if multiple owners match. Explicit
+/// non-null predicates let SQLite skip indexes full of unrelated null entries.
 ///
 /// # Errors
 ///
@@ -1324,18 +1325,31 @@ pub async fn load_subtitles_for_media_item(
                   sub."IsExtracted" AS "IsExtracted",
                   sub."Path" AS "Path"
            FROM "Subtitle" sub
-           LEFT JOIN "MovieMetadata" mm ON mm."Id" = sub."MovieMetadataId"
-           LEFT JOIN "EpisodeMetadata" em ON em."Id" = sub."EpisodeMetadataId"
-           LEFT JOIN "MusicVideoMetadata" mvm ON mvm."Id" = sub."MusicVideoMetadataId"
-           LEFT JOIN "OtherVideoMetadata" ovm ON ovm."Id" = sub."OtherVideoMetadataId"
-           LEFT JOIN "RemoteStreamMetadata" rsm ON rsm."Id" = sub."RemoteStreamMetadataId"
-           LEFT JOIN "SongMetadata" sm ON sm."Id" = sub."SongMetadataId"
-           WHERE mm."MovieId" = ?
-              OR em."EpisodeId" = ?
-              OR mvm."MusicVideoId" = ?
-              OR ovm."OtherVideoId" = ?
-              OR rsm."RemoteStreamId" = ?
-              OR sm."SongId" = ?
+           WHERE sub."Id" IN (
+               SELECT s."Id" FROM "MovieMetadata" m
+               JOIN "Subtitle" s ON s."MovieMetadataId" = m."Id"
+               WHERE m."MovieId" = ? AND s."MovieMetadataId" IS NOT NULL
+               UNION ALL
+               SELECT s."Id" FROM "EpisodeMetadata" m
+               JOIN "Subtitle" s ON s."EpisodeMetadataId" = m."Id"
+               WHERE m."EpisodeId" = ? AND s."EpisodeMetadataId" IS NOT NULL
+               UNION ALL
+               SELECT s."Id" FROM "MusicVideoMetadata" m
+               JOIN "Subtitle" s ON s."MusicVideoMetadataId" = m."Id"
+               WHERE m."MusicVideoId" = ? AND s."MusicVideoMetadataId" IS NOT NULL
+               UNION ALL
+               SELECT s."Id" FROM "OtherVideoMetadata" m
+               JOIN "Subtitle" s ON s."OtherVideoMetadataId" = m."Id"
+               WHERE m."OtherVideoId" = ? AND s."OtherVideoMetadataId" IS NOT NULL
+               UNION ALL
+               SELECT s."Id" FROM "RemoteStreamMetadata" m
+               JOIN "Subtitle" s ON s."RemoteStreamMetadataId" = m."Id"
+               WHERE m."RemoteStreamId" = ? AND s."RemoteStreamMetadataId" IS NOT NULL
+               UNION ALL
+               SELECT s."Id" FROM "SongMetadata" m
+               JOIN "Subtitle" s ON s."SongMetadataId" = m."Id"
+               WHERE m."SongId" = ? AND s."SongMetadataId" IS NOT NULL
+           )
            ORDER BY sub."StreamIndex", sub."Id""#,
     )
     .bind(media_item_id)

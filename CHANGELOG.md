@@ -21,6 +21,8 @@ release section when tagging a release.
 
 ### Changed
 
+- Playback looks up subtitle tracks through the existing media indexes, reducing
+  work on large libraries.
 - CI and release bundle checks now use managed ErsatzRS-FFmpeg 2.1.1
   (FFmpeg 9.1). This is also the fallback package when the latest release
   cannot be resolved. Local tests prefer the installed 9.1 pair and still
