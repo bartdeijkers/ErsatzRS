@@ -21,6 +21,10 @@ release section when tagging a release.
 
 ### Changed
 
+- Large manual collections use less memory when displaying posters and
+  moving items in custom playback order.
+- The Plex, Jellyfin and Emby library forms now read each sync setting
+  without copying the entire library list for every checkbox.
 - Update the XML parser and writer (quick-xml 0.43), rustix, jsonschema and
   other dependencies. NFO files keep their two-space indentation.
 - Smart Shuffle reuses the loaded tag lists when choosing items in Classic,
@@ -29,11 +33,19 @@ release section when tagging a release.
 - For ungrouped lists, Smart Shuffle stops at the first unblocked choice.
   If every choice is blocked, it still considers the full list. Playlists
   that repeat a collection share playback progress with fewer copies.
-- Buffered MPEG-TS streams copy complete packets in batches while keeping
-  the same output timing and memory limits.
-- Republishing Remote Stream playlists looks up existing entries and
-  previously published metadata by ID once per item. Local TV scans check
-  sorted paths for previously removed episodes before skipping a season.
+- Block schedules check each distinct source once per build when detecting
+  collection changes, including changes to audio and subtitle preferences.
+  Rebuilding a schedule also takes fewer searches through playback history.
+- Buffered MPEG-TS streams copy complete packets in batches. Streams with
+  authored teletext now release packets without shifting the remaining
+  data in the buffer. Output timing and memory limits stay the same.
+- Publishing large add-on lists takes fewer searches to match prepared files,
+  streaming plans and subtitles to their media items.
+- Remote Stream playlists filter and sort new listings once, and reuse
+  normalized titles when sorting. Republishing looks up existing entries
+  and previously published metadata by ID once per item.
+- Local TV scans check sorted paths for previously removed episodes before
+  skipping a season.
 - Building the TV guide reuses programme metadata while combining split
   items and calculating XMLTV time slots.
 - The schedule, block and playlist editors read the current row and list

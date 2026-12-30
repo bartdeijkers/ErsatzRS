@@ -1,6 +1,9 @@
 use std::time::Duration;
 
-use super::{buffer::MAX_RETAINED_PACKETS, TeletextBufferError, TeletextPacketBuffer};
+use super::{
+    buffer::{RetainedPackets, MAX_RETAINED_PACKETS},
+    TeletextBufferError, TeletextPacketBuffer,
+};
 
 fn ms(value: u64) -> Duration {
     Duration::from_millis(value)
@@ -424,4 +427,88 @@ fn first_arrival_query_tracks_prefix_release_partial_tail_and_sticky_failure() {
         Err(TeletextBufferError::PartialPacket)
     );
     assert_failed(&mut buffer, TeletextBufferError::PartialPacket);
+}
+
+#[test]
+fn public_window_stays_contiguous_across_release_and_refill() {
+    let mut buffer = buffer(4);
+    buffer
+        .push(
+            &[packet(1), packet(2), packet(3), packet(4)].concat(),
+            ms(1),
+        )
+        .unwrap();
+    assert_eq!(
+        buffer.release(3, ms(2)).unwrap(),
+        [packet(1), packet(2), packet(3)]
+    );
+    buffer
+        .push(&[packet(5), packet(6), packet(7)].concat(), ms(3))
+        .unwrap();
+    let expected = [packet(4), packet(5), packet(6), packet(7)];
+    assert_eq!(buffer.window().unwrap(), &expected);
+    assert_eq!(buffer.release(4, ms(4)).unwrap(), expected);
+}
+
+fn wrapped_retention() -> RetainedPackets {
+    let mut buffer = RetainedPackets::new(4, ms(100)).unwrap();
+    buffer
+        .push(&[packet(1), packet(2), packet(3)].concat(), ms(1))
+        .unwrap();
+    buffer.discard_prefix(2, ms(4)).unwrap();
+    buffer.push(&packet(4), ms(5)).unwrap();
+    buffer.push(&packet(5)[..7], ms(6)).unwrap();
+    buffer.push(&packet(5)[7..], ms(7)).unwrap();
+    buffer.push(&packet(6)[..3], ms(8)).unwrap();
+    assert!(!buffer.window().unwrap().as_slices().1.is_empty());
+    buffer
+}
+
+#[test]
+fn rewriting_a_wrapped_prefix_leaves_original_packets_and_tail_for_fallback() {
+    let mut buffer = wrapped_retention();
+    let mut rewrite = buffer.copy_prefix(3).unwrap();
+    let expected = vec![packet(3), packet(4), packet(5)];
+    assert_eq!(rewrite, expected);
+    rewrite[2].fill(0);
+    assert_eq!(
+        buffer.take_retained(),
+        Some((expected, packet(6)[..3].to_vec()))
+    );
+    assert_eq!(buffer.held_bytes(), 0);
+}
+
+#[test]
+fn wrapped_retention_expires_at_the_first_byte_deadline_even_after_refill() {
+    let mut buffer = wrapped_retention();
+    buffer.discard_prefix(2, ms(9)).unwrap();
+    assert_eq!(buffer.first_arrival(), Ok(Some(ms(6))));
+    buffer.discard_prefix(1, ms(10)).unwrap();
+    assert_eq!(buffer.first_arrival(), Ok(Some(ms(8))));
+    buffer.push(&packet(6)[3..], ms(100)).unwrap();
+    buffer.check_deadline(ms(107)).unwrap();
+    assert_eq!(
+        buffer.discard_prefix(1, ms(108)),
+        Err(TeletextBufferError::Deadline)
+    );
+    assert_eq!(buffer.window(), Err(TeletextBufferError::Deadline));
+    assert_eq!(buffer.held_bytes(), 0);
+    assert_eq!(buffer.take_retained(), None);
+}
+
+#[test]
+fn wrapped_retention_counts_partial_bytes_and_rejects_excess_release() {
+    let mut buffer = wrapped_retention();
+    assert_eq!(
+        buffer.push(&[0; 186], ms(9)),
+        Err(TeletextBufferError::Capacity)
+    );
+    assert_eq!(buffer.take_retained(), None);
+
+    let mut buffer = wrapped_retention();
+    assert_eq!(
+        buffer.discard_prefix(4, ms(9)),
+        Err(TeletextBufferError::ReleasePrefix)
+    );
+    assert_eq!(buffer.take_retained(), None);
 }

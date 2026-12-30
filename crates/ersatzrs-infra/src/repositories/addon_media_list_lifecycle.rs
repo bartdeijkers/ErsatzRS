@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Component, Path};
 
 use async_trait::async_trait;
@@ -641,10 +641,17 @@ impl AddonMediaListLifecycleRepository for SqliteAddonMediaListRepository {
             &artifacts.ids,
         )
         .await?;
-        bind_prepared_revision_items_in_tx(&mut tx, &mut snapshot, &artifacts.prepared_media)
+        let bindings = RevisionBindings::new(&snapshot.items, artifacts);
+        bind_prepared_revision_items_in_tx(
+            &mut tx,
+            &mut snapshot,
+            &bindings,
+            &artifacts.prepared_media,
+        )
+        .await?;
+        bind_streaming_revision_items(&mut snapshot, &bindings, &artifacts.streaming_plans)?;
+        bind_subtitle_revision_items_in_tx(&mut tx, &mut snapshot, &bindings, &artifacts.subtitles)
             .await?;
-        bind_streaming_revision_items(&mut snapshot, &artifacts.streaming_plans)?;
-        bind_subtitle_revision_items_in_tx(&mut tx, &mut snapshot, &artifacts.subtitles).await?;
         snapshot.snapshot_digest = revision_snapshot_digest(&snapshot)?;
         insert_revision_snapshot_in_tx(&mut tx, &snapshot).await?;
         tx.commit().await.repository()?;
@@ -1819,6 +1826,7 @@ pub(crate) async fn capture_current_revision_snapshot(
         }
     }
 
+    // The prepared and subtitle binders search this sorted list of pins.
     let mut artifacts = artifact_ids.to_vec();
     artifacts.sort_unstable();
     artifacts.dedup();
@@ -1873,12 +1881,99 @@ pub(crate) async fn capture_current_revision_snapshot(
     })
 }
 
+#[derive(Default)]
+struct BindingPositions {
+    first: Option<usize>,
+    subtitle: Option<usize>,
+}
+
+// Borrow only requested provider keys. Binding never changes rank, provider,
+// publication or replacement, so these positions remain valid across all three passes.
+struct RevisionBindings<'a> {
+    positions: HashMap<&'a str, BindingPositions>,
+}
+
+impl<'a> RevisionBindings<'a> {
+    fn new(
+        items: &[AddonMediaListRevisionItem],
+        artifacts: &'a AddonMediaListRevisionArtifacts,
+    ) -> Self {
+        // For sparse requests the cost of indexing every row exceeds a few scans.
+        const LINEAR_LIMIT: usize = 16;
+        let count = artifacts.prepared_media.len()
+            + artifacts.streaming_plans.len()
+            + artifacts.subtitles.len();
+        if count <= LINEAR_LIMIT || items.len() <= LINEAR_LIMIT {
+            return Self {
+                positions: HashMap::new(),
+            };
+        }
+        let mut positions = HashMap::<&str, BindingPositions>::with_capacity(count);
+        for id in artifacts
+            .prepared_media
+            .keys()
+            .chain(artifacts.streaming_plans.keys())
+            .chain(artifacts.subtitles.keys())
+        {
+            positions.entry(id).or_default();
+        }
+        let mut remaining = positions.len();
+        for (index, item) in items.iter().enumerate() {
+            if let Some(position) = positions.get_mut(item.provider_id.as_str()) {
+                position.first.get_or_insert(index);
+                if position.subtitle.is_none()
+                    && item.published
+                    && item.replacement_media_item_id.is_none()
+                {
+                    position.subtitle = Some(index);
+                    remaining -= 1;
+                    if remaining == 0 {
+                        break;
+                    }
+                }
+            }
+        }
+        Self { positions }
+    }
+
+    fn first_mut<'item>(
+        &self,
+        items: &'item mut [AddonMediaListRevisionItem],
+        provider_id: &str,
+    ) -> Option<&'item mut AddonMediaListRevisionItem> {
+        if self.positions.is_empty() {
+            return items
+                .iter_mut()
+                .find(|item| item.provider_id == provider_id);
+        }
+        items.get_mut(self.positions.get(provider_id)?.first?)
+    }
+
+    // Subtitles select the first eligible item. Files and streams validate
+    // eligibility only after selecting the first provider match.
+    fn subtitle_mut<'item>(
+        &self,
+        items: &'item mut [AddonMediaListRevisionItem],
+        provider_id: &str,
+    ) -> Option<&'item mut AddonMediaListRevisionItem> {
+        if self.positions.is_empty() {
+            return items.iter_mut().find(|item| {
+                item.provider_id == provider_id
+                    && item.published
+                    && item.replacement_media_item_id.is_none()
+            });
+        }
+        items.get_mut(self.positions.get(provider_id)?.subtitle?)
+    }
+}
+
 fn bind_streaming_revision_items(
     snapshot: &mut AddonMediaListRevisionSnapshot,
+    bindings: &RevisionBindings<'_>,
     plans: &BTreeMap<String, AddonMediaListPlaybackTimelinePlan>,
 ) -> Result<()> {
     for (provider_id, plan) in plans {
-        let item = snapshot.items.iter_mut().find(|item| item.provider_id == *provider_id)
+        let item = bindings.first_mut(&mut snapshot.items, provider_id)
             .filter(|item| item.published
                 && item.replacement_media_item_id.is_none()
                 && item.prepared_artifact_id.is_none()
@@ -1894,24 +1989,19 @@ fn bind_streaming_revision_items(
 async fn bind_subtitle_revision_items_in_tx(
     tx: &mut sqlx::Transaction<'_, crate::db::Db>,
     snapshot: &mut AddonMediaListRevisionSnapshot,
+    bindings: &RevisionBindings<'_>,
     subtitles: &BTreeMap<String, Vec<EntityId>>,
 ) -> Result<()> {
     for (provider_id, ids) in subtitles {
-        let item = snapshot
-            .items
-            .iter_mut()
-            .find(|item| {
-                item.provider_id == *provider_id
-                    && item.published
-                    && item.replacement_media_item_id.is_none()
-            })
+        let item = bindings
+            .subtitle_mut(&mut snapshot.items, provider_id)
             .ok_or_else(invalid_playback_timeline)?;
         if ids.is_empty() || ids.len() > 2 || (ids.len() == 2 && ids[0] == ids[1]) {
             return Err(invalid_playback_timeline());
         }
         let mut languages = std::collections::BTreeSet::new();
         for id in ids {
-            if !snapshot.artifact_ids.contains(id) {
+            if snapshot.artifact_ids.binary_search(id).is_err() {
                 return Err(invalid_playback_timeline());
             }
             let language: Option<String> = sqlx::query_scalar(
@@ -1946,13 +2036,12 @@ async fn bind_subtitle_revision_items_in_tx(
 async fn bind_prepared_revision_items_in_tx(
     tx: &mut sqlx::Transaction<'_, crate::db::Db>,
     snapshot: &mut AddonMediaListRevisionSnapshot,
+    bindings: &RevisionBindings<'_>,
     prepared_media: &BTreeMap<String, EntityId>,
 ) -> Result<()> {
     for (provider_id, artifact_id) in prepared_media {
-        let item = snapshot
-            .items
-            .iter_mut()
-            .find(|item| item.provider_id == *provider_id)
+        let item = bindings
+            .first_mut(&mut snapshot.items, provider_id)
             .filter(|item| {
                 item.published
                     && item.replacement_media_item_id.is_none()
@@ -1963,7 +2052,7 @@ async fn bind_prepared_revision_items_in_tx(
                     "prepared media must belong to a published provider item".into(),
                 )
             })?;
-        if !snapshot.artifact_ids.contains(artifact_id) {
+        if snapshot.artifact_ids.binary_search(artifact_id).is_err() {
             return Err(RepositoryError::Conflict(
                 "prepared media requires a retained artifact pin".into(),
             ));
@@ -4806,6 +4895,39 @@ mod default_binding_tests {
         .await
         .unwrap();
         pool
+    }
+
+    #[tokio::test]
+    async fn revision_bindings_preserve_first_match_and_first_eligible_subtitle() {
+        let pool = fixture(0, false).await;
+        let mut tx = crate::db::begin_write(&pool).await.unwrap();
+        let sample = load_current_revision_items_in_tx(&mut tx, 1)
+            .await
+            .unwrap()
+            .remove(0);
+        let mut items = vec![sample; 32];
+        for (rank, item) in items.iter_mut().enumerate() {
+            item.rank = i32::try_from(rank).unwrap();
+            item.published = rank != 0;
+        }
+        items[1].replacement_media_item_id = Some(42);
+
+        for indexed in [false, true] {
+            let mut artifacts = AddonMediaListRevisionArtifacts::default();
+            artifacts.subtitles.insert("item".into(), vec![1]);
+            artifacts.subtitles.insert("ITEM".into(), vec![2]);
+            if indexed {
+                for id in 1..=32 {
+                    artifacts.prepared_media.insert(format!("other-{id}"), id);
+                }
+            }
+            let bindings = RevisionBindings::new(&items, &artifacts);
+            assert_eq!(bindings.positions.is_empty(), !indexed);
+            assert_eq!(bindings.first_mut(&mut items, "item").unwrap().rank, 0);
+            assert_eq!(bindings.subtitle_mut(&mut items, "item").unwrap().rank, 2);
+            assert!(bindings.first_mut(&mut items, "ITEM").is_none());
+            assert!(bindings.subtitle_mut(&mut items, "ITEM").is_none());
+        }
     }
 
     #[tokio::test]

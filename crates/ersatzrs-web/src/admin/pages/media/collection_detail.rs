@@ -22,7 +22,8 @@
 //! keeps explicit Move Up / Move Down buttons as an accessible fallback.
 #![allow(clippy::too_many_lines)]
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use leptos::prelude::*;
 use leptos_router::hooks::use_params_map;
@@ -173,12 +174,10 @@ fn CollectionDetailView(
     // section (Movies → Shows → ... → RemoteStreams). We keep the SQL-side
     // grouping by kind+sort_title; the toggle only takes effect when the
     // single "movies" section is present (matches `SupportsCustomOrdering`).
-    let items_signal: RwSignal<Vec<CollectionItemCard>> = RwSignal::new(detail.items.clone());
-
-    let supports_custom_order = {
-        let items = detail.items.clone();
-        items.iter().all(|i| i.kind == "movie") && !items.is_empty()
-    };
+    let supports_custom_order =
+        !detail.items.is_empty() && detail.items.iter().all(|item| item.kind == "movie");
+    let section_links = section_links(&detail.items);
+    let items_signal = RwSignal::new(detail.items);
 
     let language = use_i18n();
 
@@ -304,16 +303,7 @@ fn CollectionDetailView(
         if !can_reorder.get_untracked() {
             return;
         }
-        items_signal.update(|items| {
-            for (idx, row_id) in order.iter().enumerate() {
-                if let Some(item) = items
-                    .iter_mut()
-                    .find(|item| item.kind == "movie" && item.collection_item_id == *row_id)
-                {
-                    item.custom_index = i64::try_from(idx).unwrap_or(i64::MAX);
-                }
-            }
-        });
+        items_signal.update(|items| apply_movie_order(items, &order));
         reorder_action.dispatch(order);
     });
 
@@ -345,13 +335,11 @@ fn CollectionDetailView(
         on_reorder.run(order);
     });
 
-    let section_links = section_links(&detail.items);
-
     view! {
         // ── Header (rename + summary + custom-order toggle) ────────────
         <Header
             id=id
-            title=detail.name.clone()
+            title=detail.name
             section_links=section_links
             selected_count=selected_count
             supports_custom_order=supports_custom_order
@@ -382,6 +370,20 @@ fn CollectionDetailView(
                 on_reorder=on_reorder
             />
         </div>
+    }
+}
+
+fn apply_movie_order(items: &mut [CollectionItemCard], order: &[i64]) {
+    let mut positions = HashMap::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        if item.kind == "movie" {
+            positions.entry(item.collection_item_id).or_insert(index);
+        }
+    }
+    for (index, row_id) in order.iter().enumerate() {
+        if let Some(&position) = positions.get(row_id) {
+            items[position].custom_index = i64::try_from(index).unwrap_or(i64::MAX);
+        }
     }
 }
 
@@ -531,6 +533,30 @@ const SECTION_ORDER: &[(&str, TextKey)] = &[
     ("remote_stream", TextKey::RemoteStreams),
 ];
 
+// Only draggable cards need the displayed order. All handlers in this
+// render share it until a valid drop needs an editable copy.
+fn sort_section(section: &mut [CollectionItemCard], custom: bool) -> Option<Arc<[i64]>> {
+    if custom {
+        section.sort_by_key(|item| item.custom_index);
+        Some(section.iter().map(|item| item.collection_item_id).collect())
+    } else {
+        section.sort_by_cached_key(|item| item.sort_title.to_lowercase());
+        None
+    }
+}
+
+fn dropped_order(order: &[i64], source: i64, target: i64) -> Option<Vec<i64>> {
+    if source == target {
+        return None;
+    }
+    let from = order.iter().position(|id| *id == source)?;
+    let to = order.iter().position(|id| *id == target)?;
+    let mut result = order.to_vec();
+    let moved = result.remove(from);
+    result.insert(to, moved);
+    Some(result)
+}
+
 #[component]
 fn CardGrid(
     items: RwSignal<Vec<CollectionItemCard>>,
@@ -545,8 +571,7 @@ fn CardGrid(
     let dragged_item = RwSignal::new(None::<i64>);
 
     view! {
-        {move || {
-            let snapshot = items.get();
+        {move || items.with(|snapshot| {
             if snapshot.is_empty() {
                 return view! {
                     <p class=style::empty>{tr(TextKey::ThisCollectionHasNoItemsYet)}</p>
@@ -562,20 +587,11 @@ fn CardGrid(
                     .collect();
                 if section.is_empty() { return None; }
 
-                if *kind == "movie" && use_custom && supports_custom_order {
-                    section.sort_by_key(|i| i.custom_index);
-                } else {
-                    section.sort_by(|a, b| {
-                        a.sort_title
-                            .to_lowercase()
-                            .cmp(&b.sort_title.to_lowercase())
-                    });
-                }
-
+                let section_order = sort_section(
+                    &mut section,
+                    supports_custom_order && use_custom && *kind == "movie",
+                );
                 let len = section.len();
-                let section_order: Vec<i64> = section.iter().map(|item| item.collection_item_id).collect();
-                let kind_is_movie = *kind == "movie";
-                let show_move_for_section = supports_custom_order && use_custom && kind_is_movie;
                 Some(view! {
                     <h2 class=style::section_title id=*kind>{tr(*label)}</h2>
                     <div class=style::divider/>
@@ -587,7 +603,6 @@ fn CardGrid(
                                 <SelectableCollectionCard
                                     card=card
                                     selected=selected
-                                    show_move=show_move_for_section
                                     can_reorder=can_reorder
                                     can_move_up=can_move_up
                                     can_move_down=can_move_down
@@ -602,7 +617,7 @@ fn CardGrid(
                     </div>
                 }.into_any())
             }).collect_view().into_any()
-        }}
+        })}
     }
 }
 
@@ -610,7 +625,6 @@ fn CardGrid(
 fn SelectableCollectionCard(
     card: CollectionItemCard,
     selected: RwSignal<HashSet<i64>>,
-    show_move: bool,
     can_reorder: Signal<bool>,
     can_move_up: bool,
     can_move_down: bool,
@@ -618,17 +632,17 @@ fn SelectableCollectionCard(
     on_move: Callback<(i64, i32)>,
     on_reorder: Callback<Vec<i64>>,
     dragged_item: RwSignal<Option<i64>>,
-    section_order: Vec<i64>,
+    section_order: Option<Arc<[i64]>>,
 ) -> impl IntoView {
     // Row identity: the surrogate CollectionItem.Id. Duplicate same-movie
     // rows (ADR 0048) must select, remove, drag, and reorder independently.
     let item_id = card.collection_item_id;
-    let title = card.title.clone();
-    let title_for_alt = card.title.clone();
-    let subtitle = collection_item_subtitle(use_i18n(), &card.kind, card.subtitle.as_deref());
-    let artwork = card.artwork_path.clone();
-    let href = card.href.clone();
+    let show_move = section_order.is_some();
     let playback_summary = collection_item_playback_summary(&card);
+    let subtitle = collection_item_subtitle(use_i18n(), &card.kind, card.subtitle.as_deref());
+    let title = card.title;
+    let artwork = card.artwork_path;
+    let href = card.href;
 
     let is_selected = Signal::derive(move || selected.with(|s| s.contains(&item_id)));
 
@@ -648,7 +662,6 @@ fn SelectableCollectionCard(
         });
     };
 
-    let drop_order = section_order.clone();
     let on_card_drop = move || {
         if !can_reorder.get_untracked() {
             dragged_item.set(None);
@@ -658,20 +671,12 @@ fn SelectableCollectionCard(
             return;
         };
         dragged_item.set(None);
-        if source_id == item_id {
-            return;
+        if let Some(order) = section_order
+            .as_deref()
+            .and_then(|order| dropped_order(order, source_id, item_id))
+        {
+            on_reorder.run(order);
         }
-
-        let mut order = drop_order.clone();
-        let Some(source_index) = order.iter().position(|id| *id == source_id) else {
-            return;
-        };
-        let Some(target_index) = order.iter().position(|id| *id == item_id) else {
-            return;
-        };
-        let moved = order.remove(source_index);
-        order.insert(target_index, moved);
-        on_reorder.run(order);
     };
 
     let card_inner = view! {
@@ -679,7 +684,7 @@ fn SelectableCollectionCard(
             <div class=card_style::poster>
                 {match artwork {
                     Some(url) => view! {
-                        <img src=url loading="lazy" draggable="false" class=card_style::poster_img alt=title_for_alt/>
+                        <img src=url loading="lazy" draggable="false" class=card_style::poster_img alt=title.clone()/>
                     }.into_any(),
                     None => view! {
                         <div class=card_style::poster_placeholder>"🎬"</div>
@@ -850,6 +855,73 @@ fn subtitle_mode_label(mode: i32) -> Option<&'static str> {
         2 => Some(tr(TextKey::DefaultOption)),
         3 => Some(tr(TextKey::Any)),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::{apply_movie_order, dropped_order, sort_section, CollectionItemCard};
+
+    fn movie(row: i64, title: &str, index: i64) -> CollectionItemCard {
+        CollectionItemCard {
+            collection_item_id: row,
+            media_item_id: 17,
+            kind: "movie".into(),
+            sort_title: title.into(),
+            custom_index: index,
+            ..CollectionItemCard::default()
+        }
+    }
+
+    #[test]
+    fn alphabetical_sections_preserve_unicode_ties_without_a_drag_order() {
+        let mut cards = [movie(1, "Été", 0), movie(2, "Zebra", 1), movie(3, "été", 2)];
+        assert!(sort_section(&mut cards, false).is_none());
+        assert_eq!(cards.map(|item| item.collection_item_id), [2, 1, 3]);
+    }
+
+    #[test]
+    fn dropping_duplicate_movies_preserves_overrides_and_refreshes_display_order() {
+        let mut cards = [movie(1, "A", 2), movie(2, "A", 1), movie(3, "A", 1)];
+        cards[0].preferred_audio_title = Some("Commentary".into());
+        cards[1].preferred_subtitle_language_code = Some("nld".into());
+
+        let order = sort_section(&mut cards, true).unwrap();
+        assert_eq!(&*order, &[2, 3, 1]);
+        assert_eq!(dropped_order(&order, 1, 2).unwrap(), [1, 2, 3]);
+        assert!(dropped_order(&order, 2, 2).is_none());
+        assert!(dropped_order(&order, 9, 2).is_none());
+        assert!(dropped_order(&order, 2, 9).is_none());
+
+        let moved = dropped_order(&order, 2, 1).unwrap();
+        assert_eq!(moved, [3, 1, 2]);
+        apply_movie_order(&mut cards, &moved);
+        assert_eq!(
+            sort_section(&mut cards, true).as_deref(),
+            Some(moved.as_slice())
+        );
+        assert_eq!(&*order, &[2, 3, 1]);
+        assert_eq!(
+            cards[1].preferred_audio_title.as_deref(),
+            Some("Commentary")
+        );
+        assert_eq!(
+            cards[2].preferred_subtitle_language_code.as_deref(),
+            Some("nld")
+        );
+    }
+
+    #[test]
+    fn reordering_uses_the_first_matching_movie_and_last_requested_position() {
+        let mut cards = [
+            movie(5, "A", 7),
+            movie(5, "B", 8),
+            movie(5, "C", 9),
+            movie(6, "D", 10),
+        ];
+        cards[0].kind = "show".into();
+        apply_movie_order(&mut cards, &[5, 99, 5]);
+        assert_eq!(cards.map(|item| item.custom_index), [7, 2, 9, 10]);
     }
 }
 

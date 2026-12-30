@@ -597,7 +597,7 @@ INSERT INTO "MediaStream" (
 test.describe('pending hydration route parity', () => {
   test.skip(!dbPath, 'E2E_DB_PATH or ERSATZRS_DB_PATH is required to seed pending hydration routes');
 
-  test('provider source detail routes hydrate and persist library/path edits', async ({ page }, testInfo) => {
+  test('provider source detail routes hydrate and persist connection edits', async ({ page }, testInfo) => {
     const runtimeErrors = watchRuntimeErrors(page);
     const seed = seedProviders(testInfo);
     await forceEnglish(page);
@@ -657,47 +657,91 @@ SELECT "Address" FROM "EmbyConnection" WHERE "EmbyMediaSourceId" = ${seed.embySo
       emby.close();
     }
 
-    for (const provider of [
-      ['plex', seed.plexSourceId, seed.plexLibraryId, 'Plex'] as const,
-      ['jellyfin', seed.jellyfinSourceId, seed.jellyfinLibraryId, 'Jellyfin'] as const,
-      ['emby', seed.embySourceId, seed.embyLibraryId, 'Emby'] as const,
-    ]) {
-      const [slug, sourceId, libraryId, label] = provider;
+    expect(runtimeErrors).toEqual([]);
+  });
+
+  for (const [slug, label] of [['plex', 'Plex'], ['jellyfin', 'Jellyfin'], ['emby', 'Emby']] as const) {
+    test(`${label} libraries and path replacements persist across reloads`, async ({ page }, testInfo) => {
+      const runtimeErrors = watchRuntimeErrors(page);
+      const seed = seedProviders(testInfo);
+      const sourceId = seed[`${slug}SourceId`];
+      const libraryId = seed[`${slug}LibraryId`];
+      await forceEnglish(page);
       await gotoHydrated(page, `/media/sources/${slug}/${sourceId}/libraries`);
       await expect(page.getByRole('heading', { name: `${label} Libraries` })).toBeVisible();
       await expect(page.getByText(`E2E ${label} Movies ${testInfo.project.name}`)).toBeVisible();
       const checkbox = page.locator('tbody input[type="checkbox"]').first();
+      await expect(checkbox).toBeChecked();
       await checkbox.uncheck();
       await page.getByRole('button', { name: /^save$/i }).click();
       await expect(page.getByText('Saved').first()).toBeVisible();
-      const table =
-        slug === 'plex' ? 'PlexLibrary' : slug === 'jellyfin' ? 'JellyfinLibrary' : 'EmbyLibrary';
-      expect(sqlite(`SELECT "ShouldSyncItems" FROM "${table}" WHERE "Id" = ${libraryId};`)).toBe(
+      expect(sqlite(`SELECT "ShouldSyncItems" FROM "${label}Library" WHERE "Id" = ${libraryId};`)).toBe(
         '0',
       );
 
+      await gotoHydrated(page, `/media/sources/${slug}/${sourceId}/libraries`);
+      await expect(checkbox).toBeVisible();
+      await expect(checkbox).not.toBeChecked();
+
       await gotoHydrated(page, `/media/sources/${slug}/${sourceId}/paths`);
       await expect(page.getByRole('heading', { name: `${label} Path Replacements` })).toBeVisible();
-      await page.getByPlaceholder('/remote/path').fill(`/${slug}/remote/${testInfo.project.name}`);
-      await page.getByPlaceholder('/local/path').fill(`/local/${slug}/${testInfo.project.name}`);
-      await page.getByRole('button', { name: /^add$/i }).click();
-      await expect(page.getByText(`/${slug}/remote/${testInfo.project.name}`)).toBeVisible();
+      const suffix = testInfo.project.name;
+      for (const name of ['remote', 'second']) {
+        await page.getByPlaceholder('/remote/path').fill(`/${slug}/${name}/${suffix}`);
+        await page.getByPlaceholder('/local/path').fill(`/local/${slug}/${name}/${suffix}`);
+        await page.getByRole('button', { name: /^add$/i }).click();
+        await expect(page.getByText(`/${slug}/${name}/${suffix}`, { exact: true })).toBeVisible();
+      }
       await page.getByRole('button', { name: /^save$/i }).click();
       await expect(page.getByText('Saved').first()).toBeVisible();
-      const pathTable =
-        slug === 'plex'
-          ? ['PlexPathReplacement', 'PlexPath', 'PlexMediaSourceId']
-          : slug === 'jellyfin'
-            ? ['JellyfinPathReplacement', 'JellyfinPath', 'JellyfinMediaSourceId']
-            : ['EmbyPathReplacement', 'EmbyPath', 'EmbyMediaSourceId'];
       expect(sqlite(`
-SELECT COUNT(*) FROM "${pathTable[0]}"
-WHERE "${pathTable[2]}" = ${sourceId}
-  AND "${pathTable[1]}" = '/${slug}/remote/${testInfo.project.name}';
+SELECT COUNT(*) FROM "${label}PathReplacement"
+WHERE "${label}MediaSourceId" = ${sourceId}
+  AND "${label}Path" = '/${slug}/remote/${suffix}';
 `)).toBe('1');
-    }
 
-    expect(runtimeErrors).toEqual([]);
+      await gotoHydrated(page, `/media/sources/${slug}/${sourceId}/paths`);
+      const path = page.getByRole('row').filter({ hasText: `/${slug}/remote/${suffix}` });
+      await expect(path).toContainText(`/local/${slug}/remote/${suffix}`);
+      await path.getByRole('button', { name: /^remove$/i }).click();
+      await expect(path).toHaveCount(0);
+      await page.getByRole('button', { name: /^save$/i }).click();
+      await expect(page.getByText('Saved').first()).toBeVisible();
+      expect(sqlite(`
+SELECT "${label}Path", "LocalPath" FROM "${label}PathReplacement"
+WHERE "${label}MediaSourceId" = ${sourceId};
+`)).toBe(`/${slug}/second/${suffix}|/local/${slug}/second/${suffix}`);
+      await gotoHydrated(page, `/media/sources/${slug}/${sourceId}/paths`);
+      await expect(page.getByText(`/${slug}/second/${suffix}`, { exact: true })).toBeVisible();
+      await expect(path).toHaveCount(0);
+
+      expect(runtimeErrors).toEqual([]);
+    });
+  }
+
+  test('remote editors block saving when stored rows cannot be loaded', async ({ page }, testInfo) => {
+    const runtimeErrors = watchRuntimeErrors(page);
+    const { embySourceId, embyLibraryId } = seedProviders(testInfo);
+    await forceEnglish(page);
+    // Invalid UTF-8 in the fixture exercises the actual loaders, including SSR.
+    try {
+      sqlite(`
+UPDATE "Library" SET "Name" = CAST(X'FF' AS TEXT) WHERE "Id" = ${embyLibraryId};
+INSERT INTO "EmbyPathReplacement" ("EmbyMediaSourceId", "EmbyPath", "LocalPath")
+  VALUES (${embySourceId}, '/remote', CAST(X'FF' AS TEXT));
+`);
+      for (const editor of ['libraries', 'paths']) {
+        await gotoHydrated(page, `/media/sources/emby/${embySourceId}/${editor}`);
+        await expect(page.getByText(/^An error occurred\./)).toBeVisible();
+        await expect(page.getByRole('button', { name: /^save$/i })).toBeDisabled();
+      }
+      expect(runtimeErrors).toEqual([]);
+    } finally {
+      sqlite(`
+UPDATE "Library" SET "Name" = 'E2E Emby Movies ${sqlEscape(testInfo.project.name)}' WHERE "Id" = ${embyLibraryId};
+DELETE FROM "EmbyPathReplacement" WHERE "EmbyMediaSourceId" = ${embySourceId};
+`);
+    }
   });
 
   test('movies overflow menu and trash actions hydrate with seeded media', async ({ page }, testInfo) => {
