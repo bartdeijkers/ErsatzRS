@@ -57,12 +57,12 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 leptos_axum = "0.8"
 sqlx = { workspace = true }
 uuid = { version = "1", features = ["v4"] }
-quick-xml = "0.42"
+quick-xml = "0.43"
 # Strict XMLTV validation: quick-xml tokenization alone accepts malformed XML.
 roxmltree = "0.21.1"
 base64 = "0.23.0"
 tempfile = "3.27.0"
-jsonschema = { version = "0.66.1", default-features = false }
+jsonschema = { version = "0.67.0", default-features = false }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
 futures-util = "0.3"
 serde_yaml = { package = "yaml_serde", version = "0.10.7" }
