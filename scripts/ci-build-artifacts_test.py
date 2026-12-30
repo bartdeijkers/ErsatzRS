@@ -1232,8 +1232,10 @@ class CompletedCheckReuse(unittest.TestCase):
 
     def test_browser_runtime_pin_change_invalidates_every_browser_result(self):
         before, body = self.workflow.split('  hydration:\n', 1)
-        changed = before + '  hydration:\n' + body.replace(
-            'ERSATZRS_FFMPEG_RELEASE_TAG: v2.0.10', 'ERSATZRS_FFMPEG_RELEASE_TAG: unqualified')
+        mutated, count = re.subn(r'ERSATZRS_FFMPEG_RELEASE_TAG: \S+',
+                                 'ERSATZRS_FFMPEG_RELEASE_TAG: unqualified', body)
+        self.assertEqual(count, 1)
+        changed = before + '  hydration:\n' + mutated
         proof = self.plan(new_workflow=changed)
         self.assertEqual(len(proof['browser_pending']), 4)
         self.assertNotIn('hydration', proof['jobs'])
@@ -1424,12 +1426,18 @@ class FocusedAuditSelection(unittest.TestCase):
                    / "crates/ersatzrs-ffmpeg/src/runtime.rs").read_text()
         default = re.search(r'DEFAULT_MANAGED_FFMPEG_TAG: &str = "([^"]+)"', runtime)
         self.assertIsNotNone(default, "the managed runtime default must be explicit")
-        for job in ("next_engine", "teletext", "hydration"):
+        for job in ("test", "next_engine", "teletext", "hydration"):
             with self.subTest(job=job):
                 pins = re.findall(r"^      ERSATZRS_FFMPEG_RELEASE_TAG: (\S+)$",
                                   self.jobs[job], re.M)
                 self.assertEqual(pins, [default[1]],
                                  "runtime CI must exercise the accepted application default")
+                calls = re.findall(r'^          "\$CI_PROVISION_RUNTIME" "\S+" "(\S+)"',
+                                   self.jobs[job], re.M)
+                # The general suite must only inherit GITHUB_PATH, so mocked
+                # acquisition still runs without FFmpeg environment overrides.
+                expected = "$runtime_tmp/tools.env" if job == "test" else "$GITHUB_ENV"
+                self.assertEqual(calls, [expected])
 
     def test_browser_health_declares_independently_qualified_runtime(self):
         # Health must be checked against the published payload qualification,
@@ -1440,6 +1448,8 @@ class FocusedAuditSelection(unittest.TestCase):
         for binary in ("FFMPEG", "FFPROBE"):
             self.assertRegex(environment,
                              rf'(?m)^      ERSATZRS_TELETEXT_E2E_{binary}_SHA256: [a-f0-9]{{64}}$')
+            self.assertIn(f'"$ERSATZRS_TELETEXT_E2E_{binary}_SHA256" "${binary}_PATH"',
+                          self.jobs["hydration"])
 
     def test_required_ci_ok_check_aggregates_every_gate_job(self):
         # `CI ok` is the single required check on main. A gate job missing

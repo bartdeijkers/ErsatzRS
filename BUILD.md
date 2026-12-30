@@ -441,6 +441,22 @@ cargo xtask smoke --server-bin <verified-server> --next --keep-temp
 
 A missing or invalid explicit server fails without falling back to Cargo.
 
+### Managed FFmpeg in CI
+
+Rust, Next, teletext and browser jobs use the published
+[ErsatzRS-FFmpeg 2.1.1](https://github.com/bartdeijkers/ErsatzRS-ffmpeg/releases/tag/2.1.1)
+pair based on FFmpeg 9.1. The CI provisioner requires the managed package
+and verifies both tools before making them available on `PATH`. The general
+Rust job generates a one-second clip for the real ffprobe extractor and
+keeps application overrides unset so acquisition tests still cover normal
+startup. Release bundle checks acquire the same tag in isolated state.
+
+When updating the package, keep `DEFAULT_MANAGED_FFMPEG_TAG` and the workflow
+pins aligned. Check the Linux x64 archive against the published manifest, then
+verify both executable hashes independently before updating browser health
+expectations. Run `python3 scripts/ci-build-artifacts_test.py` to check the
+workflow contracts.
+
 ### Next engine CI check
 
 The existing CI workflow reports **Next engine** as a separate job alongside

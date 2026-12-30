@@ -336,12 +336,18 @@ async fn real_content_duration_excludes_subtitles_past_video_eof() {
 }
 
 #[tokio::test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "read the CI-only synthetic clip path"
+)]
 async fn real_ffprobe_invocation_is_env_gated() {
+    let ci_fixture = env::var_os("ERSATZRS_TEST_FFPROBE_FIXTURE").map(PathBuf::from);
     let Some(ffprobe) = ffprobe_binary() else {
+        assert!(ci_fixture.is_none(), "CI requires managed ffprobe on PATH");
         eprintln!("skipping: ffprobe not found and ERSATZRS_FFPROBE is unset");
         return;
     };
-    let Some(fixture) = big_buck_bunny_fixture() else {
+    let Some(fixture) = ci_fixture.or_else(big_buck_bunny_fixture) else {
         eprintln!("skipping: Big Buck Bunny testdata fixture not found");
         return;
     };

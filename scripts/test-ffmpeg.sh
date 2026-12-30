@@ -1,4 +1,13 @@
 #!/usr/bin/env bash
+# Self-hosted runners may inherit the operator's settings. Keep the job's
+# release tag and let only the managed package provide executable paths.
+clear_ci_ffmpeg_overrides() {
+  unset ERSATZRS_FFMPEG_DIR FFMPEG_PATH FFPROBE_PATH ERSATZRS_FFMPEG ERSATZRS_FFPROBE
+  unset ErsatzRS_FFMPEG__PATH ErsatzRS_FFPROBE__PATH ERSATZRS_FFMPEG__PATH ERSATZRS_FFPROBE__PATH
+  unset ERSATZRS_NEXT_TEST_FFMPEG ERSATZRS_NEXT_TEST_FFPROBE ERSATZRS_TELETEXT_TEST_FFMPEG
+  unset ERSATZRS_FFMPEG_DOWNLOAD
+}
+
 # Source before isolating HOME or ERSATZRS_APP_STATE_DIR in a test runner.
 # Standalone playback checks require the pair. Server startup can acquire it,
 # and ordinary Rust tests can run without media tools.
@@ -39,7 +48,10 @@ configure_test_ffmpeg() {
         echo "Expected managed FFmpeg release $ERSATZRS_FFMPEG_RELEASE_TAG after startup" >&2
         return 1
       fi
-    elif [[ -z "${ERSATZRS_FFMPEG_DIR:-}" ]]; then
+    fi
+    # Local operators may pin a different release. CI always requires 9.1.
+    if [[ -z "${ERSATZRS_FFMPEG_DIR:-}" ]] &&
+       [[ "$mode" != acquired || "${GITHUB_ACTIONS:-}" == true || -z "${ERSATZRS_FFMPEG_RELEASE_TAG:-}" ]]; then
       local tool build="" name
       for tool in "$ffmpeg" "$ffprobe"; do
         name="${tool##*/}"

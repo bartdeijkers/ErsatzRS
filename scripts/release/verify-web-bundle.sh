@@ -90,9 +90,18 @@ for preview_asset in \
   }
 done
 
-# Resolve the caller's managed pair before switching to isolated server state.
 source "$REPO_ROOT/scripts/test-ffmpeg.sh"
-configure_test_ffmpeg server
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  # The release candidate must acquire the same package as CI in fresh state.
+  # Ignore the runner's installed copy and any inherited operator overrides.
+  clear_ci_ffmpeg_overrides
+  ERSATZRS_FFMPEG_RELEASE_TAG="$(sed -n 's/^pub const DEFAULT_MANAGED_FFMPEG_TAG: .* = "\([^"]*\)";.*/\1/p' \
+    crates/ersatzrs-ffmpeg/src/runtime.rs)"
+  : "${ERSATZRS_FFMPEG_RELEASE_TAG:?missing managed FFmpeg tag}"
+  export ERSATZRS_FFMPEG_RELEASE_TAG ERSATZRS_FFMPEG_DOWNLOAD=true
+else
+  configure_test_ffmpeg server
+fi
 
 TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/ersatzrs-verify-bundle.XXXXXX")"
 TMP_ROOT_ENV="$(native_env_path "$TMP_ROOT")"
@@ -147,12 +156,21 @@ if [[ "$WINDOWS_POSIX" -eq 1 ]]; then
   [[ "$SERVER_WINPID" =~ ^[0-9]+$ ]] || { err "could not identify the native candidate process"; exit 1; }
 fi
 
-for _ in $(seq 1 120); do
+# CI starts with an empty state and downloads the full native package.
+startup_attempts=120
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then startup_attempts=300; fi
+for _ in $(seq 1 "$startup_attempts"); do
   kill -0 "$SERVER_PID" 2>/dev/null || { err "server exited during startup:"; tail -n 30 "$LOG_PATH" >&2; exit 1; }
   curl -fsS -m 2 "$BASE_URL/healthz" >/dev/null 2>&1 && break
   sleep 1
 done
 curl -fsS -m 2 "$BASE_URL/healthz" >/dev/null 2>&1 || { err "/healthz never came up:"; tail -n 30 "$LOG_PATH" >&2; exit 1; }
+
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  # Startup can otherwise recover from a failed download via PATH.
+  ERSATZRS_APP_STATE_DIR="$TMP_ROOT/state" configure_test_ffmpeg acquired
+  log "Verified managed ErsatzRS-FFmpeg $ERSATZRS_FFMPEG_RELEASE_TAG"
+fi
 
 # Confirm the running candidate used the disposable roots, not inherited
 # operator database or logging configuration.

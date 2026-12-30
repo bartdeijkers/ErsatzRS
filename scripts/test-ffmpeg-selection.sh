@@ -76,10 +76,25 @@ export PATH="$tmp/override/bin:$PATH"
     exit 1
   fi
 )
+(
+  export GITHUB_ACTIONS=true ERSATZRS_FFMPEG_RELEASE_TAG=2.1.1
+  export ERSATZRS_FFMPEG_DIR="$tmp/override" ERSATZRS_FFMPEG_DOWNLOAD=false
+  export FFMPEG_PATH="$tmp/override/bin/ffmpeg" ERSATZRS_FFPROBE="$tmp/override/bin/ffprobe"
+  clear_ci_ffmpeg_overrides
+  [[ -z "${ERSATZRS_FFMPEG_DOWNLOAD+x}${FFMPEG_PATH+x}${ERSATZRS_FFPROBE+x}" ]]
+  if configure_test_ffmpeg acquired; then echo "accepted stale release" >&2; exit 1; fi
+  echo 2.1.1 > "$bin/../../current-tag"
+  configure_test_ffmpeg acquired
+  [[ "$FFMPEG_PATH" == "$bin/ffmpeg" && "$FFPROBE_PATH" == "$bin/ffprobe" ]]
+)
 fake_tool "$bin/ffprobe" n9.1-20261223
 if configure_test_ffmpeg; then echo "accepted mismatched builds" >&2; exit 1; fi
 fake_tool "$bin/ffmpeg" n9.1-20261223
 ./test-ffmpeg.sh ffprobe -version | grep -Fx 'ffprobe version n9.1-20261223'
 for tool in ffmpeg ffprobe; do fake_tool "$bin/$tool" n9.10; done
 if configure_test_ffmpeg; then echo "accepted a different minor version" >&2; exit 1; fi
+if GITHUB_ACTIONS=true ERSATZRS_FFMPEG_RELEASE_TAG=2.1.1 configure_test_ffmpeg acquired; then
+  echo "accepted a wrong CI version with a matching tag" >&2
+  exit 1
+fi
 echo 'Managed FFmpeg selection checks passed'
