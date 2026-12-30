@@ -37,9 +37,11 @@ release section when tagging a release.
   the same output timing and memory limits.
 - Publishing large add-on lists takes fewer searches to match prepared files,
   streaming plans and subtitles to their media items.
-- Republishing Remote Stream playlists looks up existing entries and
-  previously published metadata by ID once per item. Local TV scans check
-  sorted paths for previously removed episodes before skipping a season.
+- Remote Stream playlists filter and sort new listings once, and reuse
+  normalized titles when sorting. Republishing looks up existing entries
+  and previously published metadata by ID once per item.
+- Local TV scans check sorted paths for previously removed episodes before
+  skipping a season.
 - Building the TV guide reuses programme metadata while combining split
   items and calculating XMLTV time slots.
 - The schedule, block and playlist editors read the current row and list

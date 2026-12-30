@@ -997,7 +997,7 @@ pub async fn stage_playlist_files(
                 .url
                 .starts_with("https://channel-package.invalid/")
     });
-    let (selected, truncated, enumerated) = if let Some(selection) = staged_selection {
+    let (mut selected, truncated, enumerated) = if let Some(selection) = staged_selection {
         (
             load_staged_playlist_entries(pool, selection.list_id, content_kind_override).await?,
             false,
@@ -1019,12 +1019,8 @@ pub async fn stage_playlist_files(
                 return Err(error);
             }
         };
-        let mut unbounded = manifest.clone();
-        unbounded.manifest.sync.max_items = 0;
-        let eligible = select_entries(&unbounded, enumeration.entries);
-        let truncated = manifest.manifest.sync.max_items > 0
-            && eligible.len() > manifest.manifest.sync.max_items;
-        let mut selected = select_entries(manifest, eligible);
+        let (mut selected, truncated) =
+            select_entries_with_truncation(manifest, enumeration.entries);
         if content_kind_override != AddonMediaListContentKind::Auto {
             for entry in &mut selected {
                 entry.content_kind = wire_content_kind(content_kind_override);
@@ -1044,10 +1040,9 @@ pub async fn stage_playlist_files(
         .iter()
         .map(|value| value.to_ascii_lowercase())
         .collect::<BTreeSet<_>>();
-    let mut selected = selected
-        .into_iter()
-        .filter(|entry| !override_ids.contains(&entry.id.to_ascii_lowercase()))
-        .collect::<Vec<_>>();
+    if !override_ids.is_empty() {
+        selected.retain(|entry| !override_ids.contains(&entry.id.to_ascii_lowercase()));
+    }
     if let Some(published_selection) = published_selection.as_ref() {
         selected.retain(|entry| {
             let provider_id = entry.provider_id.as_deref().unwrap_or(&entry.id);
@@ -1442,6 +1437,15 @@ pub fn select_entries(
     manifest: &ValidatedPlaylistManifest,
     entries: Vec<PlaylistEntry>,
 ) -> Vec<PlaylistEntry> {
+    select_entries_with_truncation(manifest, entries).0
+}
+
+// Report truncation against all eligible entries, before local overrides and
+// published membership narrow the selection further.
+fn select_entries_with_truncation(
+    manifest: &ValidatedPlaylistManifest,
+    entries: Vec<PlaylistEntry>,
+) -> (Vec<PlaylistEntry>, bool) {
     let excluded = manifest
         .manifest
         .exclude
@@ -1450,7 +1454,7 @@ pub fn select_entries(
         .collect::<BTreeSet<_>>();
     let mut selected = entries
         .into_iter()
-        .filter(|entry| !excluded.contains(&entry.id.to_ascii_lowercase()))
+        .filter(|entry| excluded.is_empty() || !excluded.contains(&entry.id.to_ascii_lowercase()))
         .filter(|entry| {
             manifest
                 .include_title
@@ -1476,24 +1480,23 @@ pub fn select_entries(
         .collect::<Vec<_>>();
     match manifest.manifest.sync.order {
         PlaylistOrder::Upstream => {}
-        PlaylistOrder::NewestFirst => selected.sort_by(|left, right| {
-            right
-                .year
-                .cmp(&left.year)
-                .then_with(|| left.title.to_lowercase().cmp(&right.title.to_lowercase()))
-                .then_with(|| left.id.cmp(&right.id))
+        PlaylistOrder::NewestFirst => selected.sort_by_cached_key(|entry| {
+            (
+                std::cmp::Reverse(entry.year),
+                entry.title.to_lowercase(),
+                entry.id.clone(),
+            )
         }),
-        PlaylistOrder::Title => selected.sort_by(|left, right| {
-            left.title
-                .to_lowercase()
-                .cmp(&right.title.to_lowercase())
-                .then_with(|| left.id.cmp(&right.id))
-        }),
+        PlaylistOrder::Title => {
+            selected.sort_by_cached_key(|entry| (entry.title.to_lowercase(), entry.id.clone()));
+        }
     }
-    if manifest.manifest.sync.max_items > 0 {
-        selected.truncate(manifest.manifest.sync.max_items);
+    let limit = manifest.manifest.sync.max_items;
+    let truncated = limit > 0 && selected.len() > limit;
+    if truncated {
+        selected.truncate(limit);
     }
-    selected
+    (selected, truncated)
 }
 
 fn validate_fragment_parents(entries: &[PlaylistEntry]) -> Result<()> {
@@ -5627,6 +5630,65 @@ create_playlist: true
     }
 
     #[test]
+    fn selection_preserves_unicode_title_year_and_id_order_with_stable_ties() {
+        let mut manifest =
+            parse_playlist_manifest(valid_yaml(), Path::new("Fixture.playlist.yml")).unwrap();
+        manifest.manifest.sync.max_items = 0;
+        let entries = [
+            ("z", "ÉTÉ", Some(2024)),
+            ("a", "été", Some(2024)),
+            ("b", "Bravo", None),
+            ("d", "Alpha", Some(2023)),
+            ("a", "Été", Some(2024)),
+        ]
+        .map(|(id, title, year)| PlaylistEntry {
+            year,
+            ..PlaylistEntry::new(id, "https://example.test/entry", title)
+        });
+
+        for (order, indices) in [
+            (PlaylistOrder::Upstream, [0, 1, 2, 3, 4]),
+            (PlaylistOrder::Title, [3, 2, 1, 4, 0]),
+            (PlaylistOrder::NewestFirst, [1, 4, 0, 3, 2]),
+        ] {
+            manifest.manifest.sync.order = order;
+            let (selected, truncated) = select_entries_with_truncation(&manifest, entries.to_vec());
+            assert!(!truncated);
+            assert_eq!(selected, indices.map(|index| entries[index].clone()));
+        }
+    }
+
+    #[test]
+    fn selection_counts_only_eligible_entries_against_the_limit() {
+        let mut manifest =
+            parse_playlist_manifest(valid_yaml(), Path::new("Fixture.playlist.yml")).unwrap();
+        manifest.include_title = Some(Regex::new("^Video").unwrap());
+        manifest.exclude_title = Some(Regex::new("Trailer").unwrap());
+        let entries = [
+            ("SKIP", "Video", Some(30)),
+            ("short", "Video", Some(29)),
+            ("trailer", "Video Trailer", Some(60)),
+            ("other", "Other", Some(60)),
+            ("one", "Video One", None),
+            ("two", "Video Two", Some(30)),
+        ]
+        .map(|(id, title, duration_seconds)| PlaylistEntry {
+            duration_seconds,
+            ..PlaylistEntry::new(id, "https://example.test/entry", title)
+        });
+
+        for (limit, expected_len, expected_truncated) in
+            [(0, 2, false), (1, 1, true), (2, 2, false), (3, 2, false)]
+        {
+            manifest.manifest.sync.max_items = limit;
+            let (selected, truncated) = select_entries_with_truncation(&manifest, entries.to_vec());
+            assert_eq!(selected, entries[4..4 + expected_len]);
+            assert_eq!(truncated, expected_truncated);
+            assert_eq!(select_entries(&manifest, entries.to_vec()), selected);
+        }
+    }
+
+    #[test]
     fn manifest_rejects_traversal_and_unknown_fields() {
         let traversal = valid_yaml().replace(
             "addon: org.ersatzrs.addon.fixture",
@@ -7401,6 +7463,7 @@ create_playlist: true
         .await
         .expect("successful sync");
         assert!(first.membership_changed);
+        assert!(!first.state.last_result.truncated);
         let mut overridden = first.state;
         overridden.last_sync = Utc::now() - ersatzrs_time::Duration::hours(7);
         overridden.overrides.excluded = vec!["two".to_owned()];
@@ -7411,7 +7474,8 @@ create_playlist: true
                 "#!/bin/sh\n",
                 "printf '%s\\n' \\\n",
                 "  '{\"id\":\"one\",\"url\":\"https://example.test/changed\",\"title\":\"One\",\"duration_seconds\":60}' \\\n",
-                "  '{\"id\":\"two\",\"url\":\"https://example.test/2\",\"title\":\"Two\",\"duration_seconds\":120}'\n"
+                "  '{\"id\":\"two\",\"url\":\"https://example.test/2\",\"title\":\"Two\",\"duration_seconds\":120}' \\\n",
+                "  '{\"id\":\"three\",\"url\":\"https://example.test/3\",\"title\":\"Three\",\"duration_seconds\":90}'\n"
             ),
         )
         .expect("changed URL fixture");
@@ -7426,6 +7490,7 @@ create_playlist: true
         .await
         .expect("override sync");
         assert!(second.membership_changed);
+        assert!(second.state.last_result.truncated);
         assert_eq!(second.state.entries.len(), 1);
         assert_eq!(second.state.entries[0].id, "one");
         assert!(std::fs::read_to_string(&second.definitions[0].path)
