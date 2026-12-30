@@ -55,6 +55,67 @@ fn filtered_pages_match_a_stable_full_sort_across_both_log_formats() {
 }
 
 #[test]
+fn filters_keep_tracing_messages_with_embedded_serilog_levels() {
+    let log = b"2026-06-17T12:00:01Z ERROR before [INF] after\r\n\
+                2026-06-17T12:00:02Z [INF] genuine\n\
+                invalid ERROR before [INF] after\n\
+                invalid [INF] genuine\n";
+    for filter in [" eRroR ", "BEFORE", "after", "[INF]", "Before [INF] After"] {
+        let (total, entries) =
+            read_log_page(&log[..], filter, 0, 0, AdminLogSortField::Timestamp, None).unwrap();
+        assert_eq!(total, 1, "{filter}");
+        assert_eq!(entries[0].level, "Error");
+        assert_eq!(entries[0].message, "before [INF] after");
+    }
+    let (total, entries) = read_log_page(
+        &log[..],
+        "formation",
+        0,
+        0,
+        AdminLogSortField::Timestamp,
+        None,
+    )
+    .unwrap();
+    assert_eq!(total, 1);
+    assert_eq!(entries[0].level, "Information");
+    assert_eq!(entries[0].message, "genuine");
+}
+
+#[test]
+fn filters_keep_contextual_and_expanding_unicode_lowercase_mappings() {
+    let log = "2026-06-17T12:00:01Z INFO ΟΣ İstanbul\n";
+    for filter in ["ος", "i\u{307}stan"] {
+        let (total, _) = read_log_page(
+            log.as_bytes(),
+            filter,
+            0,
+            1,
+            AdminLogSortField::Timestamp,
+            None,
+        )
+        .unwrap();
+        assert_eq!(total, 1, "{filter}");
+    }
+}
+
+#[test]
+fn filtered_out_lines_do_not_hide_late_read_errors() {
+    use std::io::{BufReader, Error, ErrorKind, Read};
+
+    struct FailedRead;
+    impl Read for FailedRead {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(Error::other("late read failure"))
+        }
+    }
+
+    let log = b"2026-06-17T12:00:01Z INFO ignored\n";
+    let reader = BufReader::new(log.as_slice().chain(FailedRead));
+    let result = read_log_page(reader, "missing", 0, 1, AdminLogSortField::Timestamp, None);
+    assert_eq!(result.unwrap_err().kind(), ErrorKind::Other);
+}
+
+#[test]
 fn extreme_pages_preserve_the_filtered_total_and_zero_size_returns_all() {
     let log = b"2026-06-17T12:00:01Z INFO first\n2026-06-17T12:00:02Z WARN last";
     for (page, size, count) in [(u32::MAX, u32::MAX, 0), (0, u32::MAX, 1), (u32::MAX, 0, 1)] {

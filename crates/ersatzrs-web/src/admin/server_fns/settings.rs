@@ -847,6 +847,78 @@ mod tests {
     use sqlx::Row;
     use std::collections::BTreeSet;
 
+    #[tokio::test]
+    async fn logs_page_size_persists_changes_only_and_reads_display_preferences() {
+        use ersatzrs_app::commands::remember_page_size;
+        use ersatzrs_domain::{
+            CONFIG_KEY_PAGES_DATE_FORMAT, CONFIG_KEY_PAGES_LANGUAGE, CONFIG_KEY_PAGES_TIME_FORMAT,
+        };
+
+        const KEY: &str = "pages.logs.page_size";
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::query(r#"CREATE TABLE "ConfigElement" ("Key" TEXT UNIQUE, "Value" TEXT)"#)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let repository = ersatzrs_infra::repositories::SqliteAdminSettingsRepository(pool.clone());
+        let display = remember_page_size(KEY, 0, &repository)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(display.language, "en-us");
+        assert_eq!(display.date_format, "auto");
+        assert_eq!(display.time_format, "auto");
+        for (key, value) in [
+            (CONFIG_KEY_PAGES_LANGUAGE, "nl"),
+            (CONFIG_KEY_PAGES_DATE_FORMAT, "ymd"),
+            (CONFIG_KEY_PAGES_TIME_FORMAT, "12h"),
+        ] {
+            save_config_value(&repository, key, value).await.unwrap();
+        }
+        let display = remember_page_size(KEY, 0, &repository)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(display.language, "nl");
+        assert_eq!(display.date_format, "ymd");
+        assert_eq!(display.time_format, "12h");
+        for size in [25, 25, 0, 0] {
+            remember_page_size(KEY, size, &repository).await.unwrap();
+            let stored = ersatzrs_app::queries::get_i32_setting(KEY, 10, &repository)
+                .await
+                .unwrap();
+            assert_eq!(u32::try_from(stored).unwrap(), size);
+        }
+        // Four inserts and two changes. No update for a repeated page size.
+        let changes: i64 = sqlx::query_scalar("SELECT total_changes()")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(changes, 6);
+
+        // A malformed language must not prevent persisting the new page size.
+        sqlx::query(r#"UPDATE "ConfigElement" SET "Value" = X'FF' WHERE "Key" = ?"#)
+            .bind(CONFIG_KEY_PAGES_LANGUAGE)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(remember_page_size(KEY, 50, &repository)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(load_ui_language_for_api(&repository).await.is_err());
+        assert_eq!(
+            ersatzrs_app::queries::get_i32_setting(KEY, 10, &repository)
+                .await
+                .unwrap(),
+            50
+        );
+    }
+
     async fn fresh_pool() -> ersatzrs_infra::db::DbPool {
         let dir = tempfile::tempdir().expect("temp db dir");
         let database_url = format!("sqlite:{}", dir.path().join("settings.db").display());

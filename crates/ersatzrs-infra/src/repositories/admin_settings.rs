@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use async_trait::async_trait;
 use ersatzrs_core::repositories::{
     AdminSettingsRepository, Result, SettingsMutation, SettingsOptionKind, SettingsSelectOption,
@@ -11,6 +13,27 @@ pub struct SqliteAdminSettingsRepository(pub crate::db::DbPool);
 impl AdminSettingsRepository for SqliteAdminSettingsRepository {
     async fn get_optional_string(&self, key: &str) -> Result<Option<String>> {
         crate::admin_settings::load_optional_string(&self.0, key).await
+    }
+
+    async fn get_strings(&self, keys: &[&str]) -> Result<BTreeMap<String, String>> {
+        let mut settings = BTreeMap::new();
+        for chunk in keys.chunks(400) {
+            let mut query = sqlx::QueryBuilder::<crate::db::Db>::new(
+                r#"SELECT "Key", "Value" FROM "ConfigElement" WHERE "Key" IN ("#,
+            );
+            let mut binds = query.separated(", ");
+            for &key in chunk {
+                binds.push_bind(key);
+            }
+            query.push(")");
+            let rows = query
+                .build_query_as::<(String, String)>()
+                .fetch_all(&self.0)
+                .await
+                .map_err(|error| super::common::map_data_access_error("admin setting", &error))?;
+            settings.extend(rows);
+        }
+        Ok(settings)
     }
 
     async fn set_string(&self, key: &str, value: &str) -> Result<()> {

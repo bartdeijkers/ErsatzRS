@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use async_trait::async_trait;
 use ersatzrs_domain::EntityId;
 use serde::{Deserialize, Serialize};
@@ -27,6 +29,18 @@ pub enum SettingsMutation {
 #[async_trait]
 pub trait AdminSettingsRepository: Send + Sync {
     async fn get_optional_string(&self, key: &str) -> Result<Option<String>>;
+
+    /// Fetch only the requested settings, omitting absent keys.
+    async fn get_strings(&self, keys: &[&str]) -> Result<BTreeMap<String, String>> {
+        let mut settings = BTreeMap::new();
+        for &key in keys {
+            if let Some(value) = self.get_optional_string(key).await? {
+                settings.insert(key.to_owned(), value);
+            }
+        }
+        Ok(settings)
+    }
+
     async fn set_string(&self, key: &str, value: &str) -> Result<()>;
     async fn delete_key(&self, key: &str) -> Result<()>;
     async fn apply_mutations(&self, mutations: Vec<SettingsMutation>) -> Result<()>;

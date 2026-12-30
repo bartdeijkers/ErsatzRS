@@ -632,6 +632,55 @@ pub struct SaveFfmpegSettings {
     pub default_mpeg_ts_script: String,
 }
 
+/// Raw display settings for a paginated admin view.
+pub struct PageDisplaySettings {
+    pub language: String,
+    pub date_format: String,
+    pub time_format: String,
+}
+
+/// Remember a page size before reading the page, including empty or missing logs.
+/// If the batch read fails, persist the size as usual and let the caller retry
+/// the display settings only when it needs to render a page.
+pub async fn remember_page_size(
+    key: &'static str,
+    page_size: u32,
+    repository: &dyn AdminSettingsRepository,
+) -> crate::Result<Option<PageDisplaySettings>> {
+    use ersatzrs_domain::{
+        CONFIG_KEY_PAGES_DATE_FORMAT, CONFIG_KEY_PAGES_LANGUAGE, CONFIG_KEY_PAGES_TIME_FORMAT,
+    };
+
+    let settings = repository
+        .get_strings(&[
+            key,
+            CONFIG_KEY_PAGES_LANGUAGE,
+            CONFIG_KEY_PAGES_DATE_FORMAT,
+            CONFIG_KEY_PAGES_TIME_FORMAT,
+        ])
+        .await;
+    let value = page_size.to_string();
+    if settings.as_ref().ok().and_then(|values| values.get(key)) != Some(&value) {
+        repository
+            .apply_mutations(vec![SettingsMutation::Set {
+                key: key.to_owned(),
+                value,
+            }])
+            .await?;
+    }
+    Ok(settings.ok().map(|mut values| PageDisplaySettings {
+        language: values
+            .remove(CONFIG_KEY_PAGES_LANGUAGE)
+            .unwrap_or_else(|| "en-us".to_owned()),
+        date_format: values
+            .remove(CONFIG_KEY_PAGES_DATE_FORMAT)
+            .unwrap_or_else(|| "auto".to_owned()),
+        time_format: values
+            .remove(CONFIG_KEY_PAGES_TIME_FORMAT)
+            .unwrap_or_else(|| "auto".to_owned()),
+    }))
+}
+
 /// Persist one already-validated settings value.
 pub async fn set_admin_setting(
     command: SetAdminSetting,
