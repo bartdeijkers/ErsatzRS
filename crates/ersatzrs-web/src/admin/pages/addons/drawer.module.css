@@ -1,0 +1,131 @@
+.drawer {
+    width: min(100%, 30.5rem);
+    max-width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    margin: 0 0 0 auto;
+    padding: 0;
+    border: 0;
+    border-inline-start: 1px solid var(--color-table-line);
+    background-color: var(--color-surface);
+    color: var(--color-text-primary);
+    font-size: .875rem;
+    line-height: 1.43;
+    overflow-wrap: anywhere;
+    overscroll-behavior: contain;
+}
+
+.drawer[open] { display: flex; flex-direction: column; }
+.drawer::backdrop { background: rgb(0 0 0 / 60%); }
+.drawer [hidden] { display: none; }
+.drawer :is(h2, h3, p, dl, dd) { margin: 0; }
+.drawer :is(button, input:not([type="checkbox"]), select, summary) { min-height: 2.75rem; }
+.drawer :is(button, a, input, select, summary):focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+}
+
+.header, .footer, .links, .identity {
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+}
+.header, .footer { flex: none; padding: 1rem 1.5rem; }
+.header {
+    justify-content: space-between;
+    border-bottom: 1px solid var(--color-table-line);
+}
+.header h2 { font: 600 1.375rem/1.28 "DM Sans", system-ui, sans-serif; letter-spacing: -.015rem; }
+.header h2:focus { outline: none; }
+.close {
+    background: transparent;
+    border: 0;
+    border-radius: var(--radius);
+    width: 2.75rem;
+    flex-shrink: 0;
+    font: 400 1.5rem/1 system-ui, sans-serif;
+    color: var(--color-text-secondary);
+    cursor: pointer;
+}
+.close:hover { background-color: var(--raised); color: var(--color-text-primary); }
+
+.body {
+    flex: 1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.5rem;
+    align-content: start;
+    overflow-y: auto;
+    min-height: 5rem;
+    padding: 1.5rem;
+    overscroll-behavior: contain;
+}
+.identity > :first-child { flex: 0 0 3rem; height: 3rem; }
+.identity h3 { font: 600 1.125rem/1.33 "DM Sans", system-ui, sans-serif; }
+.identity p { margin-top: .25rem; color: var(--color-text-secondary); }
+
+.facts {
+    border: 1px solid var(--color-table-line);
+    border-radius: .5rem;
+    background-color: var(--raised);
+    padding: .25rem 1rem;
+}
+.facts > div {
+    display: flex;
+    gap: .75rem;
+    justify-content: space-between;
+    padding: .75rem 0;
+}
+.facts > div + div { border-top: 1px solid var(--color-table-line); }
+.facts dt { color: var(--color-text-secondary); flex-shrink: 0; max-width: 50%; }
+.facts dd { text-align: end; }
+.facts code { font: .8125rem/1.4 var(--mono); }
+
+.note, .warning, .success, .failure {
+    padding: 1rem;
+    border-radius: .5rem;
+}
+.note { background-color: var(--raised); }
+.success { background-color: var(--color-primary-20); }
+.warning { color: var(--color-warning); background-color: var(--color-warning-20); }
+.failure {
+    max-height: 25dvh;
+    overflow: auto;
+    color: var(--color-error);
+    background-color: var(--color-error-20);
+    margin: .5rem 1.5rem;
+}
+.body [data-testid="addon-permissions"] { margin-top: 0; }
+.body [data-testid="addon-permissions"] > p {
+    padding-block: .625rem;
+    border-bottom: 1px solid var(--color-table-line);
+}
+.body [data-testid="addon-setting-row"] {
+    grid-template-columns: minmax(0, 1fr);
+    gap: .75rem;
+}
+.body [data-testid="addon-setting-row"] label { display: grid; }
+.body [data-testid="addon-setting-row"] button {
+    background-color: var(--color-primary);
+    color: var(--color-on-primary);
+    justify-content: center;
+    font-size: .875rem;
+    font-weight: 600;
+}
+
+.links, .footer { flex-wrap: wrap; }
+.links a { display: inline-flex; align-items: center; min-height: 2.75rem; color: var(--color-primary); }
+.footer {
+    justify-content: flex-end;
+    gap: .5rem;
+    border-top: 1px solid var(--color-table-line);
+}
+.footer button { font-size: .875rem; font-weight: 600; justify-content: center; }
+@media (max-width: 32rem), (max-height: 36rem) {
+    .header, .footer { padding: .75rem 1rem; }
+    .body { padding: 1rem; gap: 1rem; }
+    .footer button { flex: 1 1 auto; }
+}
+@media (max-height: 24rem) {
+    .body { overflow-y: visible; flex: none; }
+}

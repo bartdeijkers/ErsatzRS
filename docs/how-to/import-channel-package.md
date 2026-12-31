@@ -5,9 +5,9 @@ Use **Channels** to create an editable channel from a trusted
 providers that handle the programme URLs first. The package cannot
 install an add-on or give it additional permissions.
 
-1. In **Settings > Add-ons > Sources**, enable **Unknown sources**. This
-   setting also permits unverified add-on sources. Only enable it for
-   files you trust.
+1. Open **Settings > Add-ons > Manage sources**. Under **Install from file**,
+   enable **Unknown sources** and confirm. This setting also permits unverified
+   add-on sources. Only enable it for files you trust.
 2. Open **Channels > Import channel package** and choose the ZIP file.
 3. Select **Preview**. Check the ID, name, logo, graphics count and
    bundled item count or HTTPS host. Compare the SHA-256 digest with the

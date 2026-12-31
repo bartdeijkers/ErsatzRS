@@ -768,6 +768,8 @@ pub struct AddonToolMaintenanceRead {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstalledAddonRead {
     pub addon_id: String,
+    /// Content digest of the installed tree, including its permission manifest.
+    pub content_sha256: String,
     pub repository_id: Option<String>,
     pub version: String,
     pub enabled: bool,
@@ -861,7 +863,7 @@ pub struct AddonItemAccessRead {
     pub expires_at: Option<ersatzrs_time::DateTime<ersatzrs_time::Utc>>,
 }
 
-/// Result of installing a specific permission-reviewed offer.
+/// Failure when installing or activating a permission-reviewed package.
 #[derive(Debug, thiserror::Error)]
 pub enum AddonInstallError {
     #[error("the reviewed add-on offer changed")]
@@ -1096,6 +1098,12 @@ pub trait AddonRuntime: Send + Sync {
     async fn save_setting(&self, setting: AddonSettingEdit) -> Result<(), AddonRuntimeError>;
     async fn check(&self, addon_id: String) -> Result<String, AddonRuntimeError>;
     async fn enable(&self, addon_id: String) -> Result<String, AddonRuntimeError>;
+    /// Activate only the installed content reviewed by the operator.
+    async fn enable_reviewed(
+        &self,
+        addon_id: String,
+        reviewed_content_sha256: String,
+    ) -> Result<String, AddonInstallError>;
     async fn disable(&self, addon_id: String) -> Result<(), AddonRuntimeError>;
     async fn uninstall(&self, addon_id: String, force: bool) -> Result<(), AddonRuntimeError>;
 }

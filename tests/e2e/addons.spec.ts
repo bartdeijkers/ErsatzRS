@@ -262,6 +262,7 @@ test('validates and round-trips the global item-detail pacing range', async ({ p
   await page.goto('/settings/addons');
   await waitForHydration(page);
 
+  await page.getByTestId('addon-defaults').locator('summary').click();
   const settings = page.getByTestId('addon-detail-wait-settings');
   const minimum = settings.getByTestId('addon-detail-wait-minimum');
   const maximum = settings.getByTestId('addon-detail-wait-maximum');
@@ -308,6 +309,7 @@ test('validates and round-trips the global item-detail pacing range', async ({ p
 
   await page.reload();
   await waitForHydration(page);
+  await page.getByTestId('addon-defaults').locator('summary').click();
   await expect(page.getByTestId('addon-detail-wait-minimum')).toHaveValue('7');
   await expect(page.getByTestId('addon-detail-wait-maximum')).toHaveValue('11');
 });
@@ -554,6 +556,145 @@ test('opens the canonical detail page and confirms unknown sources', async ({ pa
       }
     })
     .toEqual({ Value: 'true' });
+});
+
+test('the setup drawer validates required fields and keeps activation a separate choice', async ({ page }) => {
+  const db = openDatabase();
+  try {
+    db.prepare('UPDATE AddonInstallation SET ManifestJson = ? WHERE AddonId = ?').run(
+      JSON.stringify({ ...manifest, settings: [{ ...manifest.settings[0], default: null }] }),
+      FIXTURE_ADDON_ID,
+    );
+  } finally {
+    db.close();
+  }
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto('/settings/addons?search=' + FIXTURE_ADDON_ID);
+  await waitForHydration(page);
+  await page.getByTestId('installed-addon-row').getByRole('button', { name: /Configure/ }).click();
+  const dialog = page.getByTestId('addon-action-drawer');
+  const field = dialog.getByTestId('addon-setting-row');
+  await field.getByRole('button', { name: 'Save' }).click();
+  await expect(field.getByRole('status')).not.toBeEmpty();
+  await field.getByRole('textbox').fill('Managed value');
+  await field.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog.getByTestId('addon-action-confirm')).toHaveText('Enable');
+  await expect(dialog.getByTestId('addon-action-confirm')).toBeInViewport();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('installed-addon-row')).toContainText('Disabled');
+  await page.reload();
+  await waitForHydration(page);
+  await expect(page.getByTestId('installed-addon-row').getByRole('button', { name: /Enable/ })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});
+
+test('the drawer requires a fresh review when another window replaces the installed package', async ({ page }) => {
+  await page.goto('/settings/addons?search=' + FIXTURE_ADDON_ID);
+  await waitForHydration(page);
+  const row = page.getByTestId('installed-addon-row');
+  const dialog = page.getByTestId('addon-action-drawer');
+  await row.getByRole('button', { name: /Enable/ }).click();
+  await expect(dialog.getByTestId('addon-permissions')).toContainText('example.test');
+  const db = openDatabase();
+  try {
+    db.prepare('UPDATE AddonInstallation SET ContentSha256 = ?, ManifestJson = ? WHERE AddonId = ?')
+      .run('6'.repeat(64), JSON.stringify({
+        ...manifest, permissions: { ...manifest.permissions, network_hosts: ['replacement.example.invalid'] },
+      }), FIXTURE_ADDON_ID);
+    await dialog.getByTestId('addon-action-confirm').click();
+    await expect(dialog.getByRole('alert')).toContainText('The source changed.');
+    expect(db.prepare('SELECT Enabled, LastCheckAt FROM AddonInstallation WHERE AddonId = ?')
+      .get(FIXTURE_ADDON_ID)).toEqual({ Enabled: 0, LastCheckAt: null });
+    await dialog.getByTestId('addon-action-confirm').click();
+    await expect(dialog.getByTestId('addon-permissions')).toContainText('replacement.example.invalid');
+    await expect(dialog.getByTestId('addon-action-confirm')).toHaveText('Enable');
+    expect(db.prepare('SELECT Enabled FROM AddonInstallation WHERE AddonId = ?')
+      .get(FIXTURE_ADDON_ID)?.Enabled).toBe(0);
+  } finally {
+    db.close();
+  }
+});
+
+test('the update drawer shows the offered permissions and keeps the installed state separate', async ({ page }) => {
+  test.skip(!APP_STATE_DIR, 'Requires the isolated add-on state directory.');
+  seedBundleRepository();
+  const proposed = {
+    ...manifest,
+    version: '1.1.0',
+    permissions: { ...manifest.permissions, network_hosts: ['update.example.invalid'] },
+  };
+  const db = openDatabase();
+  try {
+    db.prepare("INSERT OR REPLACE INTO ConfigElement (Key, Value) VALUES ('addons.allow_unverified_sources', 'true')").run();
+    db.prepare("UPDATE AddonInstallation SET TrustTier = 'local', Enabled = 1 WHERE AddonId = ?").run(FIXTURE_ADDON_ID);
+    db.prepare('UPDATE AddonSourceOffer SET Version = ?, ManifestJson = ? WHERE SourceId = ? AND AddonId = ?')
+      .run(proposed.version, JSON.stringify(proposed), BUNDLE_REPOSITORY_ID, FIXTURE_ADDON_ID);
+  } finally {
+    db.close();
+  }
+  await page.goto('/settings/addons?view=updates');
+  await waitForHydration(page);
+  const row = page.getByTestId('installed-addon-row').filter({ hasText: 'Fixture add-on' });
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText('Enabled');
+  await expect(row).toContainText('1.0.0 → 1.1.0');
+  await row.getByRole('button', { name: /Update/ }).click();
+  const dialog = page.getByTestId('addon-action-drawer');
+  await expect(dialog.getByTestId('addon-permissions')).toContainText('update.example.invalid');
+  await expect(dialog.getByTestId('addon-permissions')).not.toContainText('example.test');
+  await expect(dialog.getByTestId('addon-action-confirm')).toHaveText('Update');
+  await page.keyboard.press('Escape');
+  await expect(row.getByRole('button', { name: /Update/ })).toBeFocused();
+  await expect(row).toContainText('Enabled');
+});
+
+test('installs and explicitly enables a package in the filtered manager without losing the list', async ({ page }, info) => {
+  const addonId = `org.example.manager.${info.project.name}`;
+  const zip = info.outputPath('manager.zip');
+  mkdirSync(info.outputDir, { recursive: true });
+  writeFixtureZip(zip, fixtureRepository(addonId, `${addonId}.repository`));
+  await page.goto('/settings/addons');
+  await waitForHydration(page);
+  await page.locator('#addon-sources-trigger').click();
+  await expect(page.getByRole('dialog')).toContainText('Install from file');
+  await allowUnknownAddonSources(page);
+  await reviewAddonFile(page, zip);
+  await confirmAddonFile(page);
+  await page.goto('/settings/addons?state=available&search=' + addonId);
+  await waitForHydration(page);
+  const manager = page.getByTestId('addons-settings-page');
+  const dialog = page.getByTestId('addon-action-drawer');
+  const enabled = () => {
+    const db = openDatabase();
+    try {
+      return db.prepare('SELECT Enabled FROM AddonInstallation WHERE AddonId = ?').get(addonId)?.Enabled;
+    } finally {
+      db.close();
+    }
+  };
+  await manager.getByTestId('available-addon-row').getByRole('button', { name: /Install/ }).click();
+  await expect(dialog).toContainText('example.invalid');
+  expect(enabled()).toBeUndefined();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  expect(enabled()).toBeUndefined();
+  await manager.getByTestId('available-addon-row').getByRole('button', { name: /Install/ }).click();
+  await dialog.getByTestId('addon-action-confirm').click();
+  await expect(dialog).toContainText('Installation complete');
+  expect(enabled()).toBe(0);
+  await dialog.getByRole('button', { name: 'Later' }).click();
+  await expect(manager.getByTestId('available-addon-row')).toHaveCount(0);
+  await expect(page.locator('#addon-search')).toHaveValue(addonId);
+  await expect(page.locator('#addon-state')).toHaveValue('available');
+  await manager.getByTestId('addon-recent').getByRole('button', { name: /Enable/ }).click();
+  await expect(dialog).toContainText('example.invalid');
+  await dialog.getByTestId('addon-action-confirm').click();
+  await expect.poll(enabled).toBe(1);
+  await expect(dialog).toBeHidden();
+  await page.locator('#addon-state').selectOption('enabled');
+  await expect(manager.getByTestId('installed-addon-row')).toHaveCount(1);
+  await expect(manager.getByTestId('installed-addon-row')).toContainText('Enabled');
+  await expect(page.locator('#addon-search')).toHaveValue(addonId);
 });
 
 for (const viewport of [{ width: 800, height: 513 }, { width: 320, height: 800 }]) {

@@ -1071,7 +1071,7 @@ async fn resolve_for_launch(
         "teletext.pages.v1",
         "pages",
         runtime,
-        true,
+        super::CommandRequirement::Enabled,
         Some(fence),
     )
     .await?;

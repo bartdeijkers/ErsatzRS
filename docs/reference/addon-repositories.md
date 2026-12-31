@@ -1,12 +1,12 @@
 # Add-on repository reference
 
 A new profile starts with the official repository available from the application
-package. Its offers appear in **Settings > Add-ons > Browse** on the first
-offline start. **Unknown sources** stays off. Choose an offer to review and
+package. Its offers appear in **Settings > Add-ons** on the first offline
+start. **Unknown sources** stays off. Choose an offer to review and
 install it, then enable the installed add-on separately.
 
-**Settings > Add-ons > Sources** controls which official offers appear. Disabling
-or removing the source preserves installed packages, settings and saved data
+**Settings > Add-ons > Manage sources** controls which official offers appear.
+Disabling or removing the source preserves installed packages, settings and data
 across restarts. On an existing profile, choose **Use official repository** to
 adopt it explicitly. ErsatzRS uses the bundled catalog or the last downloaded
 copy if it is newer. If a local repository already owns the same ID, the host
@@ -20,16 +20,17 @@ the same policy. Installed add-ons continue to run after the setting is turned o
 ## Official catalog updates
 
 A new profile checks the public ErsatzRS-addons releases in the background
-when due, normally once per day. **Sources** shows the catalog version, its
-bundled or downloaded origin, and the most recent attempt and success.
+when due, normally once per day. **Manage sources** shows the catalog version,
+its bundled or downloaded origin, and the most recent attempt and success.
 Turn automatic checks off to keep the current catalog. A manual check remains
 available while the source is enabled and observes the same retry deadline.
 Network failures leave the last complete catalog available offline.
 
 The version bundled with ErsatzRS provides an offline starting point.
-To update an installed add-on independently of the server, choose **Check for
-updates** in **Sources**, then open the package under **Updates**, review its
-permissions and confirm the update. If the offer changes, open it again.
+**Check for updates** in **Settings > Add-ons** refreshes the official catalog.
+The **Update available** status filter shows add-ons with eligible updates.
+Each **Update** requires a review of the offered version and permissions.
+If the offer changes, review the new offer before confirming.
 
 ErsatzRS verifies the size, SHA-256, identity and contents of a downloaded
 catalog. At least one package must support the current host and platform.
@@ -84,11 +85,11 @@ cargo xtask validate-addon-manifest path/to/repository.toml
 
 ## Manual Git checkout
 
-Under **Settings > Add-ons > Sources**, expand the advanced Git section to
-find the checkout directory for the active profile. Clone each repository as one direct child of that directory,
-using normal operator tooling and credentials. Then enable Unknown sources and
-choose **Rescan folder**. ErsatzRS also performs this scan during startup when the
-gate is enabled.
+Under **Settings > Add-ons > Manage sources**, expand the advanced Git section
+to find the checkout directory for the active profile. Clone each repository as
+one direct child of that directory using normal operator tooling and
+credentials. Then enable **Unknown sources** and choose **Rescan folder**.
+ErsatzRS also scans the folder during startup when this setting is enabled.
 
 A failed repository scan records a health warning and preserves the previous
 complete offer set. Removing a checkout withdraws its offers and marks its

@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use ersatzrs_app::ports::{
-    AddonFileReview, AddonFileReviewError, OfficialSourceAction, OfficialSourceChangeError,
+    AddonFileReview, AddonFileReviewError, AddonInstallError, OfficialSourceAction,
+    OfficialSourceChangeError,
 };
 use ersatzrs_app::{
     AddonIconRead, AddonOverviewRead, AddonRepositoryRead, AddonRuntime, AddonRuntimeError,
@@ -9,7 +10,7 @@ use ersatzrs_app::{
 use ersatzrs_core::repositories::AddonMediaListLifecycleRepository;
 use ersatzrs_infra::addon_source_routing::{resolve_source_addon, ResolvedSourceAddon};
 use ersatzrs_infra::addons::{
-    check_addon, disable_addon, enable_addon, ensure_addon_checkouts_folder,
+    check_addon, disable_addon, enable_addon, enable_reviewed_addon, ensure_addon_checkouts_folder,
     install_addon_from_local_source, install_addon_from_package, install_local_repository_bundle,
     list_installed_addons, list_local_addon_sources, list_local_available_addons,
     load_addon_settings, load_installed_addon, load_local_addon_icon,
@@ -437,6 +438,7 @@ impl AddonRuntime for NativeAddonRuntime {
             )
             .await?;
             installed.push(InstalledAddonRead {
+                content_sha256: value.content_sha256,
                 tool_maintenance,
                 icon_url: manifest
                     .icon
@@ -583,7 +585,7 @@ impl AddonRuntime for NativeAddonRuntime {
         addon_id: String,
         adopt_legacy: bool,
         review_token: String,
-    ) -> Result<(), ersatzrs_app::ports::AddonInstallError> {
+    ) -> Result<(), AddonInstallError> {
         install_addon_from_local_source(
             &self.pool,
             &repository_id,
@@ -594,12 +596,7 @@ impl AddonRuntime for NativeAddonRuntime {
         )
         .await
         .map(|_| ())
-        .map_err(|error| match error {
-            ersatzrs_infra::addons::AddonError::OfferChanged => {
-                ersatzrs_app::ports::AddonInstallError::Changed
-            }
-            other => runtime_error(other).into(),
-        })
+        .map_err(review_error)
     }
 
     async fn unverified_sources_enabled(&self) -> Result<bool, AddonRuntimeError> {
@@ -738,6 +735,22 @@ impl AddonRuntime for NativeAddonRuntime {
             .map_err(runtime_error)
     }
 
+    async fn enable_reviewed(
+        &self,
+        addon_id: String,
+        reviewed_content_sha256: String,
+    ) -> Result<String, AddonInstallError> {
+        enable_reviewed_addon(
+            &self.pool,
+            &addon_id,
+            &reviewed_content_sha256,
+            &runtime_context(),
+        )
+        .await
+        .map(|result| format!("{}: {}", result.code, result.message))
+        .map_err(review_error)
+    }
+
     async fn disable(&self, addon_id: String) -> Result<(), AddonRuntimeError> {
         disable_addon(&self.pool, &addon_id)
             .await
@@ -792,6 +805,13 @@ fn map_repository(value: LocalAddonSource) -> AddonRepositoryRead {
         root_path: value.root_path.to_string_lossy().into_owned(),
         last_scan: value.last_scan,
         last_error: value.last_error,
+    }
+}
+
+fn review_error(error: ersatzrs_infra::addons::AddonError) -> AddonInstallError {
+    match error {
+        ersatzrs_infra::addons::AddonError::OfferChanged => AddonInstallError::Changed,
+        other => runtime_error(other).into(),
     }
 }
 

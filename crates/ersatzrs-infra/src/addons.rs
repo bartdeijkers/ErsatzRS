@@ -104,7 +104,7 @@ const FILE_SECRET_DIAGNOSTIC: &str =
 /// Safe add-on lifecycle failure.
 #[derive(Debug, thiserror::Error)]
 pub enum AddonError {
-    /// The approved source or package changed before installation.
+    /// The approved source or package changed before installation or activation.
     #[error("the reviewed add-on offer changed")]
     OfferChanged,
     /// The deployment allowlist is invalid.
@@ -3145,7 +3145,7 @@ pub async fn check_addon(
     addon_id: &str,
     runtime: &AddonRuntimeContext,
 ) -> Result<AddonCheckResult, AddonError> {
-    check_addon_with_revision(pool, addon_id, runtime)
+    check_addon_with_revision(pool, addon_id, runtime, None)
         .await
         .map(|(result, _)| result)
 }
@@ -3154,6 +3154,7 @@ async fn check_addon_with_revision(
     pool: &DbPool,
     addon_id: &str,
     runtime: &AddonRuntimeContext,
+    reviewed_content_sha256: Option<&str>,
 ) -> Result<(AddonCheckResult, String), AddonError> {
     let command = resolve_addon_command(
         pool,
@@ -3161,7 +3162,7 @@ async fn check_addon_with_revision(
         CAPABILITY_ADDON_CHECK_V1,
         "check",
         runtime,
-        false,
+        CommandRequirement::Check(reviewed_content_sha256),
     )
     .await?;
     let stdout = run_bounded_command(&command, CHECK_TIMEOUT, MAX_CHECK_OUTPUT_BYTES).await?;
@@ -3325,7 +3326,32 @@ pub async fn enable_addon(
     addon_id: &str,
     runtime: &AddonRuntimeContext,
 ) -> Result<AddonCheckResult, AddonError> {
-    let (result, checked_revision) = check_addon_with_revision(pool, addon_id, runtime).await?;
+    enable_checked_addon(pool, addon_id, runtime, None).await
+}
+
+/// Enable the installed package whose manifest the operator reviewed.
+///
+/// # Errors
+///
+/// A replacement package requires fresh confirmation before its check may run.
+/// Ordinary readiness and persistence failures have the same behavior as [`enable_addon`].
+pub async fn enable_reviewed_addon(
+    pool: &DbPool,
+    addon_id: &str,
+    reviewed_content_sha256: &str,
+    runtime: &AddonRuntimeContext,
+) -> Result<AddonCheckResult, AddonError> {
+    enable_checked_addon(pool, addon_id, runtime, Some(reviewed_content_sha256)).await
+}
+
+async fn enable_checked_addon(
+    pool: &DbPool,
+    addon_id: &str,
+    runtime: &AddonRuntimeContext,
+    reviewed_content_sha256: Option<&str>,
+) -> Result<AddonCheckResult, AddonError> {
+    let (result, checked_revision) =
+        check_addon_with_revision(pool, addon_id, runtime, reviewed_content_sha256).await?;
     if result.status == AddonCheckStatus::Unavailable {
         return Err(AddonError::Process(format!(
             "readiness check reported unavailable ({})",
@@ -3596,7 +3622,20 @@ pub async fn resolve_enabled_addon_command(
     operation: &str,
     runtime: &AddonRuntimeContext,
 ) -> Result<ResolvedAddonCommand, AddonError> {
-    resolve_addon_command(pool, addon_id, capability, operation, runtime, true).await
+    resolve_addon_command(
+        pool,
+        addon_id,
+        capability,
+        operation,
+        runtime,
+        CommandRequirement::Enabled,
+    )
+    .await
+}
+
+enum CommandRequirement<'a> {
+    Enabled,
+    Check(Option<&'a str>),
 }
 
 async fn resolve_addon_command(
@@ -3605,7 +3644,7 @@ async fn resolve_addon_command(
     capability: &str,
     operation: &str,
     runtime: &AddonRuntimeContext,
-    require_enabled: bool,
+    requirement: CommandRequirement<'_>,
 ) -> Result<ResolvedAddonCommand, AddonError> {
     validate_supported_operation(capability, operation)?;
     resolve_addon_command_body(
@@ -3614,7 +3653,7 @@ async fn resolve_addon_command(
         capability,
         operation,
         runtime,
-        require_enabled,
+        requirement,
         None,
     )
     .await
@@ -3628,7 +3667,7 @@ async fn resolve_addon_command_body(
     capability: &str,
     operation: &str,
     runtime: &AddonRuntimeContext,
-    require_enabled: bool,
+    requirement: CommandRequirement<'_>,
     fence: Option<&teletext_invocation::ResolutionFence>,
 ) -> Result<ResolvedAddonCommand, AddonError> {
     check_resolution_fence(fence)?;
@@ -3636,8 +3675,17 @@ async fn resolve_addon_command_body(
         .await?
         .ok_or_else(|| AddonError::NotFound("add-on is not installed".to_owned()))?;
     check_resolution_fence(fence)?;
-    if require_enabled && !installation.enabled {
-        return Err(AddonError::Validation("add-on is disabled".to_owned()));
+    // Compare the reviewed content against the very snapshot used to build the
+    // command. Settings may have changed since review, but the readiness result
+    // and activation must still match this snapshot's state revision.
+    match requirement {
+        CommandRequirement::Enabled if !installation.enabled => {
+            return Err(AddonError::Validation("add-on is disabled".to_owned()));
+        }
+        CommandRequirement::Check(Some(reviewed)) if reviewed != installation.content_sha256 => {
+            return Err(AddonError::OfferChanged);
+        }
+        _ => {}
     }
     if !installation.manifest.has_capability(capability) {
         return Err(AddonError::Validation(format!(
@@ -7129,6 +7177,80 @@ printf '%s' '{"status":"warning","code":"tool-update-failed-stale","message":"St
                 .await
                 .unwrap()
                 .is_empty()
+        );
+    }
+
+    // The readiness fixture uses a POSIX shell entrypoint.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn enabling_a_reviewed_addon_rejects_manifest_changes_but_allows_setting_edits() {
+        let temp = tempfile::tempdir().unwrap();
+        let pool = crate::db::init(&format!(
+            "sqlite:{}",
+            temp.path().join("addons.db").display()
+        ))
+        .await
+        .unwrap();
+        let package = temp.path().join("package");
+        std::fs::create_dir(&package).unwrap();
+        std::fs::write(
+            package.join("addon.sh"),
+            br#"printf '%s' '{"status":"ready","code":"ready","message":"ok"}'"#,
+        )
+        .unwrap();
+        let mut manifest = fixture_manifest("org.example.addon.reviewed");
+        manifest
+            .settings
+            .push(ersatzrs_addon_contract::AddonSettingDefinition {
+                key: "LABEL".into(),
+                label: localized("Label"),
+                kind: AddonSettingKind::String,
+                required: false,
+                default: None,
+                options: Vec::new(),
+                suggested_reference: None,
+            });
+        let file = package.join("addon.toml");
+        std::fs::write(&file, toml::to_string(&manifest).unwrap()).unwrap();
+        let reviewed = hash_addon_tree_sync(&package).unwrap();
+
+        // Same ID and version, but the replacement asks for more access.
+        manifest.permissions.media_read = true;
+        std::fs::write(&file, toml::to_string(&manifest).unwrap()).unwrap();
+        insert_package_installation(&pool, &manifest, &package, false).await;
+        let runtime = AddonRuntimeContext::default();
+        assert!(matches!(
+            enable_reviewed_addon(&pool, &manifest.id, &reviewed, &runtime).await,
+            Err(AddonError::OfferChanged)
+        ));
+        let updated = load_installed_addon(&pool, &manifest.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!updated.enabled);
+        assert!(updated.last_check_at.is_none());
+
+        save_addon_setting(
+            &pool,
+            &manifest.id,
+            &AddonSettingValue {
+                key: "LABEL".into(),
+                value: Some("New label".into()),
+                reference_kind: None,
+                reference: None,
+            },
+        )
+        .await
+        .unwrap();
+        enable_reviewed_addon(&pool, &manifest.id, &updated.content_sha256, &runtime)
+            .await
+            .unwrap();
+        assert!(
+            load_installed_addon(&pool, &manifest.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .enabled
         );
     }
 

@@ -43,6 +43,7 @@ pub struct AddonToolMaintenanceRow {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstalledAddonRow {
+    pub content_sha256: String,
     pub tool_maintenance: Vec<AddonToolMaintenanceRow>,
     pub addon_id: String,
     pub repository_id: Option<String>,
@@ -217,6 +218,42 @@ pub async fn set_default_remote_stream_addon(addon_id: String) -> Result<(), Ser
         .map_err(ServerFnError::new)
 }
 
+/// Request the same owner-checked catalog refresh as the native Sources form.
+#[server(prefix = "/admin-api")]
+pub async fn check_official_addon_updates(expected_owner: String) -> Result<(), ServerFnError> {
+    use crate::admin::i18n::TextKey;
+    use crate::host::state::AppState;
+    use ersatzrs_app::ports::{OfficialSourceAction, OfficialSourceChangeError};
+
+    let state = expect_context::<AppState>();
+    let result = state
+        .application
+        .change_official_addon_source(OfficialSourceAction::CheckNow, &expected_owner)
+        .await;
+    match result {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let key = match error {
+                OfficialSourceChangeError::Changed => TextKey::OfficialSourceChanged,
+                OfficialSourceChangeError::Conflict => TextKey::OfficialSourceConflict,
+                OfficialSourceChangeError::Unavailable(_) => TextKey::OfficialSourceFailed,
+            };
+            source_error(&state, key).await
+        }
+    }
+}
+
+#[cfg(feature = "ssr")]
+async fn source_error<T>(
+    state: &crate::host::state::AppState,
+    key: crate::admin::i18n::TextKey,
+) -> Result<T, ServerFnError> {
+    let language =
+        super::settings::load_ui_language_for_api(state.application.ports().admin_settings())
+            .await?;
+    Err(ServerFnError::new(crate::admin::i18n::text(language, key)))
+}
+
 #[server(prefix = "/admin-api")]
 pub async fn scan_addon_repositories() -> Result<(), ServerFnError> {
     use crate::host::state::AppState;
@@ -249,22 +286,22 @@ pub async fn install_addon_package(
     use crate::host::state::AppState;
 
     let state = expect_context::<AppState>();
-    match state
+    let result = state
         .application
         .install_addon(repository_id, addon_id, adopt_legacy, review_token)
-        .await
-    {
-        Ok(()) => Ok(()),
+        .await;
+    reviewed_result(&state, result).await
+}
+
+#[cfg(feature = "ssr")]
+async fn reviewed_result<T>(
+    state: &crate::host::state::AppState,
+    result: Result<T, ersatzrs_app::ports::AddonInstallError>,
+) -> Result<T, ServerFnError> {
+    match result {
+        Ok(value) => Ok(value),
         Err(ersatzrs_app::ports::AddonInstallError::Changed) => {
-            use crate::admin::i18n::{text, TextKey};
-            let language = super::settings::load_ui_language_for_api(
-                state.application.ports().admin_settings(),
-            )
-            .await?;
-            Err(ServerFnError::new(text(
-                language,
-                TextKey::OfficialSourceChanged,
-            )))
+            source_error(state, crate::admin::i18n::TextKey::OfficialSourceChanged).await
         }
         Err(error) => Err(ServerFnError::new(error)),
     }
@@ -299,14 +336,18 @@ pub async fn check_addon_package(addon_id: String) -> Result<String, ServerFnErr
 }
 
 #[server(prefix = "/admin-api")]
-pub async fn enable_addon_package(addon_id: String) -> Result<String, ServerFnError> {
+pub async fn enable_addon_package(
+    addon_id: String,
+    reviewed_content_sha256: String,
+) -> Result<String, ServerFnError> {
     use crate::host::state::AppState;
 
-    expect_context::<AppState>()
+    let state = expect_context::<AppState>();
+    let result = state
         .application
-        .enable_addon(addon_id)
-        .await
-        .map_err(ServerFnError::new)
+        .enable_reviewed_addon(addon_id, reviewed_content_sha256)
+        .await;
+    reviewed_result(&state, result).await
 }
 
 #[server(prefix = "/admin-api")]
@@ -385,6 +426,7 @@ impl From<ersatzrs_app::AddonOverviewRead> for AddonOverview {
                 .installed
                 .into_iter()
                 .map(|item| InstalledAddonRow {
+                    content_sha256: item.content_sha256,
                     tool_maintenance: item.tool_maintenance.into_iter().map(Into::into).collect(),
                     addon_id: item.addon_id,
                     repository_id: item.repository_id,

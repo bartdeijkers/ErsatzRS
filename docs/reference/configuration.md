@@ -398,11 +398,12 @@ The Docker image uses this binary for its container health check.
 
 ## Local add-on repositories
 
-Settings > Add-ons > Sources shows the profile-specific directory where
-ErsatzRS discovers operator-managed Git checkouts. Repository credentials and
-Git configuration remain outside ErsatzRS. The same page accepts complete
-offline repository ZIPs. Both paths require the off-by-default Unknown Sources
-setting; see the [add-on repository reference](addon-repositories.md).
+In **Settings > Add-ons > Manage sources**, the advanced Git section shows
+the profile-specific directory where ErsatzRS discovers operator-managed
+checkouts. Repository credentials and Git configuration remain outside
+ErsatzRS. **Install from file** accepts complete offline repository ZIPs.
+Both paths require **Unknown sources**, which is off by default. See the
+[add-on repository reference](addon-repositories.md).
 
 ## Database-backed settings pages
 

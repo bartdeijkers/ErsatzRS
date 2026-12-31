@@ -24,6 +24,10 @@ release section when tagging a release.
 
 ### Changed
 
+- Settings → Add-ons now combines installed and available packages in one
+  searchable list. Review permissions, install, configure, enable or update
+  an add-on without switching tabs. Installation still requires a separate
+  decision to enable the package.
 - EPG Preview gives programmes clearer borders and spacing, including on wide
   screens. Short programmes keep their full titles and times on hover.
 - Health Checks groups results by status and opens errors and warnings first.
