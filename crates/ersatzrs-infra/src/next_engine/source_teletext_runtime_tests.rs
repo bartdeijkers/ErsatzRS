@@ -423,7 +423,6 @@ async fn run_attempt(
             return Attempt::LateJoin;
         }
     }
-    let cues = observed.expect("bounded finite Next conversion must complete");
     let first = if case.callback_required {
         callbacks
             .iter()
@@ -444,7 +443,16 @@ async fn run_attempt(
             tokio::fs::read_to_string(clip.parent().unwrap().join("independent-889.srt"))
                 .await
                 .unwrap();
-        if !clock::join_observes_every_caption(&independent, seek.unwrap(), end.unwrap()) {
+        // A callback can land inside the item but after its final cue. In that
+        // case capture cannot see FINAL, even when conversion is correct.
+        let late = match &observed {
+            Ok(_) => !clock::join_observes_every_caption(&independent, seek.unwrap(), end.unwrap()),
+            Err(CaptureError::TimedOut) if case.callback_required => {
+                clock::joined_after_final_caption(&independent, seek.unwrap(), end.unwrap())
+            }
+            Err(_) => false,
+        };
+        if late {
             record_late_join(
                 &proof,
                 &item,
@@ -456,6 +464,7 @@ async fn run_attempt(
             return Attempt::LateJoin;
         }
     }
+    let cues = observed.expect("bounded finite Next conversion must complete");
     Attempt::Delivered(check_programme_output(tools, clip, &proof, case, &first, &cues).await)
 }
 
@@ -579,17 +588,23 @@ async fn static_published_item(root: &Path) -> crate::next_engine::protocol::Pla
     serde_json::from_value(selected[0].clone()).unwrap()
 }
 
+#[derive(Debug)]
+enum CaptureError {
+    StartupFailed,
+    TimedOut,
+}
+
 async fn capture(
     registry: &crate::hls::InMemoryHlsSessionRegistry,
     output: &Path,
     proof: &Path,
     captioned: bool,
-) -> Result<Vec<String>, &'static str> {
+) -> Result<Vec<String>, CaptureError> {
     timeout(Duration::from_secs(25), async {
         let handle = registry.try_get("1").await.unwrap();
         loop {
             if handle.startup_readiness() == HlsStartupReadiness::Failed {
-                return Err("Next startup failed");
+                return Err(CaptureError::StartupFailed);
             }
             if let Some(playlist) = handle.trim_playlist().await {
                 if let Some(segment) = playlist.lines().find(|line| {
@@ -626,5 +641,5 @@ async fn capture(
         }
     })
     .await
-    .map_err(|_| "Next finite text timed out")?
+    .map_err(|_| CaptureError::TimedOut)?
 }

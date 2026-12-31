@@ -267,6 +267,31 @@ pub(super) fn join_observes_every_caption(independent: &str, seek: u64, end: u64
     })
 }
 
+/// A timeout is inconclusive only if the authenticated seek is still inside
+/// the item and every independently decoded FINAL cue has already ended.
+pub(super) fn joined_after_final_caption(independent: &str, seek: u64, end: u64) -> bool {
+    seek < end
+        && cue_blocks(independent)
+            .iter()
+            .filter(|(_, _, text)| text.contains("889 FINAL"))
+            .map(|(_, finish, _)| *finish)
+            .max()
+            .is_some_and(|finish| finish <= i64::try_from(seek).unwrap())
+}
+
+#[test]
+fn callback_timeout_requires_proof_that_the_final_caption_ended_before_join() {
+    let source = r"1
+00:00:07,800 --> 00:00:08,800
+NEDERLANDSE PAGINA 889 FINAL FRESH
+";
+    assert!(joined_after_final_caption(source, 9155, 9200));
+    assert!(joined_after_final_caption(source, 8800, 9200));
+    assert!(!joined_after_final_caption(source, 8799, 9200));
+    assert!(!joined_after_final_caption(source, 9200, 9200));
+    assert!(!joined_after_final_caption("", 9155, 9200));
+}
+
 /// Whether a captioned trial without a deferred callback lost its spanning
 /// final caption only because Next joined the wall-clock item late.
 ///
