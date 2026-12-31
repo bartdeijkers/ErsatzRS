@@ -648,6 +648,72 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn guide_read_limit_large_profile_covers_capture_and_both_freshness_checks() {
+        use crate::host::{
+            teletext_capacity::profile,
+            teletext_runtime_policy::{
+                parse_native_teletext_authoring_input, parse_native_teletext_authoring_policy,
+            },
+        };
+        use ersatzrs_core::locking::{EntityLocker, TeletextWorkGuard};
+        use ersatzrs_core::programme::ProgrammeClock;
+        use std::num::NonZeroU8;
+
+        // Snapshot reads charge the whole playout before filtering the guide window.
+        // Include previous short clips and 48 films across three civil dates so
+        // the resulting visible guide also fits the unchanged context limit.
+        let pool = guide_fixture().await;
+        let (start, _) = ProgrammeClock::system()
+            .unwrap()
+            .calendar_day_bounds(Utc::now(), NonZeroU8::new(3).unwrap())
+            .unwrap();
+        sqlx::query(
+            r#"WITH RECURSIVE items(i) AS (
+                VALUES(-5711) UNION ALL SELECT i+1 FROM items WHERE i+1 < 48
+            ), spans AS (
+                SELECT i, CASE WHEN i<0 THEN 45 ELSE 5400 END AS seconds FROM items
+            )
+            INSERT INTO "PlayoutItem" ("PlayoutId","MediaItemId","Start","Finish","InPoint",
+                "OutPoint","GuideGroup","FillerKind","DisableWatermarks")
+            SELECT 20,20,datetime(?1+i*seconds,'unixepoch'),
+                datetime(?1+(i+1)*seconds,'unixepoch'),'00:00:00',time(seconds,'unixepoch'),
+                i+5712,0,0 FROM spans"#,
+        )
+        .bind(start.timestamp())
+        .execute(&pool)
+        .await
+        .unwrap();
+        let (authoring, _) = profile("tvguide-16-large").unwrap().documents().unwrap();
+        let policy = parse_native_teletext_authoring_policy(&authoring).unwrap();
+        let input = parse_native_teletext_authoring_input(
+            r#"{"input_version":2,"channel_id":1,"entry_addon_id":"org.ersatzrs.addon.tvguide-teletext",
+                "entry":{"page":200,"subcode":16},"v1_region":"western_latin",
+                "resource_transmissions":[],"guide_channel_ids":[1]}"#,
+            &policy,
+        )
+        .unwrap();
+        let operation = GuidePreparationContext {
+            policy: &policy,
+            deadline: Instant::now() + policy.operation_timeout,
+            hold: TeletextWorkGuard::try_acquire(&EntityLocker::default(), 1)
+                .unwrap()
+                .hold_work(),
+            custom_page_source: TeletextCustomPageSource::Current,
+        };
+        let (captured, mut read) = capture(&pool, &input, &operation).await.unwrap();
+        assert_eq!(read.usage().records, 5_763);
+        let request = captured.request_bytes("large-guide", 2).unwrap();
+        assert!(request.len() < policy.design.max_context_bytes);
+        assert!(!captured.borrow_channels()[0].programmes.is_empty());
+        captured.recheck_context(&mut read).await.unwrap();
+        assert_eq!(read.usage().records, 11_526);
+        finish_candidate(Ok(()), &captured, &mut read, true)
+            .await
+            .unwrap();
+        assert_eq!(read.usage().records, 17_289);
+    }
+
+    #[tokio::test]
     async fn guide_read_limit_accounts_for_both_checks_and_distinguishes_drift() {
         use ersatzrs_core::repositories::{GuideReadCounter, GuideReadLimit};
         use sqlx::Executor as _;

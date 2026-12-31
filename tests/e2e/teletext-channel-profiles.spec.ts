@@ -413,8 +413,10 @@ for (const javaScriptEnabled of [true, false]) {
     const form = page.getByTestId('teletext-capacity-form');
     const capacity = page.getByTestId('teletext-capacity');
     const step = page.getByTestId('teletext-readiness-step').filter({ has: capacity });
-    const apply = async (suffix: string) => {
-      await form.locator('[name="profile"]').selectOption('tvguide-16');
+    const profile = form.locator('[name="profile"]');
+    const replace = form.locator('[name="replace"]');
+    const apply = async (suffix: string, id = 'tvguide-16') => {
+      await profile.selectOption(id);
       await form.locator('[name="confirm_scope"]').check();
       await Promise.all([
         page.waitForURL(url => url.search === suffix),
@@ -454,21 +456,42 @@ for (const javaScriptEnabled of [true, false]) {
       for (const name of ['published', 'broadcast']) {
         await expect(page.locator(`[data-testid="teletext-readiness-step"][data-step="${name}"]`)).toHaveAttribute('data-state', 'missing');
       }
+      // A named profile is protected too. A switch updates both limits together,
+      // leaves the page ceiling unchanged and is reflected on every channel.
+      await expect(profile).toHaveValue('tvguide-16');
+      await expect(replace).not.toBeChecked();
+      await apply('?error=policy-exists', 'tvguide-16-large');
+      expect(policies()).toEqual(accepted);
+      await replace.check();
+      await apply('?saved=capacity', 'tvguide-16-large');
+      await visitRecovery(fixture.channels[0]);
+      await expect(profile).toHaveValue('tvguide-16-large');
+      await expect(capacity.locator('[data-capacity-profile="tvguide-16-large"]')).toBeVisible();
+      for (const raw of policies()) {
+        const policy = JSON.parse(raw!);
+        expect(policy.guide_limits.max_records).toBe(24_576);
+        expect(policy.encoding.max_pages).toBe(16);
+      }
+      await replace.check();
+      await apply('?saved=capacity');
+      expect(policies()).toEqual(accepted);
       const tuned = JSON.stringify({ ...JSON.parse(accepted[1]!), recovery_timeout_ms: 4000 });
       setPolicy(keys[1], tuned);
       await visitRecovery(fixture.channels[0]);
       await expect(capacity).toHaveAttribute('data-output', 'custom');
-      await expect(form.locator('[name="replace"]')).not.toBeChecked();
+      await expect(replace).not.toBeChecked();
       await apply('?error=policy-exists');
       expect(policies()).toEqual([accepted[0], tuned]);
-      await form.locator('[name="replace"]').check();
+      await replace.check();
       await apply('?saved=capacity');
       expect(policies()).toEqual(accepted);
       // Malformed persisted policy can be repaired by the same visible form.
       setPolicy(keys[1], '{"version":4}');
       await visitRecovery(fixture.channels[0]);
       await expect(capacity).toHaveAttribute('data-output', 'invalid');
-      await expect(form.locator('[name="replace"]')).toHaveCount(0);
+      // The authoring policy is still valid. No replacement is required to
+      // repair just the malformed output when authoring already matches.
+      await expect(replace).not.toBeChecked();
       await apply('?saved=capacity');
       expect(policies()).toEqual(accepted);
       await expect(step).toHaveAttribute('data-state', 'done');

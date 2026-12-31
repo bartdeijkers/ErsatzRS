@@ -20,8 +20,8 @@ explicitly from the channel teletext page (**Teletext readiness** →
    anything is written;
 3. writes missing or invalid settings, and leaves a setting that already
    equals the profile untouched;
-4. replaces a valid hand-tuned setting only when **Also replace existing
-   hand-tuned policies** is also ticked.
+4. requires separate replacement confirmation before changing any valid
+   setting, including when switching between named profiles.
 
 The status shown is `absent`, `profile`, `custom` (valid but hand-tuned),
 `invalid` or `unreadable`. Raw policy text is never shown.
@@ -46,16 +46,42 @@ playout items and metadata, even when several rows describe one programme.
 For example, three reads of 400 records need 1,200 records in total. A limit
 of 1,000 stops the third read. Digest limits apply to the fingerprint itself.
 
-1. Follow the channel link in Health. Review the source size and the resources
-   available to all channels. Prepare copies of both current policy files,
-   allowing for the full operation and preserving unrelated settings.
-2. In **Teletext capacity**, choose **Import capacity files**. Confirm the
-   global scope and replacement. The server validates both files together.
+1. Follow the channel link in Health. Review the source size and resources
+   available to all channels. Check for hand-tuned settings before switching.
+2. In **Teletext capacity**, select the 24,576-record TV guide if the
+   standard profile has too little read capacity. Confirm the global scope
+   and, when changing a valid setting, confirm replacement. Apply the profile.
+   To keep custom settings, use **Import capacity files** instead and change
+   only the necessary limits in copies of both files.
 3. Choose **Recheck maintenance** for the affected guide. Refresh Health after
    the worker finishes, then check the next scheduled refresh.
 
 A failed read leaves the published original intact. The last good guide keeps
 its existing expiry. Rechecking cannot extend it or publish a partial guide.
+
+## Choosing a guide read budget
+
+Both Level 1/1.5 profiles encode at most 16 pages per generation. The first
+choice remains `tvguide-16`. Applying `tvguide-16-large` increases only the
+guide read budgets in both policies. This can increase memory and CPU use.
+It leaves transport, preview, publication, expiry and timeout limits unchanged.
+
+| Guide limit | `tvguide-16` | `tvguide-16-large` |
+|---|---:|---:|
+| Source records | 1,000 | 24,576 |
+| Source bytes | 1 MiB | 4 MiB |
+| Model nodes | 10,000 | 786,432 |
+| Modeled allocation | 16 MiB | 192 MiB |
+| Digest fields | 100,000 | 524,288 |
+| Digest bytes | 16 MiB | 16 MiB |
+
+The reader charges playout rows and metadata before filtering the three-day
+window. Grouping and projection can use several model nodes per row. The
+larger profile covers a synthetic source with retained short clips and a
+three-day film guide. This costs 5,763 records per read, or 17,289 records
+across capture and two freshness checks. The visible guide still needs to
+fit the 64 KiB context. The byte, model and fingerprint limits also apply
+independently. The number of days alone cannot predict whether a guide fits.
 
 ## `tvguide-16`: TV guide (Level 1/1.5), up to 16 pages per generation
 
@@ -166,6 +192,5 @@ with a new version. The failure stays visible in the channel's teletext
 readiness and in Health until teletext is delivered again (ADR 0121,
 amendment 2026-11-05).
 
-**Not covered.** Larger guides (more than 16 pages), Level 2.5 resource-heavy
-services and measured peak memory per platform. These need a new reviewed
-profile.
+**Outside both profiles.** Guides with more than 16 pages, resource-heavy
+Level 2.5 services and measured peak memory per platform need separate review.

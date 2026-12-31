@@ -22,30 +22,54 @@ use super::teletext_runtime_policy::{
     NATIVE_TELETEXT_AUTHORING_POLICY_SETTING, NATIVE_TELETEXT_RUNTIME_POLICY_SETTING,
 };
 
-/// One complete reviewed policy pair.
+/// A named pair of policies. Only the guide read limits vary between profiles.
 pub(crate) struct TeletextCapacityProfile {
     pub(crate) id: &'static str,
-    authoring: &'static str,
-    output: &'static str,
+    guide_limits: Option<&'static str>,
 }
 
-/// TV guide (Level 1/1.5) with at most sixteen encoded pages per generation.
-pub(crate) const TVGUIDE_16: TeletextCapacityProfile = TeletextCapacityProfile {
+const TVGUIDE_16: TeletextCapacityProfile = TeletextCapacityProfile {
     id: "tvguide-16",
-    authoring: include_str!("teletext_capacity/tvguide-16-authoring.json"),
-    output: include_str!("teletext_capacity/tvguide-16-output.json"),
+    guide_limits: None,
 };
 
-pub(crate) const PROFILES: &[TeletextCapacityProfile] = &[TVGUIDE_16];
+const TVGUIDE_16_LARGE: TeletextCapacityProfile = TeletextCapacityProfile {
+    id: "tvguide-16-large",
+    guide_limits: Some(include_str!(
+        "teletext_capacity/tvguide-16-large-guide-limits.json"
+    )),
+};
+
+pub(crate) const PROFILES: &[TeletextCapacityProfile] = &[TVGUIDE_16, TVGUIDE_16_LARGE];
 
 pub(crate) fn profile(id: &str) -> Option<&'static TeletextCapacityProfile> {
     PROFILES.iter().find(|profile| profile.id == id)
 }
 
 impl TeletextCapacityProfile {
+    fn document(&self, kind: Kind) -> Result<Value, &'static str> {
+        let template = match kind {
+            Kind::Authoring => include_str!("teletext_capacity/tvguide-16-authoring.json"),
+            Kind::Output => include_str!("teletext_capacity/tvguide-16-output.json"),
+        };
+        let mut policy: Value = serde_json::from_str(template).map_err(|_| "invalid")?;
+        if let Some(limits) = self.guide_limits {
+            *policy.get_mut("guide_limits").ok_or("invalid")? =
+                serde_json::from_str(limits).map_err(|_| "invalid")?;
+        }
+        Ok(policy)
+    }
+
+    pub(super) fn documents(&self) -> Result<(String, String), &'static str> {
+        Ok((
+            self.document(Kind::Authoring)?.to_string(),
+            self.document(Kind::Output)?.to_string(),
+        ))
+    }
+
     /// Largest number of encoded pages (including subpages) per generation.
     pub(crate) fn max_pages(&self) -> Option<u64> {
-        serde_json::from_str::<Value>(self.output)
+        self.document(Kind::Output)
             .ok()?
             .pointer("/encoding/max_pages")?
             .as_u64()
@@ -96,13 +120,6 @@ impl Kind {
             Self::Output => parse_native_teletext_runtime_policy(raw).is_ok(),
         }
     }
-
-    const fn source(self, profile: &TeletextCapacityProfile) -> &'static str {
-        match self {
-            Self::Authoring => profile.authoring,
-            Self::Output => profile.output,
-        }
-    }
 }
 
 fn classify(kind: Kind, raw: Option<&str>) -> TeletextPolicyState {
@@ -117,9 +134,7 @@ fn classify(kind: Kind, raw: Option<&str>) -> TeletextPolicyState {
     };
     PROFILES
         .iter()
-        .find(|profile| {
-            serde_json::from_str::<Value>(kind.source(profile)).is_ok_and(|known| known == value)
-        })
+        .find(|profile| profile.document(kind).is_ok_and(|known| known == value))
         .map_or(TeletextPolicyState::Custom, |profile| {
             TeletextPolicyState::Profile(profile.id)
         })
@@ -156,7 +171,8 @@ pub(crate) async fn apply_profile(
     replace: bool,
 ) -> Result<(), &'static str> {
     let profile = profile(id).ok_or("invalid")?;
-    apply_pair(application, profile.authoring, profile.output, replace).await
+    let (authoring, output) = profile.documents()?;
+    apply_pair(application, &authoring, &output, replace).await
 }
 
 // Serialize the replacement check and write across concurrent admin submissions.

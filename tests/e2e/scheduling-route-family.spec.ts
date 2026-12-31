@@ -253,6 +253,9 @@ test.describe('scheduling route-family parity', () => {
     await scheduleItemControl(page, 'Search Query', 'input').fill('type:music_video');
     await scheduleItemControl(page, 'Playout Mode', 'select').selectOption('3');
     await scheduleItemControl(page, 'Multiple Count', 'input').fill('3');
+    const subtitleMode = scheduleItemControl(page, 'Subtitle Mode', 'select');
+    await expect(subtitleMode).toHaveValue('');
+    await subtitleMode.selectOption('0');
     await scheduleItemControl(page, 'Playback Order', 'select').selectOption('-1');
     await page.getByLabel('Spacing preset').selectOption('balanced');
     await expect(page.getByLabel('Videos between similar items')).toHaveValue('4');
@@ -265,6 +268,7 @@ test.describe('scheduling route-family parity', () => {
     await page.getByRole('button', { name: /add schedule item/i }).click();
     await scheduleItemControl(page, 'Collection Type', 'select').selectOption('9');
     await scheduleItemControl(page, 'Search Title', 'input').fill('Bumpers');
+    await expect(subtitleMode).toHaveValue('');
     await scheduleItemControl(page, 'Search Query', 'input').fill('library_id:2');
     await page.getByRole('button', { name: /save and refresh/i }).click();
 
@@ -290,6 +294,7 @@ test.describe('scheduling route-family parity', () => {
     await waitForHydration(mobilePage);
     await mobilePage.locator('tbody tr').nth(0).click();
     await expect(scheduleItemControl(mobilePage, 'Playback Order', 'select')).toHaveValue('-1');
+    await expect(scheduleItemControl(mobilePage, 'Subtitle Mode', 'select')).toHaveValue('0');
     await expect(mobilePage.getByLabel('Spacing preset')).toHaveValue('balanced');
     await scheduleItemControl(mobilePage, 'Playback Order', 'select').scrollIntoViewIfNeeded();
     await mobilePage.screenshot({ path: screenshotPath(testInfo, 'schedule-smart-shuffle-mobile') });
