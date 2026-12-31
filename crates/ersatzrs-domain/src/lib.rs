@@ -9,6 +9,7 @@ pub mod collection;
 pub mod common;
 pub mod config;
 pub mod content_variants;
+pub mod element_groups;
 pub mod ffmpeg;
 pub mod filler;
 pub mod graphics;

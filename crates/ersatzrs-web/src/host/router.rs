@@ -835,6 +835,10 @@ pub fn build_app(app_state: AppState) -> Router {
                 get(api::troubleshooting::playback_sample),
             )
             .route(
+                "/admin-api/element-groups/{id}/export",
+                get(api::element_groups::download),
+            )
+            .route(
                 "/admin-api/teletext-elements/upload",
                 post(api::teletext_elements::upload).layer(DefaultBodyLimit::max(
                     api::teletext_elements::max_upload_bytes(),

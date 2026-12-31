@@ -31,6 +31,7 @@ pub(super) fn feedback(error: &str, saved: &str) -> Option<(&'static str, &'stat
             "element" | "not-found" => TextKey::TeletextElementChannelErrorElement,
             "page-number" => TextKey::TeletextElementErrorPageNumber,
             "page-in-use" => TextKey::TeletextElementChannelErrorPageInUse,
+            "in-group" => TextKey::TeletextElementInGroup,
             _ => TextKey::ErrorOccurred,
         });
         return Some((text, "alert"));

@@ -12,6 +12,7 @@ mod channel_listings;
 mod collection;
 mod config;
 mod deco;
+mod element_groups;
 mod emby;
 mod error;
 mod ffmpeg_profile;
@@ -119,6 +120,7 @@ pub use deco::{
     DecoGroupAdminRow, DecoOptionAdmin, DecoPlaylistOptionAdmin, DecoRepository,
     DecoTemplateAdminRow, DecoTemplateGroupAdminRow, DecoTemplateItemAdmin,
 };
+pub use element_groups::{ElementGroupRepository, GroupArchive};
 pub use emby::{
     EmbyActor, EmbyCollectionItem, EmbyCollectionMediaItem, EmbyCollectionMediaKind,
     EmbyCollectionMediaPage, EmbyCollectionPage, EmbyConnectionConfig, EmbyItemPage,

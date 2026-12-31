@@ -27,6 +27,8 @@ use crate::{
 #[derive(Clone)]
 pub struct SqliteTeletextProfileRepository(pub DbPool);
 
+const GUIDE: &str = "org.ersatzrs.addon.tvguide-teletext";
+
 /// Configuration for an unpublished Atlas guide preview. It has no binding or publication identity.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct AtlasGuideSettings {
@@ -36,18 +38,52 @@ pub(crate) struct AtlasGuideSettings {
 }
 
 impl SqliteTeletextProfileRepository {
+    /// Resolve working page reservations with the same profile, staged binding,
+    /// and inherited settings used by Atlas, within the caller's review/save.
+    pub(crate) async fn group_page_settings(
+        conn: &mut sqlx::SqliteConnection,
+        channel: EntityId,
+        default_guide: bool,
+    ) -> Result<Vec<(String, Vec<TeletextProfileSetting>)>> {
+        // Read-only savepoint within the group transaction.
+        let mut tx = sqlx::Connection::begin(conn).await.repository()?;
+        let mut settings: Vec<_> = match base_dependencies(&mut tx, channel, true).await? {
+            M::Saved(snapshot) => snapshot
+                .bindings
+                .into_iter()
+                .map(|b| (b.addon_id, b.effective_settings))
+                .collect(),
+            M::Rejected(_) => Vec::new(),
+        };
+        // Before the first Atlas save, the UI also prefills an installed guide
+        // in an unbound channel. Its index and source pages occupy numbers.
+        if default_guide && !settings.iter().any(|(id, _)| id == GUIDE) {
+            if let Some(guide) = Self::guide_settings(&mut tx, channel).await? {
+                settings.push((GUIDE.to_owned(), guide.settings));
+            }
+        }
+        tx.commit().await.repository()?;
+        Ok(settings)
+    }
+
     pub(crate) async fn atlas_guide_settings(
         &self,
         channel: EntityId,
     ) -> Result<Option<AtlasGuideSettings>> {
-        const GUIDE: &str = "org.ersatzrs.addon.tvguide-teletext";
         // Read-only transaction: the binding, profile and installation belong to one preview.
         let mut tx = self.0.begin().await.repository()?;
-        if !channel_exists(&mut tx, channel).await? {
+        Self::guide_settings(&mut tx, channel).await
+    }
+
+    async fn guide_settings(
+        tx: &mut Transaction<'_, Db>,
+        channel: EntityId,
+    ) -> Result<Option<AtlasGuideSettings>> {
+        if !channel_exists(tx, channel).await? {
             return Ok(None);
         }
-        if let Some(binding) = load_binding(&mut tx, channel, GUIDE).await? {
-            if let M::Saved(valid) = validated_profile(&mut tx, GUIDE, binding.profile_id).await? {
+        if let Some(binding) = load_binding(tx, channel, GUIDE).await? {
+            if let M::Saved(valid) = validated_profile(tx, GUIDE, binding.profile_id).await? {
                 return Ok(
                     (valid.contract == ersatzrs_domain::TeletextPageContract::V3).then_some(
                         AtlasGuideSettings {
@@ -59,7 +95,7 @@ impl SqliteTeletextProfileRepository {
                 );
             }
         }
-        let config = configuration_with_settings(&mut tx, GUIDE, Some(&[])).await?;
+        let config = configuration_with_settings(tx, GUIDE, Some(&[])).await?;
         if config.installation.availability != A::Configured
             || config.contract != Some(ersatzrs_domain::TeletextPageContract::V3)
         {

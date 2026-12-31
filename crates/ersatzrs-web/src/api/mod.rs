@@ -7,6 +7,7 @@ pub(crate) mod channel_packages;
 pub mod channels;
 pub mod collections;
 pub mod decos;
+pub mod element_groups;
 pub mod ffmpeg_profiles;
 pub mod filler;
 pub mod graphics_elements;

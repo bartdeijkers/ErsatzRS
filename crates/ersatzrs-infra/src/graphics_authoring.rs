@@ -255,6 +255,7 @@ pub(crate) async fn render_preview(
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     let (_cancel, receiver) = tokio::sync::oneshot::channel();
     let graphic = ResolvedPlaybackGraphicsElement {
+        from_group: false,
         element: request.element.clone(),
         variables: overrides,
     };

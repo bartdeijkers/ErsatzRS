@@ -260,6 +260,7 @@ async fn graphics_owned_refresh_adopts_database_variables_for_the_same_source_an
         (11, 5, Duration::hours(1)),
     ] {
         let graphic = ResolvedPlaybackGraphicsElement {
+            from_group: false,
             element: GraphicsElement {
                 id: 100,
                 config: GraphicsElementConfig::Text(TextGraphicsConfig {
@@ -378,6 +379,7 @@ async fn authored_subtitle_uses_the_native_programme_parser_and_preserves_its_so
     let template = "[Script Info]\nTitle: {{ CurrentProgramme.Title }} / {{ Caption }} / {{ NextProgramme.Title | default(\"\", true) }}\n";
     std::fs::write(&source, template).unwrap();
     let graphics = ResolvedPlaybackGraphicsElement {
+        from_group: false,
         element: GraphicsElement {
             id: 100,
             name: "Programme subtitle".into(),
@@ -440,6 +442,7 @@ async fn request_qr_image_survives_first_tune_into_a_new_artifact_directory() {
     let directory = tempfile::tempdir().unwrap();
     let rendered = directory.path().join("first-tune");
     let mut image = ResolvedPlaybackGraphicsElement {
+        from_group: false,
         element: GraphicsElement {
             id: 100,
             name: "Request QR".into(),

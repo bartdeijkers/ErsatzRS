@@ -2315,6 +2315,7 @@ impl HlsSessionWorker {
                     if let Some(media) = &active.external {
                         crate::playback::select_fallback_graphics(
                             &pool,
+                            &watermark_channel,
                             &crate::external_json::native::decoration_item(media),
                             now,
                         )
@@ -2331,7 +2332,12 @@ impl HlsSessionWorker {
                 })
                 .await
             {
-                Ok(graphics) => {
+                Ok(mut graphics) => {
+                    playback_profile.retain_native_graphics(
+                        &mut graphics,
+                        StreamingMode::HttpLiveStreamingSegmenter,
+                        self.output_format,
+                    );
                     let frame_size = playback_frame_size(&playback_profile);
                     let square_pixel_frame_size = source_stream
                         .as_ref()

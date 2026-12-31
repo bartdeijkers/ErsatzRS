@@ -15,6 +15,10 @@ release section when tagging a release.
 
 ### Added
 
+- Element groups combine teletext pages and graphics for reuse on multiple
+  channels. Review page conflicts and channel changes before applying them,
+  publish teletext separately, or export the group as a ZIP with its portable
+  files. Individual links survive when you remove a group from a channel.
 - EPG Preview can switch between individual clips and scheduled block names
   per channel. The browser remembers the choice independently of public XMLTV.
   Dedicated jukebox blocks keep their existing grouped listings.

@@ -2438,7 +2438,7 @@ async fn serve_channel_stream_admitted_inner(
         if let Some(media) = &active.external {
             state
                 .playback
-                .fallback_graphics(&external::decoration_item(media), now)
+                .fallback_graphics(&channel, &external::decoration_item(media), now)
                 .await
         } else {
             state
@@ -2449,7 +2449,12 @@ async fn serve_channel_stream_admitted_inner(
     }
     .await
     {
-        Ok(graphics) => {
+        Ok(mut graphics) => {
+            playback_profile.retain_native_graphics(
+                &mut graphics,
+                effective_streaming_mode,
+                output_format,
+            );
             let frame_size = playback_frame_size(&playback_profile);
             let square_pixel_frame_size = source_stream
                 .as_ref()

@@ -52,6 +52,8 @@ pub enum TeletextElementError {
     InvalidBindings,
     #[error("page number is already used on this channel")]
     PageInUse,
+    #[error("an element group still uses this teletext page")]
+    InGroup,
     #[error(transparent)]
     Import(#[from] ElementImportError),
     #[error("teletext element storage failed")]
@@ -72,6 +74,7 @@ impl TeletextElementError {
             Self::InvalidCycle => "cycle",
             Self::InvalidBindings => "fields",
             Self::PageInUse => "page-in-use",
+            Self::InGroup => "in-group",
             Self::Import(ElementImportError::UnsupportedFormat) => "format",
             Self::Import(ElementImportError::Empty) => "empty",
             Self::Import(ElementImportError::TooLarge) => "too-large",
@@ -84,6 +87,9 @@ impl TeletextElementError {
 fn storage(error: RepositoryError) -> TeletextElementError {
     match error {
         RepositoryError::NotFound { .. } => TeletextElementError::NotFound,
+        RepositoryError::Conflict(message) if message == "teletext element group" => {
+            TeletextElementError::InGroup
+        }
         RepositoryError::Conflict(message) if message.contains("name") => {
             TeletextElementError::DuplicateName
         }

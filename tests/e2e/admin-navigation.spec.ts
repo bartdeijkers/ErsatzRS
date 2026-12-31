@@ -18,6 +18,9 @@ for (const dark of [true, false]) {
   isolatedTest(`active drawer links and collapsed groups use the same tint without a left stripe (${dark ? 'dark' : 'light'})`, async ({
     browser, isolatedWebHost,
   }) => {
+    // Each of the 14 routes loads and hydrates a fresh document. Keep the
+    // individual visibility, hydration and style assertion timeouts unchanged.
+    isolatedTest.setTimeout(60_000);
     const page = await browser.newPage({ baseURL: isolatedWebHost.baseURL, viewport: { width: 1280, height: 840 } });
     const drawer = page.locator('[data-nav-drawer]');
     try {
@@ -32,7 +35,7 @@ for (const dark of [true, false]) {
       };
       for (const path of ['/channels', '/epg', '/ffmpeg', '/ffmpeg/profiles', '/ffmpeg/add',
         '/watermarks', '/watermarks/add', '/graphics-elements', '/graphics-elements/add',
-        '/teletext-elements', '/teletext-elements/add', '/media/sources/local', '/media/sources/local/add',
+        '/teletext-elements', '/teletext-elements/add', '/element-groups', '/media/sources/local', '/media/sources/local/add',
         '/media/sources/jellyfin', '/media/libraries']) {
         await page.goto(path);
         await waitForHydration(page);

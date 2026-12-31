@@ -1231,6 +1231,7 @@ pub struct ApplicationPorts {
     addons: Arc<dyn AddonRuntime>,
     teletext_profiles: Arc<dyn TeletextProfileRepository>,
     teletext_designs: Option<Arc<dyn TeletextDesignRepository>>,
+    element_groups: Option<Arc<dyn ersatzrs_core::repositories::ElementGroupRepository>>,
     teletext_elements: Option<Arc<dyn ersatzrs_core::repositories::TeletextElementRepository>>,
     teletext_publications: Option<Arc<dyn TeletextPublicationRepository>>,
     teletext_generations: Option<Arc<dyn TeletextGenerationRepository>>,
@@ -1318,6 +1319,7 @@ impl ApplicationPorts {
             addons,
             teletext_profiles,
             teletext_designs: None,
+            element_groups: None,
             teletext_elements: None,
             teletext_publications: None,
             teletext_generations: None,
@@ -1522,6 +1524,32 @@ impl ApplicationPorts {
     #[must_use]
     pub fn teletext_designs(&self) -> Option<&(dyn TeletextDesignRepository + 'static)> {
         self.teletext_designs.as_deref()
+    }
+
+    #[must_use]
+    pub fn with_element_groups(
+        mut self,
+        repository: Arc<dyn ersatzrs_core::repositories::ElementGroupRepository>,
+    ) -> Self {
+        self.element_groups = Some(repository);
+        self
+    }
+
+    /// Access the shared graphics and teletext group store.
+    ///
+    /// # Errors
+    /// Returns an unavailable error on hosts without this adapter.
+    pub fn element_groups(
+        &self,
+    ) -> ersatzrs_core::repositories::Result<
+        &(dyn ersatzrs_core::repositories::ElementGroupRepository + 'static),
+    > {
+        self.element_groups.as_deref().ok_or_else(|| {
+            ersatzrs_core::repositories::RepositoryError::unavailable(
+                "element groups",
+                "not configured",
+            )
+        })
     }
 
     /// Attach the teletext element library storage.

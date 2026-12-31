@@ -1,5 +1,6 @@
 #![allow(clippy::too_many_lines)]
 
+use crate::admin::pages::element_groups::ElementGroupsPage;
 use crate::admin::pages::media::addon_lists::workspace::AddonListWorkspacePage;
 
 use leptos::prelude::*;
@@ -190,6 +191,7 @@ pub fn AdminRoutes() -> impl IntoView {
                 ssr=SsrMode::InOrder
             />
 
+            <Route path=StaticSegment("element-groups") view=ElementGroupsPage ssr=SsrMode::InOrder/>
             <Route path=StaticSegment("teletext-elements") view=TeletextElementsListPage/>
             <Route
                 path=(StaticSegment("teletext-elements"), StaticSegment("add"))

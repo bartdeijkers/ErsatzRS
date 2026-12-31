@@ -913,7 +913,9 @@
         }
       }
       sync();
-      if (!pages.length && !cfg.jukeboxPage) {
+      // An existing edition with no remaining pages can be switched off.
+      if (!pages.length && !cfg.jukeboxPage &&
+          (form.elements.guide_on.checked || !form.elements.generation.value)) {
         e.preventDefault();
         tab("pages");
         find('[data-do="add"]').focus();

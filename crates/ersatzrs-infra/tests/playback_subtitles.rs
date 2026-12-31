@@ -944,6 +944,314 @@ async fn playback_graphics_select_item_elements_with_variables_in_z_order() {
     );
 }
 
+async fn group_playback_fixture() -> (SqlitePool, Channel, PlaybackGraphicsRenderContext) {
+    let pool = common::test_db().await;
+    seed_movie_with_subtitles(&pool).await;
+    let repos = make_repositories(pool.clone());
+    common::seed_profile_and_channel(&repos, 107).await;
+    seed_playout_item(&pool, 107, None, 1006, 10).await;
+    let channel = common::channel(107, "107", true);
+    for (id, z_index, text) in [(401, 20, "{{ Caption }}"), (402, 5, "Channel")] {
+        repos
+            .graphics
+            .upsert_element(&GraphicsElement {
+                id,
+                z_index,
+                name: format!("Title {id}"),
+                kind: GraphicsElementKind::Text,
+                config: GraphicsElementConfig::Text(TextGraphicsConfig {
+                    text: Some(text.into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+    }
+    seed_graphics_element(&repos, 403, "missing-after-assignment", 10).await;
+    sqlx::raw_sql(
+        r#"
+        INSERT INTO "PlayoutItemGraphicsElement" ("PlayoutItemId", "GraphicsElementId", "Variables")
+        VALUES (1006, 401, '{"Caption":"Individual"}');
+        INSERT INTO "ElementGroup" ("Id", "Name", "NameKey") VALUES (1,'One','one'),(2,'Two','two');
+        INSERT INTO "ElementGroupGraphics" ("ElementGroupId", "GraphicsElementId")
+        VALUES (1,401),(1,402),(2,402),(2,403);
+        INSERT INTO "ElementGroupChannel" ("ElementGroupId", "ChannelId") VALUES (1,107),(2,107);
+    "#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let now = common::fixed_time();
+    let context = PlaybackGraphicsRenderContext {
+        render_time: now,
+        playout_item_id: Some(1006),
+        channel_id: channel.id,
+        channel_number: channel.number.clone(),
+        media: ersatzrs_infra::graphics_template::GraphicsMedia::Persisted(10),
+        media_path: String::new(),
+        channel_start_time: now,
+        content_start_time: now,
+        content_finish_time: None,
+        stream_seek_seconds: 0.0,
+        duration_seconds: 60.0,
+        frame_size: FrameSize::new(640, 360),
+        square_pixel_frame_size: FrameSize::new(640, 360),
+        frame_rate: Some(FrameRate::DEFAULT.into()),
+    };
+    (pool, channel, context)
+}
+
+#[tokio::test]
+async fn element_groups_merge_once_preserve_item_variables_and_render_native_graphics() {
+    let (pool, mut channel, context) = group_playback_fixture().await;
+    let now = context.render_time;
+    let selected = select_playback_graphics(&pool, &channel, 1006, now)
+        .await
+        .unwrap();
+    // Planning retains the missing asset (403) without doing any file I/O.
+    // Render preparation skips it, keeping the other overlays in z order.
+    assert_eq!(
+        selected
+            .iter()
+            .map(|g| (g.element.id, g.from_group, g.variables.as_deref()))
+            .collect::<Vec<_>>(),
+        [
+            (402, true, None),
+            (403, true, None),
+            (401, false, Some(r#"{"Caption":"Individual"}"#))
+        ]
+    );
+    channel.streaming_mode = StreamingMode::HttpLiveStreamingDirect;
+    assert_eq!(
+        select_playback_graphics(&pool, &channel, 1006, now)
+            .await
+            .unwrap(),
+        selected
+    );
+    let listed = make_repositories(pool.clone())
+        .graphics
+        .list_for_channel(107)
+        .await
+        .unwrap();
+    assert_eq!(
+        listed.iter().map(|e| e.id).collect::<Vec<_>>(),
+        [401, 402, 403]
+    );
+    let temp = tempfile::tempdir().unwrap();
+    let rendered = render_playback_graphics_overlays(&pool, &selected, &context, temp.path())
+        .await
+        .unwrap();
+    assert_eq!(
+        rendered
+            .overlays
+            .iter()
+            .map(graphics_z_index)
+            .collect::<Vec<_>>(),
+        [5, 20]
+    );
+    rendered.shutdown().await;
+    sqlx::query(r#"DELETE FROM "ElementGroupChannel" WHERE "ElementGroupId" = 1"#)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        select_playback_graphics(&pool, &channel, 1006, now)
+            .await
+            .unwrap(),
+        selected
+    );
+    sqlx::query(r#"DELETE FROM "ElementGroupChannel" WHERE "ElementGroupId" = 2"#)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        select_playback_graphics(&pool, &channel, 1006, now)
+            .await
+            .unwrap(),
+        selected[2..]
+    );
+}
+
+#[tokio::test]
+async fn element_groups_native_copy_preserves_explicit_attachments_and_direct_mpegts() {
+    use ersatzrs_domain::{FFmpegProfile, FFmpegProfileVideoFormat};
+    use ersatzrs_ffmpeg::OutputFormat;
+    use ersatzrs_infra::playback::PlaybackProfile;
+
+    let (pool, channel, context) = group_playback_fixture().await;
+    let selected = select_playback_graphics(&pool, &channel, 1006, context.render_time)
+        .await
+        .unwrap();
+    let mut profile = PlaybackProfile {
+        profile: FFmpegProfile {
+            video_format: FFmpegProfileVideoFormat::Copy,
+            ..Default::default()
+        },
+        resolution: Resolution::default(),
+    };
+    for (mode, format) in [
+        (StreamingMode::TransportStream, OutputFormat::MpegTs),
+        (StreamingMode::HttpLiveStreamingSegmenter, OutputFormat::Hls),
+    ] {
+        let mut graphics = selected.clone();
+        profile.retain_native_graphics(&mut graphics, mode, format);
+        assert_eq!(graphics, selected[2..]);
+    }
+
+    let mut direct = selected.clone();
+    profile.retain_native_graphics(
+        &mut direct,
+        StreamingMode::HttpLiveStreamingDirect,
+        OutputFormat::MpegTs,
+    );
+    assert_eq!(direct, selected);
+    profile.profile.video_format = FFmpegProfileVideoFormat::H264;
+    let mut hls = selected.clone();
+    profile.retain_native_graphics(
+        &mut hls,
+        StreamingMode::HttpLiveStreamingSegmenter,
+        OutputFormat::Hls,
+    );
+    assert_eq!(hls, selected);
+}
+
+#[tokio::test]
+async fn element_groups_skip_unbound_defaults_but_keep_individual_template_errors() {
+    use ersatzrs_core::repositories::RepositoryError;
+    use ersatzrs_infra::playback::render_playback_canvas_overlays_cancellable;
+    let (pool, channel, context) = group_playback_fixture().await;
+    // The title has no occurrence variables. The independently scheduled
+    // graphic has no variables either, so only the source identifies it.
+    sqlx::query(
+        r#"UPDATE "PlayoutItemGraphicsElement" SET "GraphicsElementId"=402, "Variables"=NULL"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let graphics = select_playback_graphics(&pool, &channel, 1006, context.render_time)
+        .await
+        .unwrap();
+    assert_eq!(
+        graphics
+            .iter()
+            .map(|g| (g.element.id, g.from_group))
+            .collect::<Vec<_>>(),
+        [(402, false), (403, true), (401, true)]
+    );
+    let temp = tempfile::tempdir().unwrap();
+    let native = render_playback_graphics_overlays(&pool, &graphics, &context, temp.path())
+        .await
+        .unwrap();
+    let (_cancel, receiver) = tokio::sync::oneshot::channel();
+    let canvas = render_playback_canvas_overlays_cancellable(
+        &pool,
+        &graphics,
+        &context,
+        temp.path(),
+        Duration::from_secs(2),
+        tokio::time::Instant::now() + Duration::from_secs(15),
+        receiver,
+    )
+    .await
+    .unwrap();
+    for artifacts in [native, canvas] {
+        assert_eq!(
+            artifacts
+                .overlays
+                .iter()
+                .map(graphics_z_index)
+                .collect::<Vec<_>>(),
+            [5]
+        );
+        artifacts.shutdown().await;
+    }
+
+    // Selecting the same broken title explicitly must preserve its error.
+    sqlx::query(r#"INSERT INTO "PlayoutItemGraphicsElement" ("PlayoutItemId","GraphicsElementId") VALUES (1006,401)"#)
+        .execute(&pool).await.unwrap();
+    let explicit = select_playback_graphics(&pool, &channel, 1006, context.render_time)
+        .await
+        .unwrap();
+    assert!(matches!(
+        render_playback_graphics_overlays(&pool, &explicit, &context, temp.path()).await,
+        Err(RepositoryError::Decode { kind: "graphics template", value })
+            if value == "unknown variable Caption"
+    ));
+}
+
+#[tokio::test]
+async fn element_groups_follow_the_tuned_channel_on_fallback_and_respect_deco() {
+    use ersatzrs_infra::playback::select_fallback_graphics;
+
+    let pool = common::test_db().await;
+    seed_movie_with_subtitles(&pool).await;
+    let repos = make_repositories(pool.clone());
+    common::seed_profile_and_channel(&repos, 107).await;
+    seed_playout_item(&pool, 107, None, 1006, 10).await;
+    let mut channel = common::channel(107, "107", true);
+    channel.streaming_mode = StreamingMode::HttpLiveStreamingDirect;
+    let mut item = common::playout_item(1006, 107, 10);
+    let now = common::fixed_time();
+    repos
+        .graphics
+        .upsert_element(&GraphicsElement {
+            id: 401,
+            name: "Fallback".into(),
+            kind: GraphicsElementKind::Text,
+            config: GraphicsElementConfig::Text(TextGraphicsConfig {
+                text: Some("Fallback".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        r#"
+        INSERT INTO "ElementGroup" ("Id", "Name", "NameKey") VALUES (1,'One','one');
+        INSERT INTO "ElementGroupGraphics" ("ElementGroupId", "GraphicsElementId") VALUES (1,401);
+        INSERT INTO "ElementGroupChannel" ("ElementGroupId", "ChannelId") VALUES (1,107);
+    "#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let grouped = select_fallback_graphics(&pool, &channel, &item, now)
+        .await
+        .unwrap();
+    assert_eq!(grouped.len(), 1);
+    assert_eq!(grouped[0].element.id, 401);
+    assert_eq!(
+        select_playback_graphics(&pool, &channel, 1006, now)
+            .await
+            .unwrap(),
+        grouped
+    );
+    channel.id = 108;
+    assert!(select_fallback_graphics(&pool, &channel, &item, now)
+        .await
+        .unwrap()
+        .is_empty());
+    channel.id = 107;
+    seed_graphics_element(&repos, 402, "deco", 10).await;
+    seed_graphics_deco(&pool, 307, 2, false, 402).await;
+    sqlx::query(r#"UPDATE "Playout" SET "DecoId" = 307 WHERE "Id" = 107"#)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let overridden = select_playback_graphics(&pool, &channel, 1006, now)
+        .await
+        .unwrap();
+    assert_eq!(overridden.len(), 1);
+    assert_eq!(overridden[0].element.id, 402);
+    item.filler_kind = FillerKind::PreRoll;
+    assert!(select_fallback_graphics(&pool, &channel, &item, now)
+        .await
+        .unwrap()
+        .is_empty());
+}
+
 #[tokio::test]
 async fn playback_graphics_template_deco_override_preempts_playout_and_item() {
     let pool = common::test_db().await;
@@ -1145,6 +1453,7 @@ async fn imported_image_graphics_use_persisted_epg_context_without_source_yaml()
         frame_rate: Some(FrameRate::DEFAULT.into()),
     };
     let graphics = [ResolvedPlaybackGraphicsElement {
+        from_group: false,
         element,
         variables: None,
     }];
@@ -1170,6 +1479,7 @@ async fn render_playback_graphics_overlays_uses_per_element_variables() {
     let _ = std::fs::remove_dir_all(&output_dir);
 
     let graphics = vec![ResolvedPlaybackGraphicsElement {
+        from_group: false,
         element: GraphicsElement {
             id: 701,
             name: "title".to_owned(),
@@ -1260,6 +1570,7 @@ async fn verify_dynamic_graphics_media(
 ) {
     let output_dir = tempfile::tempdir().unwrap();
     let graphics = vec![ResolvedPlaybackGraphicsElement {
+        from_group: false,
         element: GraphicsElement {
             id: 703,
             name: "live-title".to_owned(),
@@ -1336,6 +1647,7 @@ async fn invalid_drawtext_element_does_not_suppress_valid_static_graphics() {
     let output_dir = tempfile::tempdir().unwrap();
     let graphics = vec![
         ResolvedPlaybackGraphicsElement {
+            from_group: false,
             element: GraphicsElement {
                 id: 704,
                 name: "broken-dynamic".to_owned(),
@@ -1350,6 +1662,7 @@ async fn invalid_drawtext_element_does_not_suppress_valid_static_graphics() {
             variables: None,
         },
         ResolvedPlaybackGraphicsElement {
+            from_group: false,
             element: GraphicsElement {
                 id: 705,
                 name: "valid-static".to_owned(),
@@ -1407,6 +1720,7 @@ async fn render_playback_graphics_overlays_bounds_hold_motion_when_probe_fails()
     let missing_motion = output_dir.join("missing-motion.webm");
 
     let graphics = vec![ResolvedPlaybackGraphicsElement {
+        from_group: false,
         element: GraphicsElement {
             id: 702,
             name: "hold".to_owned(),

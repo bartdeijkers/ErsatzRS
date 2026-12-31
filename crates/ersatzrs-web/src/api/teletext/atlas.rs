@@ -193,7 +193,7 @@ pub async fn picture(State(state): State<AppState>, Form(form): Form<Submission>
             subcode: TeletextSubcode::new(form.subcode.unwrap_or(0))
                 .map_err(|_| "invalid-input")?,
         };
-        let (guides, elements) = validate_layout(&data, &pages, form.guide_on.as_deref()==Some("1"))
+        let (guides, elements) = validate_layout(&data, &pages, form.guide_on.as_deref()==Some("1"), false)
             .map_err(|error| error.code)?;
         // Only use a sealed live raster for the generation the reader opened.
         // Edits, theme changes and unavailable live data fall back to the draft compiler.
@@ -431,9 +431,9 @@ async fn publish(state: &AppState, form: &Submission) -> Result<i64, SaveFailure
     let mut data = channel(state, form).await?;
     let pages = themed_pages(state, form).await?;
     let guide_on = form.guide_on.as_deref() == Some("1");
-    let (guides, elements) = validate_layout(&data, &pages, guide_on)?;
-    let layout = serde_json::to_string(&guides).map_err(|_| "invalid-input")?;
     let current = checked_edition(state, form).await?;
+    let (guides, elements) = validate_layout(&data, &pages, guide_on, current.accepted.is_some())?;
+    let layout = serde_json::to_string(&guides).map_err(|_| "invalid-input")?;
     let generation = current.accepted;
     let pending = current.pending;
     let key = publication_key(&data, &pages, &elements, guide_on)?;
@@ -582,6 +582,7 @@ fn validate_layout(
     data: &ChannelTeletextData,
     pages: &[AtlasPage],
     guide_on: bool,
+    has_edition: bool,
 ) -> Result<(Vec<AtlasPage>, Vec<ersatzrs_domain::TeletextAtlasElement>), SaveFailure> {
     use ersatzrs_domain::{TeletextAtlasElement, TeletextElementInstance, TeletextInstanceSheet};
     let mut addresses = BTreeSet::new();
@@ -590,7 +591,9 @@ fn validate_layout(
             return Err(SaveFailure::invalid_page(page));
         }
     }
-    if pages.is_empty() && (guide_on || jukebox_start(data)?.is_none()) {
+    // Removing the final grouped page leaves an empty draft. Allow the
+    // operator to retire its previous edition through the fenced Off path.
+    if pages.is_empty() && (guide_on || (!has_edition && jukebox_start(data)?.is_none())) {
         return Err("invalid-input".into());
     }
     let inactive = pages
@@ -732,6 +735,29 @@ mod tests {
         reusable_guide, TeletextGuideRefreshFailure as Failure,
         TeletextGuideRefreshStatus as Status,
     };
+
+    #[test]
+    fn empty_draft_can_explicitly_retire_a_previous_edition_without_a_guide() {
+        let data = super::ChannelTeletextData {
+            channel_id: 1,
+            channel_number: "1".into(),
+            channel_name: "Channel".into(),
+            catalog_available: true,
+            authoring_selection: None,
+            authoring_error: Some("off".into()),
+            effective_authoring: None,
+            effective_authoring_error: None,
+            guide_channels: None,
+            guide_selection: None,
+            current_guide_available: None,
+            addons: Vec::new(),
+            readiness: None,
+            custom_pages: None,
+        };
+        assert!(super::validate_layout(&data, &[], false, true).is_ok());
+        assert!(super::validate_layout(&data, &[], false, false).is_err());
+        assert!(super::validate_layout(&data, &[], true, true).is_err());
+    }
 
     #[test]
     fn layout_size_is_distinct_from_engine_limits() {

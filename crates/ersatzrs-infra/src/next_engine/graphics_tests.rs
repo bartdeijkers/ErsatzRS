@@ -177,6 +177,7 @@ async fn generated_video_canvas_uses_output_geometry_without_pinning_cover_art()
         .await
         .unwrap();
         let graphics = [ResolvedPlaybackGraphicsElement {
+            from_group: false,
             element: GraphicsElement::default(),
             variables: None,
         }];
@@ -225,6 +226,7 @@ async fn copy_profile_omits_watermarks_and_canvas_without_loading_video() {
     };
     let watermarks = plain_watermark_fixture();
     let graphics = [ResolvedPlaybackGraphicsElement {
+        from_group: false,
         element: GraphicsElement::default(),
         variables: None,
     }];
@@ -302,6 +304,7 @@ async fn canvas_projection_supports_every_kind_and_issues_scoped_nonprobing_sour
         GraphicsElementConfig::Subtitle(ersatzrs_domain::SubtitleGraphicsConfig::default()),
     ] {
         let graphics = [ResolvedPlaybackGraphicsElement {
+            from_group: false,
             element: GraphicsElement {
                 kind: config.kind(),
                 config,
@@ -317,6 +320,7 @@ async fn canvas_projection_supports_every_kind_and_issues_scoped_nonprobing_sour
     }
     media.item.id = 0;
     let graphics = [ResolvedPlaybackGraphicsElement {
+        from_group: false,
         element: GraphicsElement::default(),
         variables: None,
     }];
@@ -453,6 +457,7 @@ async fn plain_watermarks_bypass_canvas_but_mixed_and_expression_layers_do_not()
         })
     ));
     let graphics = [ResolvedPlaybackGraphicsElement {
+        from_group: false,
         element: GraphicsElement::default(),
         variables: None,
     }];

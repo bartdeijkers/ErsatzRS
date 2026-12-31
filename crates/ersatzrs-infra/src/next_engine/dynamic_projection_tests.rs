@@ -328,6 +328,52 @@ async fn watermark_changes_fence_dynamic_publication_without_discarding_subtitle
 }
 
 #[tokio::test]
+async fn element_groups_alone_activate_next_canvas_without_replacing_track_selection() {
+    use ersatzrs_core::repositories::GraphicsRepository as _;
+    use ersatzrs_domain::{
+        GraphicsElement, GraphicsElementConfig, GraphicsElementKind, TextGraphicsConfig,
+    };
+
+    let (pool, locker, _channel, start, _file) = fixture().await;
+    let before = snapshot(&pool, &locker, start).await;
+    assert!(before.projection.canvas.is_none());
+    crate::repositories::SqliteGraphicsRepository(pool.clone())
+        .upsert_element(&GraphicsElement {
+            id: 44,
+            name: "Network".into(),
+            kind: GraphicsElementKind::Text,
+            config: GraphicsElementConfig::Text(TextGraphicsConfig {
+                text: Some("Channel".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        r#"
+        INSERT INTO "ElementGroup" ("Id", "Name", "NameKey") VALUES (1,'Network','network');
+        INSERT INTO "ElementGroupGraphics" ("ElementGroupId", "GraphicsElementId") VALUES (1,44);
+        INSERT INTO "ElementGroupChannel" ("ElementGroupId", "ChannelId") VALUES (1,1);
+    "#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let grouped = snapshot(&pool, &locker, start).await;
+    assert!(grouped.projection.canvas.is_some());
+    assert!(grouped.projection.pending_burn.is_some());
+    assert_eq!(before.identity.cache_key, grouped.identity.cache_key);
+    sqlx::query(r#"DELETE FROM "ElementGroupChannel" WHERE "ChannelId" = 1"#)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let detached = snapshot(&pool, &locker, start).await;
+    assert!(detached.projection.canvas.is_none());
+    assert_eq!(before.identity.descriptor, detached.identity.descriptor);
+}
+
+#[tokio::test]
 async fn canvas_projection_defers_mutable_templates_without_invalidating_subtitle_cache() {
     use ersatzrs_core::repositories::GraphicsRepository as _;
     use ersatzrs_domain::{GraphicsElement, GraphicsElementConfig, ImageGraphicsConfig};
