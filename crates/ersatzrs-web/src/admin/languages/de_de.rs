@@ -3575,6 +3575,7 @@ TextKey::NonPlayableItems => "Nicht abspielbare Einträge",
         TextKey::EpgPreviewDescription => {
             "Durchsuchen Sie den veröffentlichten Programmführer mit zwei Stunden Verlauf und 24 Stunden Vorausschau."
         }
+        TextKey::EpgBlockNames => "Blocknamen",
         TextKey::EpgZoom => "Zoom",
         TextKey::EpgZoomIn => "Vergrößern",
         TextKey::EpgZoomOut => "Verkleinern",

@@ -1,3 +1,4 @@
+import { openHealthGroup } from './helpers/health';
 import { expect, Locator, Page, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -117,6 +118,7 @@ async function localizedViews(page: Page, fixture: TeletextChannelFixture, js: b
     expect((await page.request.post('/admin-api/settings/ui/save', { form: { language, is_dark_mode: String(dark) }, maxRedirects: 0 })).status()).toBe(303);
     await page.goto('/system/health'); await ready(page, js);
     await expect(page.locator('[data-theme]').first()).toHaveAttribute('data-theme', dark ? 'dark' : 'light');
+    if (pass) await openHealthGroup(page, 'Pass');
     const row = page.getByRole('row').filter({ has: page.getByText(text('ScriptedPlayoutState'), { exact: true }) });
     await expect(row).toHaveCount(1);
     await expect(row.getByRole('cell', { name: text(pass ? 'Pass' : 'Fail'), exact: true })).toBeVisible();

@@ -3565,6 +3565,7 @@ TextKey::NonPlayableItems => "Éléments non lisibles",
         TextKey::EpgPreviewDescription => {
             "Parcourez le guide publié avec deux heures d'historique et 24 heures à venir."
         }
+        TextKey::EpgBlockNames => "Noms des blocs",
         TextKey::EpgZoom => "Zoom",
         TextKey::EpgZoomIn => "Zoom avant",
         TextKey::EpgZoomOut => "Zoom arrière",

@@ -4263,6 +4263,7 @@ TextKey::NonPlayableItems => "Pozycje nieodtwarzalne",
         TextKey::EpgPreviewDescription => {
             "Przeglądaj opublikowany program z dwiema godzinami historii i 24 godzinami do przodu."
         }
+        TextKey::EpgBlockNames => "Nazwy bloków",
         TextKey::EpgZoom => "Powiększenie",
         TextKey::EpgZoomIn => "Powiększ",
         TextKey::EpgZoomOut => "Pomniejsz",

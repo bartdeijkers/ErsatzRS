@@ -15,12 +15,20 @@ release section when tagging a release.
 
 ### Added
 
+- EPG Preview can switch between individual clips and scheduled block names
+  per channel. The browser remembers the choice independently of public XMLTV.
+  Dedicated jukebox blocks keep their existing grouped listings.
 - Settings → Logging now controls server log rotation. By default a new file
   starts after 10,000 events. The server keeps 50 files including the active
   log. Lowering retention can remove older archives immediately.
 
 ### Changed
 
+- EPG Preview gives programmes clearer borders and spacing, including on wide
+  screens. Short programmes keep their full titles and times on hover.
+- Health Checks groups results by status and opens errors and warnings first.
+  Expand long messages, successful checks, runtime details and release notes
+  as needed. Check names link to the relevant settings or recovery page.
 - Large manual collections use less memory when displaying posters and
   moving items in custom playback order.
 - The Plex, Jellyfin and Emby library forms now read each sync setting

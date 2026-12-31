@@ -4282,6 +4282,7 @@ TextKey::NonPlayableItems => "Itens não reproduzíveis",
         TextKey::EpgPreviewDescription => {
             "Consulte o guia publicado com duas horas de histórico e 24 horas à frente."
         }
+        TextKey::EpgBlockNames => "Nomes dos blocos",
         TextKey::EpgZoom => "Zoom",
         TextKey::EpgZoomIn => "Ampliar",
         TextKey::EpgZoomOut => "Reduzir",

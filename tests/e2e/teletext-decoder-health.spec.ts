@@ -1,3 +1,4 @@
+import { openHealthGroup } from './helpers/health';
 import { expect, Locator, test } from '@playwright/test';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -103,6 +104,7 @@ for (const javaScriptEnabled of [true, false]) {
           ));
           await page.getByRole('button', { name: refresh, exact: true }).click();
           expect((await refreshed).status()).toBe(javaScriptEnabled ? 200 : 303);
+          await openHealthGroup(page, 'Pass');
           await expect(row).toContainText(healthy);
           await expect(row).not.toContainText(invalid);
           await expect(page.getByRole('button', { name: refresh, exact: true })).toBeEnabled();
@@ -150,6 +152,7 @@ for (const javaScriptEnabled of [true, false]) {
           expect((await page.request.post('/admin-api/system/health/refresh', { maxRedirects: 0 })).status()).toBe(303);
           await page.goto('/system/health');
           const row = page.getByRole('row').filter({ has: page.getByText(title, { exact: true }) });
+          await openHealthGroup(page, originalPts ? 'Pass' : 'Info');
           await expect(row).toContainText(message);
           const settingsLink = row.locator('a[href="/settings/ffmpeg"]');
           await expect(settingsLink).toBeVisible();
@@ -165,6 +168,7 @@ for (const javaScriptEnabled of [true, false]) {
           ));
           await page.getByRole('button', { name: refreshLabel, exact: true }).click();
           expect((await refreshed).status()).toBe(javaScriptEnabled ? 200 : 303);
+          await openHealthGroup(page, originalPts ? 'Pass' : 'Info');
           await expect(row).toContainText(message);
           await expect(page.getByRole('button', { name: refreshLabel, exact: true })).toBeEnabled();
           const stored = database.prepare('SELECT "Value" FROM "ConfigElement" WHERE "Key"=?').get('health.results') as { Value: string };

@@ -58,6 +58,9 @@ test.describe('support route-family parity', () => {
     for (const route of ['/', '/system/health']) {
       await page.goto(route);
       const card = page.locator('[data-release-notes]');
+      if (route === '/system/health') {
+        await page.locator('details:has(> [data-release-notes]) > summary').click();
+      }
       await card.scrollIntoViewIfNeeded();
       await expect(card).toBeVisible();
       const box = await card.boundingBox();

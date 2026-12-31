@@ -3494,6 +3494,7 @@ TextKey::NonPlayableItems => "Non-playable items",
         TextKey::EpgPreviewDescription => {
             "Browse the published guide with two hours of history and 24 hours ahead."
         }
+        TextKey::EpgBlockNames => "Block names",
         TextKey::EpgZoom => "Zoom",
         TextKey::EpgZoomIn => "Zoom in",
         TextKey::EpgZoomOut => "Zoom out",

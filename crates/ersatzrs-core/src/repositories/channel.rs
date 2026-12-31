@@ -53,6 +53,9 @@ pub struct EpgPreviewChannelState {
     pub streaming_mode: i32,
     pub playout_id: Option<EntityId>,
     pub programmes: Vec<ChannelWatchProgramme>,
+    /// Alternative lane with named, scheduled blocks. Empty without eligible blocks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub block_programmes: Vec<ChannelWatchProgramme>,
 }
 
 /// One programme or explicit schedule gap shown by the channel previewer.

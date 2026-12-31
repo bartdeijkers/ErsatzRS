@@ -3563,6 +3563,7 @@ TextKey::NonPlayableItems => "Elementi non riproducibili",
         TextKey::EpgPreviewDescription => {
             "Naviga nella guida pubblicata con due ore di storia e 24 ore in anticipo."
         }
+        TextKey::EpgBlockNames => "Nomi dei blocchi",
         TextKey::EpgZoom => "Zoom",
         TextKey::EpgZoomIn => "Ingrandisci",
         TextKey::EpgZoomOut => "Riduci",

@@ -4266,6 +4266,7 @@ TextKey::NonPlayableItems => "Niet-afspeelbare items",
         TextKey::EpgPreviewDescription => {
             "Bekijk de gepubliceerde gids met twee uur historie en 24 uur vooruit."
         }
+        TextKey::EpgBlockNames => "Bloknamen",
         TextKey::EpgZoom => "Zoom",
         TextKey::EpgZoomIn => "Inzoomen",
         TextKey::EpgZoomOut => "Uitzoomen",

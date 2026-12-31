@@ -306,8 +306,7 @@ async fn classic_guide_groups_film_segments_and_rolls_without_changing_rows() {
     assert_eq!(before, after);
 }
 
-#[tokio::test]
-async fn xmltv_block_names_are_per_viewer_and_use_scheduled_occurrences() {
+async fn block_fixture() -> ersatzrs_infra::db::DbPool {
     let pool = fixture().await;
     let repos = make_repositories(pool.clone());
     let now = common::fixed_time();
@@ -339,6 +338,93 @@ async fn xmltv_block_names_are_per_viewer_and_use_scheduled_occurrences() {
         }
         repos.playout.upsert_item(&item).await.unwrap();
     }
+    pool
+}
+
+#[tokio::test]
+async fn epg_preview_offers_named_windows_without_changing_clips() {
+    let pool = block_fixture().await;
+    let repos = make_repositories(pool.clone());
+    let now = common::fixed_time();
+    let finish = now + Duration::hours(2);
+    // The local EPG switch can render both lanes without changing XMLTV.
+    let lanes = repos
+        .channel
+        .list_epg_preview_states(now, now, finish)
+        .await
+        .unwrap();
+    assert_eq!(lanes.len(), 2);
+    for channel in &lanes {
+        assert_eq!(channel.programmes.len(), 6);
+        assert_eq!(channel.block_programmes.len(), 2);
+        let offset = if channel.id == 11 { 60 } else { 0 };
+        for (block, minute) in channel.block_programmes.iter().zip([0, 30]) {
+            assert_eq!(block.title, "Music hour");
+            assert_eq!(block.start, now + Duration::minutes(offset + minute));
+            assert_eq!(block.finish, block.start + Duration::minutes(30));
+        }
+    }
+    // A window can start with hidden filler. Its named listing still covers
+    // the full guide interval even if the first clip is outside the viewport.
+    let partial = repos
+        .channel
+        .list_epg_preview_states(now, now, now + Duration::minutes(5))
+        .await
+        .unwrap();
+    let first = partial.iter().find(|row| row.id == 10).unwrap();
+    assert_eq!(first.programmes.len(), 1);
+    assert_eq!(first.block_programmes.len(), 1);
+    assert_eq!(
+        first.block_programmes[0].finish,
+        now + Duration::minutes(30)
+    );
+    assert!(partial
+        .iter()
+        .find(|row| row.id == 11)
+        .unwrap()
+        .block_programmes
+        .is_empty());
+    // A vanished template leaves only the original clips.
+    pool.execute(r#"DELETE FROM "TemplateItem" WHERE "Id"=42"#)
+        .await
+        .unwrap();
+    for channel in repos
+        .channel
+        .list_epg_preview_states(now, now, finish)
+        .await
+        .unwrap()
+    {
+        assert_eq!(channel.programmes.len(), 6);
+        assert!(channel.block_programmes.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn epg_block_names_keep_unrelated_items_and_do_not_group_hidden_filler() {
+    let pool = block_fixture().await;
+    let repos = make_repositories(pool.clone());
+    let now = common::fixed_time();
+    // In the second occurrence only hidden filler is still associated with the block.
+    pool.execute(r#"UPDATE "PlayoutItem" SET "GuideGroup"=99 WHERE "Id" IN (34, 35)"#)
+        .await
+        .unwrap();
+    let lanes = repos
+        .channel
+        .list_epg_preview_states(now, now, now + Duration::hours(2))
+        .await
+        .unwrap();
+    for channel in lanes {
+        assert_eq!(channel.programmes.len(), 6);
+        assert_eq!(channel.block_programmes.len(), 4);
+        assert_eq!(channel.block_programmes[0].title, "Music hour");
+        assert_eq!(channel.block_programmes[1..], channel.programmes[3..]);
+    }
+}
+
+#[tokio::test]
+async fn xmltv_block_names_are_per_viewer_and_use_scheduled_occurrences() {
+    let pool = block_fixture().await;
+    let now = common::fixed_time();
     let finish = now + Duration::hours(2);
     let initial = load_xmltv_programmes(&pool, now, finish).await.unwrap();
     assert_eq!(initial.len(), 8);
