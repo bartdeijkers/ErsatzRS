@@ -723,7 +723,11 @@ def exercise(args, root):
                 )
                 == [("Queued", linked[0][0])] * 2
             )
-        assert timestamp(seam).isoformat() in viewer.open(receipt).read().decode()
+        # The public receipt displays the host-local clock (UTC in the fixture).
+        # Preserve the exact reservation check independently of its display precision.
+        scheduled, = rows("SELECT ScheduledStart FROM JukeboxRequest WHERE MediaItemId=15 ORDER BY Id LIMIT 1")[0]
+        assert timestamp(scheduled) == timestamp(seam), (scheduled, seam)
+        assert f"On TV around {timestamp(seam):%H:%M}" in viewer.open(receipt).read().decode()
         print(f"{args.mode}: reserved {seam} inside the running hour", flush=True)
     with host():
         # A normal save of the same binding queues another preserving refresh.
@@ -800,9 +804,9 @@ def exercise(args, root):
         ) == [
             (state, 2 if args.votes else 1) for state in ("Played", "Playing", "Queued")
         ]
-        assert claim() == linked and "Played" in viewer.open(receipt).read().decode()
+        assert claim() == linked and "Played at " in viewer.open(receipt).read().decode()
         if args.votes:
-            assert "Played" in second.open(second_receipt).read().decode()
+            assert "Played at " in second.open(second_receipt).read().decode()
             if not args.protected:
                 # The chronological draw after yellow would be green again. With no
                 # outstanding request the ordinary rotation must skip it for white.

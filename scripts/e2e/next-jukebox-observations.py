@@ -13,7 +13,8 @@ import time
 
 def exercise(worker, ffmpeg):
     describe = json.loads(subprocess.check_output([worker, "describe"]))
-    sidecar = describe["contract"]["output_files"]["jukebox_observations_v1"]
+    contract = describe["contract"]
+    sidecar = contract["output_files"]["jukebox_observations_v1"]
     assert sidecar == "jukebox-v1/observations.json"
     with tempfile.TemporaryDirectory(prefix="next-jukebox-") as directory:
         root = Path(directory)
@@ -24,7 +25,7 @@ def exercise(worker, ffmpeg):
         subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30",
                         "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "20",
                         "-c:v", "libx264", "-threads", "2", "-preset", "ultrafast", "-c:a", "aac", str(clip)], check=True)
-        config = {"version": "https://ersatztv.org/channel/version/0.1.6", "playout": {"folder": str(playout)},
+        config = {"version": contract["channel_config_schema"]["uri"], "playout": {"folder": str(playout)},
                   "ffmpeg": {"ffmpeg_path": str(ffmpeg), "ffprobe_path": str(ffmpeg.with_name("ffprobe" + ffmpeg.suffix))},
                   "normalization": {"audio": {"format": "aac"},
                                     "video": {"format": "h264", "bit_depth": 8, "width": 320, "height": 180}}}
@@ -36,7 +37,7 @@ def exercise(worker, ffmpeg):
             return {"id": key, "start": begin.isoformat(timespec="milliseconds"), "finish": finish.isoformat(timespec="milliseconds"),
                     "source": {"source_type": "local", "path": str(path)}}
         (playout / f"{int(start.timestamp()) * 1000}_{int(end.timestamp()) * 1000}.json").write_text(json.dumps({
-            "version": "https://ersatztv.org/playout/version/0.0.8",
+            "version": contract["playout_schema"]["uri"],
             "items": [item("jukebox-v1-1-11", start, middle, clip), item("jukebox-v1-2-22", middle, end, root / "missing.mp4")]}))
         with (root / "worker.log").open("wb") as log:
             proc = subprocess.Popen([worker, "run", conf, "--output-folder", output, "--number", "1"], stdout=log, stderr=log)
@@ -51,12 +52,21 @@ def exercise(worker, ffmpeg):
                     assert all(s["claim"] == {"request": 1, "item": 11} for s in seen["segments"].values())
                     terminal = [(name, s) for name, s in seen["segments"].items() if s["terminal"]]
                     if terminal and seen["failures"].get("2") == {"request": 2, "item": 22}:
-                        for name, segment in terminal:
+                        assert len(terminal) == 1 and len(seen["segments"]) > 1
+                        assert set(seen["failures"]) == {"2"}
+                        for name, segment in seen["segments"].items():
                             assert hashlib.sha256((output / name).read_bytes()).digest() == bytes(segment["digest"])
                         # Wait for actual fallback transport to be published without attribution.
-                        playlist = output / describe["contract"]["output_files"]["playlist"]
-                        advertised = {line for line in playlist.read_text().splitlines() if line.endswith(".ts")}
-                        if any((output / name).stat().st_size > 188 for name in advertised.difference(seen["segments"])):
+                        playlist = output / contract["output_files"]["playlist"]
+                        advertised = [line for line in playlist.read_text().splitlines() if line.endswith(".ts")]
+                        last = terminal[0][0]
+                        if last not in advertised:
+                            continue
+                        end_index = advertised.index(last) + 1
+                        # An earlier missing receipt is never evidence of fallback.
+                        assert set(advertised[:end_index]) == set(seen["segments"])
+                        after = advertised[end_index:]
+                        if after and (output / after[0]).stat().st_size > 188:
                             print("Confirmed requested terminal media, failed second request, and separate fallback transport.")
                             return
                 diagnostic = (root / "worker.log").read_text(errors="replace")[-1536:].replace(str(root), "<fixture>")

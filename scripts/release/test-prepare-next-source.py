@@ -21,6 +21,19 @@ class SourceReviewTests(unittest.TestCase):
         self.assertTrue(value["patches"])
         self.assertEqual(value["adr"], "0130;0131;0135")
 
+    def test_jukebox_candidate_extends_the_reviewed_worker(self):
+        managed = module.reviewed_manifest()
+        candidate = module.reviewed_manifest(
+            module.MANIFEST.parent / "jukebox" / "manifest-jukebox.json"
+        )
+        for field in ("upstream_repository", "upstream_revision", "source_archive_sha256",
+                      "source_lock_sha256", "patched_lock_sha256", "rust_toolchain",
+                      "windows_companions_sha256", "linux_arm64_companions_sha256"):
+            self.assertEqual(candidate[field], managed[field], field)
+        self.assertNotEqual(candidate["distribution_version"], managed["distribution_version"])
+        self.assertEqual(candidate["patches"][:-1], managed["patches"])
+        self.assertEqual(candidate["patches"][-1]["file"], "0014-jukebox-playback-observations.patch")
+
     def test_new_revision_cannot_silently_reuse_patch(self):
         with self.assertRaisesRegex(ValueError, "retirement assessment"):
             module.reviewed_manifest(revision="0" * 40)

@@ -20,6 +20,20 @@ decode the public stream. The test checks both receipts, the following regular
 rotation and a new request during cooldown. Chromium also edits the clip's
 cooldown, the installed ticker template and a spacing preset shared by two blocks.
 
+For Next request playback, use a separate extracted jukebox candidate with its
+`origin.json`. The [worker contract](../../docs/reference/video-jukebox-api.md)
+is checked before enabling a collection. The first test checks the exact
+segment bytes, completion, failure and separate fallback. The second follows
+the public request through a restart and two concurrent viewers.
+
+```bash
+source scripts/test-ffmpeg.sh
+configure_test_ffmpeg
+python3 scripts/e2e/next-jukebox-observations.py --worker "$candidate/ersatztv-channel" --ffmpeg "$FFMPEG_PATH"
+python3 scripts/e2e/jukebox_clip_change.py --mode next --next-folder "$candidate" \
+  --server "$test_server" --site "$test_site" --ffmpeg "$FFMPEG_PATH"
+```
+
 Use `--on-air-sequence --graphics-package <addon.toml>` to verify blank,
 requested code, acknowledgement, blank and returning crawl in decoded video.
 The fixture requests a synthetic clip and measures each phase at 10 fps.

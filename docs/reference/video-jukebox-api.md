@@ -251,12 +251,18 @@ enabling the channel. The request reaches `Played` when the public stream
 delivers the linked clip through completion. A failed or incomplete delivery
 remains visible in the operator metrics.
 
-Enabling a Next channel requires a worker advertising version 1 jukebox playback
-observations. For the qualified 0.2.8-9d4635cf-ersatzrs.2 candidate, set
-`ETV_NEXT_FOLDER` to the extracted directory containing `ersatztv-channel`
-(`ersatztv-channel.exe` on Windows) before starting ErsatzRS. An older or
-unavailable worker returns HTTP 409 with
-`next_jukebox_worker_required` on the operator collection request.
+Enabling a Next channel requires version 1 jukebox playback observations.
+The managed `0.2.12-c020b7ee-ersatzrs.1` worker lacks this capability.
+The [candidate recipe](../../scripts/release/next-patches/jukebox/manifest-jukebox.json)
+adds it to the same Next revision as `0.2.12-c020b7ee-ersatzrs.2` for testing.
+This does not change automatic installation or the bundled worker.
+
+For an isolated test, set `ETV_NEXT_FOLDER` to the extracted candidate
+directory containing `ersatztv-channel` (`ersatztv-channel.exe` on Windows)
+before starting ErsatzRS. The worker's `describe` output must advertise
+`contract.output_files.jukebox_observations_v1` as
+`jukebox-v1/observations.json`. An unavailable or incompatible worker returns
+HTTP 409 with `next_jukebox_worker_required` on the operator collection request.
 
 ## Operator endpoints
 

@@ -37,6 +37,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Verify the jukebox worker extends the current source recipe
+        if: inputs.candidate == 'jukebox'
+        run: python3 scripts/release/test-prepare-next-source.py
       - uses: ./.github/actions/audit-next-worker
         with:
           manifest: ${{ inputs.candidate == 'jukebox' && 'scripts/release/next-patches/jukebox/manifest-jukebox.json' || 'scripts/release/next-patches/row305/manifest.json' }}
