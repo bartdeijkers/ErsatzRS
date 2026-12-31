@@ -798,23 +798,29 @@ async fn load_epg_preview_states(
         .into_iter()
         .max()
         .unwrap_or(finish);
-    let rows_by_playout = load_epg_programmes(pool, source_start, source_finish).await?;
+    let lanes = load_epg_programmes(pool, source_start, source_finish).await?;
 
     let mut output = Vec::with_capacity(channels.len());
     for channel in channels {
+        let context = channel.playout_context;
         let playout_ids = playouts_by_channel
-            .get(&channel.playout_context.source_channel_id)
+            .get(&context.source_channel_id)
             .map_or_default(Vec::as_slice);
-        let source_now = channel.playout_context.source_time(now)?;
-        let playout_id = select_epg_playout(playout_ids, &rows_by_playout, source_now);
-        let programmes = playout_id
-            .and_then(|id| rows_by_playout.get(&id).cloned())
-            .map(|programmes| project_programmes(programmes, channel.playout_context))
-            .transpose()?
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|programme| programme.finish > start && programme.start < finish)
-            .collect();
+        let playout_id = select_epg_playout(playout_ids, &lanes.clips, context.source_time(now)?);
+        let lane = |rows: &EpgLanes| -> Result<Vec<ChannelWatchProgramme>> {
+            let Some(items) = playout_id.and_then(|id| rows.get(&id)) else {
+                return Ok(Vec::new());
+            };
+            let mut projected = project_programmes(items.clone(), context)?;
+            projected.retain(|p| p.finish > start && p.start < finish);
+            Ok(projected)
+        };
+        let programmes = lane(&lanes.clips)?;
+        let mut block_programmes = lane(&lanes.blocks)?;
+        // A mirror's shifted window may not contain the source's named blocks.
+        if block_programmes == programmes {
+            block_programmes.clear();
+        }
         output.push(EpgPreviewChannelState {
             id: channel.id,
             number: channel.number,
@@ -824,79 +830,83 @@ async fn load_epg_preview_states(
             ffmpeg_profile_name: channel.ffmpeg_profile_name,
             streaming_mode: channel.streaming_mode,
             playout_id,
+            block_programmes,
             programmes,
         });
     }
     Ok(output)
 }
 
+type EpgLanes = HashMap<EntityId, Vec<ChannelWatchProgramme>>;
+
+#[derive(Default)]
+struct EpgProgrammes {
+    clips: EpgLanes,
+    blocks: EpgLanes,
+}
+
 async fn load_epg_programmes(
     pool: &Pool<crate::db::Db>,
     start: DateTime<Utc>,
     finish: DateTime<Utc>,
-) -> Result<HashMap<EntityId, Vec<ChannelWatchProgramme>>> {
-    let encoded_start = encode_datetime(start);
-    let encoded_finish = encode_datetime(finish);
-    let programme_rows = sqlx::query(concat!(
+) -> Result<EpgProgrammes> {
+    let rows = sqlx::query(concat!(
         include_str!("../viewer_guide_items.sql"),
-        r#"SELECT * FROM (
-                   SELECT p."ChannelId" AS "ChannelId", pi."PlayoutId" AS "PlayoutId",
-                          CASE WHEN pi."BlockTitle" IS NULL THEN 'item' ELSE 'block' END AS "Kind", pi."BlockTitle" AS "BlockTitle", pi."Id" AS "Id", pi."Start" AS "Start",
-                          pi."Finish" AS "Finish", pi."FillerKind" AS "FillerKind"
-                   FROM ViewerGuideItem pi
-                   JOIN "Playout" p ON p."Id" = pi."PlayoutId"
-                   WHERE pi."Finish" > ? AND pi."Start" < ?
-                   UNION ALL
-                   SELECT p."ChannelId" AS "ChannelId", pg."PlayoutId" AS "PlayoutId",
-                          'gap' AS "Kind", NULL AS "BlockTitle", pg."Id" AS "Id", pg."Start" AS "Start",
-                          pg."Finish" AS "Finish", -1 AS "FillerKind"
-                   FROM ViewerGuideGap pg
-                   JOIN "Playout" p ON p."Id" = pg."PlayoutId"
-                   WHERE pg."Finish" > ? AND pg."Start" < ?
-               ) AS combined
-               ORDER BY "ChannelId", "PlayoutId", "Start", "Kind", "Id""#
+        include_str!("epg_programmes.sql")
     ))
-    .bind(&encoded_start)
-    .bind(&encoded_finish)
-    .bind(&encoded_start)
-    .bind(&encoded_finish)
+    .bind(encode_datetime(start))
+    .bind(encode_datetime(finish))
     .fetch_all(pool)
     .await
     .repository()?;
 
-    let mut rows_by_playout = HashMap::<EntityId, Vec<ChannelWatchProgramme>>::new();
-    let item_ids = programme_rows
-        .iter()
-        .filter_map(|row| {
-            (row.try_get::<String, _>("Kind").ok()?.as_str() == "item")
-                .then(|| row.try_get::<EntityId, _>("Id").ok())?
-        })
-        .collect::<Vec<_>>();
-    let titles = super::playout::load_item_titles_admin(pool, &item_ids).await?;
-    for row in &programme_rows {
-        let kind: String = row.try_get("Kind").repository()?;
-        let programme_id: EntityId = row.try_get("Id").repository()?;
-        let start_value: String = row.try_get("Start").repository()?;
-        let finish_value: String = row.try_get("Finish").repository()?;
-        rows_by_playout
-            .entry(row.try_get("PlayoutId").repository()?)
-            .or_default()
-            .push(ChannelWatchProgramme {
-                id: programme_id,
-                title: if kind == "block" {
-                    row.try_get("BlockTitle").repository()?
-                } else if kind == "gap" {
-                    String::new()
-                } else {
-                    titles.get(&programme_id).cloned().unwrap_or_default()
-                },
-                start: decode_datetime("EPG preview programme start", &start_value)?,
-                finish: decode_datetime("EPG preview programme finish", &finish_value)?,
-                filler_kind: row.try_get("FillerKind").repository()?,
-                is_gap: kind == "gap",
-            });
+    let mut named = HashSet::new();
+    let mut item_ids = Vec::new();
+    for row in &rows {
+        match row.try_get::<&str, _>("Kind").repository()? {
+            "named" => {
+                named.insert(row.try_get::<EntityId, _>("PlayoutId").repository()?);
+            }
+            "item" | "clip" => item_ids.push(row.try_get::<EntityId, _>("Id").repository()?),
+            _ => {}
+        }
     }
-    Ok(rows_by_playout)
+    let titles = super::playout::load_item_titles_admin(pool, &item_ids).await?;
+    let mut lanes = EpgProgrammes::default();
+    for row in &rows {
+        let kind: &str = row.try_get("Kind").repository()?;
+        let playout: EntityId = row.try_get("PlayoutId").repository()?;
+        let id = row.try_get("Id").repository()?;
+        let programme = ChannelWatchProgramme {
+            id,
+            title: match kind {
+                "named" | "block" => row.try_get("BlockTitle").repository()?,
+                "item" | "clip" => titles.get(&id).cloned().unwrap_or_default(),
+                _ => String::new(),
+            },
+            start: decode_datetime(
+                "EPG preview programme start",
+                row.try_get("Start").repository()?,
+            )?,
+            finish: decode_datetime(
+                "EPG preview programme finish",
+                row.try_get("Finish").repository()?,
+            )?,
+            filler_kind: row.try_get("FillerKind").repository()?,
+            is_gap: matches!(kind, "gap" | "covered"),
+        };
+        if named.contains(&playout) && !matches!(kind, "clip" | "covered") {
+            lanes
+                .blocks
+                .entry(playout)
+                .or_default()
+                .push(programme.clone());
+        }
+        if kind != "named" {
+            lanes.clips.entry(playout).or_default().push(programme);
+        }
+    }
+    Ok(lanes)
 }
 
 fn project_programmes(

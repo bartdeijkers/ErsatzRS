@@ -22,6 +22,7 @@ pub struct GuideChannel {
     pub logo_url: String,
     pub is_active: bool,
     pub programmes: Vec<ChannelWatchProgramme>,
+    pub block_programmes: Vec<ChannelWatchProgramme>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -38,6 +39,8 @@ pub fn EpgGuideGrid(snapshot: RwSignal<GuideSnapshot>) -> impl IntoView {
     let scroll_ref = NodeRef::<html::Div>::new();
     let zoom_percent = RwSignal::new(DEFAULT_ZOOM_PERCENT);
     let positioned = RwSignal::new(false);
+    // Keep choices across the 30-second data refresh even when storage is disabled.
+    let preferences = StoredValue::new(std::collections::HashMap::<i64, bool>::new());
     let move_now = move || {
         scroll_to_now(scroll_ref, snapshot, zoom_percent.get_untracked());
     };
@@ -165,27 +168,50 @@ pub fn EpgGuideGrid(snapshot: RwSignal<GuideSnapshot>) -> impl IntoView {
                                 channel_label.push_str(" · ");
                                 channel_label.push_str(tr(TextKey::ContentVariantLive));
                             }
+                            let id = channel.id;
+                            let can_switch = !channel.block_programmes.is_empty();
+                            let show_blocks = RwSignal::new(can_switch && preferences.with_value(|m| {
+                                m.get(&id).copied().unwrap_or_else(|| read_block_preference(id))
+                            }));
+                            let switch_label = format!("{} · {}", tr(TextKey::EpgBlockNames), channel.name);
                             let programmes = channel.programmes;
+                            let blocks = channel.block_programmes;
                             view! {
                                 <div class=style::lane role="row" data-channel-id=channel.id>
-                                    <a
-                                        class=style::channel
-                                        href=channel_href.clone()
-                                        role="rowheader"
-                                        aria-label=channel_label.clone() title=channel_label
-                                    >
-                                        <span class=style::number>{channel.number}</span>
-                                        <img src=(!channel.logo_url.is_empty()).then_some(channel.logo_url) alt=""/>
-                                        <span class=style::channel_identity>
-                                            <strong>{channel.name}</strong>
-                                            <small
-                                                class=style::active
-                                                style:display={if channel.is_active { "" } else { "none" }}
-                                            >
-                                                {tr(TextKey::ContentVariantLive)}
-                                            </small>
-                                        </span>
-                                    </a>
+                                    <div class=style::channel>
+                                        <a
+                                            class=style::channel_link
+                                            href=channel_href.clone()
+                                            role="rowheader"
+                                            aria-label=channel_label.clone() title=channel_label
+                                        >
+                                            <span class=style::number>{channel.number}</span>
+                                            <img src=(!channel.logo_url.is_empty()).then_some(channel.logo_url) alt=""/>
+                                            <span class=style::channel_identity>
+                                                <strong>{channel.name}</strong>
+                                                <small
+                                                    class=style::active
+                                                    style:display={if channel.is_active { "" } else { "none" }}
+                                                >
+                                                    {tr(TextKey::ContentVariantLive)}
+                                                </small>
+                                            </span>
+                                        </a>
+                                        {can_switch.then(|| view! {
+                                            <label class=style::mode>
+                                                <input type="checkbox" role="switch" aria-label=switch_label
+                                                    prop:checked=move || show_blocks.get()
+                                                    on:change=move |event| {
+                                                        let enabled = event_target_checked(&event);
+                                                        preferences.update_value(|m| { m.insert(id, enabled); });
+                                                        show_blocks.set(enabled);
+                                                        save_block_preference(id, enabled);
+                                                    }
+                                                />
+                                                {tr(TextKey::EpgBlockNames)}
+                                            </label>
+                                        })}
+                                    </div>
                                     <div
                                         class=style::lane_track
                                         style=move || {
@@ -197,73 +223,12 @@ pub fn EpgGuideGrid(snapshot: RwSignal<GuideSnapshot>) -> impl IntoView {
                                             )
                                         }
                                     >
-                                        {programmes.into_iter().map(|programme| {
-                                            let geometry_programme =
-                                                StoredValue::new(programme.clone());
-                                            let title = programme_title(&programme);
-                                            let time = format!(
-                                                "{}–{}",
-                                                programme_time(&programme.start),
-                                                programme_time(&programme.finish)
-                                            );
-                                            let label = filler_label(programme.filler_kind);
-                                            let programme_href = channel_href.clone();
-                                            view! {
-                                                <a
-                                                    class=style::programme
-                                                    href=programme_href
-                                                    role="gridcell"
-                                                    data-gap=programme.is_gap.to_string()
-                                                    data-filler-kind=programme.filler_kind
-                                                    data-current=programme.is_current.to_string()
-                                                    aria-current=programme.is_current.then_some("time")
-                                                    style=move || {
-                                                        let geometry = snapshot.with(|data| {
-                                                            geometry_programme.with_value(|programme| {
-                                                                programme_geometry(
-                                                                    data,
-                                                                    programme,
-                                                                    zoom_percent.get(),
-                                                                )
-                                                            })
-                                                        });
-                                                        format!(
-                                                            "left:{}px;width:{}px;display:{}",
-                                                            geometry.0,
-                                                            geometry.1,
-                                                            if geometry.1 == 0 { "none" } else { "grid" }
-                                                        )
-                                                    }
-                                                    title=format!("{title} · {time}")
-                                                >
-                                                    <span class=style::details>
-                                                    <span
-                                                        class=style::filler_label
-                                                        style:display=move || {
-                                                            let width = snapshot.with(|data| {
-                                                                geometry_programme.with_value(|programme| {
-                                                                    programme_geometry(
-                                                                        data,
-                                                                        programme,
-                                                                        zoom_percent.get(),
-                                                                    ).1
-                                                                })
-                                                            });
-                                                            if !label.is_empty() && width >= 48 {
-                                                                ""
-                                                            } else {
-                                                                "none"
-                                                            }
-                                                        }
-                                                    >
-                                                        {label}
-                                                    </span>
-                                                    <strong>{title.clone()}</strong>
-                                                    <small>{time.clone()}</small>
-                                                    </span>
-                                                </a>
-                                            }
-                                        }).collect_view()}
+                                        {move || {
+                                            let items = if show_blocks.get() { &blocks } else { &programmes };
+                                            items.iter().map(|item| {
+                                                programme_cell(item, &channel_href, snapshot, zoom_percent)
+                                            }).collect_view()
+                                        }}
                                         <span
                                             class=style::now_line
                                             style=move || format!(
@@ -283,6 +248,111 @@ pub fn EpgGuideGrid(snapshot: RwSignal<GuideSnapshot>) -> impl IntoView {
             </div>
         </section>
     }
+}
+
+fn programme_cell(
+    programme: &ChannelWatchProgramme,
+    channel_href: &str,
+    snapshot: RwSignal<GuideSnapshot>,
+    zoom_percent: RwSignal<i64>,
+) -> impl IntoView + use<> {
+    let geometry_programme = StoredValue::new(programme.clone());
+    let title = programme_title(programme);
+    let time = format!(
+        "{}–{}",
+        programme_time(&programme.start),
+        programme_time(&programme.finish)
+    );
+    let label = filler_label(programme.filler_kind);
+    let programme_href = channel_href.to_owned();
+    let tooltip = format!("{title} · {time}");
+    view! {
+        <a
+            class=style::programme
+            href=programme_href
+            role="gridcell"
+            data-gap=programme.is_gap.to_string()
+            data-filler-kind=programme.filler_kind
+            data-current=programme.is_current.to_string()
+            aria-current=programme.is_current.then_some("time")
+            style=move || {
+                let geometry = snapshot.with(|data| {
+                    geometry_programme.with_value(|programme| {
+                        programme_geometry(
+                            data,
+                            programme,
+                            zoom_percent.get(),
+                        )
+                    })
+                });
+                format!(
+                    "left:{}px;width:{}px;display:{}",
+                    geometry.0,
+                    geometry.1,
+                    if geometry.1 == 0 { "none" } else { "grid" }
+                )
+            }
+            title=tooltip
+        >
+            <span class=style::details>
+                <span
+                    class=style::filler_label
+                    style:display=move || {
+                        let width = snapshot.with(|data| {
+                            geometry_programme.with_value(|programme| {
+                                programme_geometry(
+                                    data,
+                                    programme,
+                                    zoom_percent.get(),
+                                ).1
+                            })
+                        });
+                        if !label.is_empty() && width >= 48 {
+                            ""
+                        } else {
+                            "none"
+                        }
+                    }
+                >
+                    {label}
+                </span>
+                <strong>{title}</strong>
+                <small>{time}</small>
+            </span>
+        </a>
+    }
+}
+
+fn read_block_preference(id: i64) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_sys::window()
+            .and_then(|window| window.local_storage().ok().flatten())
+            .and_then(|storage| {
+                storage
+                    .get_item(&format!("ersatzrs.epg.blocks.{id}"))
+                    .ok()
+                    .flatten()
+            })
+            .as_deref()
+            == Some("true")
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = id;
+        false
+    }
+}
+
+fn save_block_preference(id: i64, enabled: bool) {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(storage) =
+        web_sys::window().and_then(|window| window.local_storage().ok().flatten())
+    {
+        let _ = storage.set_item(&format!("ersatzrs.epg.blocks.{id}"), &enabled.to_string());
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = (id, enabled);
 }
 
 pub(super) fn parse_time(

@@ -45,7 +45,7 @@ for (const javaScriptEnabled of [true, false]) {
       await page.goto('/settings/addons');
       if (javaScriptEnabled) await waitForHydration(page);
       const manager = page.getByTestId('addons-settings-page');
-      const search = manager.getByRole('searchbox', { name: /add-ons/i });
+      const search = manager.getByRole('searchbox', { name: 'Search add-ons', exact: true });
       const status = manager.getByRole('combobox', { name: 'Status', exact: true });
       const rows = manager.getByTestId('installed-addon-row');
       await expect(rows).toHaveCount(2);

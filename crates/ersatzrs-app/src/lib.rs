@@ -287,6 +287,17 @@ impl ApplicationServices {
         self.ports.addons().enable(addon_id).await
     }
 
+    pub async fn enable_reviewed_addon(
+        &self,
+        addon_id: String,
+        reviewed_content_sha256: String,
+    ) -> std::result::Result<String, ports::AddonInstallError> {
+        self.ports
+            .addons()
+            .enable_reviewed(addon_id, reviewed_content_sha256)
+            .await
+    }
+
     pub async fn disable_addon(
         &self,
         addon_id: String,

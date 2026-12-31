@@ -28,12 +28,15 @@ pub fn HealthPage() -> impl IntoView {
         })
     });
     view! {
-        <SystemPageLayout>
-            <div class=style::page>
+        <div class=style::page data-stitch-surface>
+            <SystemPageLayout>
                 {content}
-                <ReleaseNotesCard/>
-            </div>
-        </SystemPageLayout>
+                <details class=style::panel>
+                    <summary>{tr(TextKey::ReleaseNotes)}</summary>
+                    <ReleaseNotesCard/>
+                </details>
+            </SystemPageLayout>
+        </div>
     }
 }
 
@@ -119,13 +122,17 @@ fn HealthIsland(initial_snapshot: AdminHealthSnapshot) -> impl IntoView {
                 <h1>
                     {tr(TextKey::HealthChecks)}
                 </h1>
+                <label class=style::auto_refresh hidden=move || !interactive.get()>
+                    <input type="checkbox" checked on:change=move |event| auto_refresh.set(event_target_checked(&event))/>
+                    {tr(TextKey::HealthAutoRefresh)}
+                </label>
                 <form method="post" action="/admin-api/system/health/refresh"
                     on:submit=move |event| {
                         event.prevent_default();
                         refresh.dispatch(RefreshHealthSnapshot {});
                     }
                 >
-                    <button type="submit" class=btn_class(ButtonVariant::Secondary)
+                    <button type="submit" class=btn_class(ButtonVariant::Primary)
                         disabled=move || refresh.pending().get()
                         aria-busy=move || refresh.pending().get().to_string()
                     >{tr(TextKey::Refresh)}</button>
@@ -134,52 +141,89 @@ fn HealthIsland(initial_snapshot: AdminHealthSnapshot) -> impl IntoView {
             <p>
                 {tr(TextKey::HealthPersistedRunHelp)}
             </p>
-            <label class=style::auto_refresh hidden=move || !interactive.get()>
-                <input type="checkbox" checked on:change=move |event| auto_refresh.set(event_target_checked(&event))/>
-                {tr(TextKey::HealthAutoRefresh)}
-            </label>
-            <p role="status">{move || snapshot.with(|report| {
-                if report.rows.is_empty() {
-                    tr(TextKey::HealthNoPersistedRun).to_owned()
-                } else {
-                    health_summary(report.errors, report.warnings)
-                }
-            })}</p>
+            <div class=style::overview>
+                {move || snapshot.with(|report| (!report.rows.is_empty()).then(|| view! {
+                    <h2>{tr(TextKey::HealthCheckResults)}</h2>
+                }))}
+                <p role="status">{move || snapshot.with(|report| {
+                    if report.rows.is_empty() {
+                        tr(TextKey::HealthNoPersistedRun).to_owned()
+                    } else {
+                        health_summary(report.errors, report.warnings)
+                    }
+                })}</p>
+            </div>
             {move || render_snapshot(snapshot.get())}
         </div>
     }
 }
 
-fn render_snapshot(mut snapshot: AdminHealthSnapshot) -> AnyView {
+fn render_snapshot(snapshot: AdminHealthSnapshot) -> AnyView {
     if snapshot.rows.is_empty() {
         return ().into_any();
     }
 
-    let runtime = snapshot.ffmpeg_runtime.take();
-    let rows = std::mem::take(&mut snapshot.rows);
+    // Keep the original order within each status. Unknown results must stay visible.
+    let mut failures = Vec::new();
+    let mut warnings = Vec::new();
+    let mut unavailable = Vec::new();
+    let mut info = Vec::new();
+    let mut passed = Vec::new();
+    for row in snapshot.rows {
+        let group = match row.status.as_str() {
+            "Fail" => &mut failures,
+            "Warning" => &mut warnings,
+            "Info" => &mut info,
+            "Pass" => &mut passed,
+            _ => &mut unavailable,
+        };
+        group.push(render_row(row));
+    }
+
     view! {
-        {runtime.map(render_ffmpeg_runtime)}
-        <table class=style::checks>
-            <caption>{tr(TextKey::HealthCheckResults)}</caption>
-            <thead>
-                <tr>
-                    <th scope="col">{tr(TextKey::Check)}</th>
-                    <th scope="col">{tr(TextKey::Status)}</th>
-                    <th scope="col">{tr(TextKey::Message)}</th>
-                </tr>
-            </thead>
-            <tbody>
-                {rows.into_iter().map(render_row).collect_view()}
-            </tbody>
-        </table>
+        <div class=style::groups>
+            {check_group("Fail", failures, true)}
+            {check_group("Warning", warnings, true)}
+            {check_group("Unavailable", unavailable, true)}
+            {check_group("Info", info, false)}
+            {check_group("Pass", passed, false)}
+        </div>
+        {snapshot.ffmpeg_runtime.map(render_ffmpeg_runtime)}
     }
     .into_any()
+}
+
+fn check_group(status: &'static str, rows: Vec<AnyView>, expanded: bool) -> Option<impl IntoView> {
+    if rows.is_empty() {
+        return None;
+    }
+
+    Some(view! {
+        <details class=style::panel data-health-group=status open=expanded>
+            <summary>
+                <span class=style::label>{status_label(status)}</span>
+                <span class=style::count>{rows.len()}</span>
+            </summary>
+            <table class=style::checks>
+                <caption>{tr(TextKey::HealthCheckResults)}</caption>
+                <thead>
+                    <tr>
+                        <th scope="col">{tr(TextKey::Check)}</th>
+                        <th scope="col">{tr(TextKey::Status)}</th>
+                        <th scope="col">{tr(TextKey::Message)}</th>
+                    </tr>
+                </thead>
+                <tbody>{rows}</tbody>
+            </table>
+        </details>
+    })
 }
 
 fn render_ffmpeg_runtime(runtime: AdminFfmpegRuntimeStatus) -> AnyView {
     let source = runtime_source_label(&runtime.source);
     let installed = runtime.installed_tag.unwrap_or_else(|| "-".to_owned());
     let latest = runtime.latest_tag.unwrap_or_else(|| "-".to_owned());
+    let show_update = runtime.update_check_error.is_some() || runtime.update_available;
     let update = if let Some(error) = runtime.update_check_error {
         format!("{}: {error}", tr(TextKey::FfmpegRuntimeUpdateFailed))
     } else if runtime.downloaded_update {
@@ -198,11 +242,12 @@ fn render_ffmpeg_runtime(runtime: AdminFfmpegRuntimeStatus) -> AnyView {
         tr(TextKey::FfmpegRuntimeUpToDate).to_owned()
     };
     view! {
-        <section class=style::runtime>
-            <h2>
+        <details class=style::panel open=show_update>
+            <summary>
                 {tr(TextKey::FfmpegRuntime)}
-            </h2>
-            <dl>
+                <span class=style::version>{runtime.ffmpeg_version.clone()}</span>
+            </summary>
+            <dl class=style::runtime>
                 <dt>{tr(TextKey::FfmpegRuntimeSource)}</dt>
                 <dd>{source}</dd>
                 <dt>{tr(TextKey::FfmpegRuntimeVersion)}</dt>
@@ -216,7 +261,7 @@ fn render_ffmpeg_runtime(runtime: AdminFfmpegRuntimeStatus) -> AnyView {
                 <dt>{tr(TextKey::Message)}</dt>
                 <dd>{update}</dd>
             </dl>
-        </section>
+        </details>
     }
     .into_any()
 }
@@ -317,20 +362,59 @@ fn render_row(row: AdminHealthRow) -> AnyView {
         .then_some("en");
     view! {
         <tr data-status=persisted_status>
-            <th scope="row" lang=title_lang>{title}</th>
-            <td>{status}</td>
-            <td lang=message_lang>
+            <th scope="row" lang=title_lang>
                 {match link {
                     Some(href) => view! {
                         <a href=href.clone() target=link_target(&href) rel="noopener">
-                            {message}
+                            {title}
                         </a>
                     }.into_any(),
-                    None => message.into_any(),
+                    None => title.into_any(),
                 }}
+            </th>
+            <td>{status}</td>
+            <td lang=message_lang>
+                {render_message(message)}
                 {jobs}
             </td>
         </tr>
+    }
+    .into_any()
+}
+
+// Keep the localized wording intact, including paths, version numbers and links.
+// Prefer a complete sentence or the introduction to a list for the summary.
+fn render_message(message: String) -> AnyView {
+    let Some((limit, _)) = message.char_indices().nth(140) else {
+        return message.into_any();
+    };
+
+    let preview = &message[..limit];
+    let boundary = [". ", ": ", "; ", "\n", "。"]
+        .into_iter()
+        .filter_map(|separator| preview.find(separator).map(|i| i + separator.len()))
+        .filter(|&i| !preview[..i].trim().is_empty())
+        .min();
+    let end = boundary.unwrap_or_else(|| {
+        preview
+            .rfind(char::is_whitespace)
+            .filter(|&i| i > 0)
+            .unwrap_or(limit)
+    });
+    let (lead, rest) = message.split_at(end);
+    let lines = rest
+        .split_inclusive("; ")
+        .map(|part| {
+            view! {
+                <span>{part.to_owned()}</span>
+            }
+        })
+        .collect_view();
+    view! {
+        <details class=style::message>
+            <summary><span data-truncated=boundary.is_none().then_some("")>{lead.to_owned()}</span></summary>
+            <div>{lines}</div>
+        </details>
     }
     .into_any()
 }

@@ -56,10 +56,11 @@ impl NativePlayback {
 
     pub(crate) async fn fallback_graphics(
         &self,
+        channel: &Channel,
         item: &ersatzrs_domain::PlayoutItem,
         now: DateTime<Utc>,
     ) -> Result<Vec<ResolvedPlaybackGraphicsElement>> {
-        ersatzrs_infra::playback::select_fallback_graphics(&self.pool, item, now).await
+        ersatzrs_infra::playback::select_fallback_graphics(&self.pool, channel, item, now).await
     }
 
     pub(crate) async fn render_graphics(

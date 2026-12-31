@@ -1,3 +1,4 @@
+import { openHealthGroup } from './helpers/health';
 import { expect, Locator, Page, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
@@ -115,6 +116,7 @@ for (const javaScriptEnabled of [true, false]) {
           await expect(page.locator('[data-theme]').first()).toHaveAttribute('data-theme', dark ? 'dark' : 'light');
           if (javaScriptEnabled) await hydrated(page);
           const row = page.getByRole('row').filter({ has: page.getByText(text('TeletextOutputTitle'), { exact: true }) });
+          await openHealthGroup(page, 'Info');
           await assertRow(row, text('TeletextOutputAbsentHelp'), text('Info'));
           await capture(row, 'absent');
           const cached = setting(database, 'health.results');
@@ -142,6 +144,7 @@ for (const javaScriptEnabled of [true, false]) {
             if (javaScriptEnabled) await hydrated(page);
             expect(setting(database, 'health.results')).toBe(cached);
           }
+          await openHealthGroup(page, 'Pass');
           await assertRow(row, text('TeletextOutputConfiguredHelp'), text('Pass'));
           await expect(page.getByRole('button', { name: text('Refresh'), exact: true })).toBeEnabled();
           const persisted = JSON.parse(setting(database, 'health.results')!) as { title: string }[];

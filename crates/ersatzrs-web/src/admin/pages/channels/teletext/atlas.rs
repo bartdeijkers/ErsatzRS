@@ -32,7 +32,9 @@ struct AtlasFeedback {
 impl AtlasFeedback {
     fn read(q: &leptos_router::params::ParamsMap) -> Self {
         let code = q.get("atlas_error").unwrap_or_else(|| {
-            if q.get("guide").as_deref() == Some("off") {
+            if q.get("error").as_deref() == Some("custom-page-in-group") {
+                "in-group".into()
+            } else if q.get("guide").as_deref() == Some("off") {
                 "saved-off".into()
             } else {
                 String::new()
@@ -239,6 +241,8 @@ fn reader_labels() -> serde_json::Value {
 fn edition_status(edition: &AtlasEdition, error: &str) -> String {
     if error == "conflict" || error == "stale" {
         tr(TextKey::TeletextPublicationConflict).to_owned()
+    } else if error == "in-group" {
+        tr(TextKey::TeletextElementInGroup).to_owned()
     } else if error == "saved-off" {
         tr(TextKey::Off).to_owned()
     } else if error.is_empty() {
@@ -381,7 +385,7 @@ fn workspace(
                 </section>
                 <section class="atlas-sources" data-panel="sources" hidden=!sources><h2>{tr(TextKey::AtlasChannelSource)}</h2>
                     <label><input type="checkbox" name="guide_on" value="1" checked=enabled disabled=!addon.is_some_and(super::source_usable)/>{tr(TextKey::ProgrammeGuide)}</label><div data-mapping></div><a href="/teletext-elements#guide-theme">{tr(TextKey::AtlasTheme)}</a></section>
-                <footer><button type="submit" class=btn_class(ButtonVariant::Primary) disabled=!data.catalog_available || (addon.is_none() && library_count==0 && jukebox.is_none())>{tr(TextKey::AtlasSave)}</button>{feedback.view(edition)}</footer>
+                <footer><button type="submit" class=btn_class(ButtonVariant::Primary) disabled=!data.catalog_available || (addon.is_none() && library_count==0 && jukebox.is_none() && edition.accepted.is_none())>{tr(TextKey::AtlasSave)}</button>{feedback.view(edition)}</footer>
             </form>
             {jukebox_controls}
             <details data-tools hidden=!sources><summary>{tr(TextKey::AtlasAdvanced)}</summary>{producers}{library}<a href=advanced>{tr(TextKey::AtlasAdvanced)}</a></details>

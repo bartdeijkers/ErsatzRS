@@ -16,7 +16,7 @@ mod config;
 mod deco;
 mod ffmpeg_profile;
 mod filler;
-mod graphics;
+pub(crate) mod graphics;
 mod graphics_attachments;
 pub mod image_folders;
 pub(crate) mod jukebox;
@@ -118,6 +118,7 @@ pub struct Repositories {
     pub scheduling: SqliteSchedulingContentRepository,
     pub television: SqliteTelevisionRepository,
     pub teletext_designs: SqliteTeletextDesignRepository,
+    pub element_groups: crate::element_groups::SqliteElementGroupRepository,
     pub teletext_elements: SqliteTeletextElementRepository,
     pub teletext_publications: SqliteTeletextPublicationRepository,
     pub teletext_generations: SqliteTeletextGenerationRepository,
@@ -154,6 +155,7 @@ pub fn make_repositories(pool: Pool<crate::db::Db>) -> Repositories {
         scheduling: SqliteSchedulingContentRepository::new(pool.clone()),
         television: SqliteTelevisionRepository(pool.clone()),
         teletext_designs: SqliteTeletextDesignRepository(pool.clone()),
+        element_groups: crate::element_groups::SqliteElementGroupRepository(pool.clone()),
         teletext_elements: SqliteTeletextElementRepository(pool.clone()),
         teletext_publications: SqliteTeletextPublicationRepository(pool.clone()),
         teletext_generations: SqliteTeletextGenerationRepository(pool.clone()),

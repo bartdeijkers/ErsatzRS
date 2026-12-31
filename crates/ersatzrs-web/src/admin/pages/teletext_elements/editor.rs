@@ -23,6 +23,7 @@ pub(super) fn error_text(code: &str) -> &'static str {
         "damaged" => TextKey::TeletextElementErrorDamaged,
         "duplicate-name" => TextKey::TeletextElementErrorDuplicateName,
         "stale" => TextKey::TeletextElementErrorStale,
+        "in-group" => TextKey::TeletextElementInGroup,
         "name" => TextKey::TeletextElementErrorName,
         "page-number" => TextKey::TeletextElementErrorPageNumber,
         "cycle" => TextKey::TeletextElementErrorCycle,

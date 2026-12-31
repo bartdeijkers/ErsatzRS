@@ -80,6 +80,8 @@ pub struct EpgPreviewChannelData {
     pub streaming_mode: i32,
     pub is_active: bool,
     pub programmes: Vec<ChannelWatchProgramme>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub block_programmes: Vec<ChannelWatchProgramme>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -679,6 +681,18 @@ pub async fn get_epg_preview_data() -> Result<EpgPreviewData, ServerFnError> {
         })
         .await
         .map_err(ServerFnError::new)?;
+    let to_programme =
+        |programme: ersatzrs_core::repositories::ChannelWatchProgramme| ChannelWatchProgramme {
+            id: programme.id,
+            title: programme.title,
+            start: programme.start.to_rfc3339(),
+            finish: programme.finish.to_rfc3339(),
+            filler_kind: programme.filler_kind,
+            is_gap: programme.is_gap,
+            is_current: !programme.is_gap
+                && programme.start <= data.generated_at
+                && programme.finish > data.generated_at,
+        };
     Ok(EpgPreviewData {
         generated_at: data.generated_at.to_rfc3339(),
         window_start: data.window_start.to_rfc3339(),
@@ -696,20 +710,11 @@ pub async fn get_epg_preview_data() -> Result<EpgPreviewData, ServerFnError> {
                     ffmpeg_profile_name: state.ffmpeg_profile_name,
                     streaming_mode: state.streaming_mode,
                     is_active: channel.is_active,
-                    programmes: state
-                        .programmes
+                    programmes: state.programmes.into_iter().map(to_programme).collect(),
+                    block_programmes: state
+                        .block_programmes
                         .into_iter()
-                        .map(|programme| ChannelWatchProgramme {
-                            id: programme.id,
-                            title: programme.title,
-                            start: programme.start.to_rfc3339(),
-                            finish: programme.finish.to_rfc3339(),
-                            filler_kind: programme.filler_kind,
-                            is_gap: programme.is_gap,
-                            is_current: !programme.is_gap
-                                && programme.start <= data.generated_at
-                                && programme.finish > data.generated_at,
-                        })
+                        .map(to_programme)
                         .collect(),
                 }
             })

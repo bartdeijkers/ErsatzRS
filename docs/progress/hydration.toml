@@ -39,6 +39,12 @@ routes = ['/graphics-elements', '/graphics-elements/add', '/graphics-elements/:i
 notes  = '2026-08-25: `tests/e2e/graphics-elements.spec.ts` passed Chromium and Firefox with localized list/add/edit routes, stable hydrated drawvg/drawtext switching, safe persistence that preserves unexposed configuration, non-text protection, and add/edit HTML form fallbacks with JavaScript disabled. 2026-12-21: The revised SSR list shows all 14 test rows at 320px and keeps native edit links reachable with or without JavaScript in Chromium and Firefox. The German light-theme table previously scrolled 234px horizontally at that width.'
 
 [[page]]
+name   = 'ElementGroupsPage'
+status = '✅'
+routes = ['/element-groups']
+notes  = '2026-12-31: Chromium and Firefox passed the ElementGroupsManager hydration smoke, active navigation in both themes and tests/e2e/element-groups.spec.ts. The isolated scenarios cover multi-channel review, page conflicts, stale decisions, missing files, restart, a 320px layout, reviewed ZIP, no-script listing, unlink and confirmed deletion.'
+
+[[page]]
 name   = 'TeletextElementsPages'
 status = '✅'
 routes = ['/teletext-elements', '/teletext-elements/add', '/teletext-elements/:id']

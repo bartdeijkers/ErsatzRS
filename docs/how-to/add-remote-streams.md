@@ -57,9 +57,9 @@ a missing requirement, and the add-on cannot be enabled until it is resolved.
 Confirm the programs are visible to the service account rather than only to an
 interactive login shell.
 
-Install, configure, check, and enable the provider under **Settings >
-Add-ons**. Then add its stable reverse-DNS identity alongside the original
-provider URL:
+Install, configure and enable the provider under **Settings > Add-ons**.
+ErsatzRS checks readiness when you enable it. Then add its stable reverse-DNS
+identity alongside the original provider URL.
 
 ```yaml
 url: https://www.youtube.com/watch?v=<video-id>
@@ -77,8 +77,8 @@ instead of forcing the consumer to discard the start of a non-seekable pipe.
 
 A Remote Stream definition without `addon:` is always played directly by
 FFmpeg. The default remote stream processor under **Settings > Add-ons >
-Sources** does not change that; it only supplies the add-on when you add an
-add-on list or a Remote Stream playlist whose URL no installed package claims.
+Defaults** applies only when you add an add-on list or a Remote Stream
+playlist whose URL no installed package claims.
 
 Do not place executable commands or secrets in Remote Stream YAML. The legacy
 `script:` field and the old extractor setting are rejected. Add-on secret
@@ -140,7 +140,8 @@ warn when a non-live item has no usable duration.
 
 When playback fails:
 
-1. open **Settings > Add-ons**, run **Check**, and confirm the add-on is enabled;
+1. open **Settings > Add-ons**, select the ellipsis (**…**) in the provider's
+   row, run **Check** and confirm the add-on is enabled;
 2. rescan the Remote Streams library;
 3. check **Support > Health Checks** for structural or package errors;
 4. verify that the declared provider hosts and external commands are available

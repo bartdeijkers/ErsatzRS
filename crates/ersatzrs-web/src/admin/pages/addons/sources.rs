@@ -5,8 +5,8 @@ use ersatzrs_domain::addon_file_review::{AddonFileKind, AddonFileReview};
 use leptos::prelude::*;
 
 use super::{
-    dependencies_view, localized, manager_tabs, official_source, permissions_view,
-    refresh_timestamp, status_badge, style, AddonOverview, AddonRepositoryRow,
+    dependencies_view, localized, official_source, permissions_view, refresh_timestamp,
+    status_badge, style, AddonOverview, AddonRepositoryRow,
 };
 use crate::admin::i18n::{tr, TextKey};
 use crate::admin::ui::primitives::button::{btn_class, ButtonVariant};
@@ -15,6 +15,7 @@ use crate::admin::ui::primitives::resource_state::AdminErrorState;
 const PAGE: &str = "/settings/addons?view=sources";
 const FILES: &str = "/settings/addons?view=sources#install-from-file";
 
+#[derive(Default)]
 pub(super) struct SourceRoute {
     pub official: String,
     pub result: String,
@@ -26,7 +27,22 @@ pub(super) struct SourceRoute {
 }
 
 pub(super) fn page(data: AddonOverview, route: &SourceRoute) -> AnyView {
-    let tabs = manager_tabs(&data, "sources");
+    view! {
+        <section class=style::page data-stitch-surface data-testid="addons-settings-page">
+            <header class=style::page_header><h1>{tr(TextKey::Addons)}</h1>
+                <a class=style::back href="/settings/addons">{"← "}{tr(TextKey::BackToAddons)}</a>
+            </header>
+            {source_panels(data, route)}
+        </section>
+    }
+    .into_any()
+}
+
+pub(super) fn panels(data: AddonOverview) -> AnyView {
+    source_panels(data, &SourceRoute::default())
+}
+
+fn source_panels(data: AddonOverview, route: &SourceRoute) -> AnyView {
     let mut counts = BTreeMap::<&str, usize>::new();
     for offer in &data.available {
         *counts.entry(&offer.repository_id).or_default() += 1;
@@ -74,9 +90,6 @@ pub(super) fn page(data: AddonOverview, route: &SourceRoute) -> AnyView {
     let picker_disabled = !unknown;
     let open_advanced = route.advanced;
     view! {
-        <section class=style::page data-stitch-surface data-testid="addons-settings-page">
-            <header class=style::page_header><h1>{tr(TextKey::Addons)}</h1></header>
-            {tabs}
             <div class=style::sources>
                 {official_source::controls(data.official_source, &route.official, official_offers)}
                 <section id="install-from-file" tabindex="-1" class=style::source_panel aria-labelledby="addon-file-heading">
@@ -129,7 +142,6 @@ pub(super) fn page(data: AddonOverview, route: &SourceRoute) -> AnyView {
                     </div>
                 </details>
             </div>
-        </section>
     }.into_any()
 }
 

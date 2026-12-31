@@ -761,6 +761,7 @@ async fn start_channel_playback_preview(
         active: &active,
         media_path: &media_path,
         playback_profile: &playback_profile,
+        output_format,
         target_frame_rate,
         source_stream: source_stream.clone(),
         start_position,
@@ -1631,6 +1632,7 @@ struct PreviewChannelGraphicsRequest<'a> {
     active: &'a stream::ActivePlayoutItem,
     media_path: &'a str,
     playback_profile: &'a PlaybackProfile,
+    output_format: OutputFormat,
     target_frame_rate: Option<ersatzrs_ffmpeg::FrameRate>,
     source_stream: Option<ersatzrs_ffmpeg::SourceVideoStream>,
     start_position: Duration,
@@ -1648,6 +1650,7 @@ async fn preview_channel_graphics_overlays(
         active,
         media_path,
         playback_profile,
+        output_format,
         target_frame_rate,
         source_stream,
         start_position,
@@ -1655,8 +1658,13 @@ async fn preview_channel_graphics_overlays(
         start_time,
         working_dir,
     } = request;
-    let graphics = match select_playback_graphics(pool, channel, active.playout_item_id, start_time)
-        .await
+    let mut graphics = match select_playback_graphics(
+        pool,
+        channel,
+        active.playout_item_id,
+        start_time,
+    )
+    .await
     {
         Ok(graphics) => graphics,
         Err(error) => {
@@ -1664,6 +1672,11 @@ async fn preview_channel_graphics_overlays(
             return PlaybackGraphicsArtifacts::default();
         }
     };
+    playback_profile.retain_native_graphics(
+        &mut graphics,
+        StreamingMode::HttpLiveStreamingSegmenter,
+        output_format,
+    );
     if graphics.is_empty() {
         return PlaybackGraphicsArtifacts::default();
     }

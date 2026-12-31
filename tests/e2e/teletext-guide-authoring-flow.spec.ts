@@ -1,3 +1,4 @@
+import { openHealthGroup } from './helpers/health';
 import { allowUnknownAddonSources, confirmAddonFile, releaseBundledAddonSource, reviewAddonFile } from './helpers/addon-sources';
 import { Browser, BrowserContext, expect, Locator, Page } from '@playwright/test';
 import { test } from './isolated-web-host';
@@ -1449,6 +1450,7 @@ test('TV-guide read limit shows the rejected charge and recovers through validat
     expect(originalBytes(fixture, channel)).toEqual(original);
     await health();
     await expect(warning).toHaveCount(0);
+    await openHealthGroup(page, 'Pass');
     await expect(page.locator('[data-guide-job="scheduled"]')).toBeVisible();
     expect(errors).toEqual([]);
   } finally {
@@ -1567,6 +1569,7 @@ test('production TV-guide retains last good on source failure and recovers befor
       await page.getByRole('button', { name: localized('Refresh'), exact: true }).click();
       expect((await response).status()).toBe(200);
       await expect(page.getByRole('button', { name: localized('Refresh'), exact: true })).toBeEnabled();
+      if (!stale) await openHealthGroup(page, 'Pass');
       const row = page.getByRole('row').filter({ has: page.getByText(localized('TeletextGuideMaintenanceTitle'), { exact: true }) });
       await expect(row).toHaveCount(1);
       await expect(row.getByRole('cell', { name: localized(stale ? 'Warning' : 'Pass'), exact: true })).toBeVisible();

@@ -382,6 +382,11 @@ async fn insert_generation_seeded(
         if changed.rows_affected() != 1 {
             return Ok(M::Rejected(R::Publication(P::SelectionChanged)));
         }
+        super::teletext_elements::clear_group_publication(
+            &mut transaction,
+            save.request.channel_id,
+        )
+        .await?;
     }
     if !super::teletext_elements::apply_atlas_binding(&mut transaction, save.request.channel_id)
         .await?

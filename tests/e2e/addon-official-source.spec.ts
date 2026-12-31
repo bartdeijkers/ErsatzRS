@@ -15,6 +15,33 @@ async function confirmPackageChange(page: Page) {
   await waitForHydration(page);
 }
 
+test('the add-on manager explains a stale update request in the selected language', async ({ browser, isolatedWebHost }) => {
+  const context = await browser.newContext({ baseURL: isolatedWebHost.baseURL });
+  try {
+    const manager = await context.newPage();
+    await manager.request.post('/admin-api/settings/ui/save', {
+      form: { language: 'nl', is_dark_mode: 'true' }, maxRedirects: 0,
+    });
+    await manager.goto('/settings/addons');
+    await waitForHydration(manager);
+    const check = manager.getByRole('button', { name: 'Controleren op updates', exact: true });
+    await expect(check).toBeEnabled({ timeout: 25_000 });
+
+    const other = await context.newPage();
+    await other.goto('/settings/addons?view=sources');
+    const source = other.getByRole('region', { name: 'Officiële repository' });
+    await source.getByRole('button', { name: 'Uitschakelen', exact: true }).click();
+    await expect(source.getByRole('button', { name: 'Inschakelen', exact: true })).toBeVisible();
+
+    await check.click();
+    await expect(manager.getByText(/De bron is gewijzigd/)).toBeVisible();
+    await manager.reload();
+    await expect(check).toBeDisabled();
+  } finally {
+    await context.close();
+  }
+});
+
 for (const javaScriptEnabled of [true, false]) {
   test(`official source survives restart and respects removal with JavaScript=${javaScriptEnabled}`, async ({ browser, isolatedWebHost }) => {
     test.setTimeout(90_000); // Includes two owned server restarts and the package review.

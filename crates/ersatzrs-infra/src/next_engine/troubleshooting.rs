@@ -151,7 +151,13 @@ impl Context {
     ) -> Result<Vec<playback::ResolvedPlaybackGraphicsElement>> {
         if let Some(source_time) = self.source_time(offset)? {
             if self.fallback_gap.is_some() {
-                playback::select_fallback_graphics(pool, &self.media.item, source_time).await
+                playback::select_fallback_graphics(
+                    pool,
+                    &self.channel,
+                    &self.media.item,
+                    source_time,
+                )
+                .await
             } else {
                 playback::select_playback_graphics(
                     pool,

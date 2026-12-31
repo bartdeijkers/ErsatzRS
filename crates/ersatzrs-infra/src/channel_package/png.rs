@@ -9,9 +9,18 @@ const MAX_PIXELS_PER_SIDE: u32 = 4096;
 const MAX_DECODED_BYTES: usize = 32 * 1024 * 1024;
 
 pub(super) fn validate_png(bytes: &[u8]) -> Result<(), &'static str> {
+    decode_static_png(bytes, png::Transformations::IDENTITY).map(|_| ())
+}
+
+/// Reuse package dimension, checksum and expansion guards for exported artwork.
+pub(crate) fn decode_static_png(
+    bytes: &[u8],
+    transformations: png::Transformations,
+) -> Result<(png::OutputInfo, Vec<u8>), &'static str> {
     let mut input = Cursor::new(bytes);
-    {
+    let decoded = {
         let mut decoder = png::Decoder::new(&mut input);
+        decoder.set_transformations(transformations);
         decoder.set_limits(png::Limits {
             bytes: MAX_DECODED_BYTES,
         });
@@ -30,13 +39,15 @@ pub(super) fn validate_png(bytes: &[u8]) -> Result<(), &'static str> {
             .output_buffer_size()
             .filter(|&size| size <= MAX_DECODED_BYTES)
             .ok_or(TOO_LARGE)?;
-        reader.next_frame(&mut vec![0; size]).map_err(|_| INVALID)?;
+        let mut pixels = vec![0; size];
+        let output = reader.next_frame(&mut pixels).map_err(|_| INVALID)?;
         reader.finish().map_err(|_| INVALID)?;
-    }
+        (output, pixels)
+    };
     if input.position() != bytes.len() as u64 {
         return Err(INVALID);
     }
-    Ok(())
+    Ok(decoded)
 }
 
 #[cfg(test)]

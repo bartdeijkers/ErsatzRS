@@ -164,6 +164,27 @@ pub struct PlaybackProfile {
     pub resolution: Resolution,
 }
 
+impl PlaybackProfile {
+    /// Omit channel defaults when the native pipeline copies the video.
+    /// Direct MPEG-TS can switch to an encoder for filtered video. Leave
+    /// explicitly scheduled graphics on their existing playback path.
+    pub fn retain_native_graphics(
+        &self,
+        graphics: &mut Vec<ResolvedPlaybackGraphicsElement>,
+        streaming_mode: StreamingMode,
+        output_format: OutputFormat,
+    ) {
+        let copies_video = if streaming_mode == StreamingMode::HttpLiveStreamingDirect {
+            output_format != OutputFormat::MpegTs
+        } else {
+            self.profile.video_format == ersatzrs_domain::FFmpegProfileVideoFormat::Copy
+        };
+        if copies_video {
+            graphics.retain(|graphic| !graphic.from_group);
+        }
+    }
+}
+
 /// Generate audio only for automatic playback with confirmed absent source audio.
 ///
 /// Mirrors `FFmpegLibraryProcessService`'s `NullAudioInputFile` fallback. Unknown
@@ -271,6 +292,34 @@ impl PlaybackWatermarkImage {
 pub struct ResolvedPlaybackGraphicsElement {
     pub element: GraphicsElement,
     pub variables: Option<String>,
+    /// Only channel defaults may be omitted when a programme cannot supply
+    /// a required asset or variable. Explicit attachments retain precedence.
+    pub from_group: bool,
+}
+
+impl ResolvedPlaybackGraphicsElement {
+    fn template_result<T>(&self, result: Result<T>) -> Result<Option<T>> {
+        match result {
+            Ok(value) => Ok(Some(value)),
+            Err(RepositoryError::Decode {
+                kind:
+                    "graphics template"
+                    | "graphics template default"
+                    | "graphics numeric expression"
+                    | "graphics subtitle template"
+                    | "graphics script"
+                    | "graphics render",
+                ..
+            }) if self.from_group => {
+                tracing::warn!(
+                    graphics_element_id = self.element.id,
+                    "skipping channel group graphic that cannot render for this programme"
+                );
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -2527,12 +2576,12 @@ async fn select_context_watermarks(
 /// Returns database errors from playout/deco/graphics reads.
 pub async fn select_playback_graphics(
     pool: &DbPool,
-    _channel: &Channel,
+    channel: &Channel,
     playout_item_id: i64,
     now: DateTime<Utc>,
 ) -> Result<Vec<ResolvedPlaybackGraphicsElement>> {
     let context = load_playback_watermark_context(pool, playout_item_id).await?;
-    select_context_graphics(pool, context, Some(playout_item_id), now, None).await
+    select_context_graphics(pool, channel, context, Some(playout_item_id), now, None).await
 }
 
 /// Select graphics for an ephemeral item without looking up an item row.
@@ -2541,6 +2590,7 @@ pub async fn select_playback_graphics(
 /// Returns errors reading playout and decoration settings.
 pub async fn select_fallback_graphics(
     pool: &DbPool,
+    channel: &Channel,
     item: &ersatzrs_domain::PlayoutItem,
     now: DateTime<Utc>,
 ) -> Result<Vec<ResolvedPlaybackGraphicsElement>> {
@@ -2553,6 +2603,7 @@ pub async fn select_fallback_graphics(
             .flatten();
     select_context_graphics(
         pool,
+        channel,
         PlaybackWatermarkContext {
             playout_id: item.playout_id,
             filler_kind: item.filler_kind,
@@ -2567,6 +2618,7 @@ pub async fn select_fallback_graphics(
 
 async fn select_context_graphics(
     pool: &DbPool,
+    channel: &Channel,
     context: PlaybackWatermarkContext,
     playout_item_id: Option<i64>,
     now: DateTime<Utc>,
@@ -2599,7 +2651,25 @@ async fn select_context_graphics(
         (None, Some(id)) => graphics.extend(load_playout_item_graphics(pool, id).await?),
         (None, None) => {}
     }
-    resolve_playback_graphics(pool, graphics).await
+    // Channel groups supply defaults below Deco override/disable and explicit
+    // item variables. Preserve every scheduled occurrence and its overrides.
+    let mut resolved = resolve_playback_graphics(pool, graphics).await?;
+    let defaults = crate::repositories::graphics::channel_group_graphics(pool, channel.id).await?;
+    if !defaults.is_empty() {
+        let selected: HashSet<_> = resolved.iter().map(|g| g.element.id).collect();
+        resolved.extend(
+            defaults
+                .into_iter()
+                .filter(|element| !selected.contains(&element.id))
+                .map(|element| ResolvedPlaybackGraphicsElement {
+                    element,
+                    variables: None,
+                    from_group: true,
+                }),
+        );
+        resolved.sort_by_key(|g| g.element.z_index);
+    }
+    Ok(resolved)
 }
 
 /// Render selected graphics elements into `FFmpeg` pipeline overlays.
@@ -2827,6 +2897,7 @@ async fn render_playback_graphics_overlays_inner(
         {
             use ersatzrs_core::repositories::GraphicsRepository as _;
             qr = Some(ResolvedPlaybackGraphicsElement {
+                from_group: false,
                 element: crate::repositories::SqliteGraphicsRepository(pool.clone())
                     .get_element(id)
                     .await?,
@@ -2843,6 +2914,18 @@ async fn render_playback_graphics_overlays_inner(
             .chain(qr.iter())
             .filter(|g| Some(g.element.id) != rendered_ticker)
         {
+            // Next projection holds the schedule lock. Defer filesystem checks
+            // to native render or canvas preparation under its startup budget.
+            if resolved.from_group {
+                let check = crate::element_groups::graphics::missing_resource(&resolved.element);
+                let missing = match startup.as_deref_mut() {
+                    Some(startup) => startup.child_free(check).await?,
+                    None => check.await,
+                };
+                if missing {
+                    continue;
+                }
+            }
             let variable_context = graphics_variable_context(context);
             let variables = graphics_template_variables(
                 pool,
@@ -2875,7 +2958,13 @@ async fn render_playback_graphics_overlays_inner(
                     .await?;
                 }
             }
-            let mut element = render_graphics_element_templates(&resolved.element, &variables)?;
+            let Some(mut element) = resolved.template_result(render_graphics_element_templates(
+                &resolved.element,
+                &variables,
+            ))?
+            else {
+                continue;
+            };
             if let GraphicsElementConfig::Image(image) = &mut element.config {
                 if let Some(value) = image.image.as_deref().and_then(|v| v.strip_prefix("qr:")) {
                     let Some(code) = jukebox_ticker::presentation::qr_code(value) else {
@@ -2894,9 +2983,12 @@ async fn render_playback_graphics_overlays_inner(
                 }
             }
             let subtitle = resolve_subtitle_graphics_source(&mut element, &variables, &output_dir);
-            match startup.as_deref_mut() {
-                Some(startup) => startup.child_free(subtitle).await??,
-                None => subtitle.await?,
+            let subtitle = match startup.as_deref_mut() {
+                Some(startup) => startup.child_free(subtitle).await?,
+                None => subtitle.await,
+            };
+            if resolved.template_result(subtitle)?.is_none() {
+                continue;
             }
             let render_context = graphics_render_context_with_motion_probe(
                 context,
@@ -2991,7 +3083,7 @@ async fn render_playback_graphics_overlays_inner(
             } else {
                 let scalar_variables = scalar_template_variables(&variables);
                 let render_context = render_context.with_nfo_variables(&mut variables);
-                for rendered in renderer
+                let overlays_result = renderer
                     .render_graphics_elements(
                         std::slice::from_ref(&element),
                         &scalar_variables,
@@ -3000,9 +3092,11 @@ async fn render_playback_graphics_overlays_inner(
                     .map_err(|error| RepositoryError::Decode {
                         kind: "graphics render",
                         value: error.to_string(),
-                    })?
-                {
-                    artifacts.overlays.push(rendered.into_pipeline_overlay());
+                    });
+                if let Some(overlays) = resolved.template_result(overlays_result)? {
+                    for overlay in overlays {
+                        artifacts.overlays.push(overlay.into_pipeline_overlay());
+                    }
                 }
             }
         }
@@ -3270,6 +3364,7 @@ async fn resolve_playback_graphics(
     let mut resolved = Vec::with_capacity(graphics.len());
     for (id, variables) in graphics {
         resolved.push(ResolvedPlaybackGraphicsElement {
+            from_group: false,
             element: repository.get_element(id).await?,
             variables,
         });
@@ -4741,6 +4836,7 @@ mod tests {
         let temporary = tempfile::tempdir().unwrap();
         let output = temporary.path().join("not-created");
         let graphics = [ResolvedPlaybackGraphicsElement {
+            from_group: true,
             element: GraphicsElement::default(),
             variables: None,
         }];
@@ -4781,6 +4877,7 @@ mod tests {
         let result = render_playback_graphics_overlays_cancellable(
             &pool,
             &[ResolvedPlaybackGraphicsElement {
+                from_group: true,
                 element: GraphicsElement::default(),
                 variables: None,
             }],

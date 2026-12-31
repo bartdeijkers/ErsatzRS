@@ -1,9 +1,12 @@
 #![allow(clippy::too_many_lines)]
 
+mod catalog;
+mod drawer;
+mod manager;
 mod official_source;
 mod sources;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use ersatzrs_addon_contract::{
     AddonDependency, AddonPanel, AddonPanelBlock, AddonPermissions, AddonSettingDefinition,
@@ -25,32 +28,19 @@ use crate::admin::server_fns::addons::{
 };
 use crate::admin::ui::primitives::dialog::Modal;
 use crate::admin::ui::primitives::help_disclosure::HelpDisclosure;
+use crate::admin::ui::primitives::icon::{Icon, IconName};
+use crate::admin::ui::primitives::pagination_preference::STANDARD_SIZES;
 use crate::admin::ui::primitives::resource_state::AdminErrorState;
 use crate::admin::ui::primitives::settings_navigation::{
     SettingsPageLayout, SettingsPageLayoutForPath,
 };
-use crate::admin::ui::primitives::table::{list_style, style as table_style, CompleteTable};
-use crate::admin::ui::primitives::toast::{load_or_notify, use_toast, ToastSeverity, ToastStore};
+use crate::admin::ui::primitives::toast::{use_toast, ToastSeverity, ToastStore};
 
 stylance::import_crate_style!(style, "src/admin/pages/addons.module.css");
 #[component]
 pub fn AddonsSettingsPage() -> impl IntoView {
     let query = use_query_map();
-    let (initial_view, initial_search, initial_filter) = query.with_untracked(|params| {
-        (
-            params
-                .get("view")
-                .filter(|value| {
-                    matches!(
-                        value.as_str(),
-                        "installed" | "browse" | "updates" | "sources"
-                    )
-                })
-                .unwrap_or_else(|| "installed".to_owned()),
-            params.get("search").unwrap_or_default(),
-            params.get("state").unwrap_or_else(|| "all".to_owned()),
-        )
-    });
+    let initial_view = query.with_untracked(|params| params.get("view").unwrap_or_default());
     match load_addon_overview_initial() {
         Ok(Some(overview)) if initial_view == "sources" => {
             let route = query.with_untracked(|params| sources::SourceRoute {
@@ -65,17 +55,29 @@ pub fn AddonsSettingsPage() -> impl IntoView {
             view! { <SettingsPageLayout>{sources::page(overview, &route)}</SettingsPageLayout> }
                 .into_any()
         }
-        Ok(initial_overview) => view! {
-            <SettingsPageLayout>
-                <AddonsSettingsIsland
-                    initial_view
-                    initial_search
-                    initial_filter
-                    initial_overview
-                />
-            </SettingsPageLayout>
+        Ok(Some(initial_overview)) => {
+            let (initial_search, initial_filter, initial_source) = query.with_untracked(|params| {
+                let (state, source) = manager::initial_filters(
+                    &initial_view,
+                    params.get("state").as_deref(),
+                    params.get("source"),
+                );
+                (params.get("search").unwrap_or_default(), state, source)
+            });
+            let initial_size = manager::PAGE_SIZE.initial(10, &STANDARD_SIZES);
+            view! {
+                <div class=style::manager data-stitch-surface>
+                    <h1>{tr(TextKey::Settings)}</h1>
+                    <SettingsPageLayout>
+                        <AddonsSettingsIsland initial_search initial_filter initial_source initial_size initial_overview/>
+                    </SettingsPageLayout>
+                </div>
+            }.into_any()
         }
-        .into_any(),
+        Ok(None) => {
+            view! { <SettingsPageLayout><p>{tr(TextKey::Loading)}</p></SettingsPageLayout> }
+                .into_any()
+        }
         Err(error) => view! {
             <SettingsPageLayout><AdminErrorState error/></SettingsPageLayout>
         }
@@ -147,23 +149,16 @@ fn load_addon_detail_initial(addon_id: String) -> Result<Option<AddonDetail>, St
 
 #[island]
 fn AddonsSettingsIsland(
-    initial_view: String,
     initial_search: String,
     initial_filter: String,
-    initial_overview: Option<AddonOverview>,
+    initial_source: String,
+    initial_size: u32,
+    initial_overview: AddonOverview,
 ) -> impl IntoView {
     provide_i18n_context();
     let toast = use_toast();
-    let overview: LocalResource<AddonOverview> =
-        LocalResource::new(
-            move || async move { load_or_notify(load_addon_overview().await, toast) },
-        );
-    let wait = initial_overview
-        .as_ref()
-        .map_or_else(AddonDetailWaitSettingsForm::default, |data| {
-            data.detail_wait
-        });
-    let current = RwSignal::new(initial_overview);
+    let wait = initial_overview.detail_wait;
+    let current = RwSignal::new(Some(initial_overview));
     let detail_wait = DetailWaitEditor {
         minimum: RwSignal::new(wait.minimum_seconds.to_string()),
         maximum: RwSignal::new(wait.maximum_seconds.to_string()),
@@ -171,61 +166,49 @@ fn AddonsSettingsIsland(
             save_addon_detail_wait_settings(*form)
         }),
     };
-    Effect::new(move |_| {
-        if let Some(value) = overview.get() {
-            // Keep the focused filter and unsaved pacing values during a late refresh.
-            if current.with_untracked(|previous| previous.as_ref() == Some(&value)) {
-                return;
-            }
-            if current.with_untracked(Option::is_none) {
-                detail_wait
-                    .minimum
-                    .set(value.detail_wait.minimum_seconds.to_string());
-                detail_wait
-                    .maximum
-                    .set(value.detail_wait.maximum_seconds.to_string());
-            }
-            current.set(Some(value));
+    let default_action = Action::new(move |addon_id: &String| {
+        let addon_id = addon_id.clone();
+        async move {
+            set_default_remote_stream_addon(addon_id.clone()).await?;
+            Ok::<_, ServerFnError>(addon_id)
         }
     });
-
-    let default_remote_stream_action =
-        Action::new(move |addon_id: &String| set_default_remote_stream_addon(addon_id.clone()));
-    Effect::new(move |_| {
-        action_result(default_remote_stream_action.value().get(), overview, toast);
+    Effect::new(move |_| match default_action.value().get() {
+        Some(Ok(id)) => current.update(|snapshot| {
+            if let Some(data) = snapshot {
+                data.default_remote_stream_addon = (!id.is_empty()).then_some(id);
+            }
+        }),
+        Some(Err(error)) => {
+            toast.push(error.to_string(), ToastSeverity::Error);
+            current.update(|_| {});
+        }
+        None => {}
     });
     Effect::new(move |_| match detail_wait.save.value().get() {
-        Some(Ok(())) => {
-            toast.push(tr(TextKey::Saved).to_owned(), ToastSeverity::Success);
-            overview.refetch();
-        }
+        Some(Ok(())) => toast.push(tr(TextKey::Saved).to_owned(), ToastSeverity::Success),
         Some(Err(error)) => toast.push(error.to_string(), ToastSeverity::Error),
         None => {}
     });
 
-    let view_name = initial_view.clone();
-    let search_value = initial_search.clone();
-    let filter_value = initial_filter.clone();
+    let filters =
+        manager::Filters::new(initial_search, initial_filter, initial_source, initial_size);
+    let request = RwSignal::new(None);
+    let sources_open = RwSignal::new(false);
+    let recent = RwSignal::new(None);
     view! {
         <section class=style::page data-stitch-surface data-testid="addons-settings-page">
-            <header class=style::page_header>
-                <div>
-                    <h1>{tr(TextKey::Addons)}</h1>
-                </div>
-            </header>
-
-            {move || current.with(|snapshot| {
-                snapshot.as_ref().map(|data| manager_body(
-                    data,
-                    &view_name,
-                    &search_value,
-                    &filter_value,
-                    detail_wait,
-                    toast,
-                    default_remote_stream_action,
-                ))
-            })}
-
+            {manager::overview(current, filters, request, sources_open, recent)}
+            <details class=style::defaults data-testid="addon-defaults">
+                <summary>
+                    <Icon name=IconName::Tune/>{tr(TextKey::AddonDefaults)}
+                    <Icon name=IconName::ChevronDown/>
+                </summary>
+                {wait_form(detail_wait, toast)}
+                {move || current.with(|snapshot| snapshot.as_ref().map(|data| remote_default(data, default_action)))}
+            </details>
+            {drawer::panel(request, current, recent)}
+            {drawer::sources_panel(sources_open, current)}
         </section>
     }
 }
@@ -237,103 +220,8 @@ struct DetailWaitEditor {
     save: Action<AddonDetailWaitSettingsForm, Result<(), ServerFnError>>,
 }
 
-fn manager_body(
-    data: &AddonOverview,
-    view_name: &str,
-    search_value: &str,
-    filter_value: &str,
-    detail_wait: DetailWaitEditor,
-    toast: ToastStore,
-    default_remote_stream_action: Action<String, Result<(), ServerFnError>>,
-) -> AnyView {
-    let installed_count = data.installed.len();
-    let installed_by_id = data
-        .installed
-        .iter()
-        .map(|item| (item.addon_id.as_str(), item))
-        .collect::<BTreeMap<_, _>>();
-    let is_update = |offer: &AvailableAddonRow| {
-        installed_by_id
-            .get(offer.addon.id.as_str())
-            .is_some_and(|item| can_update_from_offer(item, offer))
-    };
-    let available_count = data.available.len();
-    let query = search_value.trim().to_lowercase();
-    let repository_tiers = data
-        .repositories
-        .iter()
-        .map(|repository| (repository.id.clone(), repository.kind.clone()))
-        .collect::<BTreeMap<_, _>>();
-    let installed_rows = data
-        .installed
-        .iter()
-        .filter(|item| addon_matches(&localized(&item.manifest.name), &item.addon_id, &query))
-        .filter(|item| match filter_value {
-            "enabled" => item.enabled,
-            "disabled" => !item.enabled,
-            "local" | "sideloaded" | "legacy" => item.trust_tier == filter_value,
-            _ => true,
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    let repository_filter = filter_value.strip_prefix("repository:");
-    let repository_label = repository_filter
-        .and_then(|id| {
-            data.repositories
-                .iter()
-                .find(|repository| repository.id == id)
-        })
-        .map_or_default(|repository| repository.name.clone());
-    let browse_rows = data
-        .available
-        .iter()
-        .filter(|item| repository_filter.is_none_or(|id| item.repository_id == id))
-        .filter(|item| addon_matches(&localized(&item.addon.name), &item.addon.id, &query))
-        .filter(|item| match filter_value {
-            "compatible" => item.host_compatible && item.package_available,
-            "incompatible" => !item.host_compatible || !item.package_available,
-            _ => true,
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    let update_rows = browse_rows
-        .iter()
-        .filter(|offer| is_update(offer))
-        .cloned()
-        .collect::<Vec<_>>();
-    // Only an enabled package that can actually play a remote stream may be the
-    // fallback, mirroring the check the save path enforces server-side.
-    let remote_stream_addons = data
-        .installed
-        .iter()
-        .filter(|item| item.enabled && item.manifest.has_remote_stream_play_capability())
-        .map(|item| (item.addon_id.clone(), localized(&item.manifest.name)))
-        .collect::<Vec<_>>();
-    let default_remote_stream_addon = data.default_remote_stream_addon.clone().unwrap_or_default();
-
+fn wait_form(detail_wait: DetailWaitEditor, toast: ToastStore) -> impl IntoView {
     view! {
-        {manager_tabs(data, view_name)}
-
-        <form class=style::filters method="get" style:display=if view_name == "sources" { "none" } else { "" }>
-            <input type="hidden" name="view" value=view_name.to_owned()/>
-            <label for="addon-search">{tr(TextKey::SearchAddons)}
-                <input id="addon-search" class=style::search type="search" name="search" value=search_value.to_owned()/>
-            </label>
-            <label for="addon-state">{tr(TextKey::Status)}
-                <select id="addon-state" class=style::select name="state">
-                    <option value="all" selected=filter_value == "all">{tr(TextKey::AllStatuses)}</option>
-                    <option value=filter_value.to_owned() disabled=repository_filter.is_none() hidden=repository_filter.is_none() selected=repository_filter.is_some()>{repository_label}</option>
-                    {filter_options(view_name, filter_value)}
-                </select>
-            </label>
-            <button class=style::btn_primary type="submit">{tr(TextKey::Search)}</button>
-        </form>
-
-        <section style:display=if view_name == "installed" { "" } else { "none" }>
-            <p class=style::empty_setup hidden=installed_count != 0>
-                {tr(TextKey::AddonsSetupHelp)}" "<a href="/settings/addons?view=sources#install-from-file">{tr(TextKey::InstallFromFile)}</a>
-            </p>
-            {addon_table(installed_rows.into_iter().map(installed_row).collect(), manager_empty_message(installed_count, TextKey::AddonsNoneInstalled))}
             <form
                 class=style::pacing
                 aria-labelledby="addon-detail-wait-title"
@@ -406,6 +294,24 @@ fn manager_body(
                     >{tr(TextKey::Save)}</button>
                 </div>
             </form>
+    }
+}
+
+fn remote_default(
+    data: &AddonOverview,
+    default_remote_stream_action: Action<String, Result<String, ServerFnError>>,
+) -> impl IntoView + use<> {
+    // Only an enabled package that can actually play a remote stream may be the
+    // fallback, mirroring the check the save path enforces server-side.
+    let remote_stream_addons = data
+        .installed
+        .iter()
+        .filter(|item| item.enabled && item.manifest.has_remote_stream_play_capability())
+        .map(|item| (item.addon_id.clone(), localized(&item.manifest.name)))
+        .collect::<Vec<_>>();
+    let default_remote_stream_addon = data.default_remote_stream_addon.clone().unwrap_or_default();
+
+    view! {
             // A routing preference over installed add-ons, so it lives with
             // the add-ons it chooses between rather than with source trust.
             <div class=style::section data-testid="default-remote-stream-addon">
@@ -414,6 +320,7 @@ fn manager_body(
                     <select
                         class=style::select
                         aria-label=tr(TextKey::DefaultRemoteStreamAddon)
+                        disabled=move || default_remote_stream_action.pending().get()
                         on:change=move |event| {
                             default_remote_stream_action.dispatch(event_target_value(&event));
                         }
@@ -428,25 +335,7 @@ fn manager_body(
                 <div class=style::section_divider></div>
                 <p class=style::section_help>{tr(TextKey::DefaultRemoteStreamAddonHelp)}</p>
             </div>
-        </section>
-        <section style:display=if view_name == "browse" { "" } else { "none" }>
-            {addon_table(browse_rows.into_iter().map(|item| {
-                let trust = repository_tiers.get(&item.repository_id).cloned();
-                available_row(item, trust)
-            }).collect(), manager_empty_message(available_count, TextKey::AddonsNoneAvailable))}
-            <p class=style::empty_setup hidden=available_count != 0>
-                {tr(TextKey::AddonsSetupHelp)}" "<a href="/settings/addons?view=sources#install-from-file">{tr(TextKey::InstallFromFile)}</a>
-            </p>
-        </section>
-        <section style:display=if view_name == "updates" { "" } else { "none" }>
-            {addon_table(update_rows.into_iter().map(|item| {
-                let trust = repository_tiers.get(&item.repository_id).cloned();
-                available_row(item, trust)
-            }).collect(), updates_empty_message(search_value, filter_value))}
-        </section>
-
     }
-    .into_any()
 }
 
 /// Render a stored RFC 3339 scan time as a plain local-looking stamp.
@@ -464,81 +353,6 @@ fn refresh_timestamp(value: Option<&str>) -> String {
         )
 }
 
-fn manager_tabs(data: &AddonOverview, view_name: &str) -> AnyView {
-    let installed: BTreeMap<_, _> = data
-        .installed
-        .iter()
-        .map(|item| (&item.addon_id, item))
-        .collect();
-    let updates: BTreeSet<_> = data
-        .available
-        .iter()
-        .filter(|offer| {
-            installed
-                .get(&offer.addon.id)
-                .is_some_and(|item| can_update_from_offer(item, offer))
-        })
-        .map(|offer| &offer.addon.id)
-        .collect();
-    let enabled = data.installed.iter().filter(|item| item.enabled).count();
-    view! {
-        <nav class=style::tabs aria-label=tr(TextKey::Addons)>
-            {manager_tab("installed", tr(TextKey::InstalledAddons), Some(format!("{enabled}/{}", installed.len())), view_name)}
-            {manager_tab("browse", tr(TextKey::BrowseAddons), None, view_name)}
-            {manager_tab("updates", tr(TextKey::AddonUpdates), Some(updates.len().to_string()), view_name)}
-            {manager_tab("sources", tr(TextKey::AddonSources), Some(data.repositories.len().to_string()), view_name)}
-        </nav>
-    }.into_any()
-}
-
-/// One manager tab, optionally carrying the count of what it holds.
-///
-/// The counts used to sit in a four-card summary band above the tabs, which
-/// spent a quarter of the viewport restating what the tab strip already names.
-/// `Installed add-ons` carries both of its numbers as `enabled/installed`;
-/// `Browse add-ons` carries none, because an offer total says nothing about
-/// this server.
-fn manager_tab(
-    view: &'static str,
-    label: &'static str,
-    count: Option<String>,
-    selected: &str,
-) -> AnyView {
-    let href = format!("/settings/addons?view={view}");
-    let label = match count {
-        Some(count) => format!("{label} ({count})"),
-        None => label.to_owned(),
-    };
-    view! { <a href=href aria-current=(selected == view).then_some("page") class=if selected == view { style::tab_active } else { style::tab }>{label}</a> }.into_any()
-}
-
-fn filter_options(view_name: &str, selected: &str) -> AnyView {
-    if view_name == "installed" {
-        view! {
-            <option value="enabled" selected=selected == "enabled">{tr(TextKey::Enabled)}</option>
-            <option value="disabled" selected=selected == "disabled">{tr(TextKey::Disabled)}</option>
-            <option value="local" selected=selected == "local">{tr(TextKey::Local)}</option>
-            <option value="sideloaded" selected=selected == "sideloaded">{tr(TextKey::Sideloaded)}</option>
-            <option value="legacy" selected=selected == "legacy">{tr(TextKey::LegacyUnmanaged)}</option>
-        }
-        .into_any()
-    } else {
-        view! {
-            <option value="compatible" selected=selected == "compatible">{tr(TextKey::AvailableAddons)}</option>
-            <option value="incompatible" selected=selected == "incompatible">{tr(TextKey::Incompatible)}</option>
-        }
-        .into_any()
-    }
-}
-
-/// Empty-state text for the Updates view.
-///
-/// An empty Updates list means two different things. With a search or state
-/// filter applied it means the filter excluded everything, which is what
-/// `NoAddonsMatch` says. Unfiltered it means there is genuinely nothing to
-/// update — reporting that as a filter miss reads like the view is broken, so
-/// say so plainly instead. The other views have no such second meaning: an
-/// unfiltered empty Installed or Browse list is not good news to report.
 fn updates_empty_message(search_value: &str, filter_value: &str) -> &'static str {
     if search_value.trim().is_empty() && filter_value == "all" {
         tr(TextKey::AddonsUpToDate)
@@ -553,93 +367,6 @@ fn manager_empty_message(total: usize, empty: TextKey) -> &'static str {
     } else {
         TextKey::NoAddonsMatch
     })
-}
-
-fn addon_table(rows: Vec<AnyView>, empty: &'static str) -> AnyView {
-    if rows.is_empty() {
-        return view! { <p class=style::empty>{empty}</p> }.into_any();
-    }
-    view! {
-        <div class=list_style::panel data-asset-list>
-            <div class=table_style::wrapper>
-                <div class=table_style::scroll>
-                    <CompleteTable headers=vec![TextKey::Addon, TextKey::Summary, TextKey::Source, TextKey::Version, TextKey::Status]>
-                        {rows}
-                    </CompleteTable>
-                </div>
-            </div>
-        </div>
-    }
-    .into_any()
-}
-
-fn addon_title(name: &str, id: String, icon: Option<String>) -> AnyView {
-    view! {
-        <td class=table_style::td_title>
-            <div class=style::identity>
-                {addon_icon(icon, name)}
-                <div><strong>{name.to_owned()}</strong><div class=style::identifier>{id}</div></div>
-            </div>
-        </td>
-    }
-    .into_any()
-}
-
-fn installed_row(item: InstalledAddonRow) -> AnyView {
-    let name = localized(&item.manifest.name);
-    let summary = localized(&item.manifest.summary);
-    let href = format!("/settings/addons/{}", item.addon_id);
-    view! {
-        <tr class=table_style::tr data-testid="installed-addon-row">
-            {addon_title(&name, item.addon_id, item.icon_url)}
-            <td class=table_style::td data-label=tr(TextKey::Summary)>{summary}</td>
-            <td class=table_style::td data-label=tr(TextKey::Source)><div>{status_badge(&item.trust_tier)}</div></td>
-            <td class=table_style::td data-label=tr(TextKey::Version)><span class=style::version>{item.version}</span></td>
-            <td class=table_style::td data-label=tr(TextKey::Status)>
-                <div class=style::badges>
-                    {status_badge(if item.enabled { "enabled" } else { "disabled" })}
-                    {item.last_check_code.map(|code| status_badge(&code))}
-                </div>
-            </td>
-            <td class=table_style::td_actions>
-                <div data-row-actions><a class=style::row_link href=href aria-description=name>{tr(TextKey::Settings)}</a></div>
-            </td>
-        </tr>
-    }
-    .into_any()
-}
-
-fn available_row(item: AvailableAddonRow, trust: Option<String>) -> AnyView {
-    let name = localized(&item.addon.name);
-    let summary = localized(&item.addon.summary);
-    let href = format!(
-        "/settings/addons/{}?source={}",
-        item.addon.id, item.repository_id
-    );
-    view! {
-        <tr class=table_style::tr data-testid="available-addon-row">
-            {addon_title(&name, item.addon.id, item.icon_url)}
-            <td class=table_style::td data-label=tr(TextKey::Summary)>{summary}</td>
-            <td class=table_style::td data-label=tr(TextKey::Source)>
-                <div>
-                    {trust.map(|trust| status_badge(&trust))}
-                    <div class=style::identifier>{item.repository_id}</div>
-                </div>
-            </td>
-            <td class=table_style::td data-label=tr(TextKey::Version)><span class=style::version>{item.addon.version.to_string()}</span></td>
-            <td class=table_style::td data-label=tr(TextKey::Status)>
-                <div class=style::badges>
-                    {(item.host_compatible && item.package_available).then(|| status_badge("ready"))}
-                    {(!item.host_compatible).then(|| status_badge("incompatible"))}
-                    {(!item.package_available).then(|| status_badge("unavailable"))}
-                </div>
-            </td>
-            <td class=table_style::td_actions>
-                <div data-row-actions><a class=style::row_link href=href aria-description=name>{tr(TextKey::AddonOverview)}</a></div>
-            </td>
-        </tr>
-    }
-    .into_any()
 }
 
 fn addon_icon(url: Option<String>, name: &str) -> AnyView {
@@ -757,7 +484,11 @@ fn AddonDetailIsland(
                 .ok_or_else(|| ServerFnError::new(tr(TextKey::RequestFailed)))
         }
     });
-    let enable_action = Action::new(move |id: &String| enable_addon_package(id.clone()));
+    let reviewed_content = installed
+        .as_ref()
+        .map_or_else(String::new, |i| i.content_sha256.clone());
+    let enable_action =
+        Action::new(move |id: &String| enable_addon_package(id.clone(), reviewed_content.clone()));
     let disable_action = Action::new(move |id: &String| disable_addon_package(id.clone()));
     let uninstall_action =
         Action::new(move |id: &String| uninstall_addon_package(id.clone(), false));
@@ -961,6 +692,7 @@ fn AddonDetailIsland(
                         stored.get(&definition.key).cloned(),
                         feedback,
                         check_action.pending().into(),
+                        None,
                     )).collect_view()}
                 </div>
             </section>
@@ -1169,18 +901,6 @@ fn detail_identity(
     )
 }
 
-fn action_result(
-    result: Option<Result<(), ServerFnError>>,
-    overview: LocalResource<AddonOverview>,
-    toast: ToastStore,
-) {
-    match result {
-        Some(Ok(())) => overview.refetch(),
-        Some(Err(error)) => toast.push(error.to_string(), ToastSeverity::Error),
-        None => {}
-    }
-}
-
 fn action_reload_effect(value: Signal<Option<Result<(), ServerFnError>>>, toast: ToastStore) {
     Effect::new(move |_| match value.get() {
         Some(Ok(())) => reload_page(),
@@ -1236,6 +956,7 @@ fn setting_editor(
     stored: Option<AddonSettingRow>,
     feedback: AddonDetailFeedback,
     checking: Signal<bool>,
+    saved: Option<Callback<()>>,
 ) -> AnyView {
     let message = RwSignal::new(String::new());
     let action =
@@ -1243,6 +964,10 @@ fn setting_editor(
     Effect::new(move |_| match action.value().get() {
         Some(Ok(())) => {
             feedback.saving.set(false);
+            if let Some(saved) = saved {
+                saved.run(());
+                return;
+            }
             if host_setting {
                 message.set(tr(TextKey::Saved).to_owned());
                 return;
@@ -1347,11 +1072,16 @@ fn setting_editor(
         }.into_any(),
     };
     let is_secret = definition.kind == AddonSettingKind::SecretReference;
+    let guided = saved.is_some();
     view! {
         <div class=style::setting data-testid="addon-setting-row">
             <label for=label_for>{label}<span class=style::muted>{key.clone()}</span></label>
             {input}
             <button type="button" class=style::btn_secondary disabled=move || feedback.saving.get() || checking.get() on:click=move |_| {
+                if guided && (if is_secret { reference } else { value }).with_untracked(|s| s.trim().is_empty()) {
+                    message.set(tr(TextKey::AddonSetupRequired).to_owned());
+                    return;
+                }
                 if host_cooldown && ersatzrs_addon_contract::parse_jukebox_cooldown_minutes(&value.get_untracked()).is_none() {
                     message.set(tr(TextKey::JukeboxCooldownInvalid).replace("{max}", &ersatzrs_addon_contract::MAX_JUKEBOX_COOLDOWN_MINUTES.to_string()));
                     return;

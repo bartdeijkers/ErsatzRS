@@ -217,6 +217,96 @@ async fn insert_installation(pool: &DbPool, manifest: &AddonManifest) {
 }
 
 #[tokio::test]
+async fn element_groups_reserve_the_current_jukebox_page_count() {
+    use crate::element_groups::SqliteElementGroupRepository;
+    use ersatzrs_core::repositories::ElementGroupRepository as _;
+    use ersatzrs_domain::element_groups::GroupDraft;
+
+    let fixture = Fixture::new().await;
+    let pool = &fixture.repo.0;
+    let mut addon = manifest();
+    addon.id = "org.ersatzrs.addon.jukebox-teletext".to_owned();
+    addon.capabilities = [
+        "addon.check.v1",
+        "teletext.pages.v3",
+        "jukebox.teletext-catalog.v1",
+    ]
+    .map(|id| AddonCapability {
+        id: id.into(),
+        options: Vec::new(),
+    })
+    .to_vec();
+    addon.settings = vec![definition(
+        "PAGE_START",
+        AddonSettingKind::Integer,
+        Some("300"),
+    )];
+    insert_installation(pool, &addon).await;
+    let token = fixture
+        .repo
+        .installation_snapshot(&addon.id)
+        .await
+        .unwrap()
+        .snapshot
+        .unwrap();
+    let profile = saved(
+        fixture
+            .repo
+            .save_profile(&TeletextProfileSave {
+                addon_id: addon.id,
+                name: "Jukebox".into(),
+                settings: vec![literal("PAGE_START", "300")],
+                expected_installation: token,
+                existing: None,
+            })
+            .await
+            .unwrap(),
+    )
+    .profile;
+    fixture.bind(1, &profile).await;
+    sqlx::raw_sql(r#"
+        UPDATE FFmpegProfile SET TranscodeVideo=1,VideoFormat=1;
+        INSERT INTO Collection(Id,Name,UseCustomPlaybackOrder) VALUES (1,'Rotation',0);
+        INSERT INTO JukeboxChannel(ChannelId,CollectionId) VALUES (1,1);
+        INSERT INTO JukeboxEdition(CollectionId,AddonId,ContentSha256,Generation,Document)
+            VALUES (1,'org.example.teletext.profile-fixture','fixture-content','generation','{"entries":[]}');
+        INSERT INTO JukeboxViewerBinding(ChannelId, CollectionId, AutomaticApproval) VALUES (1,1,1);
+        INSERT INTO TeletextElement(Id,Name,SourceFormat,SourceFileName,Document,PageNumber,
+            SubpageCount,CycleSeconds,Bindings,Revision,UpdatedAt)
+            VALUES (1,'Radio',1,'radio.tti',X'504E2C33303130300D0A',769,1,10,'[]',1,'2026-01-01');
+    "#).execute(pool).await.unwrap();
+    let draft = GroupDraft {
+        name: "Music".into(),
+        teletext: vec![1],
+        channels: vec![1],
+        ..Default::default()
+    };
+    let groups = SqliteElementGroupRepository(pool.clone());
+    let mut entries = Vec::new();
+    for number in 1..=21 {
+        entries.push(serde_json::json!({
+            "code": format!("{number:03}"), "media_item_id": number, "title": "Clip", "artist": "Artist"
+        }));
+    }
+    let edition = serde_json::json!({"generation":"edition","title":"Music","prompt":"Choose","entries":entries});
+    sqlx::query("UPDATE JukeboxEdition SET Document=?")
+        .bind(edition.to_string())
+        .execute(pool)
+        .await
+        .unwrap();
+    let review = groups.review(&draft).await.unwrap();
+    assert!(!review.ready);
+    assert_eq!(review.conflicts[0].page, 0x301);
+    sqlx::query("UPDATE JukeboxEdition SET Document=json_remove(Document,'$.entries[20]')")
+        .execute(pool)
+        .await
+        .unwrap();
+    let review = groups.review(&draft).await.unwrap();
+    assert!(review.ready);
+    assert_eq!(review.impacts[0].pages[0].page, Some(0x301));
+}
+
+#[tokio::test]
 async fn atlas_switch_keeps_the_accepted_binding_until_its_generation_is_selected() {
     use ersatzrs_core::repositories::TeletextElementRepository;
     let fixture = Fixture::new().await;

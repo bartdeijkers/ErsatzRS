@@ -25,8 +25,7 @@
 }
 
 /* Labels the repository list inside the Sources view. This text used to sit in
-   the page header, where it captioned all four views instead of the one
-   section it actually describes. */
+   the page header. */
 .section-heading {
     font-size: 1rem;
 }
@@ -62,7 +61,6 @@
     color: var(--color-muted);
 }
 
-.tabs,
 .detail-tabs {
     display: flex;
     gap: 0.25rem;
@@ -70,8 +68,6 @@
     border-bottom: 1px solid var(--color-border);
 }
 
-.tab,
-.tab-active,
 .detail-tabs a {
     padding: 0.7rem 0.9rem;
     color: var(--color-text-secondary);
@@ -80,8 +76,6 @@
     border-bottom: 2px solid transparent;
 }
 
-.tab-active,
-.tab:hover,
 .detail-tabs a:hover {
     color: var(--color-primary);
     border-bottom-color: var(--color-primary);
@@ -110,74 +104,186 @@
     border-radius: var(--radius);
 }
 
-.filters {
+.manager {
+    max-width: 80rem;
+    margin-inline: auto;
+    font-size: .875rem;
+    color: var(--color-text-primary);
+}
+.manager h1 {
+    margin: 0 0 .75rem;
+    font: 600 1.75rem/1.22 "DM Sans", system-ui, sans-serif;
+    letter-spacing: -.025rem;
+}
+.manager .page { gap: 1rem; }
+.manager-header, .manager-actions, .row-actions, .receipt > div, .defaults > summary {
     display: flex;
+    align-items: center;
     flex-wrap: wrap;
-    align-items: end;
-    gap: 0.75rem;
+    gap: .5rem;
 }
-
-.filters label,
-.detail-wait-fields label {
-    display: grid;
-    gap: 0.35rem;
+.manager-header { justify-content: space-between; gap: .75rem; margin-top: .5rem; }
+.manager-header h2 {
+    margin: 0;
+    font: 600 1.375rem/1.28 "DM Sans", system-ui, sans-serif;
+    letter-spacing: -.015rem;
+}
+.manager-header p, .identity p {
+    margin: .25rem 0 0;
     color: var(--color-muted);
-    font-size: 0.8125rem;
-    font-weight: 600;
-    min-width: 0;
 }
-
-.filters label:has(> .search) { flex: 0 1 19rem; }
-.filters label:has(> .select) { flex: 0 1 15rem; }
-.filters :is(.select, .search),
-.detail-wait-fields input { width: 100%; }
-
-.filters button, .pacing button {
+.manager-actions { justify-content: flex-end; max-width: 100%; }
+.manager-actions :is(.btn-secondary, .btn-primary), .action, .more {
+    display: inline-flex;
+    align-items: center;
     justify-content: center;
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+    max-width: 100%;
+    cursor: pointer;
+    gap: .5rem;
+    font: 600 .875rem/1.35 "Hanken Grotesk", system-ui, sans-serif;
+    border-radius: var(--radius);
+}
+.manager-actions .btn-secondary, .action {
+    border: 1px solid color-mix(in srgb, var(--color-border) 35%, var(--raised));
+    background: var(--raised);
+    color: var(--color-text-primary);
+}
+.action { min-width: 7.375rem; padding: .5rem .75rem; }
+.action[data-update] {
+    background: var(--color-primary-20);
+    color: var(--color-primary);
+    border-color: color-mix(in srgb, var(--color-primary) 30%, var(--color-primary-20));
+}
+.manager-actions .btn-secondary:hover, .action:hover, .more:hover {
+    background: var(--color-table-hover);
+    border-color: var(--color-border);
+    color: var(--color-primary);
+}
+.manager-actions .btn-primary:hover:not(:disabled) { background: var(--color-primary-h); }
+.check-warning { font-size: .8125rem; color: var(--color-warning); max-width: 24rem; }
+.receipt:empty, .receipt:not(:has(> div)) { display: none; }
+.receipt > div {
+    padding: .5rem 1rem;
+    gap: .75rem;
+    background: var(--color-primary-20);
+    border-radius: .5rem;
+}
+.receipt .more { margin-left: auto; }
+.filters { display: flex; flex-wrap: wrap; gap: 1rem; align-items: end; }
+.filters > *, .detail-wait-fields label {
+    display: grid;
+    gap: .375rem;
+    min-width: 0;
     font-weight: 600;
-    min-height: 2.5rem;
-    padding-inline: 1rem;
+    line-height: 1.3;
+}
+.filters > label { flex: 1 1 11rem; }
+.filters > div:first-child { flex: 3 1 16rem; }
+.filters > div > span { position: relative; }
+.filters :is(.select, .search), .detail-wait-fields input {
+    width: 100%;
+    min-height: 2.75rem;
+    font: 400 .875rem/1.4 "Hanken Grotesk", system-ui, sans-serif;
+    background: var(--color-appbar);
+}
+.filters .search { padding-left: 2.75rem; }
+.filters button {
+    display: grid;
+    place-items: center;
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 2.75rem;
+    height: 2.75rem;
+    color: var(--color-muted);
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+}
+.filters button:hover { color: var(--color-primary); }
+.listing, .defaults {
+    min-width: 0;
+    border-radius: .5rem;
+    border: 1px solid var(--color-table-line);
+    background: var(--color-surface);
+}
+.listing > div:first-child, .listing table { border-radius: inherit; }
+.listing table { table-layout: fixed; }
+.listing th {
+    height: 2.5rem;
+    font-weight: 600;
+    font-size: .875rem;
+    color: var(--color-muted);
+}
+.listing th:first-child { border-top-left-radius: .5rem; }
+.listing th:last-child { border-top-right-radius: .5rem; }
+.listing td { white-space: normal; }
+.row-actions { justify-content: end; gap: .25rem; }
+.more { border: 0; background: transparent; color: var(--color-muted); text-decoration: none; }
+.identity {
+    display: grid;
+    align-items: center;
+    grid-template-columns: 2.5rem minmax(0, 1fr);
+    gap: .75rem;
+}
+.identity strong { font-size: 1rem; font-weight: 600; }
+.identity p { margin-top: .125rem; }
+.identity :is(img, .icon-placeholder) { width: 2.5rem; height: 2.5rem; object-fit: contain; }
+.version { font: 400 .8125rem/1.4 var(--mono); white-space: normal; }
+.status { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .5rem; }
+.status > span:first-child { color: var(--color-muted); }
+.status [data-enabled] { display: inline-flex; gap: .5rem; align-items: center; }
+.status [data-enabled]::before {
+    content: "";
+    width: .5rem;
+    height: .5rem;
+    flex-shrink: 0;
+    border-radius: 50%;
+    border: 1px solid var(--color-border);
+}
+.status [data-enabled="true"]::before { background: var(--color-primary); border-color: var(--color-primary); }
+.status span[data-enabled="true"] { color: var(--color-text-primary); }
+@container (min-width: 48.01rem) {
+    .listing th:nth-child(2) { width: 10.5rem; }
+    .listing th:nth-child(3) { width: 10rem; }
+    .listing :is(th,td):last-child { width: 12.5rem; text-align: right; }
+    .listing td { padding: .875rem 1rem; }
+    .listing td:last-child { padding-left: .25rem; }
+}
+@container (max-width: 48rem) {
+    .listing td:first-child, .listing td:last-child { grid-column: 1 / -1; }
+    .row-actions > div { flex: 1; }
+    .row-actions .action { width: 100%; min-width: 0; }
+}
+.defaults > summary {
+    list-style: none;
+    cursor: pointer;
+    min-height: 3.5rem;
+    padding: .875rem 1rem;
+    font-weight: 600;
+}
+.defaults > summary svg:last-child { margin-left: auto; }
+.defaults[open] > summary svg:last-child { transform: rotate(180deg); }
+.defaults :is(.section, .pacing) { padding: 1rem; }
+.defaults .pacing button { justify-content: center; font-weight: 600; min-height: 2.75rem; }
+.empty a { display: inline-block; color: var(--color-primary); margin: .5rem; }
+.empty a[hidden] { display:none; }
+@media (max-width: 40rem) {
+    .manager [data-settings-route-tabs] { flex-wrap: wrap; gap: 0 .75rem; }
+    .manager [data-settings-route-tabs] a { padding-inline: 0; }
+    .manager-actions { width: 100%; }
+    .manager-actions > * { flex: 1 1 auto; }
+    .manager-actions button { width: 100%; }
+    .filters { gap: .75rem; }
+    .filters > div:first-child { flex-basis: 100%; }
 }
 
 .page :where(button, input, select, a):focus-visible,
 .detail :where(button, input, select, a):focus-visible {
     outline: 2px solid var(--color-primary);
     outline-offset: 2px;
-}
-
-.identity {
-    display: grid;
-    align-items: center;
-    grid-template-columns: 2.25rem minmax(0, 1fr);
-    gap: 0.625rem;
-}
-
-.identifier, .version {
-    color: var(--color-muted);
-    font: 400 0.8125rem/1.5 var(--mono);
-    overflow-wrap: anywhere;
-}
-
-.identifier { margin-top: 0.25rem; }
-
-.row-link {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--color-primary);
-    border-radius: var(--radius);
-    min-height: 2.25rem;
-    padding-inline: 0.75rem;
-    font-weight: 600;
-    text-decoration: none;
-}
-
-.page [data-asset-list] td { color: var(--color-muted); }
-.page [data-asset-list] strong { color: var(--color-text-primary); }
-
-@container (width > 48rem) {
-    .page [data-asset-list] td:first-child { width: 26%; }
-    .page [data-asset-list] td:nth-child(2) { width: 30%; }
 }
 
 .icon,
@@ -313,7 +419,6 @@
 .detail-wait-fields input { font: 400 0.875rem/1.4 var(--mono); }
 
 .action-feedback { margin: 0; overflow-wrap: anywhere; }
-.empty-setup { margin: 0 0 1.5rem; text-align: center; }
 .detail { width: 100%; max-width: 70rem; margin: 0 auto; }
 .back { color: var(--color-primary); text-decoration: none; }
 .detail-hero { flex-wrap: wrap; padding: 1.25rem; background: linear-gradient(135deg, var(--color-surface), var(--color-primary-20)); border: 1px solid var(--color-border); }
@@ -345,13 +450,10 @@
     .hero-actions { justify-content: flex-start; }
     .setting { grid-template-columns: minmax(0, 1fr); }
     .detail-heading { flex: 0 1 auto; }
-    .row-link, .filters :is(button, input, select), .pacing :is(button, input) { min-height: 2.75rem; }
+    .pacing :is(button, input) { min-height: 2.75rem; }
 }
 
 @media (max-width: 440px) {
-    .filters label:has(> .search),
-    .filters label:has(> .select),
-    .filters button,
     .detail-wait-fields > * { flex: 1 1 100%; }
     .facts { grid-template-columns: minmax(0, 1fr); }
 }
@@ -384,7 +486,7 @@
 .source-panel :where(button, a, summary) { min-block-size: 2.5rem; }
 .source-panel a { text-underline-offset: .15em; }
 .source-panel a:not([class]), .source-panel .error { color: var(--color-text-primary); }
-.sources .source-panel :where(button, a, input, summary):focus-visible, .tabs a:focus-visible {
+.sources .source-panel :where(button, a, input, summary):focus-visible {
     outline: .17rem solid var(--color-text-primary);
     outline-offset: .15rem;
 }
@@ -415,5 +517,4 @@
 @media (max-width: 440px) {
     .source-facts { grid-template-columns: minmax(0, 1fr); }
     .source-facts dd + dt { margin-block-start: .35rem; }
-    .tabs a { flex: 1 1 45%; }
 }

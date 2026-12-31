@@ -37,6 +37,24 @@ impl LanguageStrings for PolishStrings {
         format!("Elementy: {count}")
     }
 
+    fn element_group_count(&self, value: usize, one: TextKey, many: TextKey) -> String {
+        let label = if value == 1 {
+            text(one)
+        } else if (2..=4).contains(&(value % 10)) && !(12..=14).contains(&(value % 100)) {
+            match many {
+                TextKey::ElementGroupItems => "elementy",
+                TextKey::ElementGroupPages => "strony",
+                TextKey::ElementGroupGraphics => "elementy graficzne",
+                TextKey::ElementGroupChannels => "kanały",
+                TextKey::ElementGroupMany => "grupy",
+                _ => text(many),
+            }
+        } else {
+            text(many)
+        };
+        format!("{value} {label}")
+    }
+
     fn range_of(&self, start: u32, end: u32, total: u64) -> String {
         format!("{start}-{end} z {total}")
     }
@@ -1882,6 +1900,29 @@ TextKey::NonPlayableItems => "Pozycje nieodtwarzalne",
         TextKey::AddonOverview => "Przegląd",
         TextKey::AddonUpdates => "Aktualizacje",
         TextKey::AddonSources => "Źródła",
+        TextKey::ManageAddonSources => "Zarządzaj źródłami",
+        TextKey::AddonSetupRequired => "Wymaga konfiguracji",
+        TextKey::ConfigureAddon => "Skonfiguruj",
+        TextKey::ManageAddon => "Zarządzaj",
+        TextKey::AllAddonSources => "Wszystkie źródła",
+        TextKey::AddonLocalFile => "Plik lokalny",
+        TextKey::AddonDefaults => "Ustawienia domyślne",
+        TextKey::AddonJustChanged => "Ostatnia zmiana",
+        TextKey::AddonUpdateAvailable => "Dostępna aktualizacja",
+        TextKey::AddonMoreOptionsFor => "Więcej opcji dla",
+        TextKey::AddonUpdatesAvailable => "Dostępne aktualizacje",
+        TextKey::AddonInstalled => "Zainstalowany",
+        TextKey::AddonInstallTitle => "Zainstaluj dodatek",
+        TextKey::AddonUpdateTitle => "Zaktualizuj dodatek",
+        TextKey::AddonEnableTitle => "Włącz dodatek",
+        TextKey::AddonSetupTitle => "Skonfiguruj dodatek",
+        TextKey::AddonManageTitle => "Zarządzaj dodatkiem",
+        TextKey::AddonInstallComplete => "Instalacja zakończona",
+        TextKey::AddonLater => "Później",
+        TextKey::AddonUpdateHelp => "Po aktualizacji ErsatzRS ponownie włącza aktywny dodatek tylko wtedy, gdy nie wymaga on nowych uprawnień i pomyślnie przejdzie weryfikację.",
+        TextKey::AddonEnableHelp => "ErsatzRS sprawdza ten dodatek przed włączeniem.",
+        TextKey::AddonSetupHelp => "Zapisz wymagane ustawienia, aby kontynuować.",
+        TextKey::AddonReviewAgain => "Odśwież i sprawdź ponownie",
         TextKey::AddonNotFound => "Nie znaleziono dodatku",
         TextKey::BackToAddons => "Wróć do dodatków",
         TextKey::AvailableVersion => "Dostępna wersja",
@@ -2650,6 +2691,89 @@ TextKey::NonPlayableItems => "Pozycje nieodtwarzalne",
         TextKey::OctoberShort => "Paź",
         TextKey::NovemberShort => "Lis",
         TextKey::DecemberShort => "Gru",
+        TextKey::ElementGroups => "Grupy elementów",
+        TextKey::ElementGroupDescription => "Zarządzaj telegazetą i grafiką dla jednego lub wielu kanałów w jednym miejscu.",
+        TextKey::ElementGroupAdd => "Dodaj grupę",
+        TextKey::ElementGroupSearch => "Grupa, element lub kanał",
+        TextKey::ElementGroupAllTypes => "Wszystkie typy",
+        TextKey::ElementGroupWithText => "Z telegazetą",
+        TextKey::ElementGroupWithGraphics => "Z grafiką",
+        TextKey::ElementGroupWithBoth => "Z oboma typami",
+        TextKey::ElementGroupAllChannels => "Wszystkie kanały",
+        TextKey::ElementGroupUnlinked => "Jeszcze nie powiązano",
+        TextKey::ElementGroupLinkedTo => "Powiązane kanały",
+        TextKey::ElementGroupItem => "element",
+        TextKey::ElementGroupItems => "elementów",
+        TextKey::ElementGroupPage => "strona",
+        TextKey::ElementGroupPages => "stron",
+        TextKey::ElementGroupGraphic => "element graficzny",
+        TextKey::ElementGroupGraphics => "elementów graficznych",
+        TextKey::ElementGroupChannel => "kanał",
+        TextKey::ElementGroupChannels => "kanałów",
+        TextKey::ElementGroupOne => "grupa",
+        TextKey::ElementGroupMany => "grup",
+        TextKey::ElementGroupLink => "Powiąż",
+        TextKey::ElementGroupExport => "Eksportuj",
+        TextKey::ElementGroupEmpty => "Nie znaleziono grup",
+        TextKey::ElementGroupHelp => "Co się dzieje z pojedynczymi elementami?",
+        TextKey::ElementGroupHelpBody => "Element może należeć do kilku grup. Po odłączeniu grupy pozostają powiązania indywidualne i powiązania z innych grup. Grupę można wyeksportować jeszcze przed powiązaniem jej z kanałem.",
+        TextKey::ElementGroupJs => "Włącz JavaScript, aby edytować grupy, wiązać je z kanałami i sprawdzać zawartość eksportowanych plików.",
+        TextKey::ElementGroupEdit => "Edytuj grupę",
+        TextKey::ElementGroupName => "Nazwa grupy",
+        TextKey::ElementGroupElements => "Elementy",
+        TextKey::ElementGroupFind => "Przeszukaj bibliotekę",
+        TextKey::ElementGroupByName => "Nazwa lub numer strony",
+        TextKey::ElementGroupSave => "Zapisz grupę",
+        TextKey::ElementGroupLinkChannels => "Powiąż kanały",
+        TextKey::ElementGroupFindChannel => "Wyszukaj kanały",
+        TextKey::ElementGroupByNumber => "Numer lub nazwa kanału",
+        TextKey::ElementGroupAlreadyLinked => "Już powiązano",
+        TextKey::ElementGroupLinkHelp => "Odznacz kanał, aby odłączyć od niego tę grupę. Przed zastosowaniem zmian sprawdź ich skutki dla każdego kanału.",
+        TextKey::ElementGroupReview => "Sprawdź zmiany",
+        TextKey::ElementGroupImpact => "Skutki dla poszczególnych kanałów",
+        TextKey::ElementGroupUsed => "Ten numer strony jest zajęty. Dotychczasowa strona zostanie zachowana.",
+        TextKey::ElementGroupShared => "Ta strona ma już numer na tym kanale. Aby go zachować, użyj wspólnej strony.",
+        TextKey::ElementGroupResolve => "Wybierz rozwiązanie",
+        TextKey::ElementGroupReuse => "Współdziel stronę",
+        TextKey::ElementGroupUse => "Użyj strony",
+        TextKey::ElementGroupSkip => "Pomiń ten kanał",
+        TextKey::ElementGroupSkipped => "Pominięto",
+        TextKey::ElementGroupUnlink => "Odłącz grupę",
+        TextKey::ElementGroupNewLink => "Nowe powiązanie",
+        TextKey::ElementGroupUpdated => "Zaktualizuj zawartość grupy",
+        TextKey::ElementGroupNoChange => "Bez zmian",
+        TextKey::ElementGroupRetained => "Zachowano dzięki innym powiązaniom",
+        TextKey::ElementGroupRemoved => "Usunięto z grupy",
+        TextKey::ElementGroupUnchanged => "Istniejące programy i powiązania indywidualne zostaną zachowane.",
+        TextKey::ElementGroupKeepItems => "Elementy biblioteki i oczekujące publikacje zostaną zachowane.",
+        TextKey::ElementGroupRename => "Aby wyeksportować grupę, wybierz nazwę bez ścieżek, linków i danych logowania.",
+        TextKey::ElementGroupStream => "Grafika pojawi się po ponownym uruchomieniu strumienia z transkodowaniem wideo. Kopiowane wideo pozostanie bez zmian.",
+        TextKey::ElementGroupPending => "Telegazeta czeka na publikację",
+        TextKey::ElementGroupPendingHelp => "Bieżąca emisja pozostanie bez zmian do czasu opublikowania zmian dla każdego kanału.",
+        TextKey::ElementGroupPublish => "Przejdź do publikacji",
+        TextKey::ElementGroupExportTitle => "Eksportuj grupę",
+        TextKey::ElementGroupInFile => "W pliku grupy",
+        TextKey::ElementGroupFiles => "Wymagane pliki",
+        TextKey::ElementGroupIncludes => "Strony telegazety i powiązania w obrębie grupy",
+        TextKey::ElementGroupImages => "Dołączone obrazy",
+        TextKey::ElementGroupFonts => "Czcionki wymagane na serwerze docelowym",
+        TextKey::ElementGroupExcluded => "Pominięte przy eksporcie",
+        TextKey::ElementGroupExportHelp => "Plik zawiera oryginalne numery stron. Powiązania z kanałami, numery nadane na poszczególnych kanałach, biblioteki multimediów, ścieżki lokalne i dane logowania pozostają na tym serwerze.",
+        TextKey::ElementGroupDownload => "Pobierz ZIP",
+        TextKey::ElementGroupMissing => "Brak pliku",
+        TextKey::ElementGroupMissingHelp => "Przywróć brakujące pliki lub usuń powiązane z nimi elementy, zanim dodasz nowe kanały lub wyeksportujesz grupę. Nadal możesz odłączać kanały.",
+        TextKey::ElementGroupBlocked => "Eksport zablokowany",
+        TextKey::ElementGroupLocal => "Wymaga zasobów lokalnych",
+        TextKey::ElementGroupInvalid => "Podaj nazwę grupy i wybierz co najmniej jeden element.",
+        TextKey::ElementGroupDuplicate => "Grupa o tej nazwie już istnieje. Wybierz inną nazwę.",
+        TextKey::ElementGroupDuplicatePage => "Wybierz tylko jedną stronę telegazety dla każdego numeru strony.",
+        TextKey::ElementGroupStale => "Grupa lub jeden z jej zasobów uległ zmianie. Odśwież stronę i ponownie sprawdź zmiany.",
+        TextKey::ElementGroupUnavailable => "Grupa jest niedostępna. Spróbuj ponownie później.",
+        TextKey::TeletextElementInGroup => "Ta strona należy do grupy elementów. Aby kontynuować, usuń stronę z grupy lub odłącz kanał.",
+        TextKey::ElementGroupNoPublication => "Publikacja nie jest potrzebna",
+        TextKey::ElementGroupOutputOff => "Emisja telegazety jest wyłączona. Włącz ją w ustawieniach kanału.",
+        TextKey::ElementGroupNoFreePage => "Na tym kanale nie ma już wolnych numerów stron telegazety.",
+        TextKey::ElementGroupExportUnavailable => "Nie udało się wyeksportować grupy. Sprawdź jej zasoby i ponownie przejrzyj grupę.",
         TextKey::TeletextElements => "Elementy telegazety",
         TextKey::TeletextElementsHelp => "Własne strony telegazety, np. z QTeletextMaker. Dodasz je do kanału na jego stronie telegazety.",
         TextKey::NoTeletextElements => "Brak elementów telegazety",
@@ -4263,6 +4387,7 @@ TextKey::NonPlayableItems => "Pozycje nieodtwarzalne",
         TextKey::EpgPreviewDescription => {
             "Przeglądaj opublikowany program z dwiema godzinami historii i 24 godzinami do przodu."
         }
+        TextKey::EpgBlockNames => "Nazwy bloków",
         TextKey::EpgZoom => "Powiększenie",
         TextKey::EpgZoomIn => "Powiększ",
         TextKey::EpgZoomOut => "Pomniejsz",
@@ -4565,6 +4690,18 @@ mod tests {
         scheduling_content_error_text, settings_error_text, upload_error_text,
         watermark_error_text, UiLanguage,
     };
+
+    #[test]
+    fn element_groups_use_the_correct_polish_count_form() {
+        let groups =
+            |n| STRINGS.element_group_count(n, TextKey::ElementGroupOne, TextKey::ElementGroupMany);
+        assert_eq!(groups(0), "0 grup");
+        assert_eq!(groups(1), "1 grupa");
+        assert_eq!(groups(3), "3 grupy");
+        assert_eq!(groups(12), "12 grup");
+        assert_eq!(groups(21), "21 grup");
+        assert_eq!(groups(24), "24 grupy");
+    }
 
     #[test]
     fn season_display_names() {

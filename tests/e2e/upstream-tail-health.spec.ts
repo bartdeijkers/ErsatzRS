@@ -1,3 +1,4 @@
+import { openHealthGroup } from './helpers/health';
 import { expect, Locator, Page, test } from '@playwright/test';
 import { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -115,6 +116,7 @@ for (const javaScriptEnabled of [true, false]) {
           await refresh(page, javaScriptEnabled, button);
           await expect(row).toHaveCount(0);
           expect(stored(database, 'Search Projection')?.status).toBe('Pass');
+          await openHealthGroup(page, 'Pass');
           const recovered = page.getByRole('row').filter({ hasText: language === 'nl' ? 'Gegevens in de zoekindex' : 'Search Projection' });
           await visibleStatus(recovered, passStatus);
           await visibleStatus(indexRow, passStatus);
@@ -185,6 +187,7 @@ for (const javaScriptEnabled of [true, false]) {
           await expect(page.locator('[data-not-found]')).toHaveCount(0);
           const row = page.getByRole('row').filter({ hasText: title });
           expect(stored(database, 'Next Runtime Availability')?.status).toBe(modernRuntime ? 'Pass' : 'Fail');
+          if (modernRuntime) await openHealthGroup(page, 'Pass');
           await visibleStatus(row, modernRuntime ? passStatus : failStatus);
           if (!modernRuntime) await expect(row).toContainText(unavailable);
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2)).toBe(true);
@@ -200,6 +203,7 @@ for (const javaScriptEnabled of [true, false]) {
             await row.screenshot({ path: testInfo.outputPath(`next-overlay-${language}.png`) });
             writeFileSync(overlay!, JSON.stringify({ version: 'https://ersatztv.org/channel/version/0.1.6' }));
             await refresh(page, javaScriptEnabled, button);
+            await openHealthGroup(page, 'Pass');
             await visibleStatus(row, passStatus);
             expect(stored(database, 'Next Runtime Availability')?.status).toBe('Pass');
           }
@@ -207,10 +211,12 @@ for (const javaScriptEnabled of [true, false]) {
           // evidence that the older executable gained modern capabilities.
           database.prepare('UPDATE "Channel" SET "IsEnabled"=0 WHERE "Id"=?').run(id);
           await refresh(page, javaScriptEnabled, button);
+          await openHealthGroup(page, 'Pass');
           await visibleStatus(row, passStatus);
           expect(stored(database, 'Next Runtime Availability')?.status).toBe('Pass');
           database.prepare('UPDATE "Channel" SET "IsEnabled"=1 WHERE "Id"=?').run(id);
           await refresh(page, javaScriptEnabled, button);
+          if (modernRuntime) await openHealthGroup(page, 'Pass');
           await visibleStatus(row, modernRuntime ? passStatus : failStatus);
           expect(stored(database, 'Next Runtime Availability')?.status).toBe(modernRuntime ? 'Pass' : 'Fail');
           expect(database.prepare('SELECT "StreamingEngine","IsEnabled" FROM "Channel" WHERE "Id"=?').get(id))

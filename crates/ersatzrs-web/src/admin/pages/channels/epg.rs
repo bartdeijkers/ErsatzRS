@@ -116,6 +116,7 @@ fn guide_snapshot(data: EpgPreviewData) -> GuideSnapshot {
                 logo_url: channel.logo_url,
                 is_active: channel.is_active,
                 programmes: channel.programmes,
+                block_programmes: channel.block_programmes,
             })
             .collect(),
     }

@@ -50,6 +50,7 @@ package requirements and the separately installed tools each add-on needs.
 - [Build a manual collection from media results](how-to/build-a-manual-collection.md)
 - [Keep channel content updated with a smart collection](how-to/keep-channel-content-updated-with-a-smart-collection.md)
 - [Build a channel from a collection](how-to/build-a-channel-from-a-collection.md)
+- [Share graphics and teletext across channels](how-to/manage-element-groups.md)
 - [Connect an IPTV client](how-to/connect-an-iptv-client.md)
 - [Test channel 1 playback in VLC](how-to/test-channel-one-vlc.md)
 - [Schedule extras and alternate versions](how-to/schedule-content-variants.md)

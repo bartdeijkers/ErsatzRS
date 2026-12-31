@@ -1325,6 +1325,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ttf-parser",
+ "unicode-normalization",
  "url",
  "uuid",
  "win32job",

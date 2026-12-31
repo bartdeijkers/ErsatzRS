@@ -452,7 +452,8 @@ async fn project_bound(
                 (graphics, watermarks)
             }
             Origin::Fallback(_) => (
-                playback::select_fallback_graphics(pool, &media.item, selection_time).await?,
+                playback::select_fallback_graphics(pool, channel, &media.item, selection_time)
+                    .await?,
                 playback::select_fallback_watermarks(pool, channel, &media.item, selection_time)
                     .await?,
             ),

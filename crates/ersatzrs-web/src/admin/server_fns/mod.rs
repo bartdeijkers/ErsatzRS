@@ -5,6 +5,7 @@ pub mod addons;
 pub mod blocks;
 pub mod channels;
 pub mod decos;
+pub mod element_groups;
 pub mod ffmpeg_profiles;
 pub mod filler;
 pub mod graphics_authoring;

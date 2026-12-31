@@ -73,7 +73,8 @@ impl CandidateOverlayContext {
                 .await?
         };
         let graphics =
-            select_context_graphics(pool, self.context, None, source_time, Some(self)).await?;
+            select_context_graphics(pool, channel, self.context, None, source_time, Some(self))
+                .await?;
         Ok((watermarks, graphics))
     }
 }

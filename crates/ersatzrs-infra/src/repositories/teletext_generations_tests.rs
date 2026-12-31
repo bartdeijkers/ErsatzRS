@@ -322,6 +322,107 @@ async fn effective_original_version_cannot_enter_or_confirm_base_generation_auth
 }
 
 #[tokio::test]
+async fn element_groups_keep_publication_work_after_an_edit_before_detach() {
+    use crate::element_groups::SqliteElementGroupRepository;
+    use ersatzrs_core::repositories::{
+        ElementGroupRepository as _, TeletextElementRepository as _,
+    };
+    use ersatzrs_domain::element_groups::GroupDraft;
+
+    let mut fixture = Fixture::new().await;
+    let pool = fixture.repo.0.clone();
+    let groups = SqliteElementGroupRepository(pool.clone());
+    let atlas = crate::repositories::SqliteTeletextElementRepository(pool.clone());
+    let generations = SqliteTeletextGenerationRepository(pool.clone());
+    let id = sqlx::query_scalar(
+        r#"INSERT INTO "TeletextElement" ("Name","SourceFormat","SourceFileName","Document","PageNumber",
+                "SubpageCount","CycleSeconds","Bindings","Revision","UpdatedAt")
+           VALUES ('Index',1,'index.tti',X'504E2C31303030300D0A',256,1,10,'[]',1,'2026-01-01') RETURNING "Id""#,
+    ).fetch_one(&pool).await.unwrap();
+    let draft = GroupDraft {
+        name: "Station".into(),
+        teletext: vec![id],
+        channels: vec![1],
+        ..Default::default()
+    };
+    let review = groups.review(&draft).await.unwrap();
+    groups.save(&draft, &review.token).await.unwrap();
+
+    let TeletextProfileMutation::Saved(selection) = SqliteTeletextProfileRepository(pool)
+        .channel_invocation_snapshot(1)
+        .await
+        .unwrap()
+    else {
+        panic!("group page must be part of the channel selection");
+    };
+    fixture.selection = selection;
+    let revision = atlas.atlas_state(1).await.unwrap().unwrap().revision;
+    assert!(atlas
+        .register_atlas_candidate(1, revision, "first edition", fixture.design_id, 1)
+        .await
+        .unwrap());
+    let input = save(&fixture).await;
+    let first = accepted(generations.accept(&input, MAX_DOCUMENT).await.unwrap());
+    assert!(!groups.catalog().await.unwrap().channels[0].pending);
+
+    // The local draft is already newer than the selected edition before the
+    // first group edit. Restoring those local pages cannot prove publication.
+    let mut item = atlas.get(id).await.unwrap().unwrap();
+    item.document = b"PN,10000\r\nOL,1,REVISED\r\n".to_vec();
+    atlas.update(&item, item.revision).await.unwrap();
+    for channels in [vec![], vec![1]] {
+        let mut group = groups.catalog().await.unwrap().groups.remove(0);
+        group.channels = channels;
+        let review = groups.review(&group).await.unwrap();
+        assert!(review.impacts[0].pending);
+        groups.save(&group, &review.token).await.unwrap();
+        assert!(groups.catalog().await.unwrap().channels[0].pending);
+    }
+    assert_eq!(generations.current(1).await.unwrap(), Some(first));
+}
+
+#[tokio::test]
+async fn element_groups_only_successful_atlas_selection_clears_publication_work() {
+    use ersatzrs_core::repositories::TeletextElementRepository as _;
+    for stale in [true, false] {
+        let fixture = Fixture::new().await;
+        let pool = &fixture.repo.0;
+        let repo = SqliteTeletextGenerationRepository(pool.clone());
+        let atlas = crate::repositories::SqliteTeletextElementRepository(pool.clone());
+        let revision = atlas.save_atlas(1, 0, "[]", &[], None).await.unwrap();
+        sqlx::query(r#"INSERT INTO "ElementGroupTeletextPending" ("ChannelId", "BeforePages") VALUES (1, '[[1,256,1]]')"#)
+            .execute(pool).await.unwrap();
+        let input = save(&fixture).await;
+        assert!(atlas
+            .register_atlas_candidate(1, revision, "group edition", fixture.design_id, 1)
+            .await
+            .unwrap());
+        if stale {
+            atlas
+                .save_atlas(1, revision, "[]", &[], None)
+                .await
+                .unwrap();
+        }
+        let result = repo.accept(&input, MAX_DOCUMENT).await.unwrap();
+        if stale {
+            assert_eq!(result, M::Rejected(R::Publication(P::SelectionChanged)));
+            assert!(repo.current(1).await.unwrap().is_none());
+            assert_eq!(count(&repo).await, 0);
+        } else {
+            let generation = accepted(result);
+            assert_eq!(repo.current(1).await.unwrap(), Some(generation));
+        }
+        let pending: bool = sqlx::query_scalar(
+            r#"SELECT EXISTS (SELECT 1 FROM "ElementGroupTeletextPending" WHERE "ChannelId" = 1)"#,
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(pending, stale);
+    }
+}
+
+#[tokio::test]
 async fn pending_is_not_accepted_and_selected_identity_survives_reopen_without_activation() {
     let fixture = Fixture::new().await;
     let repository = SqliteTeletextGenerationRepository(fixture.repo.0.clone());

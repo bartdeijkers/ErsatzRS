@@ -768,6 +768,8 @@ pub struct AddonToolMaintenanceRead {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstalledAddonRead {
     pub addon_id: String,
+    /// Content digest of the installed tree, including its permission manifest.
+    pub content_sha256: String,
     pub repository_id: Option<String>,
     pub version: String,
     pub enabled: bool,
@@ -861,7 +863,7 @@ pub struct AddonItemAccessRead {
     pub expires_at: Option<ersatzrs_time::DateTime<ersatzrs_time::Utc>>,
 }
 
-/// Result of installing a specific permission-reviewed offer.
+/// Failure when installing or activating a permission-reviewed package.
 #[derive(Debug, thiserror::Error)]
 pub enum AddonInstallError {
     #[error("the reviewed add-on offer changed")]
@@ -1096,6 +1098,12 @@ pub trait AddonRuntime: Send + Sync {
     async fn save_setting(&self, setting: AddonSettingEdit) -> Result<(), AddonRuntimeError>;
     async fn check(&self, addon_id: String) -> Result<String, AddonRuntimeError>;
     async fn enable(&self, addon_id: String) -> Result<String, AddonRuntimeError>;
+    /// Activate only the installed content reviewed by the operator.
+    async fn enable_reviewed(
+        &self,
+        addon_id: String,
+        reviewed_content_sha256: String,
+    ) -> Result<String, AddonInstallError>;
     async fn disable(&self, addon_id: String) -> Result<(), AddonRuntimeError>;
     async fn uninstall(&self, addon_id: String, force: bool) -> Result<(), AddonRuntimeError>;
 }
@@ -1223,6 +1231,7 @@ pub struct ApplicationPorts {
     addons: Arc<dyn AddonRuntime>,
     teletext_profiles: Arc<dyn TeletextProfileRepository>,
     teletext_designs: Option<Arc<dyn TeletextDesignRepository>>,
+    element_groups: Option<Arc<dyn ersatzrs_core::repositories::ElementGroupRepository>>,
     teletext_elements: Option<Arc<dyn ersatzrs_core::repositories::TeletextElementRepository>>,
     teletext_publications: Option<Arc<dyn TeletextPublicationRepository>>,
     teletext_generations: Option<Arc<dyn TeletextGenerationRepository>>,
@@ -1310,6 +1319,7 @@ impl ApplicationPorts {
             addons,
             teletext_profiles,
             teletext_designs: None,
+            element_groups: None,
             teletext_elements: None,
             teletext_publications: None,
             teletext_generations: None,
@@ -1514,6 +1524,32 @@ impl ApplicationPorts {
     #[must_use]
     pub fn teletext_designs(&self) -> Option<&(dyn TeletextDesignRepository + 'static)> {
         self.teletext_designs.as_deref()
+    }
+
+    #[must_use]
+    pub fn with_element_groups(
+        mut self,
+        repository: Arc<dyn ersatzrs_core::repositories::ElementGroupRepository>,
+    ) -> Self {
+        self.element_groups = Some(repository);
+        self
+    }
+
+    /// Access the shared graphics and teletext group store.
+    ///
+    /// # Errors
+    /// Returns an unavailable error on hosts without this adapter.
+    pub fn element_groups(
+        &self,
+    ) -> ersatzrs_core::repositories::Result<
+        &(dyn ersatzrs_core::repositories::ElementGroupRepository + 'static),
+    > {
+        self.element_groups.as_deref().ok_or_else(|| {
+            ersatzrs_core::repositories::RepositoryError::unavailable(
+                "element groups",
+                "not configured",
+            )
+        })
     }
 
     /// Attach the teletext element library storage.

@@ -59,6 +59,7 @@ pub(crate) mod collection_tags;
 pub(crate) mod condition;
 pub mod db;
 pub mod dynamic_text;
+pub mod element_groups;
 pub mod emby;
 pub mod external_json;
 pub mod fallback_playback;

@@ -62,6 +62,7 @@ const ISLAND_ROUTES: IslandRoute[] = [
   { route: '/watermarks/add', islands: 'WatermarkEditorIsland' },
 
   // Graphics elements
+  { route: '/element-groups', islands: 'ElementGroupsManager' },
   { route: '/graphics-elements', islands: 'GraphicsElementsListIsland' },
   { route: '/graphics-elements/add', islands: 'GraphicsElementEditorIsland' },
 

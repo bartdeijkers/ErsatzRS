@@ -76,8 +76,15 @@ impl GraphicsRepository for SqliteGraphicsRepository {
              JOIN "Deco" AS "d" ON "d"."Id" = "dge"."DecoId"
              JOIN "Playout" AS "p" ON "p"."DecoId" = "d"."Id"
              WHERE "p"."ChannelId" = ?
+             UNION
+             SELECT "ge".*
+             FROM "GraphicsElement" AS "ge"
+             JOIN "ElementGroupGraphics" AS "gg" ON "gg"."GraphicsElementId" = "ge"."Id"
+             JOIN "ElementGroupChannel" AS "gc" ON "gc"."ElementGroupId" = "gg"."ElementGroupId"
+             WHERE "gc"."ChannelId" = ?
              ORDER BY 1"#,
         )
+        .bind(channel_id)
         .bind(channel_id)
         .bind(channel_id)
         .fetch_all(&self.0)
@@ -93,6 +100,38 @@ impl GraphicsRepository for SqliteGraphicsRepository {
     async fn upsert_element(&self, element: &GraphicsElement) -> Result<()> {
         upsert_graphics_element(&self.0, element).await
     }
+}
+
+/// Channel defaults are independent of the schedule. Resolve shared members
+/// once by element identity, even when several assigned groups include them.
+pub(crate) async fn channel_group_graphics(
+    pool: &crate::db::DbPool,
+    channel_id: EntityId,
+) -> Result<Vec<GraphicsElement>> {
+    let rows = sqlx::query(
+        r#"SELECT * FROM "GraphicsElement"
+           WHERE "Id" IN (
+               SELECT "gg"."GraphicsElementId"
+               FROM "ElementGroupChannel" AS "gc"
+               JOIN "ElementGroupGraphics" AS "gg" ON "gg"."ElementGroupId" = "gc"."ElementGroupId"
+               WHERE "gc"."ChannelId" = ?
+           ) ORDER BY "Id""#,
+    )
+    .bind(channel_id)
+    .fetch_all(pool)
+    .await
+    .repository()?;
+    Ok(rows
+        .iter()
+        .filter_map(|row| {
+            if let Ok(element) = map_element(row) {
+                Some(element)
+            } else {
+                tracing::warn!(channel_id, "skipping invalid channel group graphic");
+                None
+            }
+        })
+        .collect())
 }
 
 pub(crate) async fn upsert_graphics_element<'e>(
@@ -167,7 +206,7 @@ pub(crate) async fn insert_graphics_element<'e>(
     Ok(crate::db::last_insert_id(result))
 }
 
-fn map_element(row: &DbRow) -> Result<GraphicsElement> {
+pub(crate) fn map_element(row: &DbRow) -> Result<GraphicsElement> {
     let kind = decode_enum_column("graphics element kind", row, "Kind")?;
     let config = decode_config(kind, row.try_get("Config").ok().flatten())?;
 

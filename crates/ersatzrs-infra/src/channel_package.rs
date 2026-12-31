@@ -14,7 +14,7 @@ pub mod feed;
 pub mod identity;
 pub mod lifecycle;
 pub mod playout;
-mod png;
+pub(crate) mod png;
 pub mod programming;
 pub mod provider;
 pub mod report;

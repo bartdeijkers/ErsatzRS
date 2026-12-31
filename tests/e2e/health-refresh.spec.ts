@@ -1,3 +1,4 @@
+import { openHealthGroup } from './helpers/health';
 import { expect, Page, test } from '@playwright/test';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
@@ -59,8 +60,8 @@ for (const javaScriptEnabled of [true, false]) {
         const searchIcon = page.locator('form[role="search"] svg');
         await expect(searchIcon).toBeVisible();
         await expect.poll(() => searchIcon.locator('use').evaluate(use => (use as SVGGraphicsElement).getBBox().width)).toBeGreaterThan(0);
-        const table = page.getByRole('table', { name: language === 'nl' ? 'Resultaten per controle' : 'Check results' });
-        const row = table.getByRole('row').filter({ has: page.getByRole('rowheader', { name: title, exact: true }) });
+        const table = page.locator('[data-health-group="Warning"]').getByRole('table', { name: language === 'nl' ? 'Resultaten per controle' : 'Check results' });
+        const row = page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: title, exact: true }) });
         await expect(row.getByRole('cell', { name: language === 'nl' ? 'Waarschuwing' : 'Warning', exact: true })).toBeVisible();
         await expect(row).toContainText(warning);
         await expect(row).toContainText('.charset');
@@ -98,6 +99,7 @@ for (const javaScriptEnabled of [true, false]) {
         const refreshed = page.waitForResponse(response => response.request().method()==='POST' && response.url().includes(javaScriptEnabled?'/admin-api/refresh_health_snapshot':'/admin-api/system/health/refresh'));
         await page.getByRole('button',{ name:refresh,exact:true }).click();
         expect((await refreshed).status()).toBe(javaScriptEnabled?200:303);
+        await openHealthGroup(page, 'Pass');
         await expect(row.getByRole('cell', { name: language === 'nl' ? 'Geslaagd' : 'Pass', exact: true })).toBeVisible();
         await expect(inlineStyles).toHaveCount(0);
         await expect(row).not.toContainText(warning);
@@ -138,6 +140,14 @@ for (const javaScriptEnabled of [true, false]) {
           if (javaScriptEnabled) await hydrated(page);
           const row = page.getByRole('row').filter({ hasText: message });
           await expect(row).toBeVisible();
+          const disclosure = row.locator('td details');
+          const summary = disclosure.locator('summary');
+          await expect(summary).toHaveText(message.split('. ')[0] + '.');
+          await expect(disclosure.locator('div')).toBeHidden();
+          await summary.focus();
+          await page.keyboard.press('Enter');
+          await expect(disclosure.locator('div')).toBeVisible();
+          await expect(disclosure).toHaveText(message);
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2)).toBe(true);
           const stored = () => {
             const snapshot = database.prepare('SELECT "Value" FROM "ConfigElement" WHERE "Key"=?').get('health.results') as { Value: string };
@@ -213,6 +223,8 @@ test.describe('shared health results', () => {
         await expect(page.getByRole('main')).toBeFocused();
         const automatic = page.getByRole('checkbox', { name: 'Update automatically after a media scan' });
         const row = page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'File not found', exact: true }) });
+        await expect(page.locator('[data-health-group="Pass"]')).not.toHaveAttribute('open', '');
+        await openHealthGroup(page, 'Pass');
         await expect(row).toBeVisible();
         await expect(row).not.toContainText(`MediaItem ${id}`);
         if (javaScriptEnabled) {
@@ -228,6 +240,7 @@ test.describe('shared health results', () => {
         if (!javaScriptEnabled) {
           // Ordinary navigation must reuse the completed cache.
           await page.reload();
+          await openHealthGroup(page, 'Pass');
           await expect(row).not.toContainText(`MediaItem ${id}`);
         }
         const refreshed = page.waitForResponse(response => response.request().method() === 'POST' && response.url().includes(
@@ -246,7 +259,9 @@ test.describe('shared health results', () => {
           // a 0 -> 1 -> 0 change between polls has no different revision token.
           await page.waitForResponse(response => response.url().includes('/admin-api/media_state_revision') && response.ok());
           database.prepare('UPDATE "MediaItem" SET "State" = 0 WHERE "Id" = ?').run(id);
-          // Existing automatic media-revision refresh remains functional.
+          // Wait until the recovered result is in the successful checks.
+          await expect(page.locator('[data-health-group="Pass"] th[scope="row"]').filter({ hasText: 'File not found' })).toHaveCount(1);
+          await openHealthGroup(page, 'Pass');
           await expect(row).not.toContainText(`MediaItem ${id}`);
           await page.getByRole('button', { name: 'Refresh', exact: true }).click();
           await page.goto('/system/logs');

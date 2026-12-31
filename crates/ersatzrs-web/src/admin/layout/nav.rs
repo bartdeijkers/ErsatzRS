@@ -18,6 +18,7 @@ pub(super) fn NavDrawer() -> impl IntoView {
                 <NavLink href="/watermarks" match_prefix="/watermarks/" label=tr(TextKey::Watermarks) icon=IconName::Image/>
                 <NavLink href="/graphics-elements" match_prefix="/graphics-elements/" label=tr(TextKey::GraphicsElements) icon=IconName::Copy/>
                 <NavLink href="/teletext-elements" match_prefix="/teletext-elements/" label=tr(TextKey::TeletextElements) icon=IconName::Teletext/>
+                <NavLink href="/element-groups" label=tr(TextKey::ElementGroups) icon=IconName::Layers/>
 
                 <NavGroup storage_key="media-sources" label=tr(TextKey::MediaSources)>
                     <NavLink href="/media/sources/local" match_prefix="/media/sources/local/" label=tr(TextKey::Local) icon=IconName::Download/>

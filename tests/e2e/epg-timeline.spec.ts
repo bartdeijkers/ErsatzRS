@@ -103,6 +103,10 @@ for (const [timezoneId, width, starts, ends, tick] of [
       await expect(short).toContainText('Across midnight');
       await expect(short).toContainText(starts);
       await expect(short).toContainText(ends);
+      // The pinned channel width must not be subtracted from every programme.
+      const title = short.locator('strong');
+      await expect(title).toBeVisible();
+      expect(await title.evaluate(el => el.clientWidth >= 80 && getComputedStyle(el).clipPath === 'none')).toBe(true);
       await expect(grid.locator('[data-epg-time-track]')).toContainText(tick);
       await expect(grid.getByRole('gridcell').nth(2)).toHaveAttribute('data-gap', 'true');
       await expect(grid.getByRole('gridcell').first()).toHaveAttribute('data-filler-kind', '1');
@@ -141,6 +145,63 @@ for (const [timezoneId, width, starts, ends, tick] of [
     });
   });
 }
+
+test('block names are local to each channel and survive refresh and reopening', async ({ page }) => {
+  await page.clock.install({ time: at(30) });
+  await useEnglish(page);
+  await page.setViewportSize({ width: 2560, height: 1100 });
+  let requests = 0;
+  await page.route(endpoint, route => {
+    requests++;
+    const data = projection('Music');
+    const clips = Array.from({ length: 12 }, (_, i) => ({
+      id: i + 1, title: `Clip ${i + 1}`, start: at(i * 5), finish: at(i * 5 + 5),
+      filler_kind: 0, is_gap: false, is_current: i === 6,
+    }));
+    const block = { ...clips[0], title: `Music hour ${requests}`, finish: at(60), is_current: true };
+    const channels = data.channels.map((channel, index) => index < 2
+      ? { ...channel, programmes: clips, block_programmes: [block] } : channel);
+    return route.fulfill({ json: { ...data, channels } });
+  });
+  await page.goto('/epg');
+  await waitForHydration(page);
+  const grid = page.getByRole('grid');
+  const first = grid.locator('[data-channel-id="401"]');
+  const second = grid.locator('[data-channel-id="402"]');
+  const toggle = first.getByRole('switch', { name: 'Block names · Music' });
+  await expect(grid.getByRole('switch')).toHaveCount(2);
+  await expect(toggle).not.toBeChecked();
+  await expect(first.getByRole('gridcell')).toHaveCount(12);
+  await expect(first.getByRole('gridcell').first()).toHaveAttribute('title', /Clip 1 · /);
+  await toggle.focus();
+  await page.keyboard.press('Space');
+  await expect(toggle).toBeChecked();
+  await expect(first.getByRole('gridcell')).toHaveCount(1);
+  await expect(first.locator('[aria-current="time"]')).toContainText('Music hour 1');
+  await expect(second.getByRole('gridcell')).toHaveCount(12);
+  await expect(second.getByRole('switch')).not.toBeChecked();
+  expect(requests).toBe(1);
+  const { cells } = await timeline(grid);
+  expect(cells[0].x).toBeCloseTo(90 * 6);
+  expect(cells[0].width).toBeCloseTo(60 * 6);
+  expect(cells[1].width).toBeCloseTo(5 * 6);
+  await page.clock.fastForward(30_001);
+  await expect(first.getByRole('gridcell')).toContainText('Music hour 2');
+  await page.reload();
+  await waitForHydration(page);
+  await expect(toggle).toBeChecked();
+  await expect(first.getByRole('gridcell')).toContainText('Music hour 3');
+  await expect(second.getByRole('switch')).not.toBeChecked();
+  await page.setViewportSize({ width: 320, height: 800 });
+  await toggle.click();
+  await expect(first.getByRole('gridcell')).toHaveCount(12);
+  await expect(first.locator('[aria-current="time"]')).toContainText('Clip 7');
+  await expect(first.getByRole('rowheader')).toHaveAttribute('href', '/channels/401/watch');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await page.reload();
+  await expect(toggle).not.toBeChecked();
+  await expect(first.getByRole('gridcell')).toHaveCount(12);
+});
 
 test('a failed 30-second refresh retains the last guide and recovers in place', async ({ page }) => {
   await page.clock.install({ time: at(30) });

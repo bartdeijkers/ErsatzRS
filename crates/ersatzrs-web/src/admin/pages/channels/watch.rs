@@ -345,6 +345,7 @@ fn channel_guide_snapshot(data: ChannelWatchData) -> GuideSnapshot {
             logo_url: data.logo_url,
             is_active: data.availability.can_play(),
             programmes: data.programmes,
+            block_programmes: Vec::new(),
         }],
     }
 }

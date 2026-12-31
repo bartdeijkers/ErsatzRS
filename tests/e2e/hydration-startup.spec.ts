@@ -33,6 +33,7 @@ test('admin controls initialize even when the browser grants no idle callbacks',
   await waitForHydration(page);
 
   // Prove that actual event handlers run; merely downloading WASM is insufficient.
+  await page.getByTestId('addon-defaults').locator('summary').click();
   const settings = page.getByTestId('addon-detail-wait-settings');
   await settings.getByTestId('addon-detail-wait-minimum').fill('12');
   await settings.getByTestId('addon-detail-wait-maximum').fill('11');

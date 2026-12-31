@@ -1,3 +1,4 @@
+import { openHealthGroup } from './helpers/health';
 import { expect, Locator, Page, test } from '@playwright/test';
 import { copyFileSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -219,6 +220,7 @@ for (const javaScriptEnabled of [true, false]) {
           }
           await pages[0].goto('/system/health');
           await ready(pages[0], javaScriptEnabled);
+          await openHealthGroup(pages[0], 'Pass');
           const row = pages[0].getByRole('row').filter({ has: pages[0].getByText(text('TeletextAuthoringHealthTitle'), { exact: true }) });
           await expect(row).toHaveCount(1);
           await expect(row).toContainText(text('TeletextAuthoringHealthValidDetail'));

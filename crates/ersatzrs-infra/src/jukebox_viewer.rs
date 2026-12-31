@@ -569,6 +569,25 @@ pub async fn teletext_source(
             .transpose()?,
     }))
 }
+/// Match the official page producer's effective edition in the group review
+/// transaction without loading private clip metadata into the planner.
+pub(crate) async fn teletext_entry_count(
+    db: &mut SqliteConnection,
+    channel: i64,
+) -> sqlx::Result<u16> {
+    let count = sqlx::query_scalar(active_edition_query!(
+        "SELECT json_array_length(v.Document, '$.entries')",
+        ""
+    ))
+    .bind(channel)
+    .bind(crate::repositories::common::encode_datetime(
+        ersatzrs_time::Utc::now(),
+    ))
+    .fetch_optional(db)
+    .await?;
+    Ok(count.unwrap_or(0))
+}
+
 /// Provide only on-air code and public clip metadata to a selected text producer.
 ///
 /// # Errors

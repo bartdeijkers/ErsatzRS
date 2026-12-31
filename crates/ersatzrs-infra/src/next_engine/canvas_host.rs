@@ -144,7 +144,13 @@ impl NextHost {
                 ChannelPlayoutContext::for_channel(&session.channel).source_time(timeline.now)?;
             if binding.item == 0 {
                 (
-                    playback::select_fallback_graphics(&self.pool, &session.media.item, at).await?,
+                    playback::select_fallback_graphics(
+                        &self.pool,
+                        &session.channel,
+                        &session.media.item,
+                        at,
+                    )
+                    .await?,
                     playback::select_fallback_watermarks(
                         &self.pool,
                         &session.channel,

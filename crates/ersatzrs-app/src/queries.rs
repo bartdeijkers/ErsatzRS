@@ -2545,6 +2545,7 @@ mod epg_preview_query_tests {
             ffmpeg_profile_name: "Profile".to_owned(),
             streaming_mode: 5,
             playout_id: None,
+            block_programmes: Vec::new(),
             programmes: Vec::new(),
         }
     }

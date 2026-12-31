@@ -191,8 +191,8 @@ Selection prefers the most specific claim: an exact host outranks a wildcard,
 and a longer wildcard suffix outranks a shorter one. When two installed packages
 claim a host equally well, ErsatzRS selects neither and asks the operator. When
 nothing claims the host, the administrator-configured default remote stream
-processor (Settings > Add-ons > Sources) applies to HTTP and HTTPS URLs whose
-host that package is permitted to contact. See
+processor under **Settings > Add-ons > Defaults** applies to HTTP and HTTPS
+URLs whose host that package is permitted to contact. See
 [ADR 0072](../adr/0072-declared-source-hosts-and-default-remote-stream-addon.md).
 
 This check validates a host-controlled input before invocation; it does not

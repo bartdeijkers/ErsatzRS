@@ -43,7 +43,7 @@ pub(super) async fn select_fallback(
         .source_time(item.start)?;
     Ok((
         playback::select_fallback_watermarks(pool, channel, item, selection_time).await?,
-        playback::select_fallback_graphics(pool, item, selection_time).await?,
+        playback::select_fallback_graphics(pool, channel, item, selection_time).await?,
     ))
 }
 
