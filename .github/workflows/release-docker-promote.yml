@@ -1,0 +1,55 @@
+name: Promote stable Docker image
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Retry the current published stable release tag
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  promote:
+    if: >-
+      github.event_name != 'release' ||
+      (!github.event.release.draft && !github.event.release.prerelease &&
+      startsWith(github.event.release.tag_name, 'v') && !contains(github.event.release.tag_name, '-'))
+    runs-on: [self-hosted, ersatzrs-linux-release]
+    concurrency:
+      group: release-docker-latest
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # A recovered tag can predate the channel verifier.
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check GitHub Latest and promote the verified index
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.tag || github.event.release.tag_name }}
+        run: python3 scripts/release/docker-channel.py latest
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: docker-promotion-evidence
+          path: |
+            manifest.txt
+            channel-manifest.txt

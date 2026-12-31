@@ -8,7 +8,7 @@ active matrix currently produces the GitHub release archives and Docker image:
 - `ersatzrs-<tag>-linux-arm.tar.gz`
 - `ersatzrs-<tag>-win-x64.zip`
 - `ghcr.io/bartdeijkers/ersatzrs:<tag>`
-- `ghcr.io/bartdeijkers/ersatzrs:latest` for normal tags, or
+- `ghcr.io/bartdeijkers/ersatzrs:latest` after publication of a stable release, or
   `ghcr.io/bartdeijkers/ersatzrs:alpha` for alpha tags
 - GitHub-generated source archives
 
@@ -110,8 +110,9 @@ git push origin "$tag"
 For non-beta tags, the tag push is the release command. It starts `.github/workflows/release.yml`,
 which creates an unpublished GitHub draft, builds the web assets once, builds
 each active platform archive, uploads the archives, and publishes the multi-arch
-Docker image to GHCR. Publishing the application draft is a separate final step
-after archive acceptance; a green build alone does not publish it.
+Docker image to GHCR under its version tag. For a stable draft, the existing
+`latest` image remains available throughout acceptance. An alpha build still
+updates `alpha` after checking its versioned image.
 
 For a beta, push a new immutable annotated beta tag only after exact-SHA CI is
 green. The tag is visible before manual package acceptance; the release remains
@@ -176,8 +177,18 @@ Run the web-bundle consistency gate and the current milestone's package/runtime
 acceptance against those extracted files. Preserve explicitly approved platform
 acceptance debt without describing it as verified.
 
-Confirm no release job or rerun is active, then download the draft archives again
-and require their hashes to match the tested files. Publish those existing bytes:
+Confirm no release job, recovery or rerun is active. Download the draft archives
+again and require their hashes to match the tested files. Immediately before
+publication, compare the versioned Docker index digest with the accepted
+`manifest.txt` from `docker-manifest` (or `docker-recovery-evidence` after
+recovery). Stop on any difference and repeat acceptance with the new bytes.
+
+```bash
+docker buildx imagetools inspect "ghcr.io/bartdeijkers/ersatzrs:$tag" --format '{{json .Manifest}}' |
+  python3 -c 'import json,sys; sys.exit(json.load(sys.stdin)["digest"] != json.load(open("manifest.txt"))["digest"])'
+```
+
+Once both comparisons pass, publish those existing bytes.
 
 ```bash
 gh release edit "$tag" --draft=false --prerelease=false --latest
@@ -185,8 +196,19 @@ gh release edit "$tag" --draft=false --prerelease=false --latest
 
 Re-download the published archives and compare the hashes again. Do not rebuild
 or replace assets during publication. Verify the release is neither a draft nor
-a prerelease. The Docker image and channel tag are published by the workflow;
-verify their manifest and supported platforms separately.
+a prerelease. Publishing a stable release starts **Promote stable Docker image**.
+Wait for this workflow to finish. It verifies the three Linux platforms on the
+versioned image, checks that GitHub Latest still names this release and copies
+the verified index by digest to `latest`. It then checks the channel digest.
+
+If promotion fails or the publication event did not start a run, confirm the
+tag is still GitHub Latest and the versioned image matches the accepted
+`docker-manifest` report (or `docker-recovery-evidence` after recovery). Retry
+promotion without rebuilding the image or republishing the archives:
+
+```bash
+gh workflow run release-docker-promote.yml --ref main -f tag="$tag"
+```
 
 ## Verify the published non-beta release
 
@@ -196,7 +218,8 @@ Confirm the release has the active binary archives:
 gh release view "$tag" --json tagName,assets,url
 ```
 
-Confirm the GHCR image exists and carries the expected Linux platforms:
+Confirm the GHCR version and channel have the same digest and include
+`linux/amd64`, `linux/arm64` and `linux/arm/v7`:
 
 ```bash
 docker buildx imagetools inspect "ghcr.io/bartdeijkers/ersatzrs:$tag"
@@ -249,15 +272,15 @@ The recovery workflow checks out the immutable application tag and replaces only
 draft, successful CI for the application source, and a successful web-assets job
 from the matching release run. It reuses that web bundle, records the recipe diff,
 and labels the image with both source and recipe revisions. It publishes and
-verifies the three-platform image and matching `latest` manifest. Include the
-recovery run and recipe revision in release acceptance evidence; the failed
-original Docker job is not a successful build.
+verifies only the three-platform versioned image for a draft. Include the
+recovery run and recipe revision in release acceptance evidence. The failed
+original Docker job remains a failed build.
 
 When the maintainer has already published the verified archives without the
 image, dispatch the same workflow with `published_release` enabled. It then
-requires that the tag is the current latest stable release, because recovery
-also moves the `latest` image manifest. All other source, CI and web-asset
-checks stay unchanged.
+requires that the tag is the current latest stable release. After the rebuild
+the same promotion workflow checks GitHub Latest again before updating
+`latest`. All other source, CI and web-asset checks stay unchanged.
 
 ### Recover a Windows Python setup failure
 
