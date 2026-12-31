@@ -1186,7 +1186,7 @@ dependencies = [
 
 [[package]]
 name = "ersatzrs-app"
-version = "1.8.0-beta.1"
+version = "1.8.0-beta.2"
 dependencies = [
  "async-trait",
  "ersatzrs-addon-contract",
@@ -1204,7 +1204,7 @@ dependencies = [
 
 [[package]]
 name = "ersatzrs-core"
-version = "1.8.0-beta.1"
+version = "1.8.0-beta.2"
 dependencies = [
  "async-trait",
  "ersatzrs-domain",
@@ -1229,7 +1229,7 @@ dependencies = [
 
 [[package]]
 name = "ersatzrs-domain"
-version = "1.8.0-beta.1"
+version = "1.8.0-beta.2"
 dependencies = [
  "ersatzrs-time",
  "serde",
@@ -1241,7 +1241,7 @@ dependencies = [
 
 [[package]]
 name = "ersatzrs-ffmpeg"
-version = "1.8.0-beta.1"
+version = "1.8.0-beta.2"
 dependencies = [
  "async-trait",
  "ersatzrs-domain",
@@ -1264,15 +1264,15 @@ dependencies = [
 
 [[package]]
 name = "ersatzrs-healthcheck"
-version = "1.8.0-beta.1"
+version = "1.8.0-beta.2"
 
 [[package]]
 name = "ersatzrs-hwprobe"
-version = "1.8.0-beta.1"
+version = "1.8.0-beta.2"
 
 [[package]]
 name = "ersatzrs-infra"
-version = "1.8.0-beta.1"
+version = "1.8.0-beta.2"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -1336,7 +1336,7 @@ dependencies = [
 
 [[package]]
 name = "ersatzrs-launcher"
-version = "1.8.0-beta.1"
+version = "1.8.0-beta.2"
 dependencies = [
  "directories",
  "embed-resource",
@@ -1350,7 +1350,7 @@ dependencies = [
 
 [[package]]
 name = "ersatzrs-platform"
-version = "1.8.0-beta.1"
+version = "1.8.0-beta.2"
 dependencies = [
  "thiserror 2.0.24",
  "winreg",
@@ -1358,7 +1358,7 @@ dependencies = [
 
 [[package]]
 name = "ersatzrs-scanner"
-version = "1.8.0-beta.1"
+version = "1.8.0-beta.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -1382,7 +1382,7 @@ dependencies = [
 
 [[package]]
 name = "ersatzrs-scheduler"
-version = "1.8.0-beta.1"
+version = "1.8.0-beta.2"
 dependencies = [
  "anyhow",
  "ersatzrs-app",
@@ -1399,7 +1399,7 @@ dependencies = [
 
 [[package]]
 name = "ersatzrs-time"
-version = "1.8.0-beta.1"
+version = "1.8.0-beta.2"
 dependencies = [
  "jiff",
  "serde",
@@ -1409,7 +1409,7 @@ dependencies = [
 
 [[package]]
 name = "ersatzrs-web"
-version = "1.8.0-beta.1"
+version = "1.8.0-beta.2"
 dependencies = [
  "ammonia",
  "async-trait",
@@ -6468,7 +6468,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "1.8.0-beta.1"
+version = "1.8.0-beta.2"
 dependencies = [
  "anyhow",
  "ersatzrs-addon-contract",

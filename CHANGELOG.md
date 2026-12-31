@@ -13,6 +13,10 @@ release section when tagging a release.
 
 ## [Unreleased]
 
+## [1.8.0-beta.2] - 2026-12-31
+
+This prerelease contains the Windows x64 package only.
+
 ### Added
 
 - The optional `tvguide-16-large` teletext profile gives the guide and its
@@ -7237,7 +7241,8 @@ separate changelog section.
 - Web startup tracing, listen address handling, UTF-8 FFmpeg output validation,
   and FFmpeg version test coverage were tightened.
 
-[Unreleased]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.8.0-beta.1...HEAD
+[Unreleased]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.8.0-beta.2...HEAD
+[1.8.0-beta.2]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.8.0-beta.1...v1.8.0-beta.2
 [1.8.0-beta.1]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.7.0...v1.8.0-beta.1
 [1.7.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.5.0...v1.6.0
