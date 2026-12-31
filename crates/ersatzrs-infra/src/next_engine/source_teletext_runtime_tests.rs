@@ -447,7 +447,7 @@ async fn run_attempt(
         // case capture cannot see FINAL, even when conversion is correct.
         let late = match &observed {
             Ok(_) => !clock::join_observes_every_caption(&independent, seek.unwrap(), end.unwrap()),
-            Err(CaptureError::TimedOut) if case.callback_required => {
+            Err(CaptureError::TimedOut(_)) if case.callback_required => {
                 clock::joined_after_final_caption(&independent, seek.unwrap(), end.unwrap())
             }
             Err(_) => false,
@@ -591,7 +591,7 @@ async fn static_published_item(root: &Path) -> crate::next_engine::protocol::Pla
 #[derive(Debug)]
 enum CaptureError {
     StartupFailed,
-    TimedOut,
+    TimedOut(Option<ersatzrs_time::DateTime<ersatzrs_time::Utc>>),
 }
 
 async fn capture(
@@ -600,6 +600,7 @@ async fn capture(
     proof: &Path,
     captioned: bool,
 ) -> Result<Vec<String>, CaptureError> {
+    let mut first_segment_at = None;
     timeout(Duration::from_secs(25), async {
         let handle = registry.try_get("1").await.unwrap();
         loop {
@@ -612,6 +613,9 @@ async fn capture(
                         .extension()
                         .is_some_and(|ext| ext.eq_ignore_ascii_case("ts"))
                 }) {
+                    if first_segment_at.is_none() {
+                        first_segment_at = clock::session_start(&playlist);
+                    }
                     let mut cues = Vec::new();
                     let mut entries = tokio::fs::read_dir(output).await.unwrap();
                     while let Some(entry) = entries.next_entry().await.unwrap() {
@@ -641,5 +645,5 @@ async fn capture(
         }
     })
     .await
-    .map_err(|_| CaptureError::TimedOut)?
+    .map_err(|_| CaptureError::TimedOut(first_segment_at))?
 }
