@@ -98,12 +98,13 @@ The v1.1.0 release pins checksum-verified ErsatzRS-ffmpeg v2.0.6 packages.
 
 ## Next requirement
 
-New channels and standalone previews default to Next. Official archives and
-Docker images include the pinned `next-0362692-ersatzrs.1` engine, its license,
-and provenance. A source installation downloads and verifies that engine when
-no compatible bundled or managed copy exists. Keep verified runtime files for
-offline operation. Existing channels retain their selected playback engine,
-and Native remains an explicit choice.
+New channels and standalone previews default to Next. Linux and Windows
+archives and Linux Docker images include the pinned
+[Next 0.2.12 worker](https://github.com/bartdeijkers/ErsatzRS-next/releases/tag/next-0.2.12-c020b7ee-ersatzrs.2),
+its license and provenance. A source installation downloads and verifies
+that engine when no compatible bundled or managed copy exists. Keep verified
+runtime files for offline operation. Existing channels retain their selected
+playback engine, and Native remains an explicit choice.
 
 ## Database support
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline regressions for the release recovery workflows' CI guards."""
+"""Offline regressions for release recovery and stable Docker promotion."""
 
 from contextlib import redirect_stdout
 import io
@@ -15,6 +15,9 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = (ROOT / ".github/workflows/release-docker-recovery.yml").read_text()
+RELEASE = (ROOT / ".github/workflows/release.yml").read_text()
+PROMOTION = (ROOT / ".github/workflows/release-docker-promote.yml").read_text()
+PUBLISH = runpy.run_path(str(ROOT / "scripts/release/docker-channel.py"))["publish"]
 GUARD = textwrap.dedent(re.search(
     r"          python3 - <<'PY'\n(.*?)\n          PY", WORKFLOW, re.S
 ).group(1))
@@ -40,6 +43,98 @@ ENHANCED = {"Teletext 2.5", "Playwright E2E (2.5, chromium)",
 def passed_jobs(names):
     return [{"name": name, "status": "completed", "conclusion": "success"}
             for name in sorted(names)]
+
+
+class DockerPromotion(unittest.TestCase):
+    def setUp(self):
+        self.repo = "Example/ErsatzRS"
+        self.image = "ghcr.io/example/ersatzrs"
+        self.digest = "sha256:" + "a" * 64
+        self.release = {"tag_name": TAG, "draft": False, "prerelease": False,
+                        "published_at": "2026-12-01T10:00:00Z"}
+        self.platforms = [
+            {"os": "linux", "architecture": "amd64"},
+            {"os": "linux", "architecture": "arm64", "variant": "v8"},
+            {"os": "linux", "architecture": "arm", "variant": "v7"},
+            {"os": "unknown", "architecture": "unknown"},
+        ]
+        self.command = ["docker", "buildx", "imagetools"]
+        self.latest = ["gh", "api", f"repos/{self.repo}/releases/latest"]
+        self.events = []
+
+    def publish(self, tag=TAG, action="latest", channel_digest=None):
+        def check_output(command, *, text):
+            self.events.append(command)
+            if command == self.latest:
+                return json.dumps(self.release)
+            self.assertEqual(command[:4], [*self.command, "inspect"])
+            self.assertEqual(command[5:], ["--format", "{{json .Manifest}}"])
+            digest = self.digest if command[4].endswith(":" + tag) else channel_digest or self.digest
+            return json.dumps({"digest": digest,
+                               "manifests": [{"platform": p} for p in self.platforms]})
+
+        with patch("subprocess.check_output", side_effect=check_output), \
+                patch("subprocess.run", side_effect=lambda cmd, check: self.events.append(cmd)), \
+                patch.object(Path, "write_text"), redirect_stdout(io.StringIO()):
+            PUBLISH(self.repo, tag, action)
+
+    def test_tag_push_and_draft_recovery_do_not_move_latest(self):
+        for workflow in (RELEASE, WORKFLOW):
+            self.assertNotIn("imagetools create", workflow)
+            self.assertNotIn("docker-channel.py latest", workflow)
+            self.assertRegex(workflow, r'docker-channel\.py"? stage')
+        self.assertIn("if: inputs.published_release\n    uses: ./.github/workflows/release-docker-promote.yml",
+                      WORKFLOW)
+        self.assertIn("types: [published]", PROMOTION)
+        self.assertIn("group: release-docker-latest", PROMOTION)
+        self.assertIn("docker-channel.py latest", PROMOTION)
+        self.publish(action="stage")
+        self.assertEqual(len(self.events), 1)
+        self.assertEqual(self.events[0][4], f"{self.image}:{TAG}")
+
+    def test_promotion_rechecks_latest_then_copies_verified_digest_and_checks_channel(self):
+        self.publish()
+        inspected, checked, copied, verified = self.events
+        self.assertEqual(inspected[4], f"{self.image}:{TAG}")
+        self.assertEqual(checked, self.latest)
+        self.assertEqual(copied, [*self.command, "create", "-t",
+                                  self.image + ":latest", self.image + "@" + self.digest])
+        self.assertEqual(verified[4], self.image + ":latest")
+
+    def test_alpha_still_publishes_separately_and_no_prerelease_becomes_latest(self):
+        for suffix in ("-alpha.1", "-beta", "-rc.2", "+build", "/other"):
+            with self.subTest(suffix=suffix), self.assertRaisesRegex(SystemExit, "stable version"):
+                self.publish(tag=TAG + suffix)
+        self.assertEqual(self.events, [])
+        self.publish(tag=TAG + "-alpha.1", action="stage")
+        self.assertEqual(self.events[1][-2:], [self.image + ":alpha", self.image + "@" + self.digest])
+
+    def test_delayed_retry_draft_and_prerelease_cannot_replace_current_channel(self):
+        for change in ({"tag_name": "v1.3.0"}, {"draft": True},
+                       {"prerelease": True}, {"published_at": None}):
+            self.events.clear()
+            with self.subTest(change=change), patch.dict(self.release, change), \
+                    self.assertRaisesRegex(SystemExit, "latest published"):
+                self.publish()
+            self.assertEqual(len(self.events), 2)
+            self.assertEqual(self.events[-1], self.latest)
+
+    def test_every_platform_is_mandatory_before_any_channel_change(self):
+        for index in range(3):
+            self.events.clear()
+            with self.subTest(index=index), patch.dict(self.platforms[index], variant="v6"), \
+                    self.assertRaisesRegex(SystemExit, "lacks platforms"):
+                self.publish()
+            self.assertEqual(len(self.events), 1)
+
+    def test_unexpected_or_malformed_digest_fails_closed(self):
+        with self.assertRaisesRegex(SystemExit, "does not match"):
+            self.publish(channel_digest="sha256:" + "b" * 64)
+        self.events.clear()
+        self.digest = "sha256:invalid"
+        with self.assertRaisesRegex(SystemExit, "Invalid digest"):
+            self.publish()
+        self.assertEqual(len(self.events), 1)
 
 
 class ReleaseRecoveryGuard(unittest.TestCase):

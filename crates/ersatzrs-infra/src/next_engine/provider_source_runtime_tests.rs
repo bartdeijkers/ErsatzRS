@@ -219,25 +219,18 @@ async fn run_provider(
             root.join(format!("{name}-attempt{attempt}"))
         };
         tokio::fs::create_dir(&proof).await.unwrap();
-        let Some(seek) = provider_trial(&proof, clip, bytes, tools, kind, mode, logical).await
+        let Some(reason) = provider_trial(&proof, clip, bytes, tools, kind, mode, logical).await
         else {
             return;
         };
-        tokio::fs::write(
-            proof.join("late-join.json"),
-            serde_json::json!({
-                "source_seek_ms": seek,
-                "reason": "joined after a selected caption ended",
-            })
-            .to_string(),
-        )
-        .await
-        .unwrap();
+        tokio::fs::write(proof.join("late-join.json"), reason.to_string())
+            .await
+            .unwrap();
     }
     panic!("{name}: Next joined too late in all {MAX_JOIN_ATTEMPTS} provider trials");
 }
 
-/// Returns the actual seek only when the independent cue timeline rules out a full trial.
+/// Return evidence only when the session clock or cue timeline rules out a full trial.
 async fn provider_trial(
     proof: &Path,
     clip: &Path,
@@ -246,7 +239,7 @@ async fn provider_trial(
     kind: RemoteMediaSourceKind,
     mode: Mode,
     logical: Option<[i32; 4]>,
-) -> Option<u64> {
+) -> Option<serde_json::Value> {
     let (pool, locker) = prepare_provider(clip, tools.1, proof, kind, mode).await;
     if let Some(logical) = logical {
         map_provider_layout(&pool, logical).await;
@@ -299,22 +292,32 @@ async fn provider_trial(
     }
     assert_storage_clean(&storage_root);
     let events = events.lock().await;
-    assert_counts(
+    if let Some(late) = check_counts(
         &pool,
         proof,
         &events,
         (media.calls_async().await, full_reads.load(Ordering::SeqCst)),
         mode,
-        captured.is_ok(),
+        captured.as_ref().err(),
     )
-    .await;
+    .await
+    {
+        return Some(late);
+    }
     let cues = captured.expect("bounded remote provider playback must deliver programme");
     let item = match events.items.iter().find(|item| item.id == "1") {
         Some(item) => item.clone(),
         None if mode != Mode::Convert => static_published_item(proof).await,
         None => panic!("actual authenticated provider item callback required"),
     };
-    assert_output(tools, clip, proof, mode, &item, &cues).await
+    assert_output(tools, clip, proof, mode, &item, &cues)
+        .await
+        .map(|seek| {
+            serde_json::json!({
+                "source_seek_ms": seek,
+                "reason": "joined after a selected caption ended",
+            })
+        })
 }
 
 async fn mock_media<'a>(
@@ -470,14 +473,15 @@ async fn assert_output(
     None
 }
 
-async fn assert_counts(
+async fn check_counts(
     pool: &crate::db::DbPool,
     proof: &Path,
     events: &callback::Events,
     reads: (usize, usize),
     mode: Mode,
-    delivered: bool,
-) {
+    error: Option<&CaptureError>,
+) -> Option<serde_json::Value> {
+    let delivered = error.is_none();
     let stored: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM "SourceTeletextMetadata""#)
         .fetch_one(pool)
         .await
@@ -499,6 +503,28 @@ async fn assert_counts(
         "ephemeral native qualification must not publish SQL readiness"
     );
     if mode == Mode::Convert {
+        // An expired dynamic item never triggers a provider request. Require
+        // positive clock evidence and a completely untouched provider before
+        // discarding an attempt. A failed or partial callback must still fail.
+        if let Some(CaptureError::TimedOut(Some(start))) = error {
+            let item = static_published_item(proof).await;
+            if *start >= item.finish {
+                assert!(matches!(
+                    item.source,
+                    Some(crate::next_engine::protocol::Source::Dynamic { .. })
+                ));
+                assert!(events.items.is_empty() && events.failures.is_empty());
+                assert!(events.presentation_edit_keeps_grant.is_empty());
+                assert!(events.source_edit_revokes_grant.is_empty());
+                assert_eq!((upstream_reads, full_reads), (0, 0));
+                assert_eq!((events.original_reads, events.retained_reads), (0, 0));
+                return Some(serde_json::json!({
+                    "reason": "Next started after the published provider item ended",
+                    "item_finish": item.finish,
+                    "session_start": start,
+                }));
+            }
+        }
         assert_eq!(
             events.presentation_edit_keeps_grant,
             [true],
@@ -520,4 +546,5 @@ async fn assert_counts(
         assert_eq!(events.retained_reads, 0);
         assert!(events.original_reads > 0);
     }
+    None
 }

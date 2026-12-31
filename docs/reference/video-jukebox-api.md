@@ -246,17 +246,20 @@ adapter-only channels can use the built-in intervals.
 Use a Block playout with the same regular music-video collection bound to its
 rotation and catalogue. Enable programme-guide entries for its rotation items.
 ErsatzRS can confirm completion on native direct MPEG-TS, native HLS and
-Next HLS. For Next, select a worker with jukebox playback observations before
-enabling the channel. The request reaches `Played` when the public stream
-delivers the linked clip through completion. A failed or incomplete delivery
-remains visible in the operator metrics.
+Next HLS. The request reaches `Played` when the public stream delivers the
+linked clip through completion. A failed or incomplete delivery remains
+visible in the operator metrics. Fallback video cannot complete a request.
 
-Enabling a Next channel requires a worker advertising version 1 jukebox playback
-observations. For the qualified 0.2.8-9d4635cf-ersatzrs.2 candidate, set
-`ETV_NEXT_FOLDER` to the extracted directory containing `ersatztv-channel`
-(`ersatztv-channel.exe` on Windows) before starting ErsatzRS. An older or
-unavailable worker returns HTTP 409 with
-`next_jukebox_worker_required` on the operator collection request.
+The [managed Next worker](https://github.com/bartdeijkers/ErsatzRS-next/releases/tag/next-0.2.12-c020b7ee-ersatzrs.2)
+includes version 1 jukebox playback observations on Linux x64, ARM64, ARMv7
+and Windows x64. No separate worker installation is required.
+
+If you set `ETV_NEXT_FOLDER`, ErsatzRS uses that directory instead. Remove
+the override and restart ErsatzRS to use the managed worker again.
+The selected worker's `describe` output must advertise
+`contract.output_files.jukebox_observations_v1` as
+`jukebox-v1/observations.json`. An unavailable or incompatible worker returns
+HTTP 409 with `next_jukebox_worker_required` on the operator collection request.
 
 ## Operator endpoints
 

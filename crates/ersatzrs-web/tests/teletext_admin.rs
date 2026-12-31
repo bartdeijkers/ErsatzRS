@@ -655,8 +655,14 @@ async fn capacity_profile_sets_missing_policies_through_the_admin_without_sql() 
         ("absent", "absent")
     );
     assert_eq!(before.capacity_profile, None);
-    assert_eq!(before.profiles.len(), 1);
-    assert_eq!(before.profiles[0].max_pages, 16);
+    assert_eq!(
+        before
+            .profiles
+            .iter()
+            .map(|p| (p.id.as_str(), p.max_pages))
+            .collect::<Vec<_>>(),
+        [("tvguide-16", 16), ("tvguide-16-large", 16)]
+    );
 
     // The global scope must be confirmed explicitly; nothing is written otherwise.
     let location = fixture
@@ -699,6 +705,23 @@ async fn capacity_profile_sets_missing_policies_through_the_admin_without_sql() 
             .await,
         "/channels/1/teletext?saved=capacity"
     );
+
+    // Changing even a named profile requires a second, explicit confirmation.
+    for replace in [false, true] {
+        let mut larger = capacity_form(1, true, replace);
+        larger[1].1 = "tvguide-16-large".to_owned();
+        let location = fixture.post(CAPACITY_PATH, larger).await;
+        let (suffix, active) = if replace {
+            ("saved=capacity", "tvguide-16-large")
+        } else {
+            ("error=policy-exists", "tvguide-16")
+        };
+        assert_eq!(location, format!("/channels/1/teletext?{suffix}"));
+        assert_eq!(
+            readiness(&fixture, 1).await.capacity_profile.as_deref(),
+            Some(active)
+        );
+    }
 }
 
 #[tokio::test]

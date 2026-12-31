@@ -253,9 +253,15 @@ def exercise(server, ffmpeg, root, mode, next_folder):
         first = request(port, "POST", requests, sources[0], command)
         assert first["state"] == "Pending"
         assert request(port, "POST", requests, sources[0], command) == first
-        duplicate = request(port, "POST", requests, sources[1], command)
+        # ADR 0141 scopes outstanding votes to the requester and source.
+        duplicate = request(port, "POST", requests, sources[0], dict(command, idempotency_key="two"))
         assert duplicate["state"] == "Rejected" and duplicate["reason"] == "duplicate_video"
-        assert [row["id"] for row in request(port, "GET", requests, sources[1])] == [duplicate["id"]]
+        independent = request(port, "POST", requests, sources[1], command)
+        assert independent["state"] == "Pending" and independent["id"] != first["id"]
+        assert [row["id"] for row in request(port, "GET", requests, sources[1])] == [independent["id"]]
+        # Keep a single active vote for the exact transition counts below.
+        cancelled = request(port, "POST", f'{requests}/{independent["id"]}/cancel', sources[1])
+        assert cancelled["state"] == "Cancelled"
         approved = request(port, "POST", f'{control}/channels/1/requests/{first["id"]}/moderation',
                            operator, {"decision": "approve"})
         assert approved["state"] == "Accepted"
@@ -292,7 +298,7 @@ if __name__ == "__main__":
     parser.add_argument("--server", required=True, type=Path)
     parser.add_argument("--ffmpeg", required=True, type=Path)
     parser.add_argument("--mode", choices=["direct", "hls", "next"], default="direct")
-    parser.add_argument("--next-folder", type=Path, help="directory containing the candidate ersatztv-channel executable")
+    parser.add_argument("--next-folder", type=Path, help="optional directory overriding the managed Next worker")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="ersatzrs-jukebox-gate-") as work:
         exercise(args.server.resolve(), args.ffmpeg.resolve(), Path(work), args.mode, args.next_folder)

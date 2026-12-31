@@ -12,8 +12,9 @@ across direct MPEG-TS, native HLS and qualified Next HLS.
 The request ledger, catalogue, atomic playout writer, Block scheduling and
 authenticated add-on protocol are implemented. Native direct MPEG-TS, native
 HLS and Next HLS verified the full request lifecycle for two sources after
-restart. Milestone p10b-02 records the phase-wide verification. The qualified Next successor
-is an explicit worker choice pending managed distribution.
+restart. Milestone p10b-02 records the phase-wide verification. The managed
+Next worker `0.2.12-c020b7ee-ersatzrs.2` includes the playback observations
+on Linux x64, ARM64, ARMv7 and Windows x64.
 
 ## Context
 

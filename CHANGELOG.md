@@ -15,6 +15,12 @@ release section when tagging a release.
 
 ### Added
 
+- The optional `tvguide-16-large` teletext profile gives the guide and its
+  two freshness checks a shared budget of 24,576 source records. The
+  16-page limit and existing settings stay unchanged.
+- The managed Next worker (`0.2.12-c020b7ee-ersatzrs.2`) now supports video
+  jukebox requests on Linux and Windows without a separate installation.
+  It reports completed and failed requests separately from fallback video.
 - Element groups combine teletext pages and graphics for reuse on multiple
   channels. Review page conflicts and channel changes before applying them,
   publish teletext separately, or export the group as a ZIP with its portable
@@ -115,6 +121,12 @@ release section when tagging a release.
 
 ### Fixed
 
+- Schedule items distinguish inherited subtitle preferences from disabling
+  automatic subtitles. You can restore inheritance after an override,
+  including with JavaScript disabled. Pinned tracks still take precedence.
+- Stable Docker builds leave `latest` unchanged while a release is in draft.
+  After publication, promotion checks GitHub Latest and all three Linux
+  platforms before assigning the verified version digest.
 - Removing the last path replacement for Plex, Jellyfin or Emby now persists
   when you save. Editing and saving stay disabled until the paths load
   successfully, so an empty form cannot erase saved replacements during loading.

@@ -718,7 +718,7 @@ fn schedule_item_fallback_row_html(
     options: &ScheduleItemsEditorOptions,
 ) -> String {
     format!(
-        r#"<tr><td>{hidden}<input type="hidden" name="item_index" value="{index_value}"><input type="hidden" name="item_id" value="{id}">{start_type}<input class="{input}" name="item_start_time" value="{start_time}"></td><td>{collection_type}{collection}</td><td>{playback}<input class="{input}" name="item_custom_title" placeholder="{custom_title_label}" value="{custom_title}"></td><td>{playout}{multiple_mode}<input class="{input}" name="item_multiple_count" value="{multiple_count}"><input class="{input}" type="number" name="item_duration_hours" value="{duration_hours}"><input class="{input}" type="number" name="item_duration_minutes" value="{duration_minutes}"></td><td><div class="{actions}"><button class="{icon_button}" type="submit" name="action" value="copy:{index}" title="{copy_item}" aria-label="{copy_item}">{copy}</button><button class="{icon_button}" type="submit" name="action" value="move-up:{index}" {move_up_disabled} title="{move_up}" aria-label="{move_up}">{up}</button><button class="{icon_button}" type="submit" name="action" value="move-down:{index}" title="{move_down}" aria-label="{move_down}">{down}</button><button class="{icon_button}" type="submit" name="action" value="delete:{index}" title="{delete_item}" aria-label="{delete_item}">{delete}</button></div></td></tr>"#,
+        r#"<tr><td>{hidden}<input type="hidden" name="item_index" value="{index_value}"><input type="hidden" name="item_id" value="{id}">{start_type}<input class="{input}" name="item_start_time" value="{start_time}"></td><td>{collection_type}{collection}</td><td>{playback}<input class="{input}" name="item_custom_title" placeholder="{custom_title_label}" value="{custom_title}">{subtitle_mode}</td><td>{playout}{multiple_mode}<input class="{input}" name="item_multiple_count" value="{multiple_count}"><input class="{input}" type="number" name="item_duration_hours" value="{duration_hours}"><input class="{input}" type="number" name="item_duration_minutes" value="{duration_minutes}"></td><td><div class="{actions}"><button class="{icon_button}" type="submit" name="action" value="copy:{index}" title="{copy_item}" aria-label="{copy_item}">{copy}</button><button class="{icon_button}" type="submit" name="action" value="move-up:{index}" {move_up_disabled} title="{move_up}" aria-label="{move_up}">{up}</button><button class="{icon_button}" type="submit" name="action" value="move-down:{index}" title="{move_down}" aria-label="{move_down}">{down}</button><button class="{icon_button}" type="submit" name="action" value="delete:{index}" title="{delete_item}" aria-label="{delete_item}">{delete}</button></div></td></tr>"#,
         hidden = schedule_item_hidden_fields_html(item),
         index_value = item.index,
         id = item.id,
@@ -749,6 +749,9 @@ fn schedule_item_fallback_row_html(
         ),
         custom_title = escape_html(&item.custom_title),
         custom_title_label = tr(TextKey::CustomTitle),
+        subtitle_mode = subtitle_mode_picker(item.subtitle_mode, |_| {})
+            .into_view()
+            .to_html(),
         playout = select_html(
             style::select,
             "item_playout_mode",
@@ -911,11 +914,6 @@ fn schedule_item_hidden_fields_html(item: &ScheduleItemForm) -> String {
             item.preferred_subtitle_language_code
                 .clone()
                 .unwrap_or_default(),
-        ),
-        (
-            "item_subtitle_mode",
-            item.subtitle_mode
-                .map_or_else(String::new, |value| value.to_string()),
         ),
         (
             "item_media_version_id",
@@ -1566,9 +1564,10 @@ fn schedule_item_editor(
             {language_picker(tr(TextKey::PreferredSubtitleLanguage), item.preferred_subtitle_language_code.clone(), options.languages.clone(), move |value| {
                 update_item(items, index, |item| item.preferred_subtitle_language_code = blank_to_none(&value));
             })}
-            {select_i32(tr(TextKey::SubtitleMode), item.subtitle_mode.unwrap_or(0), vec![(0, tr(TextKey::NoneOption)), (1, tr(TextKey::Forced)), (2, tr(TextKey::DefaultOption)), (3, tr(TextKey::Any))], move |value| {
-                update_item(items, index, |item| item.subtitle_mode = Some(value));
+            {subtitle_mode_picker(item.subtitle_mode, move |value| {
+                update_item(items, index, |item| item.subtitle_mode = value);
             })}
+            <p class=style::filler_help>{tr(TextKey::ScheduleSubtitleModeHelp)}</p>
         </form>
     }
     .into_any()
@@ -1897,6 +1896,26 @@ where
             </select>
         </label>
     }.into_any()
+}
+
+fn subtitle_mode_picker(
+    selected: Option<i32>,
+    on_change: impl Fn(Option<i32>) + 'static,
+) -> impl IntoView {
+    view! {
+        <label class=style::field>
+            <span>{tr(TextKey::SubtitleMode)}</span>
+            <select class=style::select name="item_subtitle_mode" on:change=move |event| {
+                on_change(event_target_value(&event).parse().ok());
+            }>
+                <option value="" selected=selected.is_none()>{tr(TextKey::UseChannelSetting)}</option>
+                <option value="0" selected={selected == Some(0)}>{tr(TextKey::NoneOption)}</option>
+                <option value="1" selected={selected == Some(1)}>{tr(TextKey::Forced)}</option>
+                <option value="2" selected={selected == Some(2)}>{tr(TextKey::DefaultOption)}</option>
+                <option value="3" selected={selected == Some(3)}>{tr(TextKey::Any)}</option>
+            </select>
+        </label>
+    }
 }
 
 fn select_i32<F>(
@@ -2329,6 +2348,32 @@ fn checkbox_field(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fallback_subtitle_mode_preserves_inheritance_and_explicit_choices() {
+        for (mode, value) in [
+            (None, ""),
+            (Some(0), "0"),
+            (Some(1), "1"),
+            (Some(2), "2"),
+            (Some(3), "3"),
+        ] {
+            let item = ScheduleItemForm {
+                subtitle_mode: mode,
+                ..Default::default()
+            };
+            let row =
+                schedule_item_fallback_row_html(0, &item, &ScheduleItemsEditorOptions::default());
+            assert_eq!(row.matches(r#"name="item_subtitle_mode""#).count(), 1);
+            let (_, picker) = row.split_once(r#"name="item_subtitle_mode""#).unwrap();
+            let (options, _) = picker.split_once("</select>").unwrap();
+            assert_eq!(options.matches(" selected").count(), 1);
+            assert!(
+                options.contains(&format!(r#"<option value="{value}" selected"#)),
+                "{options}"
+            );
+        }
+    }
 
     #[test]
     fn smart_shuffle_selection_uses_shuffle_and_balanced_policy() {

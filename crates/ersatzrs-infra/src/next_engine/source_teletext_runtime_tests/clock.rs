@@ -267,6 +267,64 @@ pub(super) fn join_observes_every_caption(independent: &str, seek: u64, end: u64
     })
 }
 
+/// Next stamps segment zero with its session clock. A later segment in a
+/// rolling playlist cannot establish when Next first joined the channel.
+pub(super) fn session_start(playlist: &str) -> Option<ersatzrs_time::DateTime<ersatzrs_time::Utc>> {
+    let mut header = playlist.lines().take_while(|line| line.starts_with('#'));
+    if header.find_map(|line| line.strip_prefix("#EXT-X-MEDIA-SEQUENCE:"))? != "0" {
+        return None;
+    }
+    let at = header.find_map(|line| line.strip_prefix("#EXT-X-PROGRAM-DATE-TIME:"))?;
+    ersatzrs_time::DateTime::parse_from_str(at, "%Y-%m-%dT%H:%M:%S%.f%z")
+        .ok()
+        .map(|time| time.with_timezone(&ersatzrs_time::Utc))
+}
+
+#[test]
+fn session_start_requires_the_original_segment_timestamp() {
+    let playlist = r"#EXTM3U
+#EXT-X-MEDIA-SEQUENCE:0
+#EXTINF:4.000000,
+#EXT-X-PROGRAM-DATE-TIME:2026-12-31T20:38:02.123+0000
+live000000.ts
+#EXT-X-PROGRAM-DATE-TIME:2026-12-31T20:38:06.123+0000
+live000001.ts";
+    let at = session_start(playlist).unwrap();
+    assert_eq!(
+        at,
+        ersatzrs_time::DateTime::parse_from_rfc3339("2026-12-31T20:38:02.123Z")
+            .unwrap()
+            .with_timezone(&ersatzrs_time::Utc)
+    );
+    assert!(session_start(&playlist.replace("SEQUENCE:0", "SEQUENCE:1")).is_none());
+    assert!(session_start(&playlist.replacen("PROGRAM-DATE-TIME", "OTHER", 1)).is_none());
+}
+
+/// A timeout is inconclusive only if the authenticated seek is still inside
+/// the item and every independently decoded FINAL cue has already ended.
+pub(super) fn joined_after_final_caption(independent: &str, seek: u64, end: u64) -> bool {
+    seek < end
+        && cue_blocks(independent)
+            .iter()
+            .filter(|(_, _, text)| text.contains("889 FINAL"))
+            .map(|(_, finish, _)| *finish)
+            .max()
+            .is_some_and(|finish| finish <= i64::try_from(seek).unwrap())
+}
+
+#[test]
+fn callback_timeout_requires_proof_that_the_final_caption_ended_before_join() {
+    let source = r"1
+00:00:07,800 --> 00:00:08,800
+NEDERLANDSE PAGINA 889 FINAL FRESH
+";
+    assert!(joined_after_final_caption(source, 9155, 9200));
+    assert!(joined_after_final_caption(source, 8800, 9200));
+    assert!(!joined_after_final_caption(source, 8799, 9200));
+    assert!(!joined_after_final_caption(source, 9200, 9200));
+    assert!(!joined_after_final_caption("", 9155, 9200));
+}
+
 /// Whether a captioned trial without a deferred callback lost its spanning
 /// final caption only because Next joined the wall-clock item late.
 ///

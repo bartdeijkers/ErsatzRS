@@ -1,0 +1,8 @@
+{
+  "max_records": 24576,
+  "max_source_bytes": 4194304,
+  "max_model_nodes": 786432,
+  "max_model_bytes": 201326592,
+  "max_digest_fields": 524288,
+  "max_digest_bytes": 16777216
+}

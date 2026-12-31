@@ -42,6 +42,7 @@ jobs:
         run: |
           cp Dockerfile.release "$RUNNER_TEMP/Dockerfile.release.recovery"
           cp scripts/release/ci-evidence.py "$RUNNER_TEMP/release-ci-evidence.py"
+          cp scripts/release/docker-channel.py "$RUNNER_TEMP/docker-channel.py"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.tag }}
@@ -164,17 +165,8 @@ jobs:
           set: |
             ersatzrs-release.labels.org.opencontainers.image.revision=${{ inputs.source_sha }}
             ersatzrs-release.labels.io.ersatzrs.build-recipe-revision=${{ github.sha }}
-      - name: Publish and verify channel manifest
-        shell: bash
-        run: |
-          set -euo pipefail
-          docker buildx imagetools inspect "$REGISTRY_IMAGE:$VERSION" > manifest.txt
-          grep -q 'linux/amd64' manifest.txt
-          grep -q 'linux/arm64' manifest.txt
-          grep -q 'linux/arm/v7' manifest.txt
-          docker buildx imagetools create -t "$REGISTRY_IMAGE:latest" "$REGISTRY_IMAGE:$VERSION"
-          docker buildx imagetools inspect "$REGISTRY_IMAGE:latest" > channel-manifest.txt
-          test "$(awk '/^Digest:/ {print $2}' manifest.txt)" = "$(awk '/^Digest:/ {print $2}' channel-manifest.txt)"
+      - name: Verify recovered versioned image
+        run: python3 "$RUNNER_TEMP/docker-channel.py" stage
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
@@ -182,4 +174,10 @@ jobs:
           path: |
             recipe.patch
             manifest.txt
-            channel-manifest.txt
+
+  promote:
+    needs: docker
+    if: inputs.published_release
+    uses: ./.github/workflows/release-docker-promote.yml
+    with:
+      tag: ${{ inputs.tag }}

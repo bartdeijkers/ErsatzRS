@@ -314,16 +314,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          registry_image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          channel_tag=""
-          case "$GITHUB_REF_NAME" in
-            *-beta*) channel_tag="beta" ;;
-            *-alpha*) channel_tag="alpha" ;;
-            *) channel_tag="latest" ;;
-          esac
-          echo "REGISTRY_IMAGE=$registry_image" >> "$GITHUB_ENV"
+          echo "REGISTRY_IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
           echo "VERSION=$GITHUB_REF_NAME" >> "$GITHUB_ENV"
-          echo "CHANNEL_TAG=$channel_tag" >> "$GITHUB_ENV"
 
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
@@ -344,22 +336,9 @@ jobs:
           targets: ersatzrs-release
           push: true
 
-      - name: Publish channel tag
-        shell: bash
-        run: |
-          set -euo pipefail
-          docker buildx imagetools create \
-            -t "$REGISTRY_IMAGE:$CHANNEL_TAG" \
-            "$REGISTRY_IMAGE:$VERSION"
-
-      - name: Verify multi-arch manifest
-        shell: bash
-        run: |
-          set -euo pipefail
-          docker buildx imagetools inspect "$REGISTRY_IMAGE:$VERSION" > manifest.txt
-          grep -q 'linux/amd64' manifest.txt
-          grep -q 'linux/arm64' manifest.txt
-          grep -q 'linux/arm/v7' manifest.txt
+      # Stable channel promotion belongs to the release.published workflow.
+      - name: Verify versioned image and update alpha for alpha builds
+        run: python3 scripts/release/docker-channel.py stage
 
       - name: Upload Docker manifest report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

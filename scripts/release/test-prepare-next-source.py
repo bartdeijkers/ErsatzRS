@@ -19,7 +19,31 @@ class SourceReviewTests(unittest.TestCase):
     def test_current_patch_is_verified(self):
         value = module.reviewed_manifest()
         self.assertTrue(value["patches"])
-        self.assertEqual(value["adr"], "0130;0131;0135")
+        self.assertEqual(value["adr"], "0130;0131;0135;0141")
+
+    def test_managed_jukebox_worker_matches_qualified_recipe(self):
+        managed = module.reviewed_manifest()
+        recipe = module.MANIFEST.parent / "jukebox" / "manifest-jukebox.json"
+        qualified = module.reviewed_manifest(recipe)
+        self.assertEqual(managed["qualified_source_recipe_sha256"],
+                         hashlib.sha256(recipe.read_bytes()).hexdigest())
+        for field, value in qualified.items():
+            if field not in ("status", "patches"):
+                self.assertEqual(managed[field], value, field)
+        version = qualified["distribution_version"]
+        self.assertEqual(managed["distribution_tag"], "next-" + version)
+        for rid in ("linux-x64", "linux-arm64", "linux-arm", "win-x64"):
+            suffix = ".zip" if rid == "win-x64" else ".tar.gz"
+            asset = managed["runtime_packages"][rid]["asset"]
+            self.assertEqual(asset, f"ersatzrs-next-{version}-{rid}{suffix}")
+            self.assertRegex(managed["artifact_sha256"][asset], r"^[0-9a-f]{64}$")
+        # Only the jukebox patch's retirement guidance changed at publication.
+        self.assertEqual(managed["patches"][:-1], qualified["patches"][:-1])
+        patch = managed["patches"][-1]
+        self.assertEqual(patch["file"], "0014-jukebox-playback-observations.patch")
+        for field, value in qualified["patches"][-1].items():
+            if field != "retire_when":
+                self.assertEqual(patch[field], value, field)
 
     def test_new_revision_cannot_silently_reuse_patch(self):
         with self.assertRaisesRegex(ValueError, "retirement assessment"):

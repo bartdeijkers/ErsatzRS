@@ -108,6 +108,7 @@ fn capacity(channel_id: i64, readiness: &TeletextReadinessData) -> AnyView {
         help(TextKey::TeletextCapacityCustom)
     };
     let custom = states.contains(&"custom");
+    let can_replace = custom || states.contains(&"profile");
     let options = readiness
         .profiles
         .iter()
@@ -146,7 +147,11 @@ fn capacity(channel_id: i64, readiness: &TeletextReadinessData) -> AnyView {
                 <select id="teletext-capacity-profile" name="profile">{options}</select>
                 <p class=style::help>{tr(TextKey::TeletextCapacityApplyHelp)}</p>
                 {confirm()}
-                {custom.then(|| replace(TextKey::TeletextCapacityReplace))}
+                {can_replace.then(|| replace(if custom {
+                    TextKey::TeletextCapacityReplace
+                } else {
+                    TextKey::TeletextCapacityImportReplace
+                }))}
                 <button type="submit" class=btn_class(ButtonVariant::Primary)>
                     {tr(TextKey::TeletextCapacityApply)}
                 </button>
@@ -163,8 +168,7 @@ fn capacity(channel_id: i64, readiness: &TeletextReadinessData) -> AnyView {
                         <input type="file" name="output" accept=".json,application/json" required/>
                     </label>
                     {confirm()}
-                    {(custom || states.contains(&"profile"))
-                        .then(|| replace(TextKey::TeletextCapacityImportReplace))}
+                    {can_replace.then(|| replace(TextKey::TeletextCapacityImportReplace))}
                     <button type="submit" class=btn_class(ButtonVariant::Primary)>
                         {tr(TextKey::TeletextCapacityImport)}
                     </button>
@@ -178,6 +182,7 @@ fn capacity(channel_id: i64, readiness: &TeletextReadinessData) -> AnyView {
 fn profile_label(id: &str) -> String {
     match id {
         "tvguide-16" => tr(TextKey::TeletextCapacityProfileTvguide16).to_owned(),
+        "tvguide-16-large" => tr(TextKey::TeletextCapacityProfileTvguide16Large).to_owned(),
         other => other.to_owned(),
     }
 }

@@ -7,8 +7,9 @@ summary    = '''
 ADR 0141 defines this ErsatzRS extension. Block channels accept moderated,
 idempotent requests from independent adapters, reserve a fitting rotation
 slot and report actual playback. Native direct MPEG-TS, native HLS and Next
-HLS passed the two-source host restart trial. The qualified Next candidate is
-selected explicitly. Milestones p10a-01 through p10b-02 own the original phase evidence.
+HLS passed the two-source host restart trial. Managed Next 0.2.12-c020b7ee-ersatzrs.2
+includes jukebox playback observations on the four required targets.
+Milestones p10a-01 through p10b-02 own the original phase evidence.
 ADR 0142 extends this with operator-authored collection codes, Block dayparts
 and two optional installed packages in ErsatzRS-addons. An editor can prepare
 a new repertoire, add artists as individual editable clips and publish unique

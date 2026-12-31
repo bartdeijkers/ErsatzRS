@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
+import { waitForHydration } from './hydration';
 
 function sqlite(sql: string): string {
   const path = process.env.E2E_DB_PATH ?? process.env.ERSATZRS_DB_PATH;
@@ -43,6 +44,11 @@ test('deferred Classic save preserves the horizon through hydrated and no-JS for
   await expect.poll(() => page.evaluate(() => (window as Window & { __ersatzrs_hydrated?: boolean }).__ersatzrs_hydrated)).toBe(true);
   await page.locator('tbody tr').first().click();
   const title = page.locator('form[class^="item-editor"] label').filter({ hasText: 'Custom Title' }).locator('input');
+  const mode = page.getByRole('combobox', { name: 'Subtitle Mode', exact: true });
+  const persistedMode = () => sqlite(`SELECT quote("SubtitleMode") FROM "ProgramScheduleItem" WHERE "Id"=${id};`);
+  await expect(mode).toHaveValue('');
+  await expect(mode.locator('option:checked')).toHaveText('Use channel setting');
+  await mode.selectOption('0');
   await title.fill('Deferred title');
   await page.getByRole('button', { name: 'Save for next extension', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Saved; published programmes remain unchanged.' })).toBeVisible();
@@ -53,6 +59,9 @@ test('deferred Classic save preserves the horizon through hydrated and no-JS for
   expect(sqlite(stateSql)).toBe(before);
   expect(sqlite(`SELECT "Id", "CustomTitle" FROM "ProgramScheduleItem" WHERE "Id"=${id};`)).toBe(`${id}|Deferred title`);
   await page.locator('tbody tr').first().click();
+  expect(persistedMode()).toBe('0');
+  await expect(mode).toHaveValue('0');
+  await mode.selectOption('');
   await title.fill('Still editing');
   // A status poll must not replace an unsaved editor value.
   await page.waitForTimeout(5_500);
@@ -69,17 +78,34 @@ test('deferred Classic save preserves the horizon through hydrated and no-JS for
   const fallback = await nojs.newPage();
   await fallback.goto(`/schedules/${id}/items`);
   await expect(fallback.locator('.schedule-items-noscript').getByTestId('schedule-deferred-status')).toContainText('2099-01-01 03:00:00 UTC');
+  const fallbackMode = fallback.getByRole('combobox', { name: 'Subtitle Mode', exact: true });
+  await expect(fallbackMode).toHaveValue('0');
+  await fallbackMode.selectOption('1');
   await fallback.locator('input[name="item_custom_title"]').fill('Deferred without JavaScript');
   await fallback.getByRole('button', { name: 'Save for next extension', exact: true }).click();
   await expect(fallback).toHaveURL(new RegExp(`/schedules/${id}/items$`));
   expect(sqlite(`SELECT "Id", "CustomTitle" FROM "ProgramScheduleItem" WHERE "Id"=${id};`)).toBe(`${id}|Deferred without JavaScript`);
   expect(sqlite(stateSql)).toBe(before);
+  await expect(fallbackMode).toHaveValue('1');
+  expect(persistedMode()).toBe('1');
   await nojs.close();
   await page.request.post('/admin-api/settings/ui/save', { form: { language: 'nl', is_dark_mode: 'true' }, maxRedirects: 0 });
   await page.reload();
+  await waitForHydration(page);
   await expect(page.getByRole('button', { name: 'Opslaan voor volgende uitbreiding', exact: true })).toBeVisible();
   await expect(page.getByTestId('schedule-deferred-status')).toContainText('Wacht op de volgende uitbreiding');
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath('deferred-save-mobile-nl.png'), fullPage: true, animations: 'disabled' });
+  await page.locator('tbody tr').first().click();
+  const localizedMode = page.getByRole('combobox', { name: 'Ondertitelmodus', exact: true });
+  await expect(localizedMode).toHaveValue('1');
+  await localizedMode.selectOption({ label: 'Kanaalinstelling gebruiken' });
+  await page.getByRole('button', { name: 'Opslaan voor volgende uitbreiding', exact: true }).click();
+  await expect.poll(persistedMode).toBe('NULL');
+  await page.reload();
+  await waitForHydration(page);
+  await page.locator('tbody tr').first().click();
+  await expect(localizedMode).toHaveValue('');
+  expect(sqlite(stateSql)).toBe(before);
   expect(errors).toEqual([]);
 });
