@@ -913,7 +913,5 @@ if __name__ == "__main__":
         if not args.graphics_package:
             parser.error("--on-air-sequence requires --graphics-package")
         args.on_air_code = True
-    if args.mode == "next" and args.next_folder is None and not args.on_air_code:
-        parser.error("--mode next requires --next-folder for the qualified worker")
     with tempfile.TemporaryDirectory(prefix="ersatzrs-clip-change-") as work:
         exercise(args, Path(work))

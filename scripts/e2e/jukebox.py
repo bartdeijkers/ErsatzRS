@@ -298,7 +298,7 @@ if __name__ == "__main__":
     parser.add_argument("--server", required=True, type=Path)
     parser.add_argument("--ffmpeg", required=True, type=Path)
     parser.add_argument("--mode", choices=["direct", "hls", "next"], default="direct")
-    parser.add_argument("--next-folder", type=Path, help="directory containing the candidate ersatztv-channel executable")
+    parser.add_argument("--next-folder", type=Path, help="optional directory overriding the managed Next worker")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="ersatzrs-jukebox-gate-") as work:
         exercise(args.server.resolve(), args.ffmpeg.resolve(), Path(work), args.mode, args.next_folder)
