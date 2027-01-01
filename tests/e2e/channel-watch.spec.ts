@@ -89,6 +89,14 @@ async function expectStepScrollsTimeline(page: Page, button: string): Promise<vo
     .toBeGreaterThan(before);
 }
 
+// Wait for playback to acquire the idle lease. Stopping while the master is
+// pending can correctly cancel the last viewer before the admin action runs.
+function previewMasterReady(page: Page, channelNumber: string) {
+  return page.waitForResponse((response) =>
+    new URL(response.url()).pathname === `/iptv/preview/${channelNumber}/master.m3u8`
+    && response.status() === 200);
+}
+
 async function stopFixtureTranscode(page: Page, channelNumber: string): Promise<string> {
   const workingDirectory = join(tmpdir(), 'ersatzrs-hls-preview', channelNumber);
   await expect.poll(() => existsSync(workingDirectory)).toBe(true);
@@ -825,7 +833,7 @@ test.describe('channel preview modal and watch route', () => {
     page,
   }, testInfo) => {
     const first = seedChannel(testInfo, undefined, 0);
-    const second = seedChannel(testInfo, undefined, 1);
+    const second = seedChannel(testInfo, makeCalibrationClip(testInfo, 'color=c=blue:s=640x360:r=30'), 1);
     await forceEnglish(page);
     let releaseFirstProjection = () => {};
     const firstProjectionBlocked = new Promise<void>((resolve) => {
@@ -869,7 +877,10 @@ test.describe('channel preview modal and watch route', () => {
     await expect(dialog).not.toContainText(
       `E2E Preview Programme ${testInfo.project.name} 0`,
     );
-    await page.getByRole('button', { name: 'Open Full Player' }).click();
+    await Promise.all([
+      previewMasterReady(page, second.number),
+      page.getByRole('button', { name: 'Open Full Player' }).click(),
+    ]);
     await expect(page).toHaveURL(new RegExp(`/channels/${second.id}/watch$`));
     await waitForHydration(page);
     const stopUrl = await stopFixtureTranscode(page, second.number);
@@ -1038,12 +1049,13 @@ test.describe('channel preview modal and watch route', () => {
   test('configures and renders a one-hour delayed mirror through the admin UI', async ({
     page,
   }, testInfo) => {
-    const source = seedChannel(testInfo);
+    const source = seedChannel(testInfo, makeCalibrationClip(testInfo, 'color=c=blue:s=640x360:r=30'));
     const mirror = seedMirrorCandidate(testInfo, source);
+    // Start the one-hour mirror two seconds into the 70-second calibration clip.
     const now = new Date();
     sqlite(`
 UPDATE "PlayoutItem"
-SET "Start" = '${dbTime(new Date(now.getTime() - 90 * 60_000))}',
+SET "Start" = '${dbTime(new Date(now.getTime() - 60 * 60_000 - 2_000))}',
     "Finish" = '${dbTime(new Date(now.getTime() + 30 * 60_000))}'
 WHERE "Id" = ${source.id + 2};
 UPDATE "PlayoutItem"
@@ -1106,7 +1118,10 @@ WHERE "Id" = ${source.id + 3};
       page.locator(`select[name="channel_id"] option[value="${mirror.id}"]`),
     ).toHaveAttribute('disabled', '');
 
-    await page.goto(`/channels/${mirror.id}/watch`);
+    await Promise.all([
+      previewMasterReady(page, mirror.number),
+      page.goto(`/channels/${mirror.id}/watch`),
+    ]);
     await waitForHydration(page);
     await expect(page.getByRole('heading', { name: new RegExp(mirror.name) })).toBeVisible();
     await expect(page.getByRole('gridcell').filter({ hasText: 'E2E Preview Programme' }).first())
