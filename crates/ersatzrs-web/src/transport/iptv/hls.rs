@@ -7,7 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use ersatzrs_core::hls::{
-    HlsAdmissionStatus, HlsSessionHandle, HlsSessionRegistry, HlsStartupReadiness,
+    HlsAdmissionStatus, HlsSessionHandle, HlsSessionRegistry, HlsStartupReadiness, StartupDemand,
 };
 use ersatzrs_core::repositories::ChannelListingRepository as _;
 use ersatzrs_core::repositories::{ChannelRepository, ConfigRepository};
@@ -371,7 +371,7 @@ impl From<()> for MasterRegistration {
 
 impl MasterRegistration {
     fn join(&mut self, worker: Arc<dyn HlsSessionHandle>) {
-        self.waiter = worker.startup_demand().and_then(|demand| demand.join());
+        self.waiter = worker.startup_demand().and_then(StartupDemand::join);
         self.events = worker.startup_events();
         self.owner = Some(worker);
     }
