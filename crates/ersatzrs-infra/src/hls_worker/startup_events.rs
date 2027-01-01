@@ -1,4 +1,4 @@
-//! Native FFmpeg publishes live.m3u8 by atomic replacement. Watch its parent,
+//! Native `FFmpeg` publishes `live.m3u8` by atomic replacement. Watch its parent,
 //! since a watch on the file itself would follow the old file after a rename.
 //! This is an optional wakeup only, never evidence that a playlist is usable.
 use std::path::PathBuf;

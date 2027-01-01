@@ -46,7 +46,7 @@ async fn unconfirmed_early_cleanup_quarantines_admission_on_failure_or_timeout()
     assert_eq!(quarantined, 0);
     worker
         .cancel_opening(async { Err(io::Error::other("cleanup failed")) }, || {
-            quarantined += 1
+            quarantined += 1;
         })
         .await;
     assert_eq!(quarantined, 1);

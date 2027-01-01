@@ -3546,7 +3546,7 @@ impl HlsSessionWorker {
             if let (Some(producer), Some(admission)) = (producer, capacity.opening_admission) {
                 let Some((baseline, launch)) = self
                     .open_remote_during_setup(&command, producer, prepare, || {
-                        admission.retain_until_restart()
+                        admission.retain_until_restart();
                     })
                     .await
                 else {
