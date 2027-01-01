@@ -211,7 +211,7 @@ async fn cases(
             // Verify both sides of the actual source EOF, not only the first
             // buffered segment or an attempt counter without delivered AV.
             for segment in captured {
-                super::hls::verify(tools, &segment, expected, burn).await;
+                super::hls::verify(tools, &segment, expected, burn, &[("nld", 660)]).await;
             }
             source_closed(source, openings).await;
             assert_eq!(
