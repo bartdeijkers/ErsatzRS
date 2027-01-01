@@ -1044,12 +1044,14 @@ mod tests {
 
     #[tokio::test]
     async fn expired_claim_is_recovered_without_holding_the_database_transaction() {
-        let (_temporary, _pool, coordinator) = fixture(true).await;
+        let (_temporary, pool, coordinator) = fixture(true).await;
+        let worker = crate::addon_media_list_import::AddonMediaListImportCoordinator::new(pool);
         coordinator
             .enqueue_source_probe(41, 7)
             .await
             .expect("queue source probe");
         let started = Utc::now();
+        assert!(worker.may_have_list_work(started).await.unwrap());
         let first = coordinator
             .claim(started)
             .await
@@ -1060,6 +1062,14 @@ mod tests {
             .await
             .expect("probe remains leased")
             .is_none());
+        assert!(!worker
+            .may_have_list_work(started + Duration::seconds(89))
+            .await
+            .unwrap());
+        assert!(worker
+            .may_have_list_work(started + Duration::seconds(91))
+            .await
+            .unwrap());
         let recovered = coordinator
             .claim(started + Duration::seconds(91))
             .await

@@ -313,8 +313,7 @@ pub(crate) async fn load_hold(
 
 /// Discover saved changes independently of refresh admission. This also repairs
 /// pre-upgrade drafts and survives a crash between a save and worker admission.
-async fn admit_saved_changes(pool: &DbPool, now: DateTime<Utc>) -> Result<()> {
-    const ELIGIBLE: &str = r#"FROM "AddonMediaList" AS "list"
+pub(crate) const SAVED_CHANGES: &str = r#"FROM "AddonMediaList" AS "list"
         JOIN "AddonMediaListLibrary" AS "library" ON "library"."AddonMediaListId" = "list"."Id"
         LEFT JOIN "AddonMediaListAutoPublication" AS "pending" ON "pending"."AddonMediaListId" = "list"."Id"
         WHERE "list"."RefreshPublicationPolicy" = 2 AND "list"."ReviewState" <> 3
@@ -327,9 +326,11 @@ async fn admit_saved_changes(pool: &DbPool, now: DateTime<Utc>) -> Result<()> {
           AND NOT EXISTS (SELECT 1 FROM "AddonMediaListPublicationJob" AS "job"
               JOIN "ManagedLibraryOperation" AS "operation" ON "operation"."Id" = "job"."OperationId"
               WHERE "job"."AddonMediaListId" = "list"."Id" AND "operation"."State" IN (0, 1, 2))"#;
+
+async fn admit_saved_changes(pool: &DbPool, now: DateTime<Utc>) -> Result<()> {
     // The INSERT repeats the same selection atomically if a revision is due.
     static DUE: std::sync::LazyLock<String> =
-        std::sync::LazyLock::new(|| format!("SELECT EXISTS(SELECT 1 {ELIGIBLE})"));
+        std::sync::LazyLock::new(|| format!("SELECT EXISTS(SELECT 1 {SAVED_CHANGES})"));
     static ADMIT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
         format!(
             r#"INSERT INTO "AddonMediaListAutoPublication" (
@@ -337,7 +338,7 @@ async fn admit_saved_changes(pool: &DbPool, now: DateTime<Utc>) -> Result<()> {
         "RecordedAt", "FirstPendingAt")
         SELECT "list"."Id", "list"."DraftRevision", "list"."PublishedRevision",
                'ready', ?, ?
-        {ELIGIBLE}
+        {SAVED_CHANGES}
 ORDER BY "list"."Id" LIMIT 1
         ON CONFLICT ("AddonMediaListId") DO UPDATE SET
           "DraftRevision" = excluded."DraftRevision", "PublishedRevision" = excluded."PublishedRevision",
@@ -759,6 +760,44 @@ mod tests {
             .await
             .unwrap();
         pool
+    }
+
+    #[tokio::test]
+    async fn idle_poll_detects_projection_saved_drafts_and_publication_retries() {
+        let pool = fixture().await;
+        let worker =
+            crate::addon_media_list_import::AddonMediaListImportCoordinator::new(pool.clone());
+        let now = Utc::now();
+        assert!(!worker.may_have_list_work(now).await.unwrap());
+        // Manual review can leave a timestamp on a list that is no longer published.
+        sqlx::query(
+            r#"UPDATE "AddonMediaList" SET "DetailProjectionPendingAt" = ?, "ReviewState" = 1"#,
+        )
+        .bind(encode_datetime(now))
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert!(!worker.may_have_list_work(now).await.unwrap());
+        sqlx::query(r#"UPDATE "AddonMediaList" SET "ReviewState" = 2"#)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(worker.may_have_list_work(now).await.unwrap());
+
+        sqlx::query(r#"UPDATE "AddonMediaList" SET "RefreshPublicationPolicy" = 2"#)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(worker.may_have_list_work(now).await.unwrap());
+        admit_saved_changes(&pool, now).await.unwrap();
+        let retry = now + ersatzrs_time::Duration::minutes(1);
+        sqlx::query(r#"UPDATE "AddonMediaListAutoPublication" SET "NextEligibleAt" = ?"#)
+            .bind(encode_datetime(retry))
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(!worker.may_have_list_work(now).await.unwrap());
+        assert!(worker.may_have_list_work(retry).await.unwrap());
     }
 
     async fn add_item(pool: &DbPool) {

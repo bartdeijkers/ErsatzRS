@@ -5,7 +5,7 @@ use super::super::{
 use crate::repositories::common::{decode_datetime, encode_enum};
 use ersatzrs_core::scheduling::{validate_block_history_checkpoint, SchedulingSmartShuffleState};
 use ersatzrs_domain::{FillerKind, PlayoutScheduleKind};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 pub(crate) struct BlockPlayoutStateHealthCheck {
     pool: Pool<Db>,
@@ -51,6 +51,73 @@ fn checkpoint_required(start: &str, context: Option<&str>) -> Option<bool> {
     Some(true)
 }
 
+// A history row can hold a large shuffle checkpoint. Match its narrow keys
+// once per check, rather than walking every checkpoint for every programme.
+// Keep all matches (including duplicates) and the original unmatched rows.
+const BLOCK_ROWS: &str = r#"
+    WITH "BlockHistory" AS MATERIALIZED (
+        SELECT h."Id", h."PlayoutId", h."When", h."Finish"
+        FROM "Playout" bp JOIN "PlayoutHistory" h ON h."PlayoutId" = bp."Id"
+        WHERE bp."ScheduleKind" IN (?1, 'Block') AND h."Key" LIKE '%"BlockId"%'
+    )
+    SELECT p."Id", c."Number", c."Name", i."Start", i."Finish", h."Id" AS "HistoryId", a."Context"
+    FROM "Playout" p JOIN "Channel" c ON c."Id" = p."ChannelId"
+    LEFT JOIN "PlayoutItem" i ON i."PlayoutId" = p."Id"
+    LEFT JOIN "PlayoutAnchor" a ON a."PlayoutId" = p."Id"
+    LEFT JOIN "BlockHistory" h ON h."PlayoutId" = p."Id"
+        AND h."When" = i."Start" AND h."Finish" = i."Finish"
+    WHERE p."ScheduleKind" IN (?1, 'Block')
+        AND (i."FillerKind" IN (?2, ?3, 'None', 'GuideMode')
+             OR (i."Id" IS NULL AND c."IsEnabled" = 1 AND c."PlayoutSource" = 0))
+    ORDER BY c."SortNumber", p."Id", i."Start"
+"#;
+
+async fn read_checkpoints(
+    pool: &Pool<Db>,
+) -> Result<(Vec<crate::db::DbRow>, HashMap<i64, Option<String>>)> {
+    // A read-only transaction keeps IDs and details together across a concurrent
+    // rebuild. Release it before any recovery checks acquire the pool again.
+    let mut tx = pool.begin().await.map_err(sqlx_error)?;
+    let rows = sqlx::query(BLOCK_ROWS)
+        .bind(encode_enum(PlayoutScheduleKind::Block))
+        .bind(encode_enum(FillerKind::None))
+        .bind(encode_enum(FillerKind::GuideMode))
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(sqlx_error)?;
+    let mut keys = Vec::new();
+    for row in &rows {
+        if let Some(key) = row
+            .try_get::<Option<i64>, _>("HistoryId")
+            .map_err(sqlx_error)?
+        {
+            keys.push(key);
+        }
+    }
+    keys.sort_unstable();
+    keys.dedup();
+    let mut history = HashMap::with_capacity(keys.len());
+    for batch in keys.chunks(500) {
+        let mut query = sqlx::QueryBuilder::<Db>::new(
+            r#"SELECT "Id", "Details" FROM "PlayoutHistory" WHERE "Id" IN ("#,
+        );
+        let mut ids = query.separated(", ");
+        for key in batch {
+            ids.push_bind(*key);
+        }
+        query.push(")");
+        history.extend(
+            query
+                .build_query_as::<(i64, Option<String>)>()
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(sqlx_error)?,
+        );
+    }
+    tx.commit().await.map_err(sqlx_error)?;
+    Ok((rows, history))
+}
+
 #[async_trait]
 impl HealthCheck for BlockPlayoutStateHealthCheck {
     fn title(&self) -> &'static str {
@@ -58,27 +125,7 @@ impl HealthCheck for BlockPlayoutStateHealthCheck {
     }
 
     async fn check(&self) -> Result<HealthCheckResult> {
-        let rows = sqlx::query(
-            r#"
-            SELECT p."Id", c."Number", c."Name", i."Start", i."Finish", h."Details", a."Context"
-            FROM "Playout" p JOIN "Channel" c ON c."Id" = p."ChannelId"
-            LEFT JOIN "PlayoutItem" i ON i."PlayoutId" = p."Id"
-            LEFT JOIN "PlayoutAnchor" a ON a."PlayoutId" = p."Id"
-            LEFT JOIN "PlayoutHistory" h ON h."PlayoutId" = p."Id"
-                AND h."When" = i."Start" AND h."Finish" = i."Finish"
-                AND h."Key" LIKE '%"BlockId"%'
-            WHERE p."ScheduleKind" IN (?, 'Block')
-                AND (i."FillerKind" IN (?, ?, 'None', 'GuideMode')
-                     OR (i."Id" IS NULL AND c."IsEnabled" = 1 AND c."PlayoutSource" = 0))
-            ORDER BY c."SortNumber", p."Id", i."Start"
-        "#,
-        )
-        .bind(encode_enum(PlayoutScheduleKind::Block))
-        .bind(encode_enum(FillerKind::None))
-        .bind(encode_enum(FillerKind::GuideMode))
-        .fetch_all(&self.pool)
-        .await
-        .map_err(sqlx_error)?;
+        let (rows, history) = read_checkpoints(&self.pool).await?;
         let mut failures = BTreeMap::new();
         let mut empty = Vec::new();
         let now = ersatzrs_time::Utc::now();
@@ -103,16 +150,15 @@ impl HealthCheck for BlockPlayoutStateHealthCheck {
                 continue;
             };
             let context: Option<String> = row.try_get("Context").map_err(sqlx_error)?;
-            let details: Option<String> = row.try_get("Details").map_err(sqlx_error)?;
+            let history_id: Option<i64> = row.try_get("HistoryId").map_err(sqlx_error)?;
+            let details = history_id.and_then(|key| history.get(&key)?.as_deref());
             let required = checkpoint_required(&start, context.as_deref());
             if required == Some(false) {
                 continue;
             }
             if required == Some(true) {
                 match details {
-                    Some(details) if validate_block_history_checkpoint(&details).is_ok() => {
-                        continue
-                    }
+                    Some(details) if validate_block_history_checkpoint(details).is_ok() => continue,
                     None if decode_datetime(
                         "Block finish",
                         row.try_get("Finish").map_err(sqlx_error)?,
@@ -190,4 +236,46 @@ fn report(title: &str, failures: BTreeMap<i64, String>, empty: Vec<String>) -> H
             .join("\n"),
         brief,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::Executor as _;
+
+    #[tokio::test]
+    async fn block_health_keeps_every_matching_checkpoint_and_missing_boundaries() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        pool.execute(r#"
+            CREATE TABLE Channel (Id INTEGER PRIMARY KEY, Number TEXT, Name TEXT, SortNumber INTEGER, IsEnabled INTEGER, PlayoutSource INTEGER);
+            CREATE TABLE Playout (Id INTEGER PRIMARY KEY, ChannelId INTEGER, ScheduleKind INTEGER);
+            CREATE TABLE PlayoutItem (Id INTEGER PRIMARY KEY, PlayoutId INTEGER, Start TEXT, Finish TEXT, FillerKind INTEGER);
+            CREATE TABLE PlayoutAnchor (PlayoutId INTEGER PRIMARY KEY, Context TEXT);
+            CREATE TABLE PlayoutHistory (Id INTEGER PRIMARY KEY, PlayoutId INTEGER, "When" TEXT, Finish TEXT, Key TEXT, Details TEXT);
+            INSERT INTO Channel VALUES (10,'1','example',1,1,0),(20,'2','empty',2,1,0);
+            INSERT INTO Playout VALUES (1,10,'Block'),(2,20,2),(3,10,1);
+            INSERT INTO PlayoutItem VALUES (1,1,'a','b',0),(2,1,'b','c',99),(3,1,'c','d','GuideMode'),(4,1,'d','e',1);
+            INSERT INTO PlayoutHistory VALUES (1,1,'a','b','{"BlockId":1}','first'),
+                (2,1,'a','b','{"BlockId":2}','second'),(3,1,'a','b','{}','wrong type'),
+                (4,1,'b','d','{"BlockId":1}','wrong end'),(5,3,'b','c','{"BlockId":1}','wrong playout'),
+                (6,1,'c','d','{"BlockId":1}',NULL);
+            WITH RECURSIVE n(i) AS (SELECT 7 UNION ALL SELECT i+1 FROM n WHERE i < 507)
+            INSERT INTO PlayoutHistory SELECT i,1,'c','d','{"BlockId":3}','extra' FROM n;
+        "#).await.unwrap();
+        let (rows, details) = read_checkpoints(&pool).await.unwrap();
+        assert_eq!(rows.len(), 506);
+        assert_eq!(details.len(), 504);
+        assert_eq!(details[&1].as_deref(), Some("first"));
+        assert_eq!(details[&2].as_deref(), Some("second"));
+        assert_eq!(details[&6], None);
+        assert_eq!(details[&507].as_deref(), Some("extra"));
+        assert_eq!(rows[2].get::<String, _>("Start"), "b");
+        assert_eq!(rows[2].get::<Option<i64>, _>("HistoryId"), None);
+        assert_eq!(rows[505].get::<i64, _>("Id"), 2);
+        assert_eq!(rows[505].get::<Option<String>, _>("Start"), None);
+    }
 }

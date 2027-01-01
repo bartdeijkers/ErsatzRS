@@ -3055,6 +3055,48 @@ fn track_hardware_scale_output(
     }
 }
 
+fn supports_cuda_padding(request: &PipelineRequest, current: &FrameState) -> bool {
+    let desired = &request.desired;
+    if desired.pad_mode != FilterMode::HardwareIfPossible
+        || desired.bit_depth != FFmpegProfileBitDepth::EightBit
+        || desired.produces_hdr10()
+        || current.frame_data_location != crate::FrameDataLocation::Hardware
+        || current.pixel_format != PixelFormat::Nv12
+        || !request
+            .runtime_capabilities
+            .as_ref()
+            .is_some_and(|report| report.has_filter("pad_cuda"))
+    {
+        return false;
+    }
+
+    // CUDA padding uses limited-range black. A missing range cannot rule out
+    // full-range input, even when the profile normalizes colors after padding.
+    let Some(source) = &request.source_video_stream else {
+        return false;
+    };
+    let Some(input) = source.displayed_frame_size() else {
+        return false;
+    };
+    if trimmed_tag(source.color_params.color_range.as_deref()) != "tv" {
+        return false;
+    }
+
+    // Anamorphic scaling uses explicit square-pixel dimensions. Otherwise
+    // scale_cuda can round force_original_aspect_ratio to an odd dimension,
+    // unlike the even fit computed for the profile. Require an exact fit.
+    let scaled = current.scaled_size;
+    let output = desired.frame_size;
+    [input, scaled, output].into_iter().all(|size| {
+        size.width > 0
+            && size.height > 0
+            && size.width.is_multiple_of(2)
+            && size.height.is_multiple_of(2)
+    }) && (current.is_anamorphic
+        || u64::from(input.width) * u64::from(scaled.height)
+            == u64::from(input.height) * u64::from(scaled.width))
+}
+
 fn apply_pad_filter(
     request: &PipelineRequest,
     acceleration: HardwareAccelerationKind,
@@ -3062,6 +3104,21 @@ fn apply_pad_filter(
     target_state: &mut FrameState,
     filter_chain: &mut FilterChain,
 ) {
+    if acceleration == HardwareAccelerationKind::Nvenc
+        && !used_hdr_tonemap
+        && supports_cuda_padding(request, target_state)
+    {
+        let size = request.desired.frame_size;
+        // Match software pad's chroma-aligned centering on NV12. CUDA's -1
+        // offsets would shift pictures with a 2 (mod 4) size difference.
+        filter_chain.video.push(format!(
+            "pad_cuda={}:{}:trunc((ow-iw)/4)*2:trunc((oh-ih)/4)*2:color=black",
+            size.width, size.height
+        ));
+        target_state.scaled_size = size;
+        target_state.padded_size = size;
+        return;
+    }
     let vaapi_pad = (acceleration == HardwareAccelerationKind::Vaapi
         && request.desired.vaapi_driver.as_deref() == Some("iHD")
         && request.desired.pad_mode == FilterMode::HardwareIfPossible

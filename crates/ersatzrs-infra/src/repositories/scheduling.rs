@@ -3832,6 +3832,8 @@ impl SqliteSchedulingContentRepository {
     }
 
     async fn playout_items(&self, playout_id: EntityId) -> Result<Vec<PlayoutItem>> {
+        // A read-only transaction keeps items and attachments on the same snapshot.
+        let mut tx = self.0.begin().await.repository()?;
         let rows = sqlx::query(
             r#"SELECT *
              FROM "PlayoutItem"
@@ -3839,35 +3841,21 @@ impl SqliteSchedulingContentRepository {
              ORDER BY "Start", "Id""#,
         )
         .bind(playout_id)
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await
         .repository()?;
 
-        let mut items = Vec::with_capacity(rows.len());
-        for row in rows {
-            let id = row.try_get::<EntityId, _>("Id").repository()?;
-            let mut item = map_playout_item(&row)?;
-            item.watermark_ids = load_ids(
-                &self.0,
-                r#"SELECT "WatermarkId"
-                 FROM "PlayoutItemWatermark"
-                 WHERE "PlayoutItemId" = ?
-                 ORDER BY "WatermarkId""#,
-                id,
-            )
-            .await?;
-            item.graphics_element_ids = load_ids(
-                &self.0,
-                r#"SELECT "GraphicsElementId"
-                 FROM "PlayoutItemGraphicsElement"
-                 WHERE "PlayoutItemId" = ?
-                 ORDER BY "GraphicsElementId""#,
-                id,
-            )
-            .await?;
-            items.push(item);
-        }
-
+        let mut items = rows
+            .into_iter()
+            .map(|row| map_playout_item(&row))
+            .collect::<Result<Vec<_>>>()?;
+        super::playout::load_item_attachments(
+            &mut tx,
+            &mut items,
+            super::playout::GraphicsProjection::IdsOnly,
+        )
+        .await?;
+        tx.commit().await.repository()?;
         Ok(items)
     }
 

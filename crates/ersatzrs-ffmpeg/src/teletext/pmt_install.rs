@@ -68,6 +68,15 @@ pub struct TeletextPmtInstaller {
     pending_announcement: bool,
 }
 
+// A successful preflight owns only the PMT replacement packets. The
+// fixed-rate path also needs the old PMT slots to restore unused stuffing.
+pub(super) struct PmtWindow {
+    owned: Vec<usize>,
+    report: TeletextPmtInstallReport,
+    pub(super) emitted: Vec<(usize, [u8; 188])>,
+    pub(super) passthrough_packets: usize,
+}
+
 impl TeletextPmtInstaller {
     /// Bind installation to an exact admitted source and rewritten PMT generation.
     #[must_use]
@@ -174,12 +183,29 @@ impl TeletextPmtInstaller {
         &mut self,
         window: &mut [[u8; 188]],
     ) -> Result<TeletextPmtInstallReport, TeletextPmtInstallError> {
+        let edits = self.stage_window(window)?;
+        for index in edits.owned {
+            window[index] = null_packet();
+        }
+        for (index, raw) in edits.emitted {
+            window[index] = raw;
+        }
+        Ok(edits.report)
+    }
+
+    // Advance continuity only after all fallible work for the window.
+    // Positions are ordered by source packet, including growth into nulls.
+    pub(super) fn stage_window(
+        &mut self,
+        window: &[[u8; 188]],
+    ) -> Result<PmtWindow, TeletextPmtInstallError> {
         if window.len() > MAX_WINDOW_PACKETS {
             return Err(TeletextMultiplexError::Window.into());
         }
         let mut input = self.input.clone();
         let mut first_source_epoch_packet = self.first_source_epoch_packet;
         let mut preflight = self.preflight(window, &mut input, &mut first_source_epoch_packet)?;
+        let passthrough_packets = window.len() - preflight.available.len();
         let repetitions = preflight.transmissions.iter().map(|t| t.repetitions).sum();
         if self.pending_announcement && preflight.transmissions.is_empty() {
             // Synthetic announcements own only null slots. They do not consume
@@ -197,7 +223,7 @@ impl TeletextPmtInstaller {
         let (allocations, consumed_null_packets) = allocate(&preflight, packet_count, window)?;
         let mut cc = self.next_output_cc;
         // All fallible work finishes before the first mutation.
-        let mut emitted = Vec::new();
+        let mut emitted = Vec::with_capacity(allocations.iter().map(Vec::len).sum());
         for (transmission, positions) in preflight.transmissions.iter().zip(&allocations) {
             let mut position = positions.iter();
             for _ in 0..transmission.repetitions {
@@ -222,17 +248,16 @@ impl TeletextPmtInstaller {
             consumed_null_packets,
             retired_pmt_packets: preflight.owned.len() - retained_owned,
         };
-        for index in preflight.owned {
-            window[index] = null_packet();
-        }
-        for (index, raw) in emitted {
-            window[index] = raw;
-        }
         self.input = input;
         self.next_output_cc = cc;
         self.first_source_epoch_packet = first_source_epoch_packet;
         self.pending_announcement = false;
-        Ok(report)
+        Ok(PmtWindow {
+            owned: preflight.owned,
+            report,
+            emitted,
+            passthrough_packets,
+        })
     }
 
     fn preflight(

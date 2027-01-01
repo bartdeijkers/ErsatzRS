@@ -216,9 +216,7 @@ pub(crate) async fn queue_missing_facts(pool: &DbPool, list_id: i64) -> Result<(
     Ok(())
 }
 
-/// Reassess one rolling selection per worker tick, including unchanged sources.
-pub(crate) async fn reassess_due(pool: &DbPool, now: DateTime<Utc>) -> Result<()> {
-    const DUE: &str = r#"SELECT "selection"."AddonMediaListId"
+pub(crate) const REASSESS_DUE: &str = r#"SELECT "selection"."AddonMediaListId"
         FROM "AddonMediaListSelection" AS "selection"
         JOIN "AddonMediaList" AS "list" ON "list"."Id"="selection"."AddonMediaListId"
         WHERE "selection"."PolicyJson" IS NOT NULL AND "selection"."RefreshPaused"=0
@@ -230,8 +228,15 @@ pub(crate) async fn reassess_due(pool: &DbPool, now: DateTime<Utc>) -> Result<()
               JOIN "ManagedLibraryOperation" AS "operation" ON "operation"."Id"="job"."OperationId"
               WHERE "job"."AddonMediaListId"="list"."Id" AND "operation"."State" IN (0,1,2))
         ORDER BY "selection"."EvaluatedAt", "selection"."AddonMediaListId" LIMIT 1"#;
-    let cutoff = encode_datetime(now - ersatzrs_time::Duration::hours(1));
-    let candidate = || sqlx::query_scalar::<_, i64>(DUE).bind(&cutoff);
+
+pub(crate) fn reassessment_cutoff(now: DateTime<Utc>) -> String {
+    encode_datetime(now - ersatzrs_time::Duration::hours(1))
+}
+
+/// Reassess one rolling selection per worker tick, including unchanged sources.
+pub(crate) async fn reassess_due(pool: &DbPool, now: DateTime<Utc>) -> Result<()> {
+    let cutoff = reassessment_cutoff(now);
+    let candidate = || sqlx::query_scalar::<_, i64>(REASSESS_DUE).bind(&cutoff);
     if candidate()
         .fetch_optional(pool)
         .await

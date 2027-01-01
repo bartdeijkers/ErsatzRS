@@ -205,6 +205,12 @@ async fn aborted_awaiter_cannot_release_build_before_file_rollback_finishes() {
         prepared,
         guard,
     } = Box::pin(fixture()).await;
+    // The finalizer restores both owners serially. Bound the wait by their
+    // combined recovery budget and the original publication deadline.
+    let deadline = pending.publication_deadline().unwrap();
+    let per_owner = crate::maintenance::handover::ROLLBACK_SECONDS_PER_OWNER;
+    let recovery =
+        StdDuration::from_secs(u64::from(per_owner)) * u32::try_from(prepared.len()).unwrap();
     let (entered, waiting) = tokio::sync::oneshot::channel();
     let entered = std::sync::Mutex::new(Some(entered));
     let (release, blocked) = std::sync::mpsc::channel();
@@ -237,8 +243,15 @@ async fn aborted_awaiter_cannot_release_build_before_file_rollback_finishes() {
     assert!(locker.is_playout_locked(1));
     assert!(PlayoutReadGuard::try_acquire(&locker, 1).is_none());
     assert!(PlayoutLockGuard::try_acquire(&locker, 1).is_none());
+    for id in [1, 2] {
+        assert_ne!(
+            std::fs::read(path(root.path(), id)).unwrap(),
+            format!("accepted-{id}").as_bytes()
+        );
+    }
+    let restore_by = deadline.min(Instant::now() + recovery);
     release.send(()).unwrap();
-    tokio::time::timeout(StdDuration::from_secs(5), async {
+    tokio::time::timeout_at(restore_by.into(), async {
         while locker.is_playout_locked(1) {
             tokio::time::sleep(StdDuration::from_millis(10)).await;
         }

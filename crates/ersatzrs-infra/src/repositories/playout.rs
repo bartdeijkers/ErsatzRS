@@ -2563,11 +2563,29 @@ fn attachment_query(
     query
 }
 
-// Keep the two one-to-many relations separate and read both on the caller's
-// connection so an unpublished build sees its own attachments.
-async fn load_item_attachments(
+#[derive(Clone, Copy)]
+pub(super) enum GraphicsProjection {
+    IdsOnly,
+    WithVariables,
+}
+
+pub(super) async fn load_item_attachments(
     connection: &mut sqlx::SqliteConnection,
     items: &mut [PlayoutItem],
+    projection: GraphicsProjection,
+) -> Result<()> {
+    for batch in items.chunks_mut(ITEM_QUERY_BATCH_SIZE) {
+        load_attachment_batch(connection, batch, projection).await?;
+    }
+    Ok(())
+}
+
+// Keep the two one-to-many relations separate and read both on the caller's
+// connection so an unpublished build sees its own attachments.
+async fn load_attachment_batch(
+    connection: &mut sqlx::SqliteConnection,
+    items: &mut [PlayoutItem],
+    projection: GraphicsProjection,
 ) -> Result<()> {
     let mut watermarks = attachment_query(
         items,
@@ -2576,7 +2594,14 @@ async fn load_item_attachments(
     );
     let mut graphics = attachment_query(
         items,
-        r#"SELECT "PlayoutItemId", "GraphicsElementId", "Variables" FROM "PlayoutItemGraphicsElement""#,
+        match projection {
+            GraphicsProjection::IdsOnly => {
+                r#"SELECT "PlayoutItemId", "GraphicsElementId", NULL FROM "PlayoutItemGraphicsElement""#
+            }
+            GraphicsProjection::WithVariables => {
+                r#"SELECT "PlayoutItemId", "GraphicsElementId", "Variables" FROM "PlayoutItemGraphicsElement""#
+            }
+        },
         r#""GraphicsElementId""#,
     );
     let mut by_id = items
@@ -2604,11 +2629,13 @@ async fn load_item_attachments(
             .get_mut(&playout_item_id)
             .ok_or_else(|| decode_message("playout graphics", "unknown playout item"))?;
         item.graphics_element_ids.push(graphics_element_id);
-        item.graphics_elements.push(PlayoutItemGraphicsElement {
-            playout_item_id,
-            graphics_element_id: Some(graphics_element_id),
-            variables,
-        });
+        if matches!(projection, GraphicsProjection::WithVariables) {
+            item.graphics_elements.push(PlayoutItemGraphicsElement {
+                playout_item_id,
+                graphics_element_id: Some(graphics_element_id),
+                variables,
+            });
+        }
     }
     Ok(())
 }
@@ -2635,8 +2662,6 @@ async fn read_items(
         .into_iter()
         .map(|row| map_playout_item(&row))
         .collect::<Result<Vec<_>>>()?;
-    for batch in items.chunks_mut(ITEM_QUERY_BATCH_SIZE) {
-        load_item_attachments(connection, batch).await?;
-    }
+    load_item_attachments(connection, &mut items, GraphicsProjection::WithVariables).await?;
     Ok(items)
 }

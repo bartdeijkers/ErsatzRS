@@ -1267,6 +1267,126 @@ fn nvenc_pipeline_scale_and_pad_near_16_9_source_snapshot() {
     insta::assert_snapshot!(arguments);
 }
 
+fn nvenc_padding_request(width: u32, height: u32) -> PipelineRequest {
+    let mut source = source_1080p(SourceVideoCodec::H264, width, height);
+    source.pixel_format = Some(PixelFormat::Yuv420P);
+    source.color_params.color_range = Some("tv".into());
+    let profile = FFmpegProfile {
+        hardware_acceleration: HardwareAccelerationKind::Nvenc,
+        video_format: FFmpegProfileVideoFormat::H264,
+        audio_format: FFmpegProfileAudioFormat::Aac,
+        pad_mode: FilterMode::HardwareIfPossible,
+        scaling_behavior: ScalingBehavior::ScaleAndPad,
+        ..FFmpegProfile::default()
+    };
+    let desired = DesiredVideoState::from_profile(
+        &profile,
+        &Resolution {
+            width: 1920,
+            height: 1080,
+            ..Resolution::default()
+        },
+        Some(&source),
+        None,
+        StreamingMode::HttpLiveStreamingSegmenter,
+    );
+    let mut report = capability_report_for_tests();
+    report.filters.insert("pad_cuda".into());
+    PipelineRequest::new(InputFile::video("/media/movie.mkv"), desired)
+        .with_source_video_stream(source)
+        .with_runtime_capabilities(report)
+}
+
+#[test]
+fn nvenc_cuda_padding_with_watermark_snapshot() {
+    let mut request = nvenc_padding_request(640, 480);
+    request.inputs.push(InputFile::watermark("/media/logo.png"));
+    request.watermarks.push(WatermarkOverlay::default());
+    let pipeline = NvencPipelineBuilder.build(request.clone());
+    let arguments = pipeline.command(&request.inputs).arguments.join(" ");
+    assert!(arguments.contains("pad_cuda=1920:1080:"), "{arguments}");
+    assert!(
+        arguments.contains("scale_cuda=format=yuv420p"),
+        "{arguments}"
+    );
+    assert!(arguments.contains("overlay_cuda="), "{arguments}");
+    assert!(!arguments.contains("hwdownload"), "{arguments}");
+    insta::assert_snapshot!(arguments);
+}
+
+#[test]
+fn nvenc_cuda_padding_aligns_both_axes_to_chroma_samples() {
+    // Negative offsets in pad_cuda center these pictures on odd coordinates.
+    for (width, height) in [(1442, 1080), (1920, 802), (720, 576)] {
+        let graph = NvencPipelineBuilder
+            .build(nvenc_padding_request(width, height))
+            .filter_graph
+            .unwrap();
+        assert!(
+            graph.contains("pad_cuda=1920:1080:trunc((ow-iw)/4)*2:trunc((oh-ih)/4)*2:color=black"),
+            "{graph}"
+        );
+        assert!(!graph.contains("hwdownload"), "{graph}");
+    }
+}
+
+#[test]
+fn nvenc_cuda_padding_preserves_text_burn_download() {
+    let mut request = nvenc_padding_request(1440, 1080);
+    request.inputs.push(InputFile::text_subtitle(
+        "/cache/subtitle.srt",
+        SubtitleMethod::Burn,
+    ));
+    let graph = NvencPipelineBuilder.build(request).filter_graph.unwrap();
+    assert!(graph.contains("pad_cuda=1920:1080:"), "{graph}");
+    assert!(
+        graph.contains("hwdownload,format=nv12,subtitles="),
+        "{graph}"
+    );
+    assert_eq!(graph.matches("hwdownload").count(), 1, "{graph}");
+}
+
+#[test]
+fn nvenc_cuda_padding_falls_back_when_unsupported_or_disabled() {
+    let request = nvenc_padding_request(1440, 1080);
+    let fallback = |request| {
+        let graph = NvencPipelineBuilder.build(request).filter_graph.unwrap();
+        assert!(!graph.contains("pad_cuda="), "{graph}");
+        assert!(graph.contains("pad=1920:1080:-1:-1:color=black"), "{graph}");
+    };
+    let mut software = request.clone();
+    software.desired.pad_mode = FilterMode::Software;
+    fallback(software);
+    let mut absent = request.clone();
+    absent.runtime_capabilities = None;
+    fallback(absent);
+    fallback(
+        request
+            .clone()
+            .with_runtime_capabilities(capability_report_for_tests()),
+    );
+    for range in [Some("pc".into()), None] {
+        let mut uncertain = request.clone();
+        let source = uncertain.source_video_stream.as_mut().unwrap();
+        source.color_params.color_range = range;
+        fallback(uncertain);
+    }
+    fallback(nvenc_padding_request(854, 480));
+    fallback(nvenc_padding_request(1067, 600));
+    let mut tonemapped = request.clone();
+    tonemapped
+        .source_video_stream
+        .as_mut()
+        .unwrap()
+        .color_params
+        .is_hdr = true;
+    fallback(tonemapped);
+    let mut ten_bit = request;
+    ten_bit.desired.bit_depth = FFmpegProfileBitDepth::TenBit;
+    ten_bit.desired.video_format = FFmpegProfileVideoFormat::Hevc;
+    fallback(ten_bit);
+}
+
 #[test]
 fn nvenc_pipeline_anamorphic_source_scales_directly_to_square_pixels_snapshot() {
     let mut source = source_1080p(SourceVideoCodec::H264, 708, 480);
