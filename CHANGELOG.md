@@ -13,6 +13,10 @@ release section when tagging a release.
 
 ## [Unreleased]
 
+## [1.8.0-beta.3] - 2027-01-01
+
+This prerelease contains the Windows x64 package only.
+
 ### Changed
 
 - Block schedule health checks and schedule rebuilds do less database work.
@@ -7259,7 +7263,8 @@ separate changelog section.
 - Web startup tracing, listen address handling, UTF-8 FFmpeg output validation,
   and FFmpeg version test coverage were tightened.
 
-[Unreleased]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.8.0-beta.2...HEAD
+[Unreleased]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.8.0-beta.3...HEAD
+[1.8.0-beta.3]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.8.0-beta.2...v1.8.0-beta.3
 [1.8.0-beta.2]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.8.0-beta.1...v1.8.0-beta.2
 [1.8.0-beta.1]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.7.0...v1.8.0-beta.1
 [1.7.0]: https://github.com/bartdeijkers/ErsatzRS/compare/v1.6.0...v1.7.0
