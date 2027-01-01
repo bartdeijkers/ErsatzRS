@@ -182,7 +182,7 @@ jobs:
       # "Choose the runner pool" step); empty means the self-hosted pool.
       pool: ${{ steps.hosted_delivery.outcome == 'success' && 'github-hosted' || steps.pool.outputs.pool }}
       skip: ${{ steps.pr_proof.outputs.skip || steps.select.outputs.skip || steps.duplicate.outputs.skip }}
-      lane: ${{ steps.pr_proof.outputs.lane || steps.select.outputs.lane || steps.duplicate.outputs.lane }}
+      lane: ${{ steps.beta.outputs.lane || steps.pr_proof.outputs.lane || steps.select.outputs.lane || steps.duplicate.outputs.lane }}
       progress_changed: ${{ steps.duplicate.outputs.progress_changed }}
       tree: ${{ steps.duplicate.outputs.tree }}
       # Domain selection of a `pr` lane run. Empty for every other lane, which
@@ -443,9 +443,15 @@ jobs:
         with:
           # Include the PR head's direct parent, even through the merge ref.
           fetch-depth: 3
+      - id: beta
+        name: Verify Windows beta version changes against full CI
+        if: ${{ inputs.release_candidate || steps.duplicate.outputs.lane == 'pr' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci-beta-evidence.py
       - id: resume
         name: Verify completed check inputs and provenance
-        if: ${{ inputs.resume_run || inputs.release_candidate }}
+        if: ${{ (inputs.resume_run || inputs.release_candidate) && !steps.beta.outputs.lane }}
         env:
           GH_TOKEN: ${{ github.token }}
           RESUME_RUN_ID: ${{ inputs.resume_run }}
@@ -487,7 +493,7 @@ jobs:
           PY
       - id: pr_proof
         name: Verify completed full proof for the required PR check
-        if: ${{ steps.duplicate.outputs.lane == 'pr' }}
+        if: ${{ steps.duplicate.outputs.lane == 'pr' && !steps.beta.outputs.lane }}
         env:
           GH_TOKEN: ${{ github.token }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -510,7 +516,7 @@ jobs:
         name: Select touched domains
         env:
           NEXT_CANDIDATE: ${{ steps.duplicate.outputs.next_candidate }}
-        if: ${{ steps.duplicate.outputs.lane == 'pr' && steps.pr_proof.outputs.skip != 'true' }}
+        if: ${{ steps.duplicate.outputs.lane == 'pr' && !steps.beta.outputs.lane && steps.pr_proof.outputs.skip != 'true' }}
         run: |
           # The checkout is the merge result; its first parent is the base the
           # pull request changes. Translation and re-export changes are read
@@ -646,7 +652,7 @@ jobs:
           fetch-depth: 0 # Compare new Clippy allows with the PR base or push predecessor.
       - name: Identify documentation-only changes
         id: scope
-        if: needs.preflight.outputs.lane == 'light' || needs.preflight.outputs.lane == 'pr'
+        if: ${{ !inputs.release_candidate && (needs.preflight.outputs.lane == 'light' || needs.preflight.outputs.lane == 'pr') }}
         env:
           BEFORE: ${{ github.event.before }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
@@ -1752,6 +1758,7 @@ jobs:
           python3 scripts/ci-domains_test.py
           python3 scripts/ci-browser-evidence_test.py
           python3 scripts/ci-feedback_test.py
+          python3 scripts/ci-beta-evidence_test.py
           python3 scripts/e2e/host-lock_test.py
           python3 scripts/ci-capacity-proofs_test.py
           python3 scripts/ci-build-artifacts_test.py

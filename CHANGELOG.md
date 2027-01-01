@@ -13,6 +13,12 @@ release section when tagging a release.
 
 ## [Unreleased]
 
+### Changed
+
+- Windows beta releases can reuse full test results when only internal
+  version numbers and release records change. Each Windows archive is still
+  built and tested separately.
+
 ## [1.8.0-beta.3] - 2027-01-01
 
 This prerelease contains the Windows x64 package only.
