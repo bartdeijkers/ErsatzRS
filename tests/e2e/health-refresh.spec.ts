@@ -225,8 +225,14 @@ test.describe('shared health results', () => {
         const row = page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'File not found', exact: true }) });
         await expect(page.locator('[data-health-group="Pass"]')).not.toHaveAttribute('open', '');
         await openHealthGroup(page, 'Pass');
+        // The check aggregates the entire shared library. Other missing files
+        // must remain warnings when our item recovers.
+        const group = database.prepare('SELECT 1 FROM "MediaItem" WHERE "State" = 1 LIMIT 1').get() ? 'Warning' : 'Pass';
+        const baselineHeader = page.locator(`[data-health-group="${group}"] th[scope="row"]`).filter({ hasText: 'File not found' });
+        await expect(baselineHeader).toHaveCount(1);
         await expect(row).toBeVisible();
         await expect(row).not.toContainText(`MediaItem ${id}`);
+        const [baselineText] = await row.allTextContents();
         if (javaScriptEnabled) {
           await hydrated(page);
           expect(errors).toEqual([]);
@@ -259,10 +265,9 @@ test.describe('shared health results', () => {
           // a 0 -> 1 -> 0 change between polls has no different revision token.
           await page.waitForResponse(response => response.url().includes('/admin-api/media_state_revision') && response.ok());
           database.prepare('UPDATE "MediaItem" SET "State" = 0 WHERE "Id" = ?').run(id);
-          // Wait until the recovered result is in the successful checks.
-          await expect(page.locator('[data-health-group="Pass"] th[scope="row"]').filter({ hasText: 'File not found' })).toHaveCount(1);
-          await openHealthGroup(page, 'Pass');
-          await expect(row).not.toContainText(`MediaItem ${id}`);
+          await expect(baselineHeader).toHaveCount(1);
+          if (group === 'Pass') await openHealthGroup(page, 'Pass');
+          await expect(row).toHaveText(baselineText);
           await page.getByRole('button', { name: 'Refresh', exact: true }).click();
           await page.goto('/system/logs');
           await hydrated(page);
