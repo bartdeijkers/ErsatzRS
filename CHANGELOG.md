@@ -21,6 +21,11 @@ release section when tagging a release.
   waiting viewers, and teletext and finite remote streams prepare in parallel
   with local work. Existing viewer sessions and configured limits are preserved.
 
+### Security
+
+- Updated the HTML sanitizer used for release notes to ammonia 4.2.9
+  to include the fix for RUSTSEC-2026-0756.
+
 ## [1.8.0-beta.2] - 2027-01-01
 
 This prerelease contains the Windows x64 package only.
