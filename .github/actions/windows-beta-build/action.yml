@@ -1,0 +1,81 @@
+name: Build and verify Windows beta
+description: Build the release ZIP on Windows and leave publication to the caller.
+inputs:
+  comparison:
+    description: Native build variant for a manual measurement
+    default: optimized
+  serial:
+    description: Run the frontend before the native build
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Test beta draft guard (offline)
+      shell: pwsh
+      run: ./scripts/release/test-beta-draft.ps1
+    - name: Prefer Git Bash on Windows
+      shell: pwsh
+      run: |
+        "C:\Program Files\Git\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+    - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+      with:
+        toolchain: "1.100.1"
+        targets: wasm32-unknown-unknown,x86_64-pc-windows-msvc
+    - name: Use installed Python on Windows
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        python -c "import sys; assert sys.version_info >= (3, 12), 'Python 3.12 or newer is required'"
+        if ($LASTEXITCODE -ne 0) { throw 'Install Python 3.12 or newer on the Windows release runner' }
+        $pythonDirectory = python -c "import os, sys; print(os.path.dirname(sys.executable))"
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot locate installed Python' }
+        $pythonDirectory | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+    - name: Check Windows beta safeguards
+      shell: pwsh
+      run: |
+        ./scripts/release/test-windows-web-tools.ps1
+        python scripts/release/test-build-windows-native.py
+        if ($LASTEXITCODE) { throw 'Native build driver tests failed' }
+        python scripts/release/test-build-windows-beta.py
+        if ($LASTEXITCODE) { throw 'Windows orchestration tests failed' }
+    - name: Verify pinned Windows build tools
+      shell: pwsh
+      env:
+        TOOLS_ROOT: ${{ github.workspace }}/../.windows-beta-tools
+      run: ./scripts/release/install-windows-web-tools.ps1 -ToolsRoot $env:TOOLS_ROOT
+    - name: Build matched Windows binaries and web assets
+      shell: pwsh
+      env:
+        WINDOWS_BUILD_CACHE: ${{ github.workspace }}/../.windows-beta-build-v1
+        COMPARISON: ${{ inputs.comparison }}
+        SERIAL: ${{ inputs.serial }}
+      run: |
+        $options = @()
+        if ($env:SERIAL -eq 'true') { $options += '--serial' }
+        if ($env:COMPARISON -eq 'baseline') { $options += '--baseline' }
+        if ($env:COMPARISON -eq 'thin') { $options += '--thin' }
+        python scripts/release/build-windows-beta.py @options
+        if ($LASTEXITCODE) { throw 'Windows build failed' }
+    - name: Test Windows startup registration
+      shell: pwsh
+      env:
+        ERSATZRS_SKIP_STYLANCE: "1"
+      run: |
+        $ErrorActionPreference = 'Stop'
+        cargo test -p ersatzrs-platform --target x86_64-pc-windows-msvc windows_startup
+    - name: Verify web bundle (wasm checksum gate)
+      shell: bash
+      env:
+        ERSATZRS_WEB_BIN: ${{ github.workspace }}/target/x86_64-pc-windows-msvc/release/ersatzrs-web.exe
+        ERSATZRS_SITE_ROOT: ${{ github.workspace }}/target/site
+      run: scripts/release/verify-web-bundle.sh
+    - name: Verify Next staging (offline)
+      shell: pwsh
+      run: python scripts/release/test-stage-next.py
+    - name: Stage archive
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        $tag = if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') { 'v0.0.0-beta.benchmark' } else { $env:GITHUB_REF_NAME }
+        ./scripts/release/stage-windows-beta.ps1 -Tag $tag

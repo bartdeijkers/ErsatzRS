@@ -1,0 +1,40 @@
+name: Measure Windows beta build
+
+on:
+  workflow_dispatch:
+    inputs:
+      jobs:
+        description: Native Cargo jobs
+        type: choice
+        options: ['2', '4', '6']
+        default: '2'
+      comparison:
+        description: Native release profile and web library
+        type: choice
+        options: [optimized, baseline, thin]
+        default: optimized
+      serial:
+        description: Run the frontend before the native build
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, ersatzrs-windows-release]
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      CARGO_BUILD_JOBS: ${{ inputs.jobs }}
+      LEPTOS_HASH_FILES: 'false'
+      LEPTOS_OUTPUT_NAME: ersatzrs-web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/windows-beta-build
+        with:
+          comparison: ${{ inputs.comparison }}
+          serial: ${{ inputs.serial }}
