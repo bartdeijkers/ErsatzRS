@@ -394,8 +394,11 @@ fn full_entry_limit_recovers_interrupted_lease_manifest_temporary_files() {
     assert!(first.exists() && second.exists());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn rebased_formats_share_leases_and_revalidate_hits() {
+    // Keep the five-second admission deadline independent of filesystem latency.
+    // The blocking I/O tasks inhibit Tokio's automatic clock advancement.
+    let started = Instant::now();
     let root = tempfile::tempdir().unwrap();
     let cache = BurnCache::new(root.path().into());
     let finish = Utc::now() + Duration::minutes(1);
@@ -436,6 +439,7 @@ async fn rebased_formats_share_leases_and_revalidate_hits() {
         );
     }
     assert_eq!(cleanup_root(root.path()).unwrap().1, 6);
+    assert_eq!(Instant::now(), started, "filesystem I/O advanced test time");
 }
 
 #[tokio::test]
