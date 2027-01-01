@@ -68,15 +68,28 @@ pub(super) async fn capture_segments(
     captured
 }
 
-pub(super) async fn verify(tools: &[String; 3], bytes: &[u8], expected: &[Vec<u8>; 3], burn: bool) {
+pub(super) async fn verify(
+    tools: &[String; 3],
+    bytes: &[u8],
+    expected: &[Vec<u8>; 3],
+    burn: bool,
+    expected_audio: &[(&str, usize)],
+) {
     let streams = stream_inventory(&tools[1], bytes).await;
-    assert_eq!(streams.len(), 2, "native HLS must contain the programme AV");
+    assert_eq!(
+        streams.len(),
+        1 + expected_audio.len(),
+        "native HLS must contain only the programme AV"
+    );
     let video = streams.iter().find(|s| s["codec_type"] == "video").unwrap();
     assert_eq!(video["codec_name"], "h264");
-    let audio = streams.iter().find(|s| s["codec_type"] == "audio").unwrap();
-    assert_eq!(audio["codec_name"], "aac");
-    assert_eq!(audio["tags"]["language"], "nld");
-    tone(&tools[0], bytes, 660).await;
+    let mut tracks = streams.iter().filter(|s| s["codec_type"] == "audio");
+    for (index, &(language, frequency)) in expected_audio.iter().enumerate() {
+        let audio = tracks.next().expect("required programme audio track");
+        assert_eq!(audio["codec_name"], "aac");
+        assert_eq!(audio["tags"]["language"], language);
+        tone_on_track(&tools[0], bytes, index, frequency).await;
+    }
     let actual = pixels(&tools[0], bytes, None).await;
     if burn {
         compare_burn(&actual, &expected[0], &expected[1], &expected[2]);
@@ -183,6 +196,8 @@ async fn run_layout(
             &bytes,
             &expected,
             subtitle_mode != ChannelSubtitleMode::None,
+            // Automatic local and mapped playback keeps the other language after the preferred one.
+            &[("nld", 660), ("eng", 440)],
         )
         .await;
         println!(

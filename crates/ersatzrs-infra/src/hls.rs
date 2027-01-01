@@ -169,6 +169,12 @@ impl HlsSessionRegistry for InMemoryHlsSessionRegistry {
         else {
             return false;
         };
+        if handle
+            .startup_demand()
+            .is_some_and(|demand| !demand.retain())
+        {
+            return false;
+        }
         session.ready = true;
         true
     }

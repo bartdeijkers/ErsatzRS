@@ -202,6 +202,27 @@ impl ActiveTranscodeReservation {
         self.lease.slot_id
     }
 
+    /// Reclassify the same native slot when startup acquired a work-ahead
+    /// reservation during input setup. A requested reclaim takes precedence.
+    pub(crate) fn try_accelerate_hls_start(&self) -> bool {
+        let mut slots = active_transcode_slots()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(slot) = slots.get_mut(&self.lease.key) else {
+            return false;
+        };
+        if slot.slot_id != self.slot_id()
+            || slot.kind != ActiveTranscodeKind::HlsRealtime
+            || slot.reclaim.as_ref().is_none_or(|reclaim| {
+                reclaim.requested_slot_id.load(Ordering::Acquire) == slot.slot_id
+            })
+        {
+            return false;
+        }
+        slot.kind = ActiveTranscodeKind::HlsWorkAhead;
+        true
+    }
+
     /// Preserve admission after a managed process cannot be reaped. The
     /// existing bounded slot registry owns the quarantine until host restart.
     pub fn retain_until_restart(&self) {

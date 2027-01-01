@@ -1322,3 +1322,60 @@ fn normal_routed_wrappers_select_alternate_audio_with_accepted_teletext() {
         0
     );
 }
+
+// Warmup does not publish to the producer, consume the first carousel batch
+// or authorize a later viewer. Exercise a genuine stored one-page service.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_hls_teletext_prewarm_preserves_first_segment_and_rechecks_policy() {
+    use super::super::teletext_output::tests::{fixture, flatten};
+    use ersatzrs_infra::hls_worker::HlsSessionWorker;
+    use std::sync::Arc;
+
+    let root = tempfile::tempdir().unwrap();
+    let provider = Server::start(Router::new()).await;
+    let state = application(root.path(), &provider).await;
+    Box::pin(install_and_accept(&state, root.path())).await;
+    config(&state, NATIVE_TELETEXT_RUNTIME_POLICY_SETTING, Some(POLICY)).await;
+    let raw = axum::body::Bytes::from(flatten(&fixture(200)));
+    let mut cold = None;
+    for warm in [false, true] {
+        let producer: Arc<dyn ersatzrs_core::hls::HlsSessionHandle> = HlsSessionWorker::new(
+            "1".into(),
+            1,
+            root.path().to_path_buf(),
+            ersatzrs_ffmpeg::OutputFormat::Hls,
+            Vec::new(),
+            Arc::clone(&state.ffmpeg_runtime),
+        );
+        assert!(state.hls_sessions.try_insert(Arc::clone(&producer)).await);
+        if warm {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            state
+                .hls_teletext
+                .prewarm(state.clone(), &producer, 1, deadline);
+            state.hls_teletext.assert_warmed(&producer).await;
+        }
+        let body = state
+            .hls_teletext
+            .serve(&state, "1", &producer, raw.clone())
+            .await;
+        assert!(body.chunks_exact(188).any(|p| pid(p) == 512));
+        if warm {
+            assert!(
+                Some(&body) == cold.as_ref(),
+                "preparation changed the first segment"
+            );
+            config(&state, NATIVE_TELETEXT_RUNTIME_POLICY_SETTING, None).await;
+            let fallback = state
+                .hls_teletext
+                .serve(&state, "1", &producer, raw.clone())
+                .await;
+            assert!(fallback == raw, "cached output survived policy removal");
+        } else {
+            cold = Some(body);
+        }
+        state.hls_sessions.remove("1").await;
+    }
+    provider.finish().await;
+    state.pool.close().await;
+}

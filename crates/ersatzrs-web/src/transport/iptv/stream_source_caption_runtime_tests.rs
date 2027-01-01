@@ -495,22 +495,32 @@ fn compare_burn(actual: &[u8], caption: &[u8], guide: &[u8], plain: &[u8]) {
 }
 
 async fn tone(ffmpeg: &str, bytes: &[u8], frequency: usize) {
-    tone_with_limit(ffmpeg, bytes, frequency, 2 * 1024 * 1024).await;
+    tone_on_track(ffmpeg, bytes, 0, frequency).await;
 }
 
-async fn tone_with_limit(ffmpeg: &str, bytes: &[u8], frequency: usize, limit: usize) {
-    let matching = tone_windows(ffmpeg, bytes, frequency, limit)
+async fn tone_on_track(ffmpeg: &str, bytes: &[u8], track: usize, frequency: usize) {
+    let matching = track_tone_windows(ffmpeg, bytes, track, frequency, 2 * 1024 * 1024)
         .await
         .into_iter()
         .filter(|matching| *matching)
         .count();
     assert!(
         matching >= 10,
-        "actual selected alternate audio tone must survive"
+        "expected {frequency} Hz audio on track {track}"
     );
 }
 
 async fn tone_windows(ffmpeg: &str, bytes: &[u8], frequency: usize, limit: usize) -> Vec<bool> {
+    track_tone_windows(ffmpeg, bytes, 0, frequency, limit).await
+}
+
+async fn track_tone_windows(
+    ffmpeg: &str,
+    bytes: &[u8],
+    track: usize,
+    frequency: usize,
+    limit: usize,
+) -> Vec<bool> {
     let pcm = probe(
         ffmpeg,
         &[
@@ -523,7 +533,7 @@ async fn tone_windows(ffmpeg: &str, bytes: &[u8], frequency: usize, limit: usize
             "-i",
             "pipe:0",
             "-map",
-            "0:a:0",
+            &format!("0:a:{track}"),
             "-ac",
             "1",
             "-ar",

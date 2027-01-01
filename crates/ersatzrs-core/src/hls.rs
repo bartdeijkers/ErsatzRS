@@ -1,3 +1,6 @@
+mod startup;
+pub use startup::{StartupDemand, StartupWaiter};
+
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -100,6 +103,22 @@ pub trait HlsJukeboxReceipt: Send + Sync {
 pub trait HlsSessionHandle: Send + Sync {
     fn channel_number(&self) -> &str;
     fn touch(&self);
+
+    /// Refresh demand from a master that has yet to receive a playlist.
+    fn touch_startup(&self) {
+        self.touch();
+    }
+
+    /// Only native, disconnectable master requests opt into early abandonment.
+    fn startup_demand(&self) -> Option<&Arc<StartupDemand>> {
+        None
+    }
+
+    /// Hints to recheck readiness. Notifications never replace the playlist
+    /// and exact-generation checks, and implementations may omit them.
+    fn startup_events(&self) -> Option<tokio::sync::watch::Receiver<()>> {
+        None
+    }
 
     /// Snapshot a playlist-producing worker without touching or trimming it.
     /// Direct response handles have no playlist-worker report.

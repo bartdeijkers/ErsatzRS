@@ -2,6 +2,8 @@ mod jukebox;
 mod output_status;
 mod packet_clock;
 mod producer_playlist;
+mod startup_events;
+mod work_ahead;
 
 #[path = "hls_worker_external.rs"]
 mod external;
@@ -93,6 +95,7 @@ const HLS_REALTIME_BUFFER_SECONDS: i64 = 30;
 const HLS_WORK_AHEAD_TRANSCODE_SECONDS: u64 = 44;
 const HLS_REMOTE_INITIAL_BURST_SECONDS: u64 = HLS_WORK_AHEAD_TRANSCODE_SECONDS;
 const HLS_REMOTE_PROMOTION_BUFFER_SECONDS: u64 = 30;
+const HLS_REMOTE_PROMOTION_INTERVAL: Duration = Duration::from_millis(500);
 const HLS_ACTIVE_WATCH_WINDOW: Duration = Duration::from_secs(30);
 const HLS_STALE_WATCHED_PREEMPTION_THRESHOLD: Duration = Duration::from_secs(25);
 const HLS_ADMISSION_RETRY_INTERVAL: Duration = Duration::from_millis(250);
@@ -112,7 +115,7 @@ const PCR_TICKS_PER_SECOND: i128 = 27_000_000;
 const PCR_MODULUS_TICKS: i128 = (1_i128 << 33) * 300;
 const PCR_LEAP_TOLERANCE_TICKS: i128 = 27_000_000;
 
-static HLS_WORK_AHEAD_COUNT: AtomicI32 = AtomicI32::new(0);
+type WorkAheadReservation = work_ahead::Reservation<'static>;
 
 const ERROR_BACKGROUND_PNG: &[u8] = include_bytes!("../../../assets/_background.png");
 // Source dimensions belong to the embedded PNG, not the selected output profile.
@@ -354,7 +357,12 @@ impl HlsTailProgress {
     }
 }
 
+type OpeningRemote =
+    Result<Box<crate::remote_stream::RemoteInputLaunch>, crate::remote_stream::RemoteStreamError>;
+
 struct HlsProcessCapacity<'a> {
+    append_discontinuity: Option<bool>,
+    opening_admission: Option<&'a ActiveTranscodeReservation>,
     jukebox: Option<jukebox::Claim<'a>>,
     completed_media_duration: Option<&'a std::sync::Mutex<Option<Duration>>>,
     finite_slot: Option<&'a FiniteHlsSlot>,
@@ -371,6 +379,28 @@ struct HlsProcessCapacity<'a> {
         Option<ersatzrs_ffmpeg::SourceTeletextInputPlan>,
         crate::playback::source_teletext::runtime::SourceTeletextConsumerRequest,
     )>,
+}
+
+impl HlsProcessCapacity<'_> {
+    // At this point the actual source, seek, profile, captions, graphics
+    // and hardware command have all been validated. Only an ordinary
+    // finite add-on can open during the previous playlist's finalization.
+    fn ordinary_finite_addon<'a>(
+        &self,
+        remote: Option<&'a ResolvedRemoteStream>,
+        retained: Option<&RetainedHlsProcess>,
+    ) -> Option<&'a RemoteStreamCommand> {
+        remote
+            .filter(|stream| {
+                stream.liveness == ersatzrs_domain::RemoteStreamLiveness::Finite
+                    && retained.is_none()
+                    && self.live_input.is_none()
+                    && self.source_caption.is_none()
+                    && self.song.is_none()
+                    && self.append_discontinuity.is_some()
+            })
+            .and_then(remote_stream_producer)
+    }
 }
 
 #[derive(Default)]
@@ -513,6 +543,8 @@ pub struct HlsSessionWorker {
     startup: std::sync::Mutex<HlsStartupReadiness>,
     startup_minimum_segments: std::sync::atomic::AtomicUsize,
     startup_changed: Notify,
+    startup_events: tokio::sync::watch::Sender<()>,
+    startup_demand: std::sync::OnceLock<Arc<ersatzrs_core::hls::StartupDemand>>,
     last_access_ms: Arc<AtomicI64>,
     started_at_ms: AtomicI64,
     transcoded_until_ms: AtomicI64,
@@ -577,6 +609,8 @@ impl HlsSessionWorker {
             startup: std::sync::Mutex::new(HlsStartupReadiness::Legacy),
             startup_minimum_segments: std::sync::atomic::AtomicUsize::new(3),
             startup_changed: Notify::new(),
+            startup_events: tokio::sync::watch::Sender::new(()),
+            startup_demand: std::sync::OnceLock::new(),
             last_access_ms: Arc::new(AtomicI64::new(0)),
             started_at_ms: AtomicI64::new(Utc::now().timestamp_millis()),
             transcoded_until_ms: AtomicI64::new(i64::MIN),
@@ -610,6 +644,12 @@ impl HlsSessionWorker {
         self.set_startup_readiness(HlsStartupReadiness::Pending { deadline });
     }
 
+    /// Opt in before publishing a cold, disconnectable native master.
+    pub fn track_startup_demand(&self) {
+        self.startup_demand
+            .get_or_init(|| Arc::new(ersatzrs_core::hls::StartupDemand::new(self.cancel.clone())));
+    }
+
     fn classify_startup(&self, classified: &mut bool, retained: Option<bool>) {
         if *classified || retained.is_none() {
             return;
@@ -640,6 +680,7 @@ impl HlsSessionWorker {
             };
         }
         self.startup_changed.notify_one();
+        self.startup_events.send_replace(());
     }
 
     async fn wait_startup_deadline(&self) {
@@ -668,6 +709,19 @@ impl HlsSessionWorker {
             },
             () = self.wait_startup_deadline() => Err(RepositoryError::Conflict("HLS startup deadline expired".into())),
             result = read => result,
+        }
+    }
+
+    // A dropped request may have already interrupted the preceding read.
+    // Avoid holding both capacity reservations through the one-second backoff.
+    async fn retry_delay(&self) {
+        if !matches!(self.startup_readiness(), HlsStartupReadiness::Failed) {
+            let _ = self
+                .startup_read(async {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    Ok(())
+                })
+                .await;
         }
     }
 
@@ -791,14 +845,9 @@ impl HlsSessionWorker {
         idle_timeout: Option<Duration>,
         mut initial_reservation: Option<ActiveTranscodeReservation>,
     ) {
-        if let Err(error) = self
-            .startup_read(async {
-                prepare_working_dir(&self.working_dir).await.map_err(|_| {
-                    RepositoryError::unavailable("HLS startup", "working directory unavailable")
-                })
-            })
-            .await
-        {
+        // A dropped filesystem future can leave a blocking deletion running.
+        // Keep ownership until preparation finishes, even during a quick zap.
+        if let Err(error) = prepare_working_dir(&self.working_dir).await {
             tracing::warn!(%error, working_dir = %self.working_dir.display(), "failed to prepare hls working directory");
             registry
                 .remove_if_current(&(self.clone() as Arc<dyn HlsSessionHandle>))
@@ -806,8 +855,7 @@ impl HlsSessionWorker {
             return;
         }
         self.working_dir_ready.store(true, Ordering::Release);
-        self.touch();
-
+        self.touch_startup();
         let mut is_first = true;
         let started_with_initial_reservation = initial_reservation.is_some();
         let mut last_playout_item_id = None::<(i64, DateTime<Utc>)>;
@@ -890,8 +938,7 @@ impl HlsSessionWorker {
                     return;
                 }
             };
-        let initial_work_ahead =
-            HLS_WORK_AHEAD_COUNT.load(Ordering::Relaxed) < initial_work_ahead_limit;
+        let initial_work_ahead = work_ahead::SLOTS.available(initial_work_ahead_limit);
         self.set_session_state(if initial_work_ahead {
             HlsSessionState::SeekAndWorkAhead
         } else {
@@ -900,6 +947,16 @@ impl HlsSessionWorker {
         let mut cleanup_interval = tokio::time::interval(SEGMENT_CLEANUP_INTERVAL);
         cleanup_interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
         self.set_admission_status(HlsAdmissionStatus::Waiting);
+        let playlist_watch =
+            if let HlsStartupReadiness::Pending { deadline } = self.startup_readiness() {
+                Some(startup_events::watch_playlist(
+                    self.working_dir.clone(),
+                    self.startup_events.clone(),
+                    deadline,
+                ))
+            } else {
+                None
+            };
         'playout: loop {
             if let Some(timeout) = idle_timeout {
                 if self.idle_for_duration() >= timeout {
@@ -992,8 +1049,8 @@ impl HlsSessionWorker {
                 continue;
             }
 
-            let mut work_ahead_reservation = if force_realtime {
-                None
+            let (mut work_ahead_reservation, startup_priority) = if force_realtime {
+                (None, None)
             } else {
                 let work_ahead_limit =
                     match self.startup_read(load_hls_work_ahead_limit(&pool)).await {
@@ -1008,7 +1065,7 @@ impl HlsSessionWorker {
                             break;
                         }
                     };
-                try_reserve_work_ahead(work_ahead_limit)
+                work_ahead::SLOTS.request(work_ahead_limit, is_first)
             };
             let realtime = force_realtime || work_ahead_reservation.is_none();
             let active_transcode_kind = if realtime {
@@ -1039,6 +1096,8 @@ impl HlsSessionWorker {
                 )
             });
             let Some(active_transcode_reservation) = active_transcode_reservation else {
+                drop(startup_priority);
+                drop(work_ahead_reservation);
                 // Frozen interval startup includes admission wait, but never
                 // starts a resolver or capacity-slate encoder without capacity.
                 let retained = match self
@@ -1083,7 +1142,6 @@ impl HlsSessionWorker {
                     if tokio::time::Instant::now() >= deadline {
                         break;
                     }
-                    drop(work_ahead_reservation);
                     tokio::select! {
                         biased;
                         () = self.cancel.notified() => break,
@@ -1095,7 +1153,6 @@ impl HlsSessionWorker {
                 self.set_admission_status(HlsAdmissionStatus::AtCapacity);
                 self.set_session_state(self.session_state().throttle());
                 let _ = self.trim_playlist_inner().await;
-                drop(work_ahead_reservation);
                 match self
                     .run_all_streams_in_use_slate(
                         &pool,
@@ -1150,7 +1207,7 @@ impl HlsSessionWorker {
                             channel_number = %self.channel_number,
                             "channel has no playback ffmpeg profile; delaying hls slug"
                         );
-                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        self.retry_delay().await;
                         continue;
                     }
                     Err(error) => {
@@ -1159,7 +1216,7 @@ impl HlsSessionWorker {
                             channel_number = %self.channel_number,
                             "failed to load playback ffmpeg profile; delaying hls slug"
                         );
-                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        self.retry_delay().await;
                         continue;
                     }
                 };
@@ -1266,7 +1323,7 @@ impl HlsSessionWorker {
             {
                 Ok(Some(active)) => active,
                 Ok(None) => {
-                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    self.retry_delay().await;
                     continue;
                 }
                 Err(error) => {
@@ -1276,7 +1333,7 @@ impl HlsSessionWorker {
                         channel_number = %self.channel_number,
                         "failed to load active HLS item; delaying hls worker"
                     );
-                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    self.retry_delay().await;
                     continue;
                 }
             };
@@ -1288,7 +1345,7 @@ impl HlsSessionWorker {
                             channel_number = %self.channel_number,
                             "channel has no playback ffmpeg profile; delaying hls worker"
                         );
-                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        self.retry_delay().await;
                         continue;
                     }
                     Err(error) => {
@@ -1297,14 +1354,29 @@ impl HlsSessionWorker {
                             channel_number = %self.channel_number,
                             "failed to load playback ffmpeg profile; delaying hls worker"
                         );
-                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        self.retry_delay().await;
                         continue;
                     }
                 };
+            let mut decision = decision;
+            if let Some(reservation) =
+                startup_priority.and_then(|priority| priority.claim(&active_transcode_reservation))
+            {
+                work_ahead_reservation = Some(reservation);
+                // Keep the original cursor used for source selection. A concurrent
+                // playout update still wins for the next iteration.
+                let previous = decision.state;
+                decision = hls_transcode_decision(transcode_state, transcoded_until, now, false);
+                let _ = self.state.compare_exchange(
+                    previous.as_i32(),
+                    decision.state.as_i32(),
+                    Ordering::Relaxed,
+                    Ordering::Relaxed,
+                );
+            }
             // A new local viewer can join a finite programme between AC-3
             // frames. Include up to one extra packet of real content at tune-in
             // so the first scheduled handoff ends on the audio packet grid.
-            let mut decision = decision;
             if is_first
                 && !decision.start_at_zero
                 && self.output_format == OutputFormat::Hls
@@ -1384,7 +1456,7 @@ impl HlsSessionWorker {
                     Ok(indexes) => indexes,
                     Err(error) => {
                         tracing::warn!(%error, channel_id=self.channel_id, "HLS source mapping unavailable");
-                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        self.retry_delay().await;
                         continue;
                     }
                 }
@@ -1415,7 +1487,7 @@ impl HlsSessionWorker {
                         media_version_id = active.media_version_id,
                         "failed to load source video metadata; delaying hls worker"
                     );
-                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    self.retry_delay().await;
                     continue;
                 }
             };
@@ -1438,7 +1510,7 @@ impl HlsSessionWorker {
                         media_version_id = active.media_version_id,
                         "failed to load source audio metadata; delaying hls worker"
                     );
-                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    self.retry_delay().await;
                     continue;
                 }
             };
@@ -1456,7 +1528,7 @@ impl HlsSessionWorker {
                         stream_index,
                         "pinned HLS audio stream is unavailable; delaying worker"
                     );
-                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    self.retry_delay().await;
                     continue;
                 }
             }
@@ -1464,7 +1536,7 @@ impl HlsSessionWorker {
                 .startup_read(self.load_target_frame_rate(&pool, "hls worker"))
                 .await
             else {
-                tokio::time::sleep(Duration::from_secs(1)).await;
+                self.retry_delay().await;
                 continue;
             };
             let mut interval_playback =
@@ -1659,7 +1731,7 @@ impl HlsSessionWorker {
                     if let Some(playback) = interval_playback.take() {
                         let _ = playback.prepared.cancel().await;
                     }
-                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    self.retry_delay().await;
                     continue;
                 }
             };
@@ -1851,7 +1923,7 @@ impl HlsSessionWorker {
                         if let Some(playback) = interval_playback.take() {
                             let _ = playback.prepared.cancel().await;
                         }
-                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        self.retry_delay().await;
                         continue;
                     }
                 }
@@ -2007,7 +2079,7 @@ impl HlsSessionWorker {
                             if let Some(playback) = interval_playback.take() {
                                 let _ = playback.prepared.cancel().await;
                             }
-                            tokio::time::sleep(Duration::from_secs(1)).await;
+                            self.retry_delay().await;
                             continue;
                         }
                     }
@@ -2066,7 +2138,7 @@ impl HlsSessionWorker {
                         if let Some(playback) = interval_playback.take() {
                             let _ = playback.prepared.cancel().await;
                         }
-                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        self.retry_delay().await;
                         continue;
                     }
                 }
@@ -2216,7 +2288,7 @@ impl HlsSessionWorker {
                 if let Some(playback) = interval_playback.take() {
                     let _ = playback.prepared.cancel().await;
                 }
-                tokio::time::sleep(Duration::from_secs(1)).await;
+                self.retry_delay().await;
                 continue;
             }
             let metadata = playback_output_metadata(
@@ -2464,7 +2536,7 @@ impl HlsSessionWorker {
                     if let Some(playback) = interval_playback.take() {
                         let _ = playback.prepared.cancel().await;
                     }
-                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    self.retry_delay().await;
                     continue;
                 }
             };
@@ -2576,7 +2648,7 @@ impl HlsSessionWorker {
                             // The owned renderer retained admission until restart.
                             break;
                         }
-                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        self.retry_delay().await;
                         continue;
                     }
                 }
@@ -2745,9 +2817,6 @@ impl HlsSessionWorker {
                         source_stream_for_denial.as_ref(),
                         active.remote_stream.as_ref(),
                     );
-                    if producer_playlist.is_none() {
-                        let _ = self.trim_playlist_for_append(discontinuity).await;
-                    }
                     let outcome = self
                         .run_hls_process_with_remote(
                             command,
@@ -2770,6 +2839,11 @@ impl HlsSessionWorker {
                                 ),
                             }),
                             HlsProcessCapacity {
+                                opening_admission: is_continuous_remote
+                                    .then_some(&active_transcode_reservation),
+                                append_discontinuity: producer_playlist
+                                    .is_none()
+                                    .then_some(discontinuity),
                                 jukebox: duration.and_then(|duration| {
                                     self.tracks_jukebox_item(&active).then(|| jukebox::Claim {
                                         pool: &pool,
@@ -3171,6 +3245,9 @@ impl HlsSessionWorker {
         }
 
         self.set_admission_status(HlsAdmissionStatus::Waiting);
+        if let Some(watch) = playlist_watch {
+            watch.shutdown().await;
+        }
         let _ = cleanup_working_dir(&self.working_dir).await;
         registry
             .remove_if_current(&(self.clone() as Arc<dyn HlsSessionHandle>))
@@ -3290,6 +3367,8 @@ impl HlsSessionWorker {
             None,
             None,
             HlsProcessCapacity {
+                append_discontinuity: None,
+                opening_admission: None,
                 jukebox: None,
                 completed_media_duration: None,
                 finite_slot: None,
@@ -3391,6 +3470,57 @@ impl HlsSessionWorker {
         Err(interrupted)
     }
 
+    async fn cancel_opening(
+        &self,
+        cleanup: impl std::future::Future<Output = io::Result<()>>,
+        quarantine: impl FnOnce(),
+    ) {
+        if !matches!(
+            tokio::time::timeout(Duration::from_secs(5), cleanup).await,
+            Ok(Ok(()))
+        ) {
+            quarantine();
+            tracing::warn!(
+                channel_id = self.channel_id,
+                "remote HLS producer cleanup unconfirmed before consumer startup"
+            );
+        }
+    }
+
+    async fn open_remote_during_setup<T>(
+        &self,
+        command: &FfmpegCommand,
+        producer: &RemoteStreamCommand,
+        setup: impl std::future::Future<Output = T>,
+        quarantine: impl FnOnce(),
+    ) -> Option<(T, OpeningRemote)> {
+        let opening = self
+            .startup_read(async {
+                Ok(
+                    crate::remote_stream::RemoteInputLaunch::open(command, Some(producer))
+                        .map(Box::new),
+                )
+            })
+            .await
+            .ok()?;
+        tokio::pin!(setup);
+        tokio::select! {
+            biased;
+            () = self.cancel.notified() => {
+                // Finish any in-flight playlist write, but immediately terminate
+                // the owned process tree and confirm cleanup before returning.
+                let cleanup = async {
+                    if let Ok(launch) = opening {
+                        self.cancel_opening(launch.cancel(), quarantine).await;
+                    }
+                };
+                tokio::join!(cleanup, &mut setup);
+                None
+            }
+            result = &mut setup => Some((result, opening)),
+        }
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "Preserve the existing process boundary while tracking per-segment output provenance"
@@ -3405,7 +3535,27 @@ impl HlsSessionWorker {
         retained: Option<RetainedHlsProcess>,
         capacity: HlsProcessCapacity<'_>,
     ) -> HlsProcessOutcome {
-        let baseline = playlist_segment_uris(&self.working_dir).await.ok();
+        let producer = capacity.ordinary_finite_addon(remote_stream.as_ref(), retained.as_ref());
+        let prepare = async {
+            if let Some(discontinuity) = capacity.append_discontinuity {
+                let _ = self.trim_playlist_for_append(discontinuity).await;
+            }
+            playlist_segment_uris(&self.working_dir).await.ok()
+        };
+        let (baseline, opening) =
+            if let (Some(producer), Some(admission)) = (producer, capacity.opening_admission) {
+                let Some((baseline, launch)) = self
+                    .open_remote_during_setup(&command, producer, prepare, || {
+                        admission.retain_until_restart();
+                    })
+                    .await
+                else {
+                    return HlsProcessOutcome::Cancelled;
+                };
+                (baseline, Some(launch))
+            } else {
+                (prepare.await, None)
+            };
         let completed_media_duration = capacity.completed_media_duration;
         let finite_slot = capacity.finite_slot;
         let error = self
@@ -3433,6 +3583,7 @@ impl HlsSessionWorker {
                 retained,
                 capacity,
                 baseline.as_ref(),
+                opening,
             )
             .await;
         let segments = playlist_segment_uris(&self.working_dir).await.ok();
@@ -3497,6 +3648,7 @@ impl HlsSessionWorker {
         retained: Option<RetainedHlsProcess>,
         mut capacity: HlsProcessCapacity<'_>,
         baseline: Option<&HashSet<String>>,
+        opening: Option<OpeningRemote>,
     ) -> HlsProcessOutcome {
         let delivery_pool = capacity.delivery_pool;
         let delivery_recovery = capacity.delivery_recovery;
@@ -3604,6 +3756,14 @@ impl HlsSessionWorker {
                     )),
                     cleanup_confirmed,
                 )
+            } else if let Some(opening) = opening {
+                let child = opening.and_then(|launch| {
+                    launch.attach(
+                        Some(&self.working_dir),
+                        RemoteStreamSpawnContext::hls(&self.channel_number),
+                    )
+                });
+                (child.map_err(io::Error::other), None, false)
             } else {
                 (
                     self.spawn_hls_child_with_remote(&command, producer),
@@ -3661,8 +3821,19 @@ impl HlsSessionWorker {
             })
         });
 
+        // Only a continuous remote producer holding a burst slot needs these
+        // checks. Stop as soon as the exact active transcode has been promoted.
+        let mut promote_at = remote_promotion_check(delivery_started_at);
         loop {
             tokio::select! {
+                () = tokio::time::sleep_until(promote_at), if capacity.work_ahead_reservation
+                    .as_ref()
+                    .is_some_and(|reservation| reservation.is_some()) && baseline.is_some() => {
+                    if let (Some(slot), Some(reservation)) = (capacity.active_transcode_slot_id, capacity.work_ahead_reservation.as_mut()) {
+                        self.promote_remote_if_buffered(&burst_baseline, slot, reservation).await;
+                    }
+                    promote_at = remote_promotion_check(delivery_started_at);
+                }
                 result = child.wait() => {
                     let cleanup_confirmed = result.is_ok() || matches!(tokio::time::timeout(Duration::from_secs(5), child.kill()).await, Ok(Ok(())));
                     if cleanup_confirmed { if let Some(song) = capacity.song { song.confirm_reaped(); } }
@@ -3789,29 +3960,32 @@ impl HlsSessionWorker {
                             }
                         }
                     }
-                    if capacity.work_ahead_reservation
-                        .as_ref()
-                        .is_some_and(|reservation| reservation.is_some())
-                        && playlist_duration_excluding_uris(&self.working_dir, &burst_baseline)
-                            .await
-                            .is_ok_and(|duration| {
-                                duration >= Duration::from_secs(HLS_REMOTE_PROMOTION_BUFFER_SECONDS)
-                            })
-                        && capacity.active_transcode_slot_id
-                            .is_some_and(promote_hls_transcode_to_realtime)
-                    {
-                        if let Some(reservation) = capacity.work_ahead_reservation.as_mut() {
-                            drop((**reservation).take());
-                        }
-                        tracing::debug!(
-                            channel_number = %self.channel_number,
-                            buffered_seconds = HLS_REMOTE_PROMOTION_BUFFER_SECONDS,
-                            "promoted continuous remote HLS producer to realtime"
-                        );
-                    }
                     let _ = self.trim_playlist_inner().await;
                 }
             }
+        }
+    }
+
+    async fn promote_remote_if_buffered(
+        &self,
+        baseline: &HashSet<String>,
+        slot: u64,
+        reservation: &mut Option<WorkAheadReservation>,
+    ) {
+        if reservation.is_some()
+            && playlist_duration_excluding_uris(&self.working_dir, baseline)
+                .await
+                .is_ok_and(|duration| {
+                    duration >= Duration::from_secs(HLS_REMOTE_PROMOTION_BUFFER_SECONDS)
+                })
+            && promote_hls_transcode_to_realtime(slot)
+        {
+            drop(reservation.take());
+            tracing::debug!(
+                channel_number = %self.channel_number,
+                buffered_seconds = HLS_REMOTE_PROMOTION_BUFFER_SECONDS,
+                "promoted continuous remote HLS producer to realtime"
+            );
         }
     }
 
@@ -4555,7 +4729,22 @@ impl HlsSessionHandle for HlsSessionWorker {
         &self.registry_key
     }
 
+    fn startup_demand(&self) -> Option<&Arc<ersatzrs_core::hls::StartupDemand>> {
+        self.startup_demand.get()
+    }
+
+    fn startup_events(&self) -> Option<tokio::sync::watch::Receiver<()>> {
+        Some(self.startup_events.subscribe())
+    }
+
     fn touch(&self) {
+        if let Some(demand) = self.startup_demand() {
+            demand.retain();
+        }
+        self.touch_startup();
+    }
+
+    fn touch_startup(&self) {
         self.last_access_ms
             .store(Utc::now().timestamp_millis(), Ordering::Relaxed);
     }
@@ -5820,44 +6009,6 @@ fn item_complete(active: &ActiveHlsItem, transcoded_until: DateTime<Utc>) -> boo
         .is_some_and(|finish| transcoded_until >= finish)
 }
 
-struct WorkAheadReservation;
-
-impl Drop for WorkAheadReservation {
-    fn drop(&mut self) {
-        release_work_ahead();
-    }
-}
-
-fn try_reserve_work_ahead(limit: i32) -> Option<WorkAheadReservation> {
-    if limit <= 0 {
-        return None;
-    }
-
-    let mut current = HLS_WORK_AHEAD_COUNT.load(Ordering::Relaxed);
-    loop {
-        if current >= limit {
-            return None;
-        }
-        match HLS_WORK_AHEAD_COUNT.compare_exchange_weak(
-            current,
-            current + 1,
-            Ordering::AcqRel,
-            Ordering::Relaxed,
-        ) {
-            Ok(_) => return Some(WorkAheadReservation),
-            Err(next) => current = next,
-        }
-    }
-}
-
-fn release_work_ahead() {
-    HLS_WORK_AHEAD_COUNT
-        .try_update(Ordering::AcqRel, Ordering::Relaxed, |current| {
-            (current > 0).then_some(current - 1)
-        })
-        .ok();
-}
-
 struct AdmissionStatusGuard<'a> {
     worker: &'a HlsSessionWorker,
 }
@@ -6480,6 +6631,18 @@ async fn completed_segment_reserve(
         count += 1;
     }
     Ok((duration, count))
+}
+
+fn remote_promotion_check(started_at: tokio::time::Instant) -> tokio::time::Instant {
+    // Limit extra playlist reads to the startup window. A stalled producer
+    // falls back to the original five-second cadence.
+    let interval =
+        if started_at.elapsed() < Duration::from_secs(HLS_REMOTE_PROMOTION_BUFFER_SECONDS) {
+            HLS_REMOTE_PROMOTION_INTERVAL
+        } else {
+            SEGMENT_CLEANUP_INTERVAL
+        };
+    tokio::time::Instant::now() + interval
 }
 
 async fn playlist_duration_excluding_uris(
@@ -7895,6 +8058,7 @@ async fn cleanup_working_dir(working_dir: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     mod graphics_clock;
+    mod remote_startup;
 
     use std::process::Stdio;
 
@@ -9160,6 +9324,10 @@ mod tests {
             HlsStartupReadiness::Failed
         ));
 
+        timeout(Duration::from_millis(100), worker.retry_delay())
+            .await
+            .expect("an abandoned lookup must not keep both slots for a one-second retry");
+
         // A stored cancel permit must also beat an immediately failing source
         // read; otherwise the surrounding error/retry loop can continue forever.
         worker.cancel().await;
@@ -9973,13 +10141,13 @@ mod tests {
 
     #[test]
     fn work_ahead_reservation_respects_configured_limit() {
-        HLS_WORK_AHEAD_COUNT.store(0, Ordering::Relaxed);
-        let first = try_reserve_work_ahead(1);
+        let pool = work_ahead::Pool::default();
+        let first = pool.request(1, true).0;
         assert!(first.is_some());
-        assert!(try_reserve_work_ahead(1).is_none());
+        assert!(pool.request(1, true).0.is_none());
         drop(first);
-        assert_eq!(HLS_WORK_AHEAD_COUNT.load(Ordering::Relaxed), 0);
-        assert!(try_reserve_work_ahead(0).is_none());
+        assert!(pool.available(1));
+        assert!(matches!(pool.request(0, true), (None, None)));
     }
 
     #[tokio::test]
