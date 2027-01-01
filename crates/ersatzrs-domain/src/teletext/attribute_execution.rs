@@ -16,19 +16,23 @@ use super::{
     TeletextObjectType, TeletextPageAddress, TeletextSpatialEvent, TeletextSpatialInvocationId,
     TeletextSpatialRootSource, TeletextSpatialTrace,
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 const WIDTH: usize = 72;
 const HEIGHT: usize = 25;
+
+// Keep the admitted raster allocation across stages until an actual write.
+// Arc<Vec<_>> also avoids copying the initial Vec into a new slice allocation.
+type AttributeRaster = Arc<Vec<Option<TeletextExecutedAttributes>>>;
 
 /// Immutable original-attribute projection. None cells are not logical display cells.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TeletextAttributeExecution {
     owner: TeletextPageAddress,
     transmission: Option<TeletextAttributeTransmissionEvidence>,
-    cells: Vec<Option<TeletextExecutedAttributes>>,
-    before_adaptive: Vec<Option<TeletextExecutedAttributes>>,
-    before_passive: Vec<Option<TeletextExecutedAttributes>>,
+    cells: AttributeRaster,
+    before_adaptive: AttributeRaster,
+    before_passive: AttributeRaster,
     records: Vec<TeletextExecutedGlyphAttributes>,
     pending: Vec<TeletextAttributePending>,
 }
@@ -243,9 +247,9 @@ fn execute_attributes(
     let result = (|| {
         executor.capture_unaddressable();
         executor.execute_tails()?;
-        let before_adaptive = executor.cells.clone();
+        let before_adaptive = Arc::clone(&executor.cells);
         executor.execute_adaptive()?;
-        let before_passive = executor.cells.clone();
+        let before_passive = Arc::clone(&executor.cells);
         let mut private = vec![None; original.events().len()];
         executor.execute_passive(&mut private)?;
         let records = observe_candidates(glyph_layers, &before_passive, &private)?;
@@ -329,7 +333,7 @@ fn prepare_executor<'a>(
         .checked_mul(WIDTH * 9 + 13)
         .ok_or_else(|| fail(TeletextAttributeExecutionFailure::WorkBudget))?;
     preflight_observations(base, original, glyph_layers, max_commands)?;
-    let cells = initial_cells(base, row_colours)?;
+    let cells = Arc::new(initial_cells(base, row_colours)?);
     let executor = Executor {
         transmission,
         original,
@@ -556,7 +560,7 @@ struct Executor<'a> {
     transmission: Option<&'a TeletextAttributeTransmissionEvidence>,
     original: &'a TeletextSpatialTrace,
     layers: &'a TeletextGlyphLayers,
-    cells: Vec<Option<TeletextExecutedAttributes>>,
+    cells: AttributeRaster,
     pending: Vec<TeletextAttributePending>,
     remaining: usize,
 }
@@ -611,7 +615,7 @@ impl Executor<'_> {
                                             transmission: self.transmission,
                                         },
                                     );
-                                    self.cells[index] = Some(cell);
+                                    Arc::make_mut(&mut self.cells)[index] = Some(cell);
                                 }
                             }
                         }
@@ -703,7 +707,7 @@ impl Executor<'_> {
                                 transmission: self.transmission,
                             },
                         );
-                        self.cells[index] = Some(cell);
+                        Arc::make_mut(&mut self.cells)[index] = Some(cell);
                     }
                 }
             }
@@ -745,7 +749,7 @@ impl Executor<'_> {
         for column in start..=key.2 {
             self.charge(event)?;
             let at = coordinate(row, column, self.original.owner(), event)?;
-            if let Some(cell) = &mut self.cells[row * WIDTH + column] {
+            if let Some(cell) = &mut Arc::make_mut(&mut self.cells)[row * WIDTH + column] {
                 mark_overrides_pending(cell, state, event, at, &mut self.pending);
             }
         }
@@ -797,7 +801,7 @@ impl Executor<'_> {
                             })
                         {
                             self.charge(event)?;
-                            self.cells[row * WIDTH + column] = Some(*state);
+                            Arc::make_mut(&mut self.cells)[row * WIDTH + column] = Some(*state);
                         }
                     }
                 }

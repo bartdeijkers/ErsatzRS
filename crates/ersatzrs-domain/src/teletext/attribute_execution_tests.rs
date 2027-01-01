@@ -552,6 +552,16 @@ fn example(object_type: TeletextObjectType) -> TeletextAttributeExecution {
 }
 
 #[test]
+fn unchanged_attribute_stages_share_one_raster_and_preserve_local_output() {
+    let source = service(vec![set(2, 8), foreground(8, 2), glyph(8, b'L')], vec![]);
+    let page = execute(&source, &base(), 4096).unwrap();
+    let cell = page.cell(2, 8).unwrap();
+    assert_eq!(foreground_value(&page, 2, 8), 2);
+    assert!(std::ptr::eq(cell, page.before_adaptive_cell(2, 8).unwrap()));
+    assert!(std::ptr::eq(cell, page.before_passive_cell(2, 8).unwrap()));
+}
+
+#[test]
 fn official_active_example_keeps_pink_gaps_but_later_red_spacing_wins_fox() {
     let execution = example(TeletextObjectType::Active);
     for (columns, colour) in [

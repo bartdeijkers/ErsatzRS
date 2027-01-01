@@ -38,6 +38,27 @@ const MAX_FAILURE_RETRY_SECONDS: i64 = 60 * 60;
 // failure; the sixth consecutive failure becomes terminal.
 const MAX_REFRESH_ATTEMPTS: i32 = 6;
 
+const REFRESH_ELIGIBLE: &str = r#"FROM "AddonMediaListRefreshState" AS "refresh"
+       JOIN "AddonMediaList" AS "list"
+         ON "list"."Id" = "refresh"."AddonMediaListId"
+       JOIN "AddonInstallation" AS "addon"
+         ON "addon"."AddonId" = "list"."AddonId"
+       WHERE "addon"."Enabled" = 1
+         AND "list"."RefreshCadence" <> ?
+         AND NOT EXISTS (SELECT 1 FROM "AddonMediaListSelection" AS "selection"
+             WHERE "selection"."AddonMediaListId"="list"."Id" AND "selection"."RefreshPaused"=1)
+         AND "refresh"."State" IN (?, ?)
+         AND ("refresh"."NextEligibleAt" IS NULL
+              OR "refresh"."NextEligibleAt" <= ?)"#;
+// A stale lease needs repair even on a paused or disabled list.
+pub(crate) static REFRESH_DUE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        r#"SELECT EXISTS(SELECT 1 FROM "AddonMediaListRefreshState"
+       WHERE "State" = ? AND "LeaseExpiresAt" <= ?)
+       OR EXISTS(SELECT 1 {REFRESH_ELIGIBLE})"#,
+    )
+});
+
 /// One restart-safe scheduler for fixed refreshes and adaptive source checks.
 #[derive(Clone)]
 pub struct AddonMediaListRefreshCoordinator {
@@ -283,26 +304,6 @@ impl AddonMediaListRefreshCoordinator {
 
     #[allow(clippy::too_many_lines)] // Claiming, host pacing, and row decoding share one transaction.
     async fn claim_one(&self, now: DateTime<Utc>, delay: u32) -> Result<Option<RefreshWork>> {
-        const ELIGIBLE: &str = r#"FROM "AddonMediaListRefreshState" AS "refresh"
-               JOIN "AddonMediaList" AS "list"
-                 ON "list"."Id" = "refresh"."AddonMediaListId"
-               JOIN "AddonInstallation" AS "addon"
-                 ON "addon"."AddonId" = "list"."AddonId"
-               WHERE "addon"."Enabled" = 1
-                 AND "list"."RefreshCadence" <> ?
-                 AND NOT EXISTS (SELECT 1 FROM "AddonMediaListSelection" AS "selection"
-                     WHERE "selection"."AddonMediaListId"="list"."Id" AND "selection"."RefreshPaused"=1)
-                 AND "refresh"."State" IN (?, ?)
-                 AND ("refresh"."NextEligibleAt" IS NULL
-                      OR "refresh"."NextEligibleAt" <= ?)"#;
-        // A stale lease needs repair even on a paused or disabled list.
-        static DUE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-            format!(
-                r#"SELECT EXISTS(SELECT 1 FROM "AddonMediaListRefreshState"
-               WHERE "State" = ? AND "LeaseExpiresAt" <= ?)
-               OR EXISTS(SELECT 1 {ELIGIBLE})"#,
-            )
-        });
         static CANDIDATES: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
             format!(
                 r#"SELECT "refresh"."AddonMediaListId", "refresh"."Generation",
@@ -311,13 +312,13 @@ impl AddonMediaListRefreshCoordinator {
                       "refresh"."LastOutcome", "list"."AddonId", "list"."SourceUrl",
                       "list"."RefreshCadence", "list"."ContentKindOverride",
                       "list"."ChapterInput", "list"."DetailImportPolicy"
-               {ELIGIBLE}
+               {REFRESH_ELIGIBLE}
                ORDER BY "refresh"."NextEligibleAt", "refresh"."AddonMediaListId"
                LIMIT 32"#,
             )
         });
         let now_text = encode_datetime(now);
-        let due: bool = sqlx::query_scalar(DUE.as_str())
+        let due: bool = sqlx::query_scalar(REFRESH_DUE.as_str())
             .bind(encode_enum(AddonMediaListRefreshState::Running))
             .bind(&now_text)
             .bind(encode_enum(AddonMediaListRefreshCadence::Never))
@@ -1228,6 +1229,7 @@ mod tests {
             addon_media_list_source_probe::AddonMediaListSourceProbeCoordinator,
         };
         use ersatzrs_core::repositories::AddonMediaListSourceProbeRepository as _;
+        use sqlx::Connection as _;
 
         let (temporary, writer) = fixture_pool().await;
         let pool = poller_pool(&temporary).await;
@@ -1238,6 +1240,14 @@ mod tests {
         let import = AddonMediaListImportCoordinator::new(pool.clone());
         let queue = AddonMediaListItemJobQueue::new(pool.clone());
 
+        // This one-connection pool gives each distinct statement in the
+        // ordered pass its own prepared entry, with a writer already busy.
+        pool.acquire()
+            .await
+            .unwrap()
+            .clear_cached_statements()
+            .await
+            .unwrap();
         assert!(!refresh.process_one(now).await.unwrap());
         assert!(!probe.process_one_source_probe(now).await.unwrap());
         assert!(!import.process_one_import_page().await.unwrap());
@@ -1247,6 +1257,19 @@ mod tests {
                 .await
                 .unwrap()
         );
+        assert!(crate::repositories::project_one_pending_detail_batch(&pool)
+            .await
+            .unwrap()
+            .is_none());
+        let mut connection = pool.acquire().await.unwrap();
+        let full_pass = connection.cached_statements_size();
+        connection.clear_cached_statements().await.unwrap();
+        drop(connection);
+        assert!(!import.may_have_list_work(now).await.unwrap());
+        let idle_pass = pool.acquire().await.unwrap().cached_statements_size();
+        assert_eq!(idle_pass, 1);
+        assert!(idle_pass < full_pass);
+        println!("List worker prepared statements: full={full_pass} idle={idle_pass}");
         assert!(queue.claim(now, 60).await.unwrap().is_none());
         lock.rollback().await.unwrap();
     }
@@ -1487,6 +1510,11 @@ mod tests {
         let url = format!("sqlite:{}", directory.path().join("refresh.db").display());
         let pool = crate::db::init(&url).await.unwrap();
         let coordinator = AddonMediaListRefreshCoordinator::new(pool.clone());
+        let worker = super::AddonMediaListImportCoordinator::new(pool.clone());
+        assert!(!worker
+            .may_have_list_work(now + TimeDelta::hours(2))
+            .await
+            .unwrap());
         assert_eq!(coordinator.admit_due(now).await.unwrap(), 0);
         assert!(coordinator.claim_one(now, 7).await.unwrap().is_none());
         assert_eq!(sqlx::query_as::<_,(String,i32,String)>(r#"SELECT "Validator","AttemptCount","NextEligibleAt" FROM "AddonMediaListRefreshState" WHERE "AddonMediaListId"=1"#)
@@ -1498,6 +1526,11 @@ mod tests {
         .await
         .unwrap();
         assert!(coordinator.claim_one(now, 7).await.unwrap().is_none());
+        assert!(!worker.may_have_list_work(now).await.unwrap());
+        assert!(worker
+            .may_have_list_work(now + TimeDelta::hours(1))
+            .await
+            .unwrap());
         let resumed = coordinator
             .claim_one(now + TimeDelta::hours(2), 7)
             .await

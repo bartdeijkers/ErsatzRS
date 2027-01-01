@@ -87,6 +87,7 @@ async fn playout_attachments_follow_item_ids_across_batches_and_publication() {
     assert_graphics(&items[499], Some(r#"{"title":"First batch"}"#));
     assert_graphics(&items[500], None);
     draft.commit().await.unwrap();
+    check_scheduler_projection(&pool, &items).await;
 
     // Abandon an unpublished reset. The original items and all their
     // attachments must still be visible on the next committed read.
@@ -122,4 +123,19 @@ fn assert_graphics(item: &PlayoutItem, variables: Option<&str>) {
     }
     assert_eq!(item.graphics_elements[0].variables, None);
     assert_eq!(item.graphics_elements[1].variables.as_deref(), variables);
+}
+
+async fn check_scheduler_projection(pool: &sqlx::SqlitePool, items: &[PlayoutItem]) {
+    let reference = make_repositories(pool.clone())
+        .scheduling
+        .block_reference_data(1, common::fixed_time(), 1, Duration::zero())
+        .await
+        .unwrap();
+    // Scheduling historically reads only the ordered IDs. Publication also
+    // needs the per-item variables, including those on the batch boundary.
+    let mut expected = items.to_vec();
+    for item in &mut expected {
+        item.graphics_elements.clear();
+    }
+    assert_eq!(reference.existing_items, expected);
 }

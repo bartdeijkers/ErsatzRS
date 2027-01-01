@@ -811,6 +811,7 @@ fn hls_teletext_preserves_media_without_stuffing_and_rejects_late_collision() {
     input.retain(|p| u16::from(Packet::new(p).pid()) != 8191);
     let original = bytes(&input);
     let out = mux.render(&original).unwrap();
+    assert_eq!(out.capacity(), out.len());
     assert_eq!(mux.render(&original).unwrap(), out);
     assert!(out
         .as_chunks::<188>()
@@ -829,6 +830,53 @@ fn hls_teletext_preserves_media_without_stuffing_and_rejects_late_collision() {
     input.push(packet(512, false, 0, &[7; 184]));
     assert!(mux.render(&bytes(&input)).is_none());
     assert!(mux.render(&original[1..]).is_none());
+}
+
+#[test]
+fn hls_teletext_uses_null_capacity_for_table_growth_and_reserves_exact_output() {
+    use crate::teletext::{authored_service_tests::candidate, HlsTeletext};
+
+    let service = Arc::new(candidate());
+    let mut mux = HlsTeletext::new(Arc::clone(&service), 512).unwrap();
+    // Only two payload bytes remain before the new descriptor is installed.
+    let mut descriptors = vec![0x80, 158];
+    descriptors.extend_from_slice(&[9; 158]);
+    let mut input = source(200);
+    input[1] = one(3337, 0, &pmt(10, 300, 300, &descriptors));
+    let mut dense = input.clone();
+    dense.retain(|p| u16::from(Packet::new(p).pid()) != 8191);
+    // Failing preflight must not consume any carousel output.
+    assert!(mux.render(dense.as_flattened()).is_none());
+    let out = mux.render(input.as_flattened()).unwrap();
+    assert_eq!(out.len(), out.capacity());
+    let packets = out.as_chunks::<188>().0;
+    let pid = |packet: &[u8; 188]| u16::from(Packet::new(packet).pid());
+    assert_eq!(packets.iter().filter(|p| pid(p) == 3337).count(), 2);
+    assert!(!packets.iter().any(|p| pid(p) == 8191));
+    let mut fresh = HlsTeletext::new(service, 512).unwrap();
+    assert_eq!(fresh.render(input.as_flattened()).unwrap(), out);
+    // Retaining only the first null slot must still fit the larger PMT.
+    dense.insert(3, input[3]);
+    assert_eq!(mux.render(dense.as_flattened()).unwrap(), out);
+}
+
+#[test]
+fn hls_teletext_fragmented_table_across_window_boundary_matches_whole_table() {
+    use crate::teletext::{
+        authored_service_tests::candidate, signalling::MAX_WINDOW_PACKETS, HlsTeletext,
+    };
+
+    let mut mux = HlsTeletext::new(Arc::new(candidate()), 512).unwrap();
+    let mut input = source(520);
+    let repeat = MAX_WINDOW_PACKETS - 1;
+    let section = pmt(10, 300, 300, &[]);
+    input.insert(repeat, one(3337, 1, &section));
+    let normal = mux.render(input.as_flattened()).unwrap();
+    input[repeat] = one(3337, 1, &section[..10]);
+    input.insert(repeat + 1, packet(3337, false, 2, &section[10..]));
+    assert_eq!(mux.render(input.as_flattened()).unwrap(), normal);
+    input.push(packet(512, false, 0, &[7; 184]));
+    assert!(mux.render(input.as_flattened()).is_none());
 }
 
 #[test]

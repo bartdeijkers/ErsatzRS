@@ -317,6 +317,7 @@ async fn run_addon_media_list_imports(
     let coordinator = AddonMediaListImportCoordinator::new(pool.clone());
     let refresh_coordinator = AddonMediaListRefreshCoordinator::new(pool.clone());
     let source_probes = AddonMediaListSourceProbeCoordinator::new(pool.clone());
+    let mut idle = false;
     let mut interval = tokio::time::interval(std::time::Duration::from_millis(250));
     loop {
         tokio::select! {
@@ -324,6 +325,18 @@ async fn run_addon_media_list_imports(
             _ = interval.tick() => {}
         }
         let work = async {
+            // Run the first pass and all busy passes unchanged. After an
+            // empty pass, skip work only on a confirmed empty snapshot.
+            if idle
+                && matches!(
+                    coordinator
+                        .may_have_list_work(ersatzrs_time::Utc::now())
+                        .await,
+                    Ok(false)
+                )
+            {
+                return Ok(false);
+            }
             let refreshed = refresh_coordinator
                 .process_one(ersatzrs_time::Utc::now())
                 .await?;
@@ -369,6 +382,7 @@ async fn run_addon_media_list_imports(
         tokio::select! {
             () = shutdown.cancelled() => break,
             result = work => {
+                idle = matches!(result, Ok(false));
                 if let Err(error) = result {
                     tracing::warn!(error = %error, "add-on list import worker iteration failed");
                 }

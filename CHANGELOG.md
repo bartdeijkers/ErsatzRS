@@ -15,6 +15,11 @@ release section when tagging a release.
 
 ### Changed
 
+- Block schedule health checks and schedule rebuilds do less database work.
+  Idle add-on workers check their queues in a single query. Teletext pages
+  share unchanged image data, and HLS processing avoids copying entire segments.
+  Compatible NVENC streams can add black bars on the GPU with the existing
+  hardware padding option.
 - Native HLS starts and channel changes can show video sooner. Abandoned
   starts release capacity for new viewers, and new streams can take advantage
   of available acceleration while preparing playback. Playlist updates wake

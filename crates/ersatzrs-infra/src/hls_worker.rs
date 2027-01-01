@@ -7448,7 +7448,9 @@ struct TrimmedPlaylist {
 
 #[derive(Debug, Default)]
 struct TsContinuityState {
-    next_counters: HashMap<u16, u8>,
+    // MPEG-TS uses 13-bit PIDs and 4-bit counters. Index directly, leaving
+    // the table unallocated for sessions that never normalize TS packets.
+    next_counters: Vec<u8>,
     pcr_offsets: HashMap<u16, i128>,
     first_pcr: HashMap<u16, i128>,
     last_pcr: HashMap<u16, i128>,
@@ -7842,12 +7844,16 @@ async fn normalize_ts_file_continuity(
     state: &mut TsContinuityState,
     track_digest: bool,
 ) -> io::Result<Option<([u8; 32], [u8; 32])>> {
+    const UNSEEN: u8 = u8::MAX;
     let mut body = tokio::fs::read(path).await?;
     if body.len() % TS_PACKET_SIZE != 0 {
         return Ok(None);
     }
 
     let before = track_digest.then(|| Sha256::digest(&body).into());
+    if state.next_counters.is_empty() {
+        state.next_counters.resize(usize::from(TS_NULL_PID), UNSEEN);
+    }
     let mut changed = false;
     for packet in body.chunks_exact_mut(TS_PACKET_SIZE) {
         if packet[0] != TS_SYNC_BYTE {
@@ -7863,17 +7869,18 @@ async fn normalize_ts_file_continuity(
         let has_adaptation = matches!(adaptation_field_control, 0x02 | 0x03);
         let has_payload = matches!(adaptation_field_control, 0x01 | 0x03);
         let original_counter = packet[3] & 0x0f;
-        let counter = match (state.next_counters.get(&pid).copied(), has_payload) {
-            (Some(next_counter), true) => next_counter,
-            (Some(next_counter), false) => next_counter.wrapping_sub(1) & 0x0f,
-            (None, _) => original_counter,
+        let next = &mut state.next_counters[usize::from(pid)];
+        let counter = match (*next, has_payload) {
+            (UNSEEN, _) => original_counter,
+            (value, true) => value,
+            (value, false) => value.wrapping_sub(1) & 0x0f,
         };
         if counter != original_counter {
             packet[3] = (packet[3] & 0xf0) | counter;
             changed = true;
         }
 
-        state.next_counters.insert(pid, (counter + 1) & 0x0f);
+        *next = (counter + 1) & 0x0f;
 
         if let Some(pcr) = packet_pcr(packet, has_adaptation) {
             let normalized = normalize_pcr(pid, pcr, state);
@@ -12426,6 +12433,29 @@ mod tests {
         assert!(trimmed.playlist.contains("seg00003.ts"));
         assert!(trimmed.playlist.contains("seg00012.ts"));
         assert_eq!(trimmed.referenced_files.len(), 10);
+    }
+
+    #[tokio::test]
+    async fn normalize_hls_ts_continuity_wraps_highest_pid_and_ignores_null_packets() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("live000001.ts");
+        let pid = TS_NULL_PID - 1;
+        let mut state = TsContinuityState::default();
+        let packets = [
+            ts_packet(pid, 15),
+            ts_packet(TS_NULL_PID, 4),
+            ts_adaptation_only_packet(pid, 9),
+            ts_packet(pid, 8),
+            ts_packet(TS_NULL_PID, 7),
+        ]
+        .concat();
+        tokio::fs::write(&path, packets).await.unwrap();
+        normalize_ts_file_continuity(&path, &mut state, false)
+            .await
+            .unwrap();
+        let data = tokio::fs::read(path).await.unwrap();
+        assert_eq!(packet_continuity_counters(&data, pid), [15, 15, 0]);
+        assert_eq!(packet_continuity_counters(&data, TS_NULL_PID), [4, 7]);
     }
 
     #[tokio::test]

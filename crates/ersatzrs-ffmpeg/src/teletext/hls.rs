@@ -58,7 +58,7 @@ impl HlsTeletext {
         if input.len() > MAX_BYTES || !input.len().is_multiple_of(188) {
             return None;
         }
-        let mut packets = input.as_chunks::<188>().0.to_vec();
+        let packets = input.as_chunks::<188>().0;
         let mut discovery = TeletextPsiDiscovery::new_source_epoch_selection(
             TeletextProgramSelection::SoleProgram,
             self.packetizer.pid(),
@@ -80,11 +80,13 @@ impl HlsTeletext {
         }
         monitor.finish().ok()?;
         let plan = monitor.plan();
-        let samples = timeline(&packets, plan.pcr_pid())?;
+        let samples = timeline(packets, plan.pcr_pid())?;
         let (first, elapsed) = (samples.first()?.1, samples.last()?.2);
         let mut installer = TeletextPmtInstaller::new_source_epoch(plan.clone());
         // Split only before a fresh table so a fragmented PMT stays atomic.
-        let mut rest = packets.as_mut_slice();
+        let mut rest = packets;
+        let mut staged = Vec::new();
+        let mut output_packets = 0;
         while !rest.is_empty() {
             let mut end = rest.len().min(MAX_WINDOW_PACKETS);
             if end < rest.len() {
@@ -98,19 +100,31 @@ impl HlsTeletext {
                     return None;
                 }
             }
-            let (window, tail) = rest.split_at_mut(end);
-            installer.install(window).ok()?;
+            let (window, tail) = rest.split_at(end);
+            let edits = installer.stage_window(window).ok()?;
+            output_packets += edits.passthrough_packets + edits.emitted.len();
+            staged.push((packets.len() - rest.len(), edits.emitted));
             rest = tail;
         }
         let batches = self.batches(first, elapsed)?;
-        let mut output = Vec::with_capacity(input.len());
+        output_packets += batches.iter().map(Vec::len).sum::<usize>();
+        let mut output = Vec::with_capacity(output_packets * 188);
+        // Keep only ordered PMT edits. Original PMT and unused null slots
+        // disappear, so variable-rate output needs no copy of the input.
+        let mut replacements = staged
+            .iter()
+            .flat_map(|(base, edits)| edits.iter().map(move |(offset, raw)| (base + offset, raw)))
+            .peekable();
         let mut pos = 0;
         let mut next = 0;
         // Remultiplex as VBR. Strip stuffing and retain every A/V packet,
         // PCR and presentation timestamp, including streams without nulls.
         for (index, packet) in packets.iter().enumerate() {
-            if u16::from(Packet::new(packet).pid()) != 0x1fff {
+            let pid = u16::from(Packet::new(packet).pid());
+            if pid != 0x1fff && pid != plan.pmt_pid() {
                 output.extend_from_slice(packet);
+            } else if let Some((_, replacement)) = replacements.next_if(|(at, _)| *at == index) {
+                output.extend_from_slice(replacement);
             }
             if let Some(&(offset, _, time)) = samples.get(pos) {
                 if index == offset {
@@ -123,6 +137,7 @@ impl HlsTeletext {
                 }
             }
         }
+        debug_assert_eq!(output.len(), output_packets * 188);
         Some(output)
     }
 

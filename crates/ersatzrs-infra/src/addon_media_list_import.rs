@@ -42,6 +42,8 @@ use crate::repositories::common::{
 };
 use crate::repositories::SqlxResultExt as _;
 
+mod poll;
+
 pub(crate) const IMPORT_LEASE_SECONDS: i64 = 90;
 const DETAIL_LEASE_SECONDS: i64 = 90;
 const DETAIL_PUBLICATION_RETRY_SECONDS: i64 = 5;
@@ -4207,6 +4209,7 @@ mod tests {
                     .unwrap(),
             );
             let writer = crate::db::begin_write(&pool).await.unwrap();
+            assert!(!poller.may_have_list_work(Utc::now()).await.unwrap());
             assert!(!poller.process_one_import_page().await.unwrap());
             assert!(!poller.process_one_detail().await.unwrap());
             writer.rollback().await.unwrap();
@@ -4237,8 +4240,10 @@ mod tests {
                 AddonMediaListDetailPolicy::ManualOnly,
             )
             .await;
+            assert!(poller.may_have_list_work(Utc::now()).await.unwrap());
             coordinator.claim_import_job().await.unwrap().unwrap();
             let writer = crate::db::begin_write(&pool).await.unwrap();
+            assert!(!poller.may_have_list_work(Utc::now()).await.unwrap());
             assert!(!poller.process_one_import_page().await.unwrap());
             assert!(!poller.process_one_detail().await.unwrap());
             writer.rollback().await.unwrap();
@@ -4252,6 +4257,7 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
+            assert!(poller.may_have_list_work(Utc::now()).await.unwrap());
             assert!(!poller.process_one_import_page().await.unwrap());
             assert_eq!(
                 poller.progress(pending).await.unwrap().unwrap().state,
@@ -4280,6 +4286,7 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
+            assert!(coordinator.may_have_list_work(Utc::now()).await.unwrap());
             assert!(coordinator.claim_detail_job().await.unwrap().is_none());
             let rows: Vec<(i32, Option<String>)> = sqlx::query_as(
                 r#"SELECT "State", "LeaseOwner" FROM "AddonMediaListDetailJob"
@@ -4289,6 +4296,15 @@ mod tests {
             .await
             .unwrap();
             assert_eq!(rows, vec![(4, None), (3, Some("prior".to_owned()))]);
+            // With no deadline only checkpointed work can be resumed.
+            assert!(!coordinator.may_have_list_work(Utc::now()).await.unwrap());
+            sqlx::query(
+                r#"UPDATE "AddonMediaListDetailJob" SET "ResultRecordJson"='{}' WHERE "State"=3"#,
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            assert!(coordinator.may_have_list_work(Utc::now()).await.unwrap());
         }
 
         #[tokio::test]
