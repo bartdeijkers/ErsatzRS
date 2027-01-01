@@ -569,7 +569,36 @@ gh run view <run-id> --json headSha,status,conclusion,url
 gh run view <run-id> --json jobs --jq '.jobs[] | "\(.name): \(.conclusion)"'
 ```
 
-Create the release tag only when the evidence run reports the same full
+### Windows beta metadata exception
+
+For consecutive numbered Windows betas on the same major, minor and patch
+version, ordinary PR checks and the automatic release-candidate dispatch
+first run `scripts/ci-beta-evidence.py`. The only permitted changes are the
+workspace version, matching internal path versions and workspace lock entries,
+`CHANGELOG.md` and `docs/progress/sessions.ndjson`. A full CI marker must
+identify the exact first-parent tree and a successful same-repository run
+with all required tests and capacity checks on the first attempt.
+Missing evidence or any other edit retains normal selection.
+
+Require successful Preflight, Format, Documentation links, Cargo deny, Clippy,
+Commit lint and CI ok for the exact release commit. Check the
+`Verified Windows beta test provenance` record in Preflight for the matching
+candidate, base, versions, marker, workflow and job IDs. To verify an existing
+green main push against the same rule, run the verifier from a trusted checkout
+with the release commit checked out as HEAD and record its output on the PR.
+
+```bash
+GITHUB_REPOSITORY="$(gh repo view --json nameWithOwner -q .nameWithOwner)" \
+  GITHUB_SHA="$(git rev-parse HEAD)" python3 scripts/ci-beta-evidence.py
+```
+
+This reuses results only. It never credits a new full run, reuses earlier
+binaries or replaces the separate Windows draft build and downloaded-package
+acceptance. Explicit full runs and the weekly suite keep their original scope.
+
+### Full release verification
+
+For all other candidates, create the release tag only when the evidence run reports the same full
 `headSha`, `status: completed`, and `conclusion: success`, **and** its job
 list shows `success` for `Format`, `Clippy`, the `Test` job(s) for its runner
 configuration, `Teletext 1.5`, all four required `Playwright E2E` combinations

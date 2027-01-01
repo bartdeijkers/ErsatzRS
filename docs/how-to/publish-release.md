@@ -92,6 +92,10 @@ requires them.
 
 Push that commit and satisfy the mandatory
 [release-candidate CI gate](../../BUILD.md#release-candidate-ci-gate).
+For consecutive Windows beta versions,
+check the [metadata-only qualification rule](../../BUILD.md#windows-beta-metadata-exception)
+and preserve the source run and exact-candidate checks on the release PR.
+Always qualify the downloaded Windows package separately.
 If the exact SHA still needs full CI, select `release_candidate=true` in the
 self-hosted `ci.yml` dispatch. It automatically checks for reusable PR builds
 and successful checks. Verify the resulting full gate against the exact
