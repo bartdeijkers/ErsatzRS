@@ -126,7 +126,7 @@ pub(crate) async fn ensure_segmenter_worker_running_before(
         output_format,
         path_replacements,
         deadline,
-        None,
+        SegmenterStart::Shared,
     )
     .await;
 }
@@ -159,7 +159,7 @@ pub(crate) async fn try_admit_segmenter_wrapper_before(
         output_format,
         path_replacements,
         deadline,
-        Some(limit),
+        SegmenterStart::Wrapper(limit),
     )
     .await
 }
@@ -175,12 +175,22 @@ fn reserve_existing_segmenter_wrapper(
     {
         return None;
     }
-    try_reserve_existing_hls_wrapper_capacity(
+    let reservation = try_reserve_existing_hls_wrapper_capacity(
         wrapper_limit?,
         channel_number,
         channel_number,
         cached_playback_ready,
-    )
+    )?;
+    // A denied wrapper is not a consumer. A retiring worker cannot back
+    // a new wrapper even if capacity was just reserved.
+    if worker
+        .startup_demand()
+        .is_some_and(|demand| !demand.retain())
+    {
+        return None;
+    }
+    worker.touch();
+    Some(reservation)
 }
 
 async fn reserve_existing_segmenter_wrapper_before(
@@ -342,6 +352,86 @@ fn wrapper_probe_segments(playlist: &str, minimum_segments: usize) -> Option<Vec
         .collect()
 }
 
+/// Bridge the interval between worker publication and the readiness wait.
+/// An HTTP disconnect while the registry is contended must drop demand too.
+#[derive(Default)]
+pub(crate) struct MasterRegistration {
+    owner: Option<Arc<dyn HlsSessionHandle>>,
+    waiter: Option<ersatzrs_core::hls::StartupWaiter>,
+    events: Option<tokio::sync::watch::Receiver<()>>,
+    teletext: Option<Box<(AppState, i64)>>,
+}
+
+// Shared wrapper and Next starts have no disconnectable registration.
+impl From<()> for MasterRegistration {
+    fn from((): ()) -> Self {
+        Self::default()
+    }
+}
+
+impl MasterRegistration {
+    fn join(&mut self, worker: Arc<dyn HlsSessionHandle>) {
+        self.waiter = worker.startup_demand().and_then(|demand| demand.join());
+        self.events = worker.startup_events();
+        self.owner = Some(worker);
+    }
+
+    fn prewarm_teletext(&mut self, deadline: tokio::time::Instant) {
+        if let (Some(producer), Some(warmup)) = (&self.owner, self.teletext.take()) {
+            let (state, channel_id) = *warmup;
+            state
+                .hls_teletext
+                .clone()
+                .prewarm(state, producer, channel_id, deadline);
+        }
+    }
+
+    fn retiring(&self) -> bool {
+        self.waiter.is_none()
+            && self
+                .owner
+                .as_ref()
+                .and_then(|worker| worker.startup_demand())
+                .is_some_and(|demand| demand.draining())
+    }
+}
+
+enum SegmenterStart<'a> {
+    Master(&'a mut MasterRegistration),
+    // A wrapper can rejoin a worker after its own paired admission.
+    Shared,
+    Wrapper(i32),
+}
+
+async fn attach_existing_start(
+    state: &AppState,
+    worker: Arc<dyn HlsSessionHandle>,
+    start: SegmenterStart<'_>,
+    deadline: std::time::Instant,
+) -> Option<ActiveTranscodeReservation> {
+    match start {
+        SegmenterStart::Master(registration) => {
+            worker.touch_startup();
+            registration.join(worker);
+            None
+        }
+        SegmenterStart::Shared => {
+            worker.touch();
+            None
+        }
+        SegmenterStart::Wrapper(limit) => {
+            reserve_existing_segmenter_wrapper_before(
+                state,
+                &worker,
+                worker.channel_number(),
+                Some(limit),
+                deadline,
+            )
+            .await
+        }
+    }
+}
+
 #[allow(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -355,18 +445,14 @@ async fn ensure_segmenter_worker_with_admission(
     output_format: OutputFormat,
     path_replacements: Vec<ersatzrs_core::path_replacement::PathReplacement>,
     deadline: std::time::Instant,
-    wrapper_limit: Option<i32>,
+    mut start: SegmenterStart<'_>,
 ) -> Option<ActiveTranscodeReservation> {
+    let wrapper_limit = match &start {
+        SegmenterStart::Wrapper(limit) => Some(*limit),
+        SegmenterStart::Master(_) | SegmenterStart::Shared => None,
+    };
     if let Some(worker) = state.hls_sessions.try_get(channel_number).await {
-        worker.touch();
-        return reserve_existing_segmenter_wrapper_before(
-            state,
-            &worker,
-            channel_number,
-            wrapper_limit,
-            deadline,
-        )
-        .await;
+        return attach_existing_start(state, worker, start, deadline).await;
     }
 
     let Ok(segmenter_timeout) = tokio::time::timeout_at(
@@ -443,6 +529,11 @@ async fn ensure_segmenter_worker_with_admission(
         return None;
     }
     worker.initialize_startup(deadline, minimum_segments);
+    if matches!(start, SegmenterStart::Master(_))
+        && idle_behavior == ChannelIdleBehavior::StopOnDisconnect
+    {
+        worker.track_startup_demand();
+    }
     let pair = match wrapper_limit {
         Some(limit) => Some(worker.try_reserve_wrapper_capacity(limit, segmenter_timeout)?),
         None => None,
@@ -457,6 +548,13 @@ async fn ensure_segmenter_worker_with_admission(
             );
             return Some(wrapper);
         }
+        if let SegmenterStart::Master(registration) = &mut start {
+            registration.join(worker.clone());
+            if output_format == OutputFormat::Hls && channel.is_enabled && channel.teletext_enabled
+            {
+                registration.teletext = Some(Box::new((state.clone(), channel_id)));
+            }
+        }
         state.playback.start_hls(
             worker,
             Arc::clone(&state.hls_sessions),
@@ -468,15 +566,7 @@ async fn ensure_segmenter_worker_with_admission(
         // survive this race, and that shared worker must not be replaced.
         drop(pair);
         if let Some(existing_worker) = state.hls_sessions.try_get(channel_number).await {
-            existing_worker.touch();
-            return reserve_existing_segmenter_wrapper_before(
-                state,
-                &existing_worker,
-                channel_number,
-                wrapper_limit,
-                deadline,
-            )
-            .await;
+            return attach_existing_start(state, existing_worker, start, deadline).await;
         }
     }
     None
@@ -641,7 +731,8 @@ pub(crate) async fn start_and_wait_for_initial_segments<F, Fut>(
 ) -> InitialSegmentWaitResult
 where
     F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = ()>,
+    Fut: std::future::Future,
+    Fut::Output: Into<MasterRegistration>,
 {
     for attempt in 0..2 {
         let Ok(existing) =
@@ -649,20 +740,21 @@ where
         else {
             return InitialSegmentWaitResult::Timeout;
         };
-        if tokio::time::timeout_at(deadline.into(), start())
-            .await
-            .is_err()
-        {
+        let Ok(started) = tokio::time::timeout_at(deadline.into(), start()).await else {
             return InitialSegmentWaitResult::Timeout;
-        }
-        let result = wait_for_initial_segments(
+        };
+        let mut registration = started.into();
+        let result = wait_for_initial_generation(
             registry,
             channel_number,
             segment_count,
             startup_timeout.min(deadline.saturating_duration_since(std::time::Instant::now())),
+            &mut registration,
         )
         .await;
-        if attempt == 0 && existing.is_some() && result == InitialSegmentWaitResult::MissingSession
+        if attempt == 0
+            && (existing.is_some() || registration.retiring())
+            && result == InitialSegmentWaitResult::MissingSession
         {
             continue;
         }
@@ -671,15 +763,32 @@ where
     InitialSegmentWaitResult::MissingSession
 }
 
-pub(crate) async fn wait_for_initial_segments(
+#[cfg(test)]
+async fn wait_for_initial_segments(
     registry: &dyn HlsSessionRegistry,
     channel_number: &str,
     segment_count: usize,
     startup_timeout: Duration,
 ) -> InitialSegmentWaitResult {
+    wait_for_initial_generation(
+        registry,
+        channel_number,
+        segment_count,
+        startup_timeout,
+        &mut MasterRegistration::default(),
+    )
+    .await
+}
+
+async fn wait_for_initial_generation(
+    registry: &dyn HlsSessionRegistry,
+    channel_number: &str,
+    segment_count: usize,
+    startup_timeout: Duration,
+    registration: &mut MasterRegistration,
+) -> InitialSegmentWaitResult {
     let deadline = tokio::time::Instant::now() + startup_timeout;
     let mut saw_at_capacity = false;
-    let mut expected = None;
     while tokio::time::Instant::now() < deadline {
         let mut poll_at =
             (tokio::time::Instant::now() + INITIAL_SEGMENT_POLL_INTERVAL).min(deadline);
@@ -688,13 +797,18 @@ pub(crate) async fn wait_for_initial_segments(
             break;
         };
         if let Some(handle) = handle {
-            if expected
-                .as_ref()
-                .is_some_and(|previous| !Arc::ptr_eq(previous, &handle))
-            {
-                return InitialSegmentWaitResult::MissingSession;
+            if let Some(expected) = &registration.owner {
+                if !Arc::ptr_eq(expected, &handle) {
+                    return InitialSegmentWaitResult::MissingSession;
+                }
+            } else {
+                registration.join(handle.clone());
             }
-            expected = Some(handle.clone());
+            if registration.retiring() {
+                // A returning viewer cannot use the output directory until its
+                // previous owner has finished reaping and cleaning up.
+                return wait_for_retiring_worker(registry, &handle, deadline).await;
+            }
             if handle.admission_status() == HlsAdmissionStatus::AtCapacity {
                 saw_at_capacity = true;
             }
@@ -737,8 +851,15 @@ pub(crate) async fn wait_for_initial_segments(
                         Err(result) => return result,
                     };
                     if let Some(playlist) = playlist {
-                        if count_playlist_segments(&playlist) >= segment_count.max(1) {
+                        let count = count_playlist_segments(&playlist);
+                        if count >= segment_count.max(1) {
                             return publish_initial_readiness(registry, &handle, deadline).await;
+                        }
+                        // Let embedded source captions finish their own admission first.
+                        // Prepare authored pages while the other segments are encoding.
+                        if count > 0 && handle.admission_status() != HlsAdmissionStatus::AtCapacity
+                        {
+                            registration.prewarm_teletext(deadline);
                         }
                     }
                 }
@@ -746,7 +867,17 @@ pub(crate) async fn wait_for_initial_segments(
         } else {
             return InitialSegmentWaitResult::MissingSession;
         }
-        tokio::time::sleep_until(poll_at).await;
+        if let Some(changes) = &mut registration.events {
+            // Subscribe before reading the playlist so a concurrent atomic
+            // rename cannot get lost. A missed OS event only costs one poll.
+            tokio::select! {
+                biased;
+                () = tokio::time::sleep_until(poll_at) => {},
+                result = changes.changed() => if result.is_err() { registration.events = None; },
+            }
+        } else {
+            tokio::time::sleep_until(poll_at).await;
+        }
     }
 
     if saw_at_capacity {
@@ -754,6 +885,21 @@ pub(crate) async fn wait_for_initial_segments(
     } else {
         InitialSegmentWaitResult::Timeout
     }
+}
+
+async fn wait_for_retiring_worker(
+    registry: &dyn HlsSessionRegistry,
+    handle: &Arc<dyn HlsSessionHandle>,
+    deadline: tokio::time::Instant,
+) -> InitialSegmentWaitResult {
+    tokio::time::timeout_at(deadline, async {
+        while registry.initial_segments_ready(handle).await.is_some() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        InitialSegmentWaitResult::MissingSession
+    })
+    .await
+    .unwrap_or(InitialSegmentWaitResult::Timeout)
 }
 
 async fn read_initial_playlist(
@@ -859,9 +1005,11 @@ async fn ensure_preview_worker_running(
     channel: &Channel,
     path_replacements: Vec<ersatzrs_core::path_replacement::PathReplacement>,
     deadline: std::time::Instant,
+    registration: &mut MasterRegistration,
 ) {
     if let Some(worker) = state.preview_hls_sessions.try_get(&channel.number).await {
-        worker.touch();
+        registration.join(worker.clone());
+        worker.touch_startup();
         return;
     }
 
@@ -925,7 +1073,9 @@ async fn ensure_preview_worker_running(
         return;
     }
     worker.initialize_startup(deadline, minimum_segments);
+    worker.track_startup_demand();
     if state.preview_hls_sessions.try_insert(worker.clone()).await {
+        registration.join(worker.clone());
         state.playback.start_hls(
             worker,
             Arc::clone(&state.preview_hls_sessions),
@@ -933,7 +1083,8 @@ async fn ensure_preview_worker_running(
             None,
         );
     } else if let Some(existing) = state.preview_hls_sessions.try_get(&channel.number).await {
-        existing.touch();
+        registration.join(existing.clone());
+        existing.touch_startup();
     }
 }
 
@@ -1296,8 +1447,9 @@ async fn serve_hls_segmenter_playlist(
         initial_segment_count,
         startup_timeout,
         deadline,
-        || {
-            ensure_segmenter_worker_running_before(
+        || async {
+            let mut registration = MasterRegistration::default();
+            let _ = ensure_segmenter_worker_with_admission(
                 state,
                 &channel.number,
                 channel.id,
@@ -1305,7 +1457,10 @@ async fn serve_hls_segmenter_playlist(
                 output_format,
                 path_replacements.clone(),
                 deadline,
+                SegmenterStart::Master(&mut registration),
             )
+            .await;
+            registration
         },
     )
     .await
@@ -1488,7 +1643,18 @@ pub async fn get_preview_master_playlist(
         initial_segment_count,
         startup_timeout,
         deadline,
-        || ensure_preview_worker_running(&state, &channel, path_replacements.clone(), deadline),
+        || async {
+            let mut registration = MasterRegistration::default();
+            ensure_preview_worker_running(
+                &state,
+                &channel,
+                path_replacements.clone(),
+                deadline,
+                &mut registration,
+            )
+            .await;
+            registration
+        },
     )
     .await
     {
@@ -1877,7 +2043,37 @@ captions.vtt
         assert_eq!(active_transcode_snapshot(2).active, 0);
     }
 
+    #[test]
+    fn denied_wrapper_cannot_pin_or_revive_an_abandoned_native_start() {
+        use ersatzrs_infra::transcode_capacity::{
+            active_transcode_snapshot, active_transcode_test_guard_for_tests,
+            reset_active_transcode_state_for_tests, try_reserve_active_transcode,
+            ActiveTranscodeSlot,
+        };
+        let _guard = active_transcode_test_guard_for_tests();
+        reset_active_transcode_state_for_tests();
+        let _producer = try_reserve_active_transcode(
+            2,
+            ActiveTranscodeSlot::new_next_hls_with_capacity_key("12", "12"),
+        )
+        .unwrap();
+        let handle = FakeHandle::with_admission_status("12", HlsAdmissionStatus::Transcoding);
+        let demand = Arc::new(ersatzrs_core::hls::StartupDemand::new(Arc::new(
+            tokio::sync::Notify::new(),
+        )));
+        assert!(handle.demand.set(demand.clone()).is_ok());
+        let worker: Arc<dyn HlsSessionHandle> = handle;
+        let first = demand.join().unwrap();
+        assert!(reserve_existing_segmenter_wrapper(&worker, "12", Some(1), false).is_none());
+        drop(first);
+        assert!(demand.draining());
+        assert!(reserve_existing_segmenter_wrapper(&worker, "12", Some(2), false).is_none());
+        assert_eq!(active_transcode_snapshot(2).active, 1);
+    }
+
     struct FakeHandle {
+        events: std::sync::OnceLock<tokio::sync::watch::Sender<()>>,
+        demand: std::sync::OnceLock<Arc<ersatzrs_core::hls::StartupDemand>>,
         channel: String,
         touched: AtomicUsize,
         admission_status: HlsAdmissionStatus,
@@ -1898,6 +2094,8 @@ captions.vtt
         fn with_admission_status(channel: &str, admission_status: HlsAdmissionStatus) -> Arc<Self> {
             Arc::new(Self {
                 channel: channel.to_string(),
+                events: std::sync::OnceLock::new(),
+                demand: std::sync::OnceLock::new(),
                 touched: AtomicUsize::new(0),
                 admission_status,
                 playlist: Mutex::new(None),
@@ -1920,6 +2118,14 @@ captions.vtt
 
     #[async_trait]
     impl HlsSessionHandle for FakeHandle {
+        fn startup_demand(&self) -> Option<&Arc<ersatzrs_core::hls::StartupDemand>> {
+            self.demand.get()
+        }
+
+        fn startup_events(&self) -> Option<tokio::sync::watch::Receiver<()>> {
+            self.events.get().map(tokio::sync::watch::Sender::subscribe)
+        }
+
         async fn segment_output(
             &self,
             segment: &str,
@@ -2400,6 +2606,153 @@ captions.vtt
             &registry.try_get("12").await.unwrap(),
             &expected
         ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn startup_pulse_wakes_each_viewer_without_bypassing_the_stable_floor() {
+        let registry = ersatzrs_infra::hls::InMemoryHlsSessionRegistry::new();
+        let handle = FakeHandle::new("12");
+        let (signal, _) = tokio::sync::watch::channel(());
+        handle.events.set(signal.clone()).unwrap();
+        registry.insert(handle.clone()).await;
+        let wait = || wait_for_initial_segments(&registry, "12", 3, Duration::from_secs(2));
+        let (a, b, ()) = tokio::join!(wait(), wait(), async {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            handle.set_playlist("#EXTM3U\n#EXTINF:4,\na.ts\n#EXTINF:4,\nb.ts\n");
+            signal.send_replace(());
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            assert_eq!(
+                registry
+                    .initial_segments_ready(&registry.try_get("12").await.unwrap())
+                    .await,
+                Some(false)
+            );
+            handle.set_playlist("#EXTM3U\n#EXTINF:4,\na.ts\n#EXTINF:4,\nb.ts\n#EXTINF:4,\nc.ts\n");
+            signal.send_replace(());
+        });
+        assert_eq!(
+            (a, b),
+            (
+                InitialSegmentWaitResult::Ready,
+                InitialSegmentWaitResult::Ready
+            )
+        );
+        assert_eq!(signal.receiver_count(), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn startup_events_avoid_poll_latency_and_missed_events_keep_fallback() {
+        for wake in [false, true] {
+            let registry = ersatzrs_infra::hls::InMemoryHlsSessionRegistry::new();
+            let handle = FakeHandle::new("12");
+            let (signal, _) = tokio::sync::watch::channel(());
+            handle.events.set(signal.clone()).unwrap();
+            registry.insert(handle.clone()).await;
+            let start = tokio::time::Instant::now();
+            let (result, ()) = tokio::join!(
+                wait_for_initial_segments(&registry, "12", 1, Duration::from_secs(1)),
+                async {
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                    handle.set_playlist("#EXTM3U\n#EXTINF:4,\na.ts\n");
+                    if wake {
+                        signal.send_replace(());
+                    }
+                }
+            );
+            assert_eq!(result, InitialSegmentWaitResult::Ready);
+            assert_eq!(
+                start.elapsed(),
+                if wake {
+                    Duration::from_millis(25)
+                } else {
+                    INITIAL_SEGMENT_POLL_INTERVAL
+                }
+            );
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn last_abandoned_startup_waiter_retires_until_exact_worker_is_removed() {
+        let registry = ersatzrs_infra::hls::InMemoryHlsSessionRegistry::new();
+        let handle = FakeHandle::new("12");
+        let cancel = Arc::new(tokio::sync::Notify::new());
+        let demand = Arc::new(ersatzrs_core::hls::StartupDemand::new(cancel.clone()));
+        assert!(handle.demand.set(demand.clone()).is_ok());
+        registry.insert(handle.clone()).await;
+        let wait = || wait_for_initial_segments(&registry, "12", 1, Duration::from_secs(2));
+        let mut first = Box::pin(wait());
+        let mut second = Box::pin(wait());
+        tokio::select! {
+            biased;
+            _ = &mut first => panic!("no segments yet"),
+            _ = &mut second => panic!("no segments yet"),
+            () = tokio::task::yield_now() => {}
+        }
+        drop(first);
+        assert!(!demand.draining());
+        drop(second);
+        assert!(demand.draining());
+        tokio::time::timeout(Duration::from_millis(1), cancel.notified())
+            .await
+            .unwrap();
+        let replacement = FakeHandle::new("12");
+        replacement.set_playlist("#EXTM3U\n#EXTINF:4,\na.ts\n");
+        let (result, ()) = tokio::join!(
+            start_and_wait_for_initial_segments(
+                &registry,
+                "12",
+                1,
+                Duration::from_secs(2),
+                std::time::Instant::now() + Duration::from_secs(2),
+                || async {
+                    if registry.try_get("12").await.is_none() {
+                        assert!(registry.try_insert(replacement.clone()).await);
+                    }
+                }
+            ),
+            async {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                let old: Arc<dyn HlsSessionHandle> = handle.clone();
+                registry.remove_if_current(&old).await;
+            }
+        );
+        assert_eq!(result, InitialSegmentWaitResult::Ready);
+        assert_eq!(replacement.playlist_reads.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn concurrent_start_retired_between_registration_and_first_read_retries_once() {
+        let registry = ersatzrs_infra::hls::InMemoryHlsSessionRegistry::new();
+        let starts = AtomicUsize::new(0);
+        let result = start_and_wait_for_initial_segments(
+            &registry,
+            "12",
+            1,
+            Duration::from_secs(2),
+            std::time::Instant::now() + Duration::from_secs(2),
+            || async {
+                let mut reg = MasterRegistration::default();
+                let worker = FakeHandle::new("12");
+                if starts.fetch_add(1, Ordering::SeqCst) == 0 {
+                    let demand = Arc::new(ersatzrs_core::hls::StartupDemand::new(Arc::new(
+                        tokio::sync::Notify::new(),
+                    )));
+                    assert!(worker.demand.set(demand.clone()).is_ok());
+                    registry.insert(worker.clone()).await;
+                    drop(demand.join().unwrap());
+                    reg.join(worker);
+                    registry.remove("12").await;
+                } else {
+                    worker.set_playlist("#EXTM3U\n#EXTINF:4,\na.ts\n");
+                    registry.insert(worker.clone()).await;
+                    reg.join(worker);
+                }
+                reg
+            },
+        )
+        .await;
+        assert_eq!(result, InitialSegmentWaitResult::Ready);
+        assert_eq!(starts.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]

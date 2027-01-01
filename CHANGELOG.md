@@ -13,6 +13,14 @@ release section when tagging a release.
 
 ## [Unreleased]
 
+### Changed
+
+- Native HLS starts and channel changes can show video sooner. Abandoned
+  starts release capacity for new viewers, and new streams can take advantage
+  of available acceleration while preparing playback. Playlist updates wake
+  waiting viewers, and teletext and finite remote streams prepare in parallel
+  with local work. Existing viewer sessions and configured limits are preserved.
+
 ## [1.8.0-beta.2] - 2027-01-01
 
 This prerelease contains the Windows x64 package only.

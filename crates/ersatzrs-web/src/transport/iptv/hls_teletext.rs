@@ -3,12 +3,12 @@
 use ersatzrs_core::{hls::HlsSessionHandle, repositories::ChannelRepository};
 use ersatzrs_ffmpeg::teletext::HlsTeletext;
 use std::{
-    collections::HashMap,
+    collections::{hash_map::Entry, HashMap},
     sync::{Arc, Weak},
     time::Duration,
 };
 use tokio::{
-    sync::Mutex,
+    sync::{Mutex, OwnedMutexGuard},
     time::{timeout_at, Instant},
 };
 
@@ -24,6 +24,8 @@ use crate::host::{
     },
 };
 
+const SEGMENT_TIMEOUT: Duration = Duration::from_secs(5);
+
 #[derive(Default, Clone)]
 pub(crate) struct HlsTeletextSessions(Arc<Mutex<HashMap<String, Session>>>);
 
@@ -38,7 +40,40 @@ struct Projection {
     mux: Arc<std::sync::Mutex<HlsTeletext>>,
 }
 
+async fn load_policy(state: &AppState) -> Option<(String, NativeTeletextRuntimePolicy)> {
+    let raw = state
+        .application
+        .get_optional_setting(NATIVE_TELETEXT_RUNTIME_POLICY_SETTING)
+        .await
+        .ok()??;
+    let policy = parse_native_teletext_runtime_policy(&raw).ok()?;
+    Some((raw, policy))
+}
+
 impl Projection {
+    async fn recover(
+        state: &AppState,
+        channel_id: i64,
+        policy: &NativeTeletextRuntimePolicy,
+        raw: String,
+        deadline: Instant,
+        current: &mut Option<Self>,
+    ) -> Option<()> {
+        let recovery = recover_selection(state, channel_id, policy, deadline);
+        let candidate = timeout_at(deadline, recovery).await.ok()??;
+        let mut mux = HlsTeletext::new(
+            Arc::clone(candidate.service()?),
+            policy.source.limits().elementary_pid,
+        )?;
+        Self::continue_counter(&mut mux, current.take())?;
+        *current = Some(Self {
+            policy: raw,
+            candidate,
+            mux: Arc::new(std::sync::Mutex::new(mux)),
+        });
+        Some(())
+    }
+
     // Only a freshly authorized replacement can take over. A timed-out
     // renderer may still own the old mux. Never wait for it.
     fn continue_counter(mux: &mut HlsTeletext, previous: Option<Self>) -> Option<()> {
@@ -151,13 +186,14 @@ async fn recover_selection(
     state: &AppState,
     channel_id: i64,
     policy: &NativeTeletextRuntimePolicy,
-    cadence: Option<Duration>,
     deadline: Instant,
 ) -> Option<Arc<SelectedTeletextOutputCandidate>> {
+    let cadence = policy
+        .live_updates
+        .map(super::teletext_live_output::TeletextAcceptedUpdatePolicy::poll_interval);
     let maximum = policy.design.max_serialized_bytes;
     let guide = super::stream::ordinary_teletext::guide_runtime(state, policy);
-    // The very first segment has no cached projection. Anchor the
-    // handoff to the actual selection being recovered on every miss.
+    // Anchor the handoff to the actual selection being recovered on every miss.
     let observe = || {
         observe_selected_teletext_output_with_guide(
             &state.application,
@@ -198,6 +234,70 @@ async fn recover_selection(
 }
 
 impl HlsTeletextSessions {
+    // Only the worker that won native master admission may reserve a cold slot.
+    // Never queue behind a viewer, displace a newer owner or keep a worker alive.
+    fn reserve_prewarm(
+        &self,
+        producer: &Arc<dyn HlsSessionHandle>,
+    ) -> Option<OwnedMutexGuard<Option<Projection>>> {
+        let mut sessions = self.0.try_lock().ok()?;
+        sessions.retain(|_, session| session.owner.strong_count() != 0);
+        let Entry::Vacant(slot) = sessions.entry(producer.channel_number().to_owned()) else {
+            return None;
+        };
+        let session = slot.insert(Session {
+            owner: Arc::downgrade(producer),
+            current: Arc::default(),
+        });
+        Arc::clone(&session.current).try_lock_owned().ok()
+    }
+
+    // Prepare only the selected service, leaving all bytes and counters untouched.
+    // A racing first viewer shares this one bounded recovery. It must still check
+    // the current policy, channel, expiry and authorization before rendering.
+    pub(super) fn prewarm(
+        &self,
+        state: AppState,
+        producer: &Arc<dyn HlsSessionHandle>,
+        channel_id: i64,
+        deadline: Instant,
+    ) {
+        let Some(mut slot) = self.reserve_prewarm(producer) else {
+            return;
+        };
+        let number = producer.channel_number().to_owned();
+        let owner = Arc::downgrade(producer);
+        let deadline = deadline.min(Instant::now() + SEGMENT_TIMEOUT);
+        let _task = tokio::spawn(async move {
+            let prepare = async {
+                if owner.strong_count() == 0 || Instant::now() >= deadline {
+                    return None;
+                }
+                let (raw, policy) = load_policy(&state).await?;
+                let deadline = deadline.min(Instant::now() + policy.recovery_timeout);
+                let mut prepared = None;
+                Projection::recover(&state, channel_id, &policy, raw, deadline, &mut prepared)
+                    .await?;
+                let current = state.hls_sessions.try_get(&number).await?;
+                if Instant::now() < deadline && owner.ptr_eq(&Arc::downgrade(&current)) {
+                    *slot = prepared;
+                }
+                Some(())
+            };
+            let _ = timeout_at(deadline, prepare).await;
+        });
+    }
+
+    // The genuine stored-service regression uses a Unix-only shell add-on fixture.
+    #[cfg(all(test, unix))]
+    pub(super) async fn assert_warmed(&self, producer: &Arc<dyn HlsSessionHandle>) {
+        let slot = self.session(producer.channel_number(), producer).await;
+        assert!(
+            slot.lock().await.is_some(),
+            "a cold fallback must not mask failed prewarming"
+        );
+    }
+
     async fn session(
         &self,
         number: &str,
@@ -227,12 +327,11 @@ impl HlsTeletextSessions {
         bytes: axum::body::Bytes,
         deadline: Instant,
     ) -> Option<Vec<u8>> {
-        let raw = state
-            .application
-            .get_optional_setting(NATIVE_TELETEXT_RUNTIME_POLICY_SETTING)
-            .await
-            .ok()??;
-        let policy = parse_native_teletext_runtime_policy(&raw).ok()?;
+        // A concurrent prewarm may need the slot until its deadline. Read
+        // policy and channel afterwards so revocation during that wait wins.
+        let slot = self.session(number, producer).await;
+        let mut current = slot.lock().await;
+        let (raw, policy) = load_policy(state).await?;
         let channel = state
             .repositories
             .channel
@@ -243,8 +342,6 @@ impl HlsTeletextSessions {
             return None;
         }
         let deadline = deadline.min(Instant::now() + policy.recovery_timeout);
-        let slot = self.session(number, producer).await;
-        let mut current = slot.lock().await;
         let maximum = policy.design.max_serialized_bytes;
         let cadence = policy
             .live_updates
@@ -268,18 +365,7 @@ impl HlsTeletextSessions {
             false
         };
         if !valid {
-            let recovery = recover_selection(state, channel.id, &policy, cadence, deadline);
-            let candidate = timeout_at(deadline, recovery).await.ok()??;
-            let mut mux = HlsTeletext::new(
-                Arc::clone(candidate.service()?),
-                policy.source.limits().elementary_pid,
-            )?;
-            Projection::continue_counter(&mut mux, current.take())?;
-            *current = Some(Projection {
-                policy: raw,
-                candidate,
-                mux: Arc::new(std::sync::Mutex::new(mux)),
-            });
+            Projection::recover(state, channel.id, &policy, raw, deadline, &mut current).await?;
         }
         current
             .as_ref()?
@@ -294,7 +380,7 @@ impl HlsTeletextSessions {
         producer: &Arc<dyn HlsSessionHandle>,
         input: axum::body::Bytes,
     ) -> axum::body::Bytes {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + SEGMENT_TIMEOUT;
         timeout_at(
             deadline,
             self.project(state, number, producer, input.clone(), deadline),
@@ -309,6 +395,51 @@ impl HlsTeletextSessions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn producer() -> Arc<dyn HlsSessionHandle> {
+        ersatzrs_infra::hls_worker::HlsSessionWorker::new(
+            "1".into(),
+            1,
+            std::path::PathBuf::new(),
+            ersatzrs_ffmpeg::OutputFormat::Hls,
+            Vec::new(),
+            Arc::new(tokio::sync::RwLock::new(
+                ersatzrs_ffmpeg::FfmpegRuntimeReport::for_tests(),
+            )),
+        )
+    }
+
+    #[tokio::test]
+    async fn prewarm_is_single_use_and_cannot_replace_or_retain_another_producer() {
+        let sessions = HlsTeletextSessions::default();
+        let first = producer();
+        let guard = sessions.0.lock().await;
+        assert!(sessions.reserve_prewarm(&first).is_none());
+        drop(guard);
+
+        let warm = sessions.reserve_prewarm(&first).unwrap();
+        let slot = sessions.session("1", &first).await;
+        assert!(slot.try_lock().is_err(), "the first viewer shares recovery");
+        assert!(sessions.reserve_prewarm(&first).is_none());
+
+        let next = producer();
+        let replacement = sessions.session("1", &next).await;
+        assert!(!Arc::ptr_eq(&slot, &replacement));
+        assert!(replacement.try_lock().unwrap().is_none());
+        assert!(sessions.reserve_prewarm(&first).is_none());
+        let owner = Arc::downgrade(&first);
+        drop(first);
+        assert!(owner.upgrade().is_none());
+        drop(warm);
+        assert!(
+            slot.lock().await.is_none(),
+            "failure leaves cold recovery available"
+        );
+        assert!(Arc::ptr_eq(
+            &replacement,
+            &sessions.session("1", &next).await
+        ));
+    }
 
     #[tokio::test]
     async fn first_segment_recovers_the_observed_successor_without_a_cached_projection() {

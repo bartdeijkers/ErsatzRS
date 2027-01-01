@@ -1236,56 +1236,98 @@ pub fn spawn_ffmpeg_with_remote_input(
     producer: Option<&RemoteStreamCommand>,
     context: RemoteStreamSpawnContext,
 ) -> Result<RemoteStreamProcess, RemoteStreamError> {
-    let (arguments, producer, producer_seek) = prepare_remote_stream_spawn(command, producer);
-    let mut producer_child = producer
-        .as_ref()
-        .map(spawn_remote_stream_producer)
-        .transpose()?;
-    let (mut consumer, filter_graph_file) =
-        spawn_remote_stream_consumer(command, &arguments, working_directory, producer.is_some())?;
+    RemoteInputLaunch::open(command, producer)?.attach(working_directory, context)
+}
 
-    let producer_pipe = if let Some(mut producer_child) = producer_child.take() {
-        let Some(consumer_stdin) = consumer.stdin.take() else {
-            let _ = producer_child.start_kill();
-            return Err(RemoteStreamError::Spawn(
-                "ffmpeg did not expose stdin for the remote stream producer".to_owned(),
-            ));
-        };
-        let label = producer.as_ref().map_or_else(
-            || "add-on".to_owned(),
-            |producer| {
-                Path::new(&producer.program)
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .unwrap_or("add-on")
-                    .to_owned()
-            },
-        );
-        let secrets = producer
-            .as_ref()
-            .map_or_default(remote_stream_environment_secrets);
-        let suppress_diagnostics = producer
-            .as_ref()
-            .is_some_and(command_has_file_backed_secret);
-        Some(pipe_remote_stream_producer(
-            producer_child,
-            consumer_stdin,
-            label,
-            context,
+/// One validated consumer command and its optional, already running producer.
+/// The managed process and its tool lease stay owned across local HLS setup.
+/// No bytes are consumed until the same command takes ownership of the pipe.
+pub(crate) struct RemoteInputLaunch {
+    command: FfmpegCommand,
+    arguments: Vec<String>,
+    input: Option<(ManagedAddonChild, OpeningStderr, RemoteStreamCommand)>,
+    producer_seek: Option<String>,
+}
+
+impl RemoteInputLaunch {
+    pub(crate) fn open(
+        command: &FfmpegCommand,
+        producer: Option<&RemoteStreamCommand>,
+    ) -> Result<Self, RemoteStreamError> {
+        let (arguments, producer, producer_seek) = prepare_remote_stream_spawn(command, producer);
+        let input = producer
+            .map(|producer| {
+                spawn_remote_stream_producer(&producer).map(|mut child| {
+                    let stderr = OpeningStderr::start(&mut child);
+                    (child, stderr, producer)
+                })
+            })
+            .transpose()?;
+        Ok(Self {
+            command: command.clone(),
+            arguments,
+            input,
             producer_seek,
-            secrets,
-            suppress_diagnostics,
-        )?)
-    } else {
-        None
-    };
-    Ok(RemoteStreamProcess {
-        child: consumer,
-        producer_pipe,
-        filter_graph_file,
-        source_caption: None,
-        consumer_command: source_caption::ConsumerCommandSeal(command.clone()),
-    })
+        })
+    }
+
+    pub(crate) async fn cancel(mut self) -> io::Result<()> {
+        if let Some((child, stderr, _)) = &mut self.input {
+            child.kill().await?;
+            if let Some(task) = stderr.0.take() {
+                let _ = finish_stderr_task(task).await;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn attach(
+        self,
+        working_directory: Option<&Path>,
+        context: RemoteStreamSpawnContext,
+    ) -> Result<RemoteStreamProcess, RemoteStreamError> {
+        let (mut consumer, filter_graph_file) = spawn_remote_stream_consumer(
+            &self.command,
+            &self.arguments,
+            working_directory,
+            self.input.is_some(),
+        )?;
+        let producer_pipe = if let Some((mut child, stderr, producer)) = self.input {
+            let Some(consumer_stdin) = consumer.stdin.take() else {
+                let _ = child.start_kill();
+                return Err(RemoteStreamError::Spawn(
+                    "ffmpeg did not expose stdin for the remote stream producer".to_owned(),
+                ));
+            };
+            let label = Path::new(&producer.program)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("add-on")
+                .to_owned();
+            Some(pipe_open_producer(
+                child,
+                consumer_stdin,
+                stderr,
+                RemoteStreamProducerDiagnostics {
+                    label,
+                    context,
+                    effective_seek: self.producer_seek,
+                    secrets: remote_stream_environment_secrets(&producer),
+                    suppress_diagnostics: command_has_file_backed_secret(&producer),
+                    prepared: None,
+                },
+            )?)
+        } else {
+            None
+        };
+        Ok(RemoteStreamProcess {
+            child: consumer,
+            producer_pipe,
+            filter_graph_file,
+            source_caption: None,
+            consumer_command: source_caption::ConsumerCommandSeal(self.command),
+        })
+    }
 }
 
 fn spawn_remote_stream_consumer(
@@ -1375,15 +1417,7 @@ pub(crate) fn pipe_remote_stream_producer(
     secrets: Vec<String>,
     suppress_diagnostics: bool,
 ) -> Result<RemoteStreamProducerPipe, RemoteStreamError> {
-    let stdout = producer
-        .stdout()
-        .take()
-        .ok_or(RemoteStreamError::MissingStdout)?;
-    let stderr_task = producer
-        .stderr()
-        .take()
-        .map(|stderr| tokio::spawn(read_stderr_tail(stderr)));
-    let (cancel, cancellation) = oneshot::channel();
+    let stderr = OpeningStderr::start(&mut producer);
     let diagnostics = RemoteStreamProducerDiagnostics {
         label,
         context,
@@ -1392,11 +1426,48 @@ pub(crate) fn pipe_remote_stream_producer(
         suppress_diagnostics,
         prepared: None,
     };
+    pipe_open_producer(producer, consumer_stdin, stderr, diagnostics)
+}
+
+// Drain diagnostics even while an HLS playlist is being prepared. If setup
+// fails, no task may outlive the producer without a cancellation signal.
+struct OpeningStderr(Option<JoinHandle<String>>);
+
+impl OpeningStderr {
+    fn start(producer: &mut ManagedAddonChild) -> Self {
+        Self(
+            producer
+                .stderr()
+                .take()
+                .map(|stderr| tokio::spawn(read_stderr_tail(stderr))),
+        )
+    }
+}
+
+impl Drop for OpeningStderr {
+    fn drop(&mut self) {
+        if let Some(task) = &self.0 {
+            task.abort();
+        }
+    }
+}
+
+fn pipe_open_producer(
+    mut producer: ManagedAddonChild,
+    consumer_stdin: ChildStdin,
+    mut stderr: OpeningStderr,
+    diagnostics: RemoteStreamProducerDiagnostics,
+) -> Result<RemoteStreamProducerPipe, RemoteStreamError> {
+    let stdout = producer
+        .stdout()
+        .take()
+        .ok_or(RemoteStreamError::MissingStdout)?;
+    let (cancel, cancellation) = oneshot::channel();
     let producer_task = run_remote_stream_producer(
         producer,
         stdout,
         consumer_stdin,
-        stderr_task,
+        stderr.0.take(),
         cancellation,
         diagnostics,
     );
