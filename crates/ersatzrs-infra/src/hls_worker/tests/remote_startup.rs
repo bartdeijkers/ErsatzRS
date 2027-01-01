@@ -74,7 +74,7 @@ fn promotion_releases_only_the_matching_burst_after_thirty_new_seconds() {
     let root = tempfile::tempdir().unwrap();
     let worker = session(root.path());
     let playlist = root.path().join("live.m3u8");
-    let baseline = HashSet::from(["old.ts".to_owned()]);
+    let baseline = HashSet::from(["live000001.ts".to_owned()]);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -85,7 +85,9 @@ fn promotion_releases_only_the_matching_burst_after_thirty_new_seconds() {
             ("30", active.slot_id() + 1, true),
             ("30", active.slot_id(), false),
         ] {
-            tokio::fs::write(&playlist, format!("#EXTM3U\n#EXT-X-TARGETDURATION:30\n#EXTINF:30,\nold.ts\n#EXTINF:{duration},\nnew.ts\n")).await.unwrap();
+            tokio::fs::write(&playlist, format!("#EXTM3U\n#EXT-X-TARGETDURATION:30\n#EXTINF:30,\nlive000001.ts\n#EXTINF:{duration},\nlive000002.ts\n")).await.unwrap();
+            let newly_published = playlist_duration_excluding_uris(root.path(), &baseline).await.unwrap();
+            assert_eq!(newly_published.as_millis(), if duration == "29.999" { 29_999 } else { 30_000 });
             worker.promote_remote_if_buffered(&baseline, slot, &mut reservation).await;
             assert_eq!(reservation.is_some(), held);
         }
