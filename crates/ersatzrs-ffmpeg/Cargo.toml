@@ -7,8 +7,8 @@ license.workspace = true
 
 [dependencies]
 async-trait = "0.1"
-ersatzrs-domain = { path = "../ersatzrs-domain", version = "1.8.0-beta.2" }
-ersatzrs-hwprobe = { path = "../ersatzrs-hwprobe", version = "1.8.0-beta.2" }
+ersatzrs-domain = { path = "../ersatzrs-domain", version = "1.8.0-beta.3" }
+ersatzrs-hwprobe = { path = "../ersatzrs-hwprobe", version = "1.8.0-beta.3" }
 flate2 = "1"
 mlua = { version = "0.12", features = ["lua54", "vendored"] }
 mpeg2ts-reader = "0.18.2"

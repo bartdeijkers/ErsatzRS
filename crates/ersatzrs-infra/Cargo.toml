@@ -17,9 +17,9 @@ dunce = "1"
 ed25519-dalek = "3"
 encoding_rs = "0.8.35"
 ersatzrs-addon-contract = { path = "../ersatzrs-addon-contract", version = "0.4.0" }
-ersatzrs-core = { path = "../ersatzrs-core", version = "1.8.0-beta.2" }
-ersatzrs-domain = { path = "../ersatzrs-domain", version = "1.8.0-beta.2" }
-ersatzrs-ffmpeg = { path = "../ersatzrs-ffmpeg", version = "1.8.0-beta.2" }
+ersatzrs-core = { path = "../ersatzrs-core", version = "1.8.0-beta.3" }
+ersatzrs-domain = { path = "../ersatzrs-domain", version = "1.8.0-beta.3" }
+ersatzrs-ffmpeg = { path = "../ersatzrs-ffmpeg", version = "1.8.0-beta.3" }
 flate2 = "1"
 futures-util = "0.3"
 hmac = "0.13"

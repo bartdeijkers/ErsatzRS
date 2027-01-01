@@ -10,10 +10,10 @@ anyhow = "1"
 ersatzrs-time.workspace = true
 clap = { version = "4", features = ["derive"] }
 ersatzrs-addon-contract = { path = "../ersatzrs-addon-contract", version = "0.4.0" }
-ersatzrs-core = { path = "../ersatzrs-core", version = "1.8.0-beta.2" }
-ersatzrs-domain = { path = "../ersatzrs-domain", version = "1.8.0-beta.2" }
-ersatzrs-ffmpeg = { path = "../ersatzrs-ffmpeg", version = "1.8.0-beta.2" }
-ersatzrs-infra = { path = "../ersatzrs-infra", version = "1.8.0-beta.2" }
+ersatzrs-core = { path = "../ersatzrs-core", version = "1.8.0-beta.3" }
+ersatzrs-domain = { path = "../ersatzrs-domain", version = "1.8.0-beta.3" }
+ersatzrs-ffmpeg = { path = "../ersatzrs-ffmpeg", version = "1.8.0-beta.3" }
+ersatzrs-infra = { path = "../ersatzrs-infra", version = "1.8.0-beta.3" }
 thiserror = "2"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "process", "rt-multi-thread", "time"] }
 tracing = "0.1"
