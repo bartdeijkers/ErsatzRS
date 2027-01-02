@@ -15,6 +15,10 @@ release section when tagging a release.
 
 ### Changed
 
+- Windows beta builds reuse verified tools and cached dependencies, build the
+  web interface alongside the Windows programs when memory allows, and avoid
+  compiling an unused native DLL. A read-only workflow measures build variants
+  without publishing a release.
 - Windows beta releases can reuse full test results when only internal
   version numbers and release records change. Each Windows archive is still
   built and tested separately.

@@ -1759,6 +1759,8 @@ jobs:
           python3 scripts/ci-browser-evidence_test.py
           python3 scripts/ci-feedback_test.py
           python3 scripts/ci-beta-evidence_test.py
+          python3 scripts/release/test-build-windows-native.py
+          python3 scripts/release/test-build-windows-beta.py
           python3 scripts/e2e/host-lock_test.py
           python3 scripts/ci-capacity-proofs_test.py
           python3 scripts/ci-build-artifacts_test.py
