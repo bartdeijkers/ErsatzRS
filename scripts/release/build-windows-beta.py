@@ -104,7 +104,7 @@ def main(args):
     if not cache.is_absolute() or not target.is_absolute() or jobs not in ("2", "4", "6"):
         raise ValueError("Expected absolute CI paths and a bounded compiler job count")
     cache = cache.resolve()
-    if (args.baseline or args.thin or args.serial) and os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
+    if (args.baseline or args.thin) and os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
         raise ValueError("Comparison settings require a manual non-publishing build")
     if subprocess.check_output([*GIT, "rev-parse", "HEAD"], text=True).strip() != sha:
         raise ValueError("Checkout differs from the requested source")

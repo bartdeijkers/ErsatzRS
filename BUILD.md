@@ -897,6 +897,65 @@ accept full runs dispatched directly through `ci.yml`; the weekly reusable
 workflow is independently visible full-suite evidence, not a direct recovery
 producer for those tools.
 
+## Windows beta build measurements
+
+The Windows beta tag and the read-only **Measure Windows beta build** workflow
+use the same [build action](.github/actions/windows-beta-build/action.yml).
+The manual workflow runs on `main` only. It builds and checks a disposable ZIP
+on the Windows runner and has no publishing step. The tag workflow alone can
+stage a draft. Keep all [downloaded ZIP checks](docs/how-to/publish-release.md#accept-and-publish-a-windows-beta-draft).
+
+The action verifies the pinned tools before each use. Only the trusted Windows
+release runner should write the following sibling directories of its checkout.
+
+- `.windows-beta-tools` holds the two pinned tools and local SHA-256 stamps.
+  A missing or mismatched tool is reinstalled with its locked dependencies.
+- `.windows-beta-build-v1` holds Cargo intermediates per build variant through
+  `CARGO_BUILD_BUILD_DIR`. The output directory stays at the workflow's
+  `CARGO_TARGET_DIR`. The checkout must start without a prior site or Windows
+  release directory. For a cold measurement or suspected corruption, move
+  the relevant cache aside while the runner is idle. Monitor disk usage and
+  prune obsolete caches between runs.
+
+The native build uses a temporary detached checkout of the exact source SHA.
+Only that copy's web library is restricted to `rlib`. The frontend keeps the
+WASM target, rebuilds CSS explicitly, and merges public assets before the
+server and site are verified together. A tag build uses four native Cargo jobs
+and two frontend jobs, falling back to sequential two-job builds when less
+than 32 GiB is available or the memory reading is unavailable.
+
+For a comparison, use the manual workflow on a fixed revision. Select
+`baseline` for the original dual library, `optimized` for the release build,
+or `thin` for the experimental native ThinLTO profile with eight codegen
+units. Select two, four or six native jobs and use `serial` to disable overlap.
+Compare runs with equivalent cache state and machine load. The summary records
+elapsed time, the individual build durations and settings. The native job log
+includes per-target completion times and Cargo freshness. Compare runtime
+performance and validate playback before changing release compiler settings.
+
+### Initial Windows measurements
+
+One run per configuration on a 12-core Ryzen 9 5900X with 64 GiB RAM,
+Rust 1.100.1 and the application sources from `6b1d8a34`. Durations are
+minutes and seconds. Warm runs kept dependencies and forced workspace
+recompilation with fresh output directories.
+
+| Step | Before | After | Time saved |
+|---|---:|---:|---:|
+| Pinned tools, install vs verify | 16:57 | <1 s | 16:57 |
+| Cold native build, two jobs, omit unused DLL | 93:38 | 76:09 | 17:29 |
+| Sequential native and frontend, two jobs, cold vs warm | 94:02 | 84:18 | 9:44 |
+| Warm build, overlap frontend and native | 84:18 | 70:50 | 13:28 |
+| Warm parallel, two vs four native jobs | 70:50 | 67:44 | 3:06 |
+| Manual experiment only, ThinLTO and eight codegen units | 67:44 | 24:13 | 43:31 |
+
+The cold sequential estimate adds the separate native and frontend (17:53)
+measurements. Six native jobs took 69:22. The selected settings reduce the
+estimated tool and compilation time from 128:28 to 67:44 on a warm runner.
+A first run must populate the caches. The totals exclude queueing, tests,
+staging and uploads. The last row is excluded from release savings. Short
+playback probes cannot establish equivalent runtime performance under load.
+
 ## Windows development
 
 Windows contributors use [`run.ps1`](run.ps1) — a PowerShell 7+ port of

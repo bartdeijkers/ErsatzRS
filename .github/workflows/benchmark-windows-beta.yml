@@ -7,7 +7,7 @@ on:
         description: Native Cargo jobs
         type: choice
         options: ['2', '4', '6']
-        default: '2'
+        default: '4'
       comparison:
         description: Native release profile and web library
         type: choice

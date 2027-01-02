@@ -43,8 +43,7 @@ class WindowsBeta(unittest.TestCase):
 
     def test_serial_stops_before_native_on_frontend_failure(self):
         self.args.serial = True
-        with patch.dict(os.environ, GITHUB_EVENT_NAME="workflow_dispatch"), \
-                patch.object(beta, "timed", side_effect=RuntimeError("frontend failure")) as run:
+        with patch.object(beta, "timed", side_effect=RuntimeError("frontend failure")) as run:
             with self.assertRaisesRegex(RuntimeError, "frontend failure"):
                 beta.main(self.args)
             self.assertEqual(run.call_count, 1)
@@ -52,7 +51,7 @@ class WindowsBeta(unittest.TestCase):
 
     def test_reject_stale_outputs_or_measurement_flags_in_release(self):
         with patch.object(beta, "timed") as run:
-            for field in ("thin", "baseline", "serial"):
+            for field in ("thin", "baseline"):
                 with self.subTest(field=field), patch.object(self.args, field, True), self.assertRaises(ValueError):
                     beta.main(self.args)
             (self.target / "site").mkdir(parents=True)
@@ -87,6 +86,17 @@ class WindowsBeta(unittest.TestCase):
                      "test-stage-next.py", "stage-windows-beta.ps1"):
             self.assertIn(gate, action)
         self.assertNotIn("Swatinem/rust-cache", release + action)
+
+    def test_release_limits_parallelism_to_the_build_step(self):
+        release = (ROOT / ".github/workflows/release.yml").read_text().split("\n  release:", 1)[0]
+        action = (ROOT / ".github/actions/windows-beta-build/action.yml").read_text()
+        self.assertIn('CARGO_BUILD_JOBS: "2"', release)
+        build = action.split("Build matched Windows binaries", 1)[1].split("    - name:", 1)[0]
+        self.assertIn("-not $freeKiB", build)
+        self.assertIn("-lt 32GB", build)
+        self.assertIn("$options += '--serial'", build)
+        self.assertIn("$env:CARGO_BUILD_JOBS = '4'", build)
+        self.assertNotIn("CARGO_BUILD_JOBS", action.replace(build, ""))
 
 
 if __name__ == "__main__":

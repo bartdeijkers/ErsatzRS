@@ -16,7 +16,7 @@ jobs:
       contents: write
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
-      # The Windows runner shares a machine with WSL; bound compiler memory.
+      # Only the main compilation scales up after checking free memory.
       CARGO_BUILD_JOBS: "2"
       LEPTOS_HASH_FILES: "false"
       LEPTOS_OUTPUT_NAME: "ersatzrs-web"

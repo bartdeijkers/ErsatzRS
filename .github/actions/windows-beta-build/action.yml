@@ -51,7 +51,16 @@ runs:
         SERIAL: ${{ inputs.serial }}
       run: |
         $options = @()
-        if ($env:SERIAL -eq 'true') { $options += '--serial' }
+        if ($env:GITHUB_EVENT_NAME -eq 'push') {
+          # The largest measured parallel compiler tree used about 25 GiB.
+          $freeKiB = (Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue).FreePhysicalMemory
+          if (-not $freeKiB -or ($freeKiB * 1KB) -lt 32GB) {
+            Write-Host 'Less than 32 GiB available or memory unknown. Building sequentially with two jobs.'
+            $options += '--serial'
+          } else {
+            $env:CARGO_BUILD_JOBS = '4'
+          }
+        } elseif ($env:SERIAL -eq 'true') { $options += '--serial' }
         if ($env:COMPARISON -eq 'baseline') { $options += '--baseline' }
         if ($env:COMPARISON -eq 'thin') { $options += '--thin' }
         python scripts/release/build-windows-beta.py @options
