@@ -924,10 +924,14 @@ server and site are verified together. A tag build uses four native Cargo jobs
 and two frontend jobs, falling back to sequential two-job builds when less
 than 32 GiB is available or the memory reading is unavailable.
 
+Windows beta tags and manual builds default to `thin`. The four native
+programs use ThinLTO and eight codegen units, including during sequential
+builds. The frontend and other release workflows keep their existing profiles.
+
 For a comparison, use the manual workflow on a fixed revision. Select
-`baseline` for the original dual library, `optimized` for the release build,
-or `thin` for the experimental native ThinLTO profile with eight codegen
-units. Select two, four or six native jobs and use `serial` to disable overlap.
+`optimized` for full LTO with the native `rlib` only or `baseline` for full
+LTO with both native library formats. Select two, four or six native jobs
+and use `serial` to disable overlap.
 Compare runs with equivalent cache state and machine load. The summary records
 elapsed time, the individual build durations and settings. The native job log
 includes per-target completion times and Cargo freshness. Compare runtime
@@ -947,14 +951,14 @@ recompilation with fresh output directories.
 | Sequential native and frontend, two jobs, cold vs warm | 94:02 | 84:18 | 9:44 |
 | Warm build, overlap frontend and native | 84:18 | 70:50 | 13:28 |
 | Warm parallel, two vs four native jobs | 70:50 | 67:44 | 3:06 |
-| Manual experiment only, ThinLTO and eight codegen units | 67:44 | 24:13 | 43:31 |
+| ThinLTO and eight codegen units | 67:44 | 24:13 | 43:31 |
 
 The cold sequential estimate adds the separate native and frontend (17:53)
-measurements. Six native jobs took 69:22. The selected settings reduce the
-estimated tool and compilation time from 128:28 to 67:44 on a warm runner.
-A first run must populate the caches. The totals exclude queueing, tests,
-staging and uploads. The last row is excluded from release savings. Short
-playback probes cannot establish equivalent runtime performance under load.
+measurements. Six native jobs with full LTO took 69:22. The estimated tool
+and compilation time fell from 128:28 with cold caches to 24:13 with warm
+caches and ThinLTO. A first run must populate the caches. The totals exclude
+queueing, tests, staging and uploads. Short playback probes cannot establish
+equivalent runtime performance under load.
 
 ## Windows development
 

@@ -1,6 +1,5 @@
 """Offline release orchestration and publication-boundary regressions."""
 
-import argparse
 import contextlib
 import importlib.util
 import os
@@ -22,7 +21,7 @@ class WindowsBeta(unittest.TestCase):
         self.enterContext(contextlib.chdir(root))
         self.target = root / "target"
         self.cache = root / "cache"
-        self.args = argparse.Namespace(serial=False, baseline=False, thin=False)
+        self.args = beta.parse_args([])
         self.enterContext(patch.dict(os.environ, GITHUB_SHA="commit", GITHUB_EVENT_NAME="push",
                                     GITHUB_STEP_SUMMARY="", CARGO_BUILD_JOBS="2",
                                     WINDOWS_BUILD_CACHE=str(self.cache), CARGO_TARGET_DIR=str(self.target)))
@@ -51,29 +50,64 @@ class WindowsBeta(unittest.TestCase):
 
     def test_reject_stale_outputs_or_measurement_flags_in_release(self):
         with patch.object(beta, "timed") as run:
-            for field in ("thin", "baseline"):
-                with self.subTest(field=field), patch.object(self.args, field, True), self.assertRaises(ValueError):
-                    beta.main(self.args)
+            for flag in ("--optimized", "--baseline"):
+                with self.subTest(flag=flag), self.assertRaisesRegex(ValueError, "manual non-publishing"):
+                    beta.main(beta.parse_args([flag]))
             (self.target / "site").mkdir(parents=True)
             with self.assertRaises(ValueError):
                 beta.main(self.args)
             run.assert_not_called()
 
-    def test_benchmark_controls_are_native_only_and_keep_the_same_output_root(self):
-        with patch.object(beta, "native_source", return_value=contextlib.nullcontext(Path.cwd())), \
-                patch.object(beta, "compile_target") as run:
-            beta.native(self.cache, "commit", False, True, threading.Event())
-            env = run.call_args.args[2]
-            self.assertEqual(env["CARGO_BUILD_BUILD_DIR"], str(self.cache / "thin"))
-            self.assertEqual(env["CARGO_TARGET_DIR"], str(self.target))
-            self.assertEqual(env["CARGO_PROFILE_RELEASE_LTO"], "thin")
-            self.assertEqual(env["CARGO_PROFILE_RELEASE_CODEGEN_UNITS"], "8")
+    def build_commands(self, flags):
+        commands = {}
+        output = self.target / (flags[0] if flags else "default")
+
+        def record(command, cwd, env, cancelled):
+            if "leptos" in command:
+                pkg = output / "site/pkg"
+                pkg.mkdir(parents=True)
+                for suffix in ("wasm", "js"):
+                    (pkg / f"ersatzrs-web.{suffix}").write_bytes(b"asset")
+                commands["frontend"] = env
+            else:
+                commands["native"] = (command, env)
+
+        with patch.dict(os.environ, CARGO_TARGET_DIR=str(output)), \
+                patch.object(beta, "native_source", return_value=contextlib.nullcontext(Path.cwd())), \
+                patch.object(beta, "compile_target", side_effect=record), \
+                patch.object(beta.subprocess, "run"), patch.object(beta.shutil, "copytree"):
+            beta.main(beta.parse_args(flags))
+        for setting in ("CARGO_PROFILE_RELEASE_LTO", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS"):
+            self.assertEqual(commands["frontend"].get(setting), os.environ.get(setting))
+        command, env = commands["native"]
+        self.assertEqual(env["CARGO_TARGET_DIR"], str(output))
+        return command, env
+
+    def test_native_thin_default_in_parallel_and_serial_releases(self):
+        for flags in ([], ["--thin"], ["--serial"]):
+            with self.subTest(flags=flags):
+                command, env = self.build_commands(flags)
+                self.assertNotIn("--baseline", command)
+                self.assertEqual(env["CARGO_BUILD_BUILD_DIR"], str(self.cache / "thin"))
+                self.assertEqual(env["CARGO_PROFILE_RELEASE_LTO"], "thin")
+                self.assertEqual(env["CARGO_PROFILE_RELEASE_CODEGEN_UNITS"], "8")
+
+    def test_manual_full_lto_comparisons_keep_separate_caches(self):
+        for flag, key in (("--optimized", "native"), ("--baseline", "baseline")):
+            with self.subTest(flag=flag), patch.dict(os.environ, GITHUB_EVENT_NAME="workflow_dispatch"):
+                command, env = self.build_commands([flag])
+                self.assertEqual("--baseline" in command, flag == "--baseline")
+                self.assertEqual(env["CARGO_BUILD_BUILD_DIR"], str(self.cache / key))
+                for setting in ("CARGO_PROFILE_RELEASE_LTO", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS"):
+                    self.assertEqual(env.get(setting), os.environ.get(setting))
 
     def test_manual_job_has_no_release_permissions_or_upload(self):
         flows = ROOT / ".github/workflows"
         manual = (flows / "benchmark-windows-beta.yml").read_text()
         release = (flows / "release.yml").read_text().split("\n  release:", 1)[0]
         action = (ROOT / ".github/actions/windows-beta-build/action.yml").read_text()
+        for config in (manual, action):
+            self.assertIn("default: thin", config.split("comparison:", 1)[1].split("serial:", 1)[0])
         self.assertIn("contents: read", manual)
         self.assertIn("github.ref == 'refs/heads/main'", manual)
         self.assertNotIn("write", manual)

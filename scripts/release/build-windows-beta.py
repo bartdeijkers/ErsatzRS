@@ -71,13 +71,13 @@ def frontend(cache, target, tools, cancelled):
     shutil.copytree(WEB / "public", site, dirs_exist_ok=True)
 
 
-def native(cache, sha, baseline, thin, cancelled):
-    key = "baseline" if baseline else "thin" if thin else "native"
+def native(cache, sha, variant, cancelled):
+    key = {"thin": "thin", "optimized": "native", "baseline": "baseline"}[variant]
     env = dict(os.environ, CARGO_BUILD_BUILD_DIR=str(cache / key), ERSATZRS_SKIP_STYLANCE="1")
-    if thin:
+    if variant == "thin":
         env.update(CARGO_PROFILE_RELEASE_LTO="thin", CARGO_PROFILE_RELEASE_CODEGEN_UNITS="8")
     command = [sys.executable, "scripts/release/build-windows-native.py"]
-    if baseline:
+    if variant == "baseline":
         command.append("--baseline")
     with native_source(sha) as source:
         try:
@@ -104,7 +104,7 @@ def main(args):
     if not cache.is_absolute() or not target.is_absolute() or jobs not in ("2", "4", "6"):
         raise ValueError("Expected absolute CI paths and a bounded compiler job count")
     cache = cache.resolve()
-    if (args.baseline or args.thin) and os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
+    if args.variant != "thin" and os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
         raise ValueError("Comparison settings require a manual non-publishing build")
     if subprocess.check_output([*GIT, "rev-parse", "HEAD"], text=True).strip() != sha:
         raise ValueError("Checkout differs from the requested source")
@@ -115,18 +115,19 @@ def main(args):
     cancelled = Event()
     if args.serial:
         web_seconds = timed(frontend, cache, target, tools, cancelled)
-        native_seconds = timed(native, cache, sha, args.baseline, args.thin, cancelled)
+        native_seconds = timed(native, cache, sha, args.variant, cancelled)
     else:
         with ThreadPoolExecutor(max_workers=2) as pool:
             web = pool.submit(timed, frontend, cache, target, tools, cancelled)
-            server = pool.submit(timed, native, cache, sha, args.baseline, args.thin, cancelled)
+            server = pool.submit(timed, native, cache, sha, args.variant, cancelled)
             try:
                 for future in as_completed([web, server]):
                     future.result()
             finally:
                 cancelled.set()
             web_seconds, native_seconds = web.result(), server.result()
-    report = dict(sha=sha, jobs=int(jobs), **vars(args), frontend_seconds=web_seconds,
+    report = dict(sha=sha, jobs=int(jobs), **vars(args), thin=args.variant == "thin",
+                  baseline=args.variant == "baseline", frontend_seconds=web_seconds,
                   native_seconds=native_seconds, wall_seconds=round(time.monotonic() - started, 2))
     print("Windows build timings: " + json.dumps(report))
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
@@ -134,10 +135,19 @@ def main(args):
             print("### Windows build timings\n\n~~~json", json.dumps(report, indent=2), "~~~", sep="\n", file=file)
 
 
-if __name__ == "__main__":
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.set_defaults(variant="thin")
     parser.add_argument("--serial", action="store_true", help="Run the frontend before the native build")
     choices = parser.add_mutually_exclusive_group()
-    choices.add_argument("--baseline", action="store_true", help="Build both native crate types")
-    choices.add_argument("--thin", action="store_true", help="Compare native ThinLTO with eight codegen units")
-    main(parser.parse_args())
+    choices.add_argument("--thin", dest="variant", action="store_const", const="thin",
+                         help="Use native ThinLTO with eight codegen units (default)")
+    choices.add_argument("--optimized", dest="variant", action="store_const", const="optimized",
+                         help="Compare full LTO with the native rlib only")
+    choices.add_argument("--baseline", dest="variant", action="store_const", const="baseline",
+                         help="Compare full LTO with both native crate types")
+    return parser.parse_args(argv)
+
+
+if __name__ == "__main__":
+    main(parse_args())
