@@ -15,9 +15,10 @@ release section when tagging a release.
 
 ### Changed
 
-- Windows beta builds reuse verified tools and cached dependencies, build the
-  web interface alongside the Windows programs when memory allows, and avoid
-  compiling an unused native DLL. A read-only workflow measures build variants
+- Windows beta builds now use ThinLTO and eight codegen units for native
+  programs by default. They reuse verified tools and cached dependencies,
+  skip an unused native DLL and build the web interface in parallel when
+  memory allows. A read-only workflow can compare full LTO and ThinLTO
   without publishing a release.
 - Windows beta releases can reuse full test results when only internal
   version numbers and release records change. Each Windows archive is still

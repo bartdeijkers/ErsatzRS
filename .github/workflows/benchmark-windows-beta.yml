@@ -11,8 +11,8 @@ on:
       comparison:
         description: Native release profile and web library
         type: choice
-        options: [optimized, baseline, thin]
-        default: optimized
+        options: [thin, optimized, baseline]
+        default: thin
       serial:
         description: Run the frontend before the native build
         type: boolean
